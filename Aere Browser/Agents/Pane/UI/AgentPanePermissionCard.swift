@@ -42,6 +42,17 @@ class AgentPanePermissionCard: ScribbleDrawnView {
     private var detailIsProse = false
     /// Shows all requested permission grant lines (scrollable when tall) alongside `reason`.
     private var grantWords: NSAttributedString?
+    /// Formatted multi-line detail (Aere MCP tools, MCP envelopes, nested JSON, bash pipelines) at base font size.
+    private var prettyWords: NSAttributedString?
+    /// Complete bounded escaped original payload shown when the user toggles the scrollable Original inspector.
+    private var originalWords: NSAttributedString?
+    /// Compact toggle between Formatted and Original views inside `detailScroll`.
+    private(set) var rawToggleButton: ScribbleNSButton?
+    private(set) var isShowingOriginal = false
+    /// Dynamic height cap for `detailScroll` when a chat is too short for the default `tallest` budget.
+    private var maxDetailScrollHeight: CGFloat?
+    /// True when formatting, sanitization, or rendering clipped, failed, or found ambiguous duplicate keys.
+    private var isDisplayIncomplete = false
     /// The plan it asks to approve, when it does.
     let planView: AgentPaneApprovalPlanView?
     /// The agent's options, in its order (a question's choices, then Skip: `AgentPaneQuestionCard` sets them).
@@ -65,6 +76,8 @@ class AgentPanePermissionCard: ScribbleDrawnView {
         titleLabel.font = AereTheme.nsBodyFont(size: style.sized(15), weight: .semibold)
         if let heldWords { detailLabel.attributedStringValue = style.sized(heldWords) }
         else if let grantWords { detailLabel.attributedStringValue = style.sized(grantWords) }
+        else if isShowingOriginal, let originalWords { detailLabel.attributedStringValue = style.sized(originalWords) }
+        else if let prettyWords { detailLabel.attributedStringValue = style.sized(prettyWords) }
         else { detailLabel.font = detailFont }
         for case let button as AgentQuestionChoiceButton in buttons.map(\.button) { button.scale = style.scale }
         if let planView {
@@ -94,21 +107,29 @@ class AgentPanePermissionCard: ScribbleDrawnView {
     init(request: AgentChatPermissionRequest, agentName: String, cwd: String? = nil, alwaysInProject: String? = nil) {
         self.request = request
         alwaysInProjectLabel = alwaysInProject
-        planView = request.question == nil ? request.toolCall.plan.map {
-            AgentPaneApprovalPlanView(plan: $0, rest: AgentPanePlanText.rest(request.toolCall))
-        } : nil
+        // Enforce independent byte limits on title, detail, input, and plan BEFORE any legacy parsing or plan view creation.
+        let limits = PermissionDetailFormatter.Limits.default
+        let titleTooLarge = request.toolCall.title.utf8.count > limits.maxInputBytes
+        let detailTooLarge = (request.toolCall.detail ?? "").utf8.count > limits.maxInputBytes
+        let inputTooLarge = (request.toolCall.input ?? "").utf8.count > limits.maxInputBytes
+        let planTooLarge = (request.toolCall.plan ?? "").utf8.count > limits.maxInputBytes
+        let anySourceTooLarge = titleTooLarge || detailTooLarge || inputTooLarge || planTooLarge
+        planView = (request.question == nil && !request.isHeld && request.machine == nil && !anySourceTooLarge)
+            ? request.toolCall.plan.map { AgentPaneApprovalPlanView(plan: $0, rest: AgentPanePlanText.rest(request.toolCall)) }
+            : nil
         super.init(frame: .zero)
         // (Question card) `AgentPaneQuestionCard` draws a question.
         guard request.question == nil else { return }
         if request.isHeld {
-            showHeld(agentName: agentName, cwd: cwd)
+            showHeld(agentName: agentName, cwd: cwd, anySourceTooLarge: anySourceTooLarge, limits: limits)
             return
         }
         if let machine = request.machine {
             showMachine(machine)
             return
         }
-        if let grantLines = AgentPanePermissionText.permissionGrantLines(request.toolCall) {
+
+        if !anySourceTooLarge, let grantLines = AgentPanePermissionText.permissionGrantLines(request.toolCall) {
             showPermissionGrant(agentName: agentName, lines: grantLines)
             return
         }
@@ -116,8 +137,26 @@ class AgentPanePermissionCard: ScribbleDrawnView {
             showPermissionGrant(agentName: agentName, lines: "")
             return
         }
+        let boundedTitle = PermissionDetailFormatter.sanitizeBounded(
+            request.toolCall.title,
+            preserveNewlines: false,
+            maxOutputScalars: 4_000,
+            maxInputBytes: limits.maxInputBytes
+        )
+        let sourceDetail = planView != nil ? "" : (request.toolCall.input ?? request.toolCall.detail ?? request.toolCall.plan ?? "")
+        let boundedDetail = PermissionDetailFormatter.sanitizeBounded(
+            sourceDetail,
+            preserveNewlines: true,
+            maxOutputScalars: limits.maxOutputChars,
+            maxInputBytes: limits.maxInputBytes
+        )
         // (2026-12-14) Aere's own tools (ask_person, start_thread…) and JSON arguments read as words, not raw JSON.
-        let shown = AgentPanePermissionText.present(request.toolCall, agentName: agentName, cwd: cwd)
+        let shown: AgentPanePermissionText.Shown
+        if anySourceTooLarge {
+            shown = .init(title: "\(agentName) asks: \(boundedTitle.text.isEmpty ? "may it go on?" : boundedTitle.text)", detail: boundedDetail.text, isProse: false)
+        } else {
+            shown = AgentPanePermissionText.present(request.toolCall, agentName: agentName, cwd: cwd)
+        }
         let title = shown.title
         ScribbleLabels.identify(self, "aere.agentPane.permissionCard", label: title)
         setAccessibilityValue(title)
@@ -126,29 +165,115 @@ class AgentPanePermissionCard: ScribbleDrawnView {
         titleLabel.textColor = AereTheme.Swatch.ink.nsColor
         // (Play-test) Three lines hid the end of an ordinary command, the part that may matter most.
         titleLabel.maximumNumberOfLines = Self.mostLines
-        // (Review R3-1) The whole title: the card may show less of it (a very long command).
-        let fullTitle = AgentAttentionCaption.singleLine(request.toolCall.title, limit: 4000)
-        titleLabel.toolTip = fullTitle.isEmpty || title.contains(fullTitle) ? title : fullTitle
+        titleLabel.toolTip = boundedTitle.text.isEmpty || title.contains(boundedTitle.text) ? title : boundedTitle.text
         detailLabel.stringValue = shown.detail
         detailIsProse = shown.isProse
         detailLabel.font = detailFont
         detailLabel.textColor = AereTheme.Swatch.inkSecondary.nsColor
         detailLabel.maximumNumberOfLines = shown.isProse ? 5 : Self.mostLines
-        // (Play-test) What doesn't fit ends in "…", so it shows that there is more (the tooltip has all of it).
+        // (Play-test) What doesn't fit ends in "…", so it shows that there is more (the scrollable Original inspector has all of it).
         [titleLabel, detailLabel].forEach { $0.cell?.truncatesLastVisibleLine = true }
         detailLabel.isHidden = detailLabel.stringValue.isEmpty
-        // (Security audit 2026-12-12) The card shows 240 characters of the command; the rest of a longer one (where a
-        // prompt-injected agent could put the harmful part) is in the tooltip, so the person can read all of it first.
-        let fullDetail = planView != nil ? "" : AgentAttentionCaption.singleLine(request.toolCall.detail ?? "", limit: 4000)
-        detailLabel.toolTip = fullDetail.isEmpty ? shown.detail : fullDetail
+        if planView == nil, let rich = AgentPanePermissionText.richDetail(for: request.toolCall, cwd: cwd, limits: limits) {
+            isDisplayIncomplete = anySourceTooLarge || rich.isIncomplete || boundedTitle.wasTruncated || boundedDetail.wasTruncated
+            detailIsProse = false
+            let renderedText = NSMutableAttributedString(attributedString: rich.attributed)
+            if isDisplayIncomplete && !renderedText.string.contains("can’t be allowed here") {
+                renderedText.append(NSAttributedString(string: "\nThere is more to it (or it is ambiguous), so it can’t be allowed here.", attributes: [
+                    .font: AereTheme.nsBodyFont(size: 12, weight: .semibold),
+                    .foregroundColor: AereTheme.Swatch.warningText.nsColor,
+                ]))
+            }
+            detailLabel.attributedStringValue = renderedText
+            detailLabel.maximumNumberOfLines = 0
+            detailLabel.lineBreakMode = .byCharWrapping
+            detailLabel.isHidden = false
+            prettyWords = renderedText
+            let rawText = boundedDetail.text.isEmpty ? rich.tooltip : boundedDetail.text
+            let rawAttr = NSMutableAttributedString(string: rawText, attributes: [
+                .font: NSFont.monospacedSystemFont(ofSize: 12, weight: .regular),
+                .foregroundColor: AereTheme.Swatch.ink.nsColor,
+            ])
+            if boundedDetail.wasTruncated {
+                rawAttr.append(NSAttributedString(string: "\nThere is more to it than Aere can show, so it can’t be allowed here.", attributes: [
+                    .font: AereTheme.nsBodyFont(size: 12, weight: .semibold),
+                    .foregroundColor: AereTheme.Swatch.warningText.nsColor,
+                ]))
+            }
+            originalWords = rawAttr
+            detailLabel.toolTip = rawText
+            let scroll = NSScrollView()
+            scroll.drawsBackground = false
+            scroll.hasVerticalScroller = true
+            scroll.autohidesScrollers = true
+            scroll.borderType = .noBorder
+            let host = FlippedDrawnView(frame: .zero)
+            host.addSubview(detailLabel)
+            scroll.documentView = host
+            detailScroll = scroll
+            detailHost = host
+            if !rawText.isEmpty && rawText != renderedText.string {
+                let toggle = ScribbleNSButton(frame: .zero)
+                toggle.title = "Original"
+                toggle.target = self
+                toggle.action = #selector(toggleOriginalPressed)
+                ScribbleLabels.identify(toggle, "aere.agentPane.permission.toggleRaw", label: "Show original payload")
+                rawToggleButton = toggle
+                addSubview(toggle)
+            }
+            [titleLabel, scroll].forEach(addSubview)
+            addButtons()
+            return
+        }
+        isDisplayIncomplete = anySourceTooLarge || boundedDetail.wasTruncated || boundedTitle.wasTruncated
+        if isDisplayIncomplete && !detailLabel.stringValue.contains("can’t be allowed here") {
+            let notice = "There is more to it than Aere can show, so it can’t be allowed here."
+            detailLabel.stringValue = detailLabel.stringValue.isEmpty ? notice : detailLabel.stringValue + "\n" + notice
+            detailLabel.isHidden = false
+        }
+        detailLabel.toolTip = boundedDetail.text.isEmpty ? shown.detail : boundedDetail.text
         [titleLabel, detailLabel].forEach(addSubview)
         if let planView { addSubview(planView) }
         addButtons()
     }
 
     /// (2026-12-27) What the agent's own reviewer refused (`AgentChatHeld`): what it was, all of it, and the reviewer's reason.
-    private func showHeld(agentName: String, cwd: String?) {
+    private func showHeld(agentName: String, cwd: String?, anySourceTooLarge: Bool, limits: PermissionDetailFormatter.Limits) {
         let call = request.toolCall, title = "\(agentName) held this back"
+        let boundedTitle = PermissionDetailFormatter.sanitizeBounded(
+            call.title,
+            preserveNewlines: false,
+            maxOutputScalars: 4_000,
+            maxInputBytes: limits.maxInputBytes
+        )
+        if anySourceTooLarge {
+            let boundedSource = PermissionDetailFormatter.sanitizeBounded(
+                call.input ?? call.detail ?? call.plan ?? "",
+                preserveNewlines: true,
+                maxOutputScalars: limits.maxOutputChars,
+                maxInputBytes: limits.maxInputBytes
+            )
+            isDisplayIncomplete = true
+            ScribbleLabels.identify(self, "aere.agentPane.permissionCard", label: title)
+            setAccessibilityValue(boundedTitle.text)
+            titleLabel.stringValue = title
+            titleLabel.font = AereTheme.nsBodyFont(size: 15, weight: .semibold)
+            titleLabel.textColor = AereTheme.Swatch.ink.nsColor
+            let words = NSMutableAttributedString(string: boundedSource.text, attributes: [
+                .font: NSFont.monospacedSystemFont(ofSize: 12, weight: .regular), .foregroundColor: AereTheme.Swatch.ink.nsColor,
+            ])
+            words.append(NSAttributedString(string: (words.length > 0 ? "\n" : "") + "There is more to it than Aere can show, so it can’t be allowed here.", attributes: [
+                .font: AereTheme.nsBodyFont(size: 13), .foregroundColor: AereTheme.Swatch.inkSecondary.nsColor,
+            ]))
+            detailLabel.attributedStringValue = words
+            detailLabel.maximumNumberOfLines = Self.mostLines
+            detailLabel.cell?.truncatesLastVisibleLine = true
+            heldWords = words
+            detailLabel.toolTip = boundedSource.text
+            [titleLabel, detailLabel].forEach(addSubview)
+            addButtons()
+            return
+        }
         // (Without a reason `detail` is what it would send.)
         let what = AgentPanePermissionText.held(call, cwd: cwd), why = AgentPanePermissionText.strictJSONObject(call.detail ?? "") == nil ? call.detail : nil
         ScribbleLabels.identify(self, "aere.agentPane.permissionCard", label: title)
@@ -271,8 +396,8 @@ class AgentPanePermissionCard: ScribbleDrawnView {
     var detailDisplayedText: String { detailLabel.attributedStringValue.string }
 
     private func addButtons() {
-        let onlyReject = request.toolCall.isInputCut || request.toolCall.areChangesCut
-        let visibleOptions = onlyReject && request.toolCall.kind == "other" && grantWords != nil
+        let onlyReject = request.toolCall.isInputCut || request.toolCall.areChangesCut || isDisplayIncomplete
+        let visibleOptions = onlyReject
             ? request.options.filter { $0.kind.hasPrefix("reject") }
             : request.options
         let showsAlways = alwaysInProjectLabel != nil && visibleOptions.contains(where: { $0.kind == "allow_once" })
@@ -404,6 +529,17 @@ class AgentPanePermissionCard: ScribbleDrawnView {
     /// The least of a plan that shows, however short the pane is.
     private static let leastPlan: CGFloat = 60
 
+    @objc func toggleOriginalPressed() {
+        guard let originalWords, let prettyWords else { return }
+        isShowingOriginal.toggle()
+        detailLabel.attributedStringValue = style.sized(isShowingOriginal ? originalWords : prettyWords)
+        rawToggleButton?.title = isShowingOriginal ? "Formatted" : "Original"
+        ScribbleLabels.identify(rawToggleButton!, "aere.agentPane.permission.toggleRaw", label: isShowingOriginal ? "Show formatted detail" : "Show original payload")
+        detailScroll?.contentView.scroll(to: .zero)
+        needsLayout = true
+        superview?.needsLayout = true
+    }
+
     private func heightWithoutPlan(forWidth width: CGFloat) -> CGFloat {
         let inner = Self.inner(width)
         let titleHeight = titleLabel.sizeThatFits(NSSize(width: inner, height: Self.tallest * max(1, style.scale))).height
@@ -412,13 +548,15 @@ class AgentPanePermissionCard: ScribbleDrawnView {
             detailHeight = 0
         } else if detailScroll != nil {
             let full = detailLabel.sizeThatFits(NSSize(width: inner, height: .greatestFiniteMagnitude)).height
-            detailHeight = min(full, Self.tallest * max(1, style.scale)) + 6
+            let cap = maxDetailScrollHeight ?? (Self.tallest * max(1, style.scale))
+            detailHeight = min(full, cap) + 6
         } else {
             detailHeight = detailLabel.sizeThatFits(NSSize(width: inner, height: Self.tallest * max(1, style.scale))).height + 6
         }
+        let toggleHeight: CGFloat = rawToggleButton == nil ? 0 : 24
         let buttonsHeight = placedButtons(inner: inner).height
         let shownButtons = buttonsScroll != nil ? min(buttonsHeight, Self.maxButtonsHeight) : buttonsHeight
-        return Self.margins.top + 14 + titleHeight + detailHeight + 14 + shownButtons + 14 + Self.margins.bottom
+        return Self.margins.top + 14 + titleHeight + detailHeight + toggleHeight + 14 + shownButtons + 14 + Self.margins.bottom
     }
 
     private static let maxButtonsHeight: CGFloat = 240
@@ -470,6 +608,7 @@ class AgentPanePermissionCard: ScribbleDrawnView {
 
     /// As many lines as the chat has room for: the beginning of a command never goes past its top. The tooltips have the rest.
     private func fitLines(width: CGFloat, height: CGFloat) {
+        maxDetailScrollHeight = nil
         let labels = detailScroll != nil
             ? [(titleLabel, Self.mostLines)]
             : [(titleLabel, Self.mostLines), (detailLabel, detailIsProse ? 5 : Self.mostLines)]
@@ -480,7 +619,17 @@ class AgentPanePermissionCard: ScribbleDrawnView {
                 if self.height(forWidth: width) <= height { return }
             }
         }
+        if detailScroll != nil {
+            let over = self.height(forWidth: width) - height
+            if over > 0 {
+                let full = detailLabel.sizeThatFits(NSSize(width: Self.inner(width), height: .greatestFiniteMagnitude)).height
+                let cap = min(full, Self.tallest * max(1, style.scale))
+                maxDetailScrollHeight = max(Self.leastDetailScroll, cap - over)
+            }
+        }
     }
+
+    private static let leastDetailScroll: CGFloat = 28
 
     override func layout() {
         super.layout()
@@ -495,7 +644,8 @@ class AgentPanePermissionCard: ScribbleDrawnView {
             y += 6
             if let detailScroll, let detailHost {
                 let full = detailLabel.sizeThatFits(NSSize(width: inner, height: .greatestFiniteMagnitude)).height
-                let h = min(full, Self.tallest * max(1, style.scale))
+                let cap = maxDetailScrollHeight ?? (Self.tallest * max(1, style.scale))
+                let h = min(full, cap)
                 let docHeight = max(h, full)
                 let wasEmpty = detailScroll.bounds.isEmpty
                 detailScroll.frame = NSRect(x: left, y: y, width: inner, height: h)
@@ -504,6 +654,12 @@ class AgentPanePermissionCard: ScribbleDrawnView {
                 detailScroll.hasVerticalScroller = full > h + 0.5
                 if wasEmpty { detailScroll.contentView.scroll(to: .zero) }
                 y += h
+                if let rawToggleButton {
+                    y += 4
+                    let size = rawToggleButton.fittingSize(maxWidth: inner)
+                    rawToggleButton.frame = NSRect(x: left, y: y, width: size.width, height: 20)
+                    y += 20
+                }
             } else {
                 let h = detailLabel.sizeThatFits(NSSize(width: inner, height: Self.tallest * max(1, style.scale))).height
                 detailLabel.frame = NSRect(x: left, y: y, width: inner, height: h)
@@ -1041,6 +1197,98 @@ enum AgentPanePermissionText {
 
     /// The JSON object in `text` (the whole text, or from its first "{" to its last "}"), nil when there is none.
     static func jsonObject(in text: String) -> [String: Any]? { AgentStepWords.jsonObject(in: text) }
+
+    /// Rich multi-line scrollable detail for all non-empty formatted payloads (Aere MCP calls, MCP envelopes,
+    /// JSON, shell commands, and plain/path arguments), so narrow or short cards never clip arguments without scrollability.
+    static func richDetail(
+        for call: AgentChatToolCall,
+        cwd: String? = nil,
+        limits: PermissionDetailFormatter.Limits = .default
+    ) -> (attributed: NSAttributedString, tooltip: String, isIncomplete: Bool)? {
+        let formatted = PermissionDetailFormatter.formatToolCall(
+            title: call.title,
+            kind: call.kind,
+            detail: call.detail,
+            input: call.input,
+            cwd: cwd,
+            home: NSHomeDirectory(),
+            limits: limits
+        )
+        guard !formatted.isEmpty else { return nil }
+        let renderedAggregate = formatted.rendered(maxChars: limits.maxOutputChars)
+        let isIncomplete = !formatted.isComplete || !renderedAggregate.isComplete
+        let rawSource = call.input ?? call.detail ?? call.title
+        let boundedRaw = PermissionDetailFormatter.sanitizeBounded(rawSource, preserveNewlines: true, maxOutputScalars: limits.maxOutputChars, maxInputBytes: limits.maxInputBytes)
+        let attributed = attributedDetail(formatted)
+        let tooltip = boundedRaw.text.isEmpty ? attributed.string : boundedRaw.text
+        return (attributed, tooltip, isIncomplete || boundedRaw.wasTruncated)
+    }
+
+    static func attributedDetail(_ formatted: PermissionDetailFormatter.FormattedDetail) -> NSAttributedString {
+        let out = NSMutableAttributedString()
+        let keyFont = AereTheme.nsBodyFont(size: 12, weight: .semibold)
+        let bodyFont = AereTheme.nsBodyFont(size: 12.5)
+        let monoFont = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+        let monoBold = NSFont.monospacedSystemFont(ofSize: 12, weight: .semibold)
+        let isProseLike: Bool
+        if case .aereMCP = formatted.kind { isProseLike = true } else { isProseLike = false }
+        let quotesKeys: Bool
+        switch formatted.kind {
+        case .json, .mcpEnvelope: quotesKeys = true
+        default: quotesKeys = false
+        }
+
+        if let shell = formatted.shell {
+            for (lineIndex, line) in shell.lines.enumerated() {
+                if lineIndex > 0 { out.append(NSAttributedString(string: "\n")) }
+                if line.indent > 0 {
+                    out.append(NSAttributedString(string: String(repeating: " ", count: line.indent), attributes: [.font: monoFont, .foregroundColor: AereTheme.Swatch.ink.nsColor]))
+                }
+                for token in line.tokens {
+                    let (color, font): (NSColor, NSFont)
+                    if shell.isUncertain {
+                        // Neutral styling whenever multiline quoting/subshells make shell semantics uncertain.
+                        (color, font) = (AereTheme.Swatch.ink.nsColor, monoFont)
+                    } else {
+                        (color, font) = switch token.kind {
+                        case .command: (AereTheme.Swatch.ink.nsColor, monoBold)
+                        case .operator: (AereTheme.Swatch.accent.nsColor, monoBold)
+                        case .flag: (AereTheme.Swatch.inkSecondary.nsColor, monoFont)
+                        case .redirect: (AereTheme.Swatch.accent.nsColor, monoFont)
+                        case .comment: (AereTheme.Swatch.inkFaint.nsColor, monoFont)
+                        case .envVar: (AereTheme.Swatch.inkSecondary.nsColor, monoBold)
+                        case .variable, .string, .path, .heredoc, .plain: (AereTheme.Swatch.ink.nsColor, monoFont)
+                        }
+                    }
+                    out.append(NSAttributedString(string: token.text, attributes: [.font: font, .foregroundColor: color]))
+                }
+            }
+        }
+
+        for field in formatted.fields {
+            if out.length > 0 { out.append(NSAttributedString(string: "\n")) }
+            let labelText = PermissionDetailFormatter.formattedLabel(for: field, quotesRegularKeys: quotesKeys)
+            let labelColor = (field.isExtra || field.isDuplicate) ? AereTheme.Swatch.warningText.nsColor : AereTheme.Swatch.inkSecondary.nsColor
+            let valueFont = isProseLike && !field.isExtra && !field.value.hasPrefix("{") && !field.value.hasPrefix("[") ? bodyFont : monoFont
+            if field.isMultiline || field.value.contains("\n") {
+                out.append(NSAttributedString(string: "\(labelText):\n", attributes: [.font: keyFont, .foregroundColor: labelColor]))
+                let indented = field.value.split(separator: "\n", omittingEmptySubsequences: false)
+                    .map { $0.isEmpty ? "" : "  " + $0 }
+                    .joined(separator: "\n")
+                out.append(NSAttributedString(string: indented, attributes: [.font: valueFont, .foregroundColor: AereTheme.Swatch.ink.nsColor]))
+            } else {
+                out.append(NSAttributedString(string: "\(labelText): ", attributes: [.font: keyFont, .foregroundColor: labelColor]))
+                let displayValue = field.value.isEmpty ? "(empty)" : field.value
+                out.append(NSAttributedString(string: displayValue, attributes: [.font: valueFont, .foregroundColor: field.value.isEmpty ? AereTheme.Swatch.inkFaint.nsColor : AereTheme.Swatch.ink.nsColor]))
+            }
+        }
+
+        for warning in formatted.warnings {
+            if out.length > 0 { out.append(NSAttributedString(string: "\n")) }
+            out.append(NSAttributedString(string: warning, attributes: [.font: keyFont, .foregroundColor: AereTheme.Swatch.warningText.nsColor]))
+        }
+        return out
+    }
 
     /// "command: ls -la · cwd: /tmp" (keys in order, nested values as compact text).
     static func readable(_ object: [String: Any], limit: Int) -> String {

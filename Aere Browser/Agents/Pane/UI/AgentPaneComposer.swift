@@ -123,7 +123,8 @@ final class AgentPaneComposerTextView: NSTextView {
             onSubmit?()
             return
         }
-        if isReturn, modifiers == .shift || modifiers == .option {
+        let isNewlineModifier = !modifiers.isDisjoint(with: [.shift, .option]) && modifiers.isDisjoint(with: [.command, .control])
+        if isReturn, isNewlineModifier, !hasMarkedText() {
             insertNewlineContinuingList()
             return
         }
@@ -133,6 +134,16 @@ final class AgentPaneComposerTextView: NSTextView {
             return
         }
         super.keyDown(with: event)
+    }
+
+    override func insertNewlineIgnoringFieldEditor(_ sender: Any?) {
+        guard isEditable, !hasMarkedText() else { return super.insertNewlineIgnoringFieldEditor(sender) }
+        insertNewlineContinuingList()
+    }
+
+    override func insertLineBreak(_ sender: Any?) {
+        guard isEditable, !hasMarkedText() else { return super.insertLineBreak(sender) }
+        insertNewlineContinuingList()
     }
 
     static func hasFiles(_ board: NSPasteboard) -> Bool {
