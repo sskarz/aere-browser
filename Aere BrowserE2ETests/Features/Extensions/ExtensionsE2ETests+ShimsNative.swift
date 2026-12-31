@@ -401,28 +401,38 @@ extension ExtensionsE2ETests {
             """,
         ])
 
-        let supportsNativeOffscreen = await ExtensionManifestNormalizer.detectNativeOffscreenSupport()
-        let expectedImpl = supportsNativeOffscreen ? "native" : "shim"
+        let offscreenSupport = await ExtensionManifestNormalizer.detectNativeOffscreenSupportState()
+        let isNativeOffscreen = offscreenSupport != .unavailable
+        let expectedImpl = isNativeOffscreen ? "native" : "shim"
+        let expectedShimInstalled = offscreenSupport != .nativeAllNamespaces
 
         let record = try await installAndAllow(try dittoZip(folder), named: "Offscreen Parity", in: browser)
         let installedDir = try extensionManager.root.appendingPathComponent(record.directory, isDirectory: true)
         let manifestData = try Data(contentsOf: installedDir.appendingPathComponent("manifest.json"))
         let manifest = try XCTUnwrap(JSONSerialization.jsonObject(with: manifestData) as? [String: Any])
         let manifestPerms = manifest["permissions"] as? [String] ?? []
-        if supportsNativeOffscreen {
+        let shimExists = FileManager.default.fileExists(
+            atPath: installedDir.appendingPathComponent(AereExtensionMetadata.shimFileName).path
+        )
+        switch offscreenSupport {
+        case .nativeAllNamespaces:
             XCTAssertTrue(manifestPerms.contains("offscreen"), "Native WebKit offscreen must stay declared in manifest.json")
+            XCTAssertFalse(manifestPerms.contains("nativeMessaging"), "Native offscreen extension must not add nativeMessaging")
             XCTAssertNil(ExtensionManifestNormalizer.readMetadata(in: installedDir),
                          "Native offscreen extension must not generate _aere_meta.json")
-            XCTAssertFalse(FileManager.default.fileExists(
-                atPath: installedDir.appendingPathComponent(AereExtensionMetadata.shimFileName).path
-            ), "Native offscreen extension must not inject _aere_shim.js")
-        } else {
+            XCTAssertFalse(shimExists, "Full native offscreen extension must not inject _aere_shim.js")
+        case .nativeNeedsAlias:
+            XCTAssertTrue(manifestPerms.contains("offscreen"), "Alias-only native offscreen must stay declared in manifest.json")
+            XCTAssertFalse(manifestPerms.contains("nativeMessaging"), "Alias-only native offscreen must not add nativeMessaging")
+            XCTAssertNil(ExtensionManifestNormalizer.readMetadata(in: installedDir),
+                         "Alias-only native offscreen must not generate _aere_meta.json")
+            XCTAssertTrue(shimExists, "Alias-only native offscreen must inject _aere_shim.js")
+        case .unavailable:
             XCTAssertFalse(manifestPerms.contains("offscreen"), "Fallback shim strips offscreen from manifest.json")
+            XCTAssertTrue(manifestPerms.contains("nativeMessaging"), "Fallback shim adds nativeMessaging")
             let meta = try XCTUnwrap(ExtensionManifestNormalizer.readMetadata(in: installedDir))
             XCTAssertEqual(meta.shimmedAPIs, ["offscreen"])
-            XCTAssertTrue(FileManager.default.fileExists(
-                atPath: installedDir.appendingPathComponent(AereExtensionMetadata.shimFileName).path
-            ))
+            XCTAssertTrue(shimExists, "Fallback shim must inject _aere_shim.js")
         }
 
         let context = try await shims_loadBackground(of: record.id)
@@ -493,7 +503,7 @@ extension ExtensionsE2ETests {
 
         let activeImpl = res?["activeImpl"] as? String
         XCTAssertEqual(activeImpl, expectedImpl, "Expected \(expectedImpl) offscreen implementation, got \(activeImpl ?? "nil")")
-        XCTAssertEqual(res?["shimInstalled"] as? Bool, !supportsNativeOffscreen)
+        XCTAssertEqual(res?["shimInstalled"] as? Bool, expectedShimInstalled)
         XCTAssertEqual((res?["shimErrors"] as? [[String: Any]])?.count ?? 0, 0,
                        "Unexpected shim attach diagnostics: \(String(describing: res?["shimErrors"]))")
         XCTAssertEqual(res?["hasBefore"] as? Bool, false)
@@ -508,12 +518,13 @@ extension ExtensionsE2ETests {
         XCTAssertEqual(res?["hasAfter"] as? Bool, false)
         let closeAgainError = try XCTUnwrap(res?["closeAgainError"] as? String,
                                             "closeDocument() with no open document must reject (\(expectedImpl))")
-        if supportsNativeOffscreen {
+        switch offscreenSupport {
+        case .nativeAllNamespaces, .nativeNeedsAlias:
             XCTAssertTrue(dupError.localizedCaseInsensitiveContains("offscreen"),
                           "Unexpected native dup error: \(dupError)")
             XCTAssertTrue(closeAgainError.localizedCaseInsensitiveContains("no offscreen document"),
                           "Unexpected native close-when-none error: \(closeAgainError)")
-        } else {
+        case .unavailable:
             XCTAssertEqual(dupError, "Only a single offscreen document may be created.")
             XCTAssertEqual(closeAgainError, "No current offscreen document.")
         }
