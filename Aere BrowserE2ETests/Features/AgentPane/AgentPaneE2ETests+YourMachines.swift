@@ -1587,7 +1587,7 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(coordinator.pendingPermission?.id, "ans-cut")
         XCTAssertEqual(coordClient.recordedPermissions.count, beforeAnswerCount)
         coordinator.answerPermission(requestID: "ans-cut", optionID: "reject")
-        _ = await waitUntil(timeout: 5) { coordinator.pendingPermission == nil }
+        _ = await waitUntil(timeout: 5) { coordinator.pendingPermission == nil && coordClient.recordedPermissions.contains { $0.id == "ans-cut" } }
 
         // 2c. External cwd via `.answer`: not offered, refused, stays pending, no rule, no harness reply.
         let extCount = coordClient.recordedPermissions.count
@@ -1605,7 +1605,7 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(coordClient.recordedPermissions.count, extCount)
         XCTAssertEqual(ProjectCoordinator.allowedKinds(in: space), [])
         coordinator.answerPermission(requestID: "ans-ext", optionID: "reject")
-        _ = await waitUntil(timeout: 5) { coordinator.pendingPermission == nil }
+        _ = await waitUntil(timeout: 5) { coordinator.pendingPermission == nil && coordClient.recordedPermissions.contains { $0.id == "ans-ext" } }
 
         // 3. Start a thread and exercise `.card(action: "allowAlways")` for eligible and refused cases.
         let started = try await ProjectMCPTools.startThread(.claude, task: "[slow] Work", in: space, byCoordinator: nil,
@@ -1645,7 +1645,7 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(thread.pendingPermission?.id, "card-cut")
         XCTAssertEqual(threadClient.recordedPermissions.count, cardCutCount)
         thread.answerPermission(requestID: "card-cut", optionID: "reject")
-        _ = await waitUntil(timeout: 5) { thread.pendingPermission == nil }
+        _ = await waitUntil(timeout: 5) { thread.pendingPermission == nil && threadClient.recordedPermissions.contains { $0.id == "card-cut" } }
 
         // 3c. External named folder via `.card`: refused, stays pending, no rule, no harness reply.
         let cardExtCount = threadClient.recordedPermissions.count
@@ -1663,7 +1663,7 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(threadClient.recordedPermissions.count, cardExtCount)
         XCTAssertEqual(ProjectCoordinator.allowedKinds(in: space), [])
         thread.answerPermission(requestID: "card-ext", optionID: "reject")
-        _ = await waitUntil(timeout: 5) { thread.pendingPermission == nil }
+        _ = await waitUntil(timeout: 5) { thread.pendingPermission == nil && threadClient.recordedPermissions.contains { $0.id == "card-ext" } }
 
         // 3d. Mismatched project card pointing at a thread in another project is refused.
         let otherStarted = try await ProjectMCPTools.startThread(.claude, task: "[slow] Other", in: otherProject.id,

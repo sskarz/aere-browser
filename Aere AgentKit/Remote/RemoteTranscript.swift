@@ -131,7 +131,7 @@ extension RemoteEntry {
     }
 
     /// About how much of a line it takes.
-    nonisolated var roughBytes: Int {
+    nonisolated public var roughBytes: Int {
         var bytes = 80
         for part in [text, card, context, activity?.thought] { bytes += part?.utf8.count ?? 0 }
         for file in files ?? [] { bytes += file.utf8.count + 4 }
@@ -163,7 +163,7 @@ extension RemoteTool {
         return tool
     }
 
-    nonisolated var roughBytes: Int {
+    nonisolated public var roughBytes: Int {
         var bytes = 120
         for part in [title, words, said, line, detail, output, summary, input, plan, helper] { bytes += part?.utf8.count ?? 0 }
         for path in paths ?? [] { bytes += path.utf8.count + 4 }
@@ -180,7 +180,7 @@ extension RemoteMediaName {
     nonisolated static func fitted(_ all: [RemoteMediaName]) -> [RemoteMediaName] {
         all.filter { $0.target.utf8.count <= 4_096 }.prefix(RemoteWire.maxMedia).map { RemoteMediaName(target: $0.target, words: String($0.words.prefix(300))) }
     }
-    nonisolated var roughBytes: Int { 30 + target.utf8.count + words.utf8.count }
+    nonisolated public var roughBytes: Int { 30 + target.utf8.count + words.utf8.count }
 }
 
 extension RemoteChatState {
