@@ -478,14 +478,22 @@ final class AgentPaneUserRow: AgentPaneRowView {
         apply()
     }
 
+    private func displayResolution(for raw: String) -> (reply: AgentMessageReply?, body: String) {
+        if entry.hasWireEnvelope {
+            return AgentMessageReply.resolveForDisplay(text: raw, replyTo: entry.replyTo)
+        }
+        guard let safe = entry.replyTo?.sanitized() else { return (nil, raw) }
+        return (safe.excerpt.isEmpty ? nil : safe, raw)
+    }
+
     private var canReply: Bool {
         guard case .user(let msg, _) = entry.kind else { return false }
-        return !AgentMessageReply.clean(AgentMessageReply.displayText(from: msg, replyTo: entry.replyTo)).isEmpty
+        return !AgentMessageReply.clean(displayResolution(for: msg).body).isEmpty
     }
 
     @objc private func replyPressed() {
         guard case .user(let msg, _) = entry.kind else { return }
-        let body = AgentMessageReply.displayText(from: msg, replyTo: entry.replyTo)
+        let body = displayResolution(for: msg).body
         let excerpt = AgentMessageReply.clean(body)
         guard !excerpt.isEmpty else { return }
         let speaker = entry.from.flatMap { isForwarded ? nil : AgentPaneChat.plainSource($0) } ?? "You"
@@ -543,7 +551,7 @@ final class AgentPaneUserRow: AgentPaneRowView {
         // (Play-test 2026-12-29) Of one from another project the words alone, and who wrote under them: Aere's line above it is long, and
         // is there for the agent.
         let outsider = entry.from.flatMap(ProjectOutsider.init)
-        let resolved = AgentMessageReply.resolveForDisplay(text: message, replyTo: entry.replyTo)
+        let resolved = displayResolution(for: message)
         let full = outsider == nil ? AgentPaneChat.sentText(resolved.body, from: entry.from) : resolved.body
         let sanitizedReply = resolved.reply
         if quoteChip?.reply != sanitizedReply {

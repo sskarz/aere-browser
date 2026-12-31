@@ -585,8 +585,8 @@ nonisolated public struct AgentMessageReply: Codable, Equatable, Sendable {
     }
 
     /// Strips a trusted matching quoted header from `text` for bubble display.
-    /// Exact matches run first; fallback envelope matching only fires when the speaker matches and the raw excerpt
-    /// matches this reply's excerpt cleanly (including legacy Markdown/CRLF drift or explicit `\u{2026}` truncation).
+    /// Exact matches run first; fallback envelope matching only fires when the speaker matches and the raw or
+    /// normalized excerpt matches this reply's excerpt cleanly (including legacy Markdown/CRLF drift).
     public func displayText(from text: String) -> String {
         Self.resolveForDisplay(text: text, replyTo: self).body
     }
@@ -616,7 +616,7 @@ nonisolated public struct AgentMessageReply: Codable, Equatable, Sendable {
                 return (safe, "")
             }
         }
-        // 2) Trusted envelope match (handles legacy Markdown/CRLF/multi-line drift or explicit `…` truncation,
+        // 2) Trusted envelope match (handles legacy Markdown/CRLF/multi-line drift,
         //    and legacy replies whose cleaned excerpt became empty such as `> ---`).
         if let envelope = parseLeadingReplyEnvelope(from: text), safe.matchesTrustedEnvelope(envelope) {
             if safe.excerpt.isEmpty {

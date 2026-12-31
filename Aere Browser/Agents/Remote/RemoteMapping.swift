@@ -201,6 +201,7 @@ enum RemoteIn {
         var entry = AgentPaneEntry(id: remote.id, kind: kind)
         entry.from = remote.from
         entry.replyTo = remote.replyTo
+        entry.hasWireEnvelope = remote.replyTo != nil
         entry.joinedTurn = remote.from == RemoteEntry.cardAnswers
         entry.isStreaming = remote.isStreaming ?? false
         entry.isOnCard = remote.isOnCard ?? false

@@ -532,10 +532,11 @@ final class Beta60UXUnitTests: AereUnitTestCase {
         XCTAssertEqual(plainRow.shownBubbleText, ambiguous)
         XCTAssertNil(plainRow.quoteChip)
 
-        // With trusted replyTo metadata (even with legacy Markdown drift): strips prefix cleanly and renders tether.
+        // With trusted remote wire envelope (even with legacy Markdown drift): strips prefix cleanly and renders tether.
         let raw = "Replying to Antigravity:\n> ### Already shipped **Beta 60**\n\nYes to your follow ups!"
         var replied = AgentPaneEntry(id: 11, kind: .user(text: raw, context: nil))
         replied.replyTo = AgentMessageReply(messageID: AgentMessageReply.discardedMessageID, speaker: "Antigravity", excerpt: "Already shipped Beta 60")
+        replied.hasWireEnvelope = true
         let row = AgentPaneUserRow(entry: replied)
         XCTAssertEqual(row.shownBubbleText, "Yes to your follow ups!")
         let tether = try XCTUnwrap(row.quoteChip)
@@ -546,22 +547,27 @@ final class Beta60UXUnitTests: AereUnitTestCase {
         XCTAssertFalse(tether.accessibilityPerformPress())
         XCTAssertTrue(tether.accessibilityLabel()?.contains("trimmed") == true)
 
-        // Sender-attributed row: trusted leading reply prefix strips BEFORE prepending the "From …" banner.
+        // Sender-attributed wire row: trusted leading reply prefix strips BEFORE prepending the "From …" banner.
         var attributed = AgentPaneEntry(id: 12, kind: .user(text: "Replying to Codex:\n> ---\n\nThanks", context: nil))
         attributed.from = "thread t2"
         attributed.replyTo = AgentMessageReply(messageID: AgentMessageReply.discardedMessageID, speaker: "Codex", excerpt: "")
+        attributed.hasWireEnvelope = true
         let attributedRow = AgentPaneUserRow(entry: attributed)
         XCTAssertTrue(attributedRow.shownBubbleText.hasPrefix("From thread t2 (an agent, not the person):"))
         XCTAssertTrue(attributedRow.shownBubbleText.hasSuffix("\nThanks"))
         XCTAssertFalse(attributedRow.shownBubbleText.contains("Replying to Codex:"))
         XCTAssertEqual(attributedRow.quoteChip?.reply.excerpt, "---")
 
-        // Local typed body with a literal ellipsis mimicking the attached reply speaker/prefix stays 100% verbatim.
-        let reply = AgentMessageReply(messageID: 5, speaker: "Codex", excerpt: "Build status for Friday")
-        let typed = "Replying to Codex:\n> Build status\u{2026}\n\nMy actual answer"
-        let target = AgentPaneEntry(id: 5, kind: .agent(text: "Build status for Friday"))
+        // Local typed body with bold-wrapped normalized-equal quote stays 100% verbatim at display time too.
+        let reply = AgentMessageReply(messageID: 5, speaker: "Codex", excerpt: "Build status for Friday\u{2026}")
+        let typed = "Replying to Codex:\n> **Build status for Friday\u{2026}**\n\nMy actual answer"
+        let target = AgentPaneEntry(id: 5, kind: .agent(text: "Build status for Friday\u{2026}"))
         var localEntry = AgentPaneEntry(id: 13, kind: .user(text: typed, context: nil))
         localEntry.replyTo = reply
+
+        let directRow = AgentPaneUserRow(entry: localEntry)
+        XCTAssertEqual(directRow.shownBubbleText, typed)
+        XCTAssertEqual(directRow.quoteChip?.reply.excerpt, "Build status for Friday\u{2026}")
 
         let stored = ProjectChatStore.stored([target, localEntry])
         let restored = ProjectChatStore.kinds(stored)
@@ -574,7 +580,7 @@ final class Beta60UXUnitTests: AereUnitTestCase {
         rebuilt.replyTo = restored[1].replyTo
         let rebuiltRow = AgentPaneUserRow(entry: rebuilt)
         XCTAssertEqual(rebuiltRow.shownBubbleText, typed)
-        XCTAssertEqual(rebuiltRow.quoteChip?.reply.excerpt, "Build status for Friday")
+        XCTAssertEqual(rebuiltRow.quoteChip?.reply.excerpt, "Build status for Friday\u{2026}")
     }
 
     func testTranscriptMarksMissingReplyTargetAsTrimmedAndKeepsLiveTargetNavigable() throws {
