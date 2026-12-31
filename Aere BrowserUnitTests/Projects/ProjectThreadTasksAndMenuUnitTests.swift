@@ -139,6 +139,30 @@ final class ProjectThreadTasksAndMenuUnitTests: AereUnitTestCase {
         XCTAssertFalse(pill.isHidden)
     }
 
+    func testACPTaskTrackerCachesBoundedLargeRawInputAcrossStatusOnlyCompletion() {
+        var tracker = ACPTaskTracker()
+        // 50 items × ~1,500 chars > 75 KiB, exceeding AgentChatToolCall's 64 KiB JSON limit.
+        let longText = String(repeating: "x", count: 1_500)
+        let todos: [[String: Any]] = (1...50).map { i in
+            ["id": "t-\(i)", "content": "Item \(i) \(longText)", "status": i <= 10 ? "completed" : (i == 11 ? "in_progress" : "pending")]
+        }
+        let rawInput: [String: Any] = ["todos": todos]
+        // Simulate merged tool card holding only a truncated 4 KiB invalid JSON prefix and nil `input`.
+        let truncatedPrefix = #"{"todos":[{"id":"t-1","content":"Item 1 "# + String(repeating: "x", count: 4_050)
+        let startCall = AgentChatToolCall(id: "big-1", title: "Update to-do list", kind: "other", status: .inProgress, detail: truncatedPrefix)
+        XCTAssertNil(tracker.applyToolUpdate(["_meta": ["claudeCode": ["toolName": "TodoWrite"]], "rawInput": rawInput], call: startCall))
+        XCTAssertTrue(tracker.tasks.isEmpty, "incomplete large TodoWrite must wait for completion")
+
+        let finishCall = AgentChatToolCall(id: "big-1", title: "Update to-do list", kind: "other", status: .completed, detail: truncatedPrefix)
+        let result = tracker.applyToolUpdate([:], call: finishCall)
+        XCTAssertEqual(result?.count, 50, "must apply all 50 items from bounded cached rawInput despite truncated card JSON")
+        XCTAssertEqual(result?.first?.title.count, AgentTaskItem.maxTitleCharacters)
+        let progress = AgentTaskItem.progress(in: result ?? [])
+        XCTAssertEqual(progress.done, 10)
+        XCTAssertEqual(progress.total, 50)
+        XCTAssertEqual(progress.current?.id, "t-11")
+    }
+
     func testFocusedHeaderMenuContainsOnlyApprovedItems() {
         let key = UUID()
         let tasks = [

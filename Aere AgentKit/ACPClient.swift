@@ -1499,11 +1499,16 @@ public actor ACPClient: AgentChatClient {
 nonisolated public struct ACPTaskTracker {
     public private(set) var tasks: [AgentTaskItem] = []
     private var toolNames: [String: String] = [:]
+    /// Bounded task-specific `rawInput` cached for open task tool calls so status-only completions still apply
+    /// even when the merged `AgentChatToolCall` truncated large JSON (>64 KiB) to a 4 KiB prefix.
+    private var pendingInputs: [String: [String: Any]] = [:]
+    private static let maxPendingInputs = 50
 
     public init() {}
 
     public mutating func forget(_ callID: String) {
         toolNames[callID] = nil
+        pendingInputs[callID] = nil
     }
 
     public mutating func applyPlanUpdate(_ rawEntries: [[String: Any]]) -> [AgentChatPlanEntry] {
@@ -1538,22 +1543,40 @@ nonisolated public struct ACPTaskTracker {
         }
 
         if call.isByHelper {
-            if call.status == .completed || call.status == .failed { toolNames[call.id] = nil }
+            if call.status == .completed || call.status == .failed {
+                toolNames[call.id] = nil
+                pendingInputs[call.id] = nil
+            }
             return nil
         }
 
         if call.status == .failed {
             toolNames[call.id] = nil
+            pendingInputs[call.id] = nil
             return nil
         }
 
-        // Only apply task mutations once the tool call has actually completed.
-        guard call.status == .completed else { return nil }
+        let currentName = toolNames[call.id] ?? call.title
+        if call.status != .completed {
+            if let rawInput = update["rawInput"] as? [String: Any],
+               let bounded = Self.boundedTaskInput(rawInput, toolName: currentName) {
+                if pendingInputs[call.id] == nil, pendingInputs.count >= Self.maxPendingInputs,
+                   let victim = pendingInputs.keys.first {
+                    pendingInputs[victim] = nil
+                }
+                pendingInputs[call.id] = bounded
+            }
+            return nil
+        }
 
+        // Completed: prefer this event's rawInput, then the bounded cached payload, then merged JSON fallback.
         let resolvedName = toolNames.removeValue(forKey: call.id) ?? call.title
+        let cachedInput = pendingInputs.removeValue(forKey: call.id)
         let updated: [AgentTaskItem]?
         if let rawInput = update["rawInput"] as? [String: Any] {
             updated = AgentTaskItem.normalize(toolName: resolvedName, rawInput: rawInput, output: call.output, existing: tasks)
+        } else if let cachedInput {
+            updated = AgentTaskItem.normalize(toolName: resolvedName, rawInput: cachedInput, output: call.output, existing: tasks)
         } else if let json = call.input ?? call.detail {
             updated = AgentTaskItem.normalize(toolName: resolvedName, jsonInput: json, output: call.output, existing: tasks)
         } else {
@@ -1562,5 +1585,58 @@ nonisolated public struct ACPTaskTracker {
         guard let updated, updated != tasks else { return nil }
         tasks = updated
         return updated
+    }
+
+    /// Returns a compact, task-only copy of `rawInput` if it belongs to a recognized task tool; `nil` otherwise
+    /// so large unrelated tool payloads (file writes, shell commands) are never retained.
+    private static func boundedTaskInput(_ rawInput: [String: Any], toolName: String) -> [String: Any]? {
+        let lower = toolName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let tail = lower.split(whereSeparator: { ":./ ".contains($0) }).last.map(String.init) ?? lower
+        let knownNames = ["todowrite", "taskcreate", "taskupdate", "update_steps", "update_plan"]
+        let isKnown = knownNames.contains { lower == $0 || tail == $0 || lower.hasPrefix($0 + " ") }
+        guard isKnown else { return nil }
+
+        func clipList(_ raw: Any?, textKeys: [String]) -> [[String: Any]]? {
+            guard let items = raw as? [[String: Any]] else { return nil }
+            return items.prefix(AgentTaskItem.maxItems).map { item in
+                var kept: [String: Any] = [:]
+                if let id = item["id"] { kept["id"] = id }
+                if let status = item["status"] as? String { kept["status"] = status }
+                if let activeForm = item["activeForm"] as? String {
+                    kept["activeForm"] = AgentTaskItem.cleanLine(activeForm, limit: AgentTaskItem.maxDetailCharacters)
+                }
+                for key in textKeys {
+                    if let text = item[key] as? String {
+                        kept[key] = AgentTaskItem.cleanLine(text, limit: AgentTaskItem.maxTitleCharacters)
+                        break
+                    }
+                }
+                return kept
+            }
+        }
+
+        if let todos = clipList(rawInput["todos"], textKeys: ["content", "title", "step"]) {
+            return ["todos": todos]
+        }
+        if let steps = clipList(rawInput["steps"], textKeys: ["title", "content", "step"]) {
+            return ["steps": steps]
+        }
+        if let plan = clipList(rawInput["plan"], textKeys: ["step", "content", "title"]) {
+            return ["plan": plan]
+        }
+        // TaskCreate / TaskUpdate scalar fields
+        var kept: [String: Any] = [:]
+        for key in ["id", "taskId", "task_id", "status"] {
+            if let v = rawInput[key] { kept[key] = v }
+        }
+        for key in ["subject", "title", "content", "description"] {
+            if let v = rawInput[key] as? String {
+                kept[key] = AgentTaskItem.cleanLine(v, limit: AgentTaskItem.maxTitleCharacters)
+            }
+        }
+        if let v = rawInput["activeForm"] as? String {
+            kept["activeForm"] = AgentTaskItem.cleanLine(v, limit: AgentTaskItem.maxDetailCharacters)
+        }
+        return kept.isEmpty ? nil : kept
     }
 }
