@@ -1496,15 +1496,17 @@ public actor ACPClient: AgentChatClient {
 /// - Preserves canonical tool identity (`_meta.claudeCode.toolName` / `name`) per `call.id` across metadata-free follow-up updates.
 /// - Applies tool call mutations only on `call.status == .completed`, so failed or incomplete tool calls never alter the checklist.
 /// - Preserves native `id` and `activeForm` fields on ACP `plan` entries.
-nonisolated struct ACPTaskTracker {
-    private(set) var tasks: [AgentTaskItem] = []
+nonisolated public struct ACPTaskTracker {
+    public private(set) var tasks: [AgentTaskItem] = []
     private var toolNames: [String: String] = [:]
 
-    mutating func forget(_ callID: String) {
+    public init() {}
+
+    public mutating func forget(_ callID: String) {
         toolNames[callID] = nil
     }
 
-    mutating func applyPlanUpdate(_ rawEntries: [[String: Any]]) -> [AgentChatPlanEntry] {
+    public mutating func applyPlanUpdate(_ rawEntries: [[String: Any]]) -> [AgentChatPlanEntry] {
         var seen: Set<String> = []
         let entries: [AgentChatPlanEntry] = rawEntries.prefix(AgentTaskItem.maxItems).compactMap { entry in
             guard let text = entry["content"] as? String else { return nil }
@@ -1527,7 +1529,7 @@ nonisolated struct ACPTaskTracker {
     }
 
     /// Returns the updated checklist only when a completed non-helper task tool call changed `tasks`.
-    mutating func applyToolUpdate(_ update: [String: Any], call: AgentChatToolCall) -> [AgentTaskItem]? {
+    public mutating func applyToolUpdate(_ update: [String: Any], call: AgentChatToolCall) -> [AgentTaskItem]? {
         // Remember canonical tool identity on the first event that carries it (even if display title is friendly text).
         if let metaTool = ((update["_meta"] as? [String: Any])?["claudeCode"] as? [String: Any])?["toolName"] as? String, !metaTool.isEmpty {
             toolNames[call.id] = metaTool
