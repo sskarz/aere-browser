@@ -79,7 +79,11 @@ enum ProjectChanges {
         (try? Data(contentsOf: url(for: project))).flatMap { try? JSONDecoder().decode(File.self, from: $0) } ?? File()
     }
 
+    /// Test hook: when true, saving `changes.json` fails without writing to disk.
+    static var failHistoryWriteForTests = false
+
     private static func write(_ project: UUID, _ change: (inout File) -> Void) -> Bool {
+        if failHistoryWriteForTests { return false }
         // (The project may have been deleted meanwhile: its folder must not come back.)
         guard AereProjects.project(project) != nil else { return false }
         var file = read(project)
@@ -277,19 +281,65 @@ enum ProjectChanges {
         }
         guard busy.insert(id).inserted else { return "That is being done just now." }
         defer { busy.remove(id) }
+        let hadKept = kept[id]
         if let problem = isUndone ? await takeBack(record, in: project) : await putBack(record, in: project) { return problem }
         // (What Put back made may have other ids.)
-        var now = isUndone ? record : redone.removeValue(forKey: id) ?? record
+        let applied = isUndone ? record : redone.removeValue(forKey: id) ?? record
+        var now = applied
         now.isUndone = isUndone
         guard write(project, { file in
             if let index = file.records.firstIndex(where: { $0.id == id }) { file.records[index] = now }
-        }) else { return ProjectKit.saveFailure }
+        }) else {
+            // Keep tool/keys, skill, instructions, and models coherent with the unchanged record in `changes.json`.
+            if isUndone {
+                let restored = await restoreAfterFailedUndo(record, in: project)
+                if !restored { return "\(ProjectKit.saveFailure) Undo couldn’t restore everything either." }
+            } else if await takeBack(applied, in: project) == nil, hadKept == nil, applied.undo.lacksKeys == true {
+                kept[id] = nil
+            }
+            return ProjectKit.saveFailure
+        }
         show(now, in: project)
         tellWindows(project)
         if !isUndone, let tool = now.undo.tool.flatMap({ ProjectKit.tool($0, in: project) }), let missing = tool.missingKeys {
             return "\(tool.name) is back, but off: type its \(missing.count == 1 ? "key" : "keys") again in the project’s settings on your Mac."
         }
         return nil
+    }
+
+    private static func restoreAfterFailedUndo(_ record: Record, in project: UUID, restoreInstructions: Bool = true) async -> Bool {
+        var ok = true
+        var remaining = kept[record.id]
+        if let removedTool = remaining?.tool {
+            if ProjectKit.putBack(removedTool, in: project) {
+                if let keys = remaining?.keys {
+                    await ProjectKit.giveBackKeys(keys, of: removedTool.tool.id, in: project)
+                }
+                remaining?.tool = nil
+                remaining?.keys = nil
+            } else {
+                ok = false
+            }
+        }
+        if let removedSkill = remaining?.skill {
+            if ProjectSkills.putBack(removedSkill, in: project) {
+                remaining?.skill = nil
+            } else {
+                ok = false
+            }
+        }
+        if remaining?.tool == nil && remaining?.keys == nil && remaining?.skill == nil {
+            kept[record.id] = nil
+        } else {
+            kept[record.id] = remaining
+        }
+        if restoreInstructions, let wanted = record.change.instructions, !ProjectInstructions.save(wanted.new, in: project) {
+            ok = false
+        }
+        if let models = record.change.models {
+            for model in models { _ = use(model, in: project) }
+        }
+        return ok
     }
 
     private static func changedSince(_ name: String) -> String { "\(name) was changed since. Remove it in the project’s settings." }
@@ -307,18 +357,30 @@ enum ProjectChanges {
             guard let removed = ProjectKit.remove(tool, in: project) else {
                 return ProjectKit.tool(tool, in: project) == nil ? "\(change.added ?? "It") isn’t in the project any more." : ProjectKit.saveFailure
             }
-            kept[record.id] = (removed, await ProjectKit.takeKeys(of: tool, in: project), nil)
+            var saved = kept[record.id] ?? (nil, nil, nil)
+            saved.tool = removed
+            saved.keys = await ProjectKit.takeKeys(of: tool, in: project)
+            kept[record.id] = saved
         }
         if let skill = record.undo.skill {
             let file = ProjectSkills.folder(for: project).appendingPathComponent(skill, isDirectory: true).appendingPathComponent("SKILL.md")
-            if let now = try? String(contentsOf: file, encoding: .utf8), let made = change.skill, now != self.file(of: made) { return changedSince(made.name) }
+            if let now = try? String(contentsOf: file, encoding: .utf8), let made = change.skill, now != self.file(of: made) {
+                _ = await restoreAfterFailedUndo(record, in: project, restoreInstructions: false)
+                return changedSince(made.name)
+            }
             guard let removed = ProjectSkills.remove(skill, in: project) else {
+                _ = await restoreAfterFailedUndo(record, in: project, restoreInstructions: false)
                 let isThere = ProjectSkills.skills(in: project).contains { $0.id == skill }
                 return isThere ? "Aere couldn’t move that skill to the Trash." : "\(change.added ?? "It") isn’t in the project any more."
             }
-            kept[record.id] = (nil, nil, removed)
+            var saved = kept[record.id] ?? (nil, nil, nil)
+            saved.skill = removed
+            kept[record.id] = saved
         }
-        if let wanted = change.instructions, !ProjectInstructions.save(wanted.old, in: project) { return ProjectKit.saveFailure }
+        if let wanted = change.instructions, !ProjectInstructions.save(wanted.old, in: project) {
+            _ = await restoreAfterFailedUndo(record, in: project, restoreInstructions: false)
+            return ProjectKit.saveFailure
+        }
         for model in record.undo.models ?? [] {
             guard let role = ProjectModelRole(rawValue: model.role), let kind = AgentPaneAgentKind(rawValue: model.agent) else { continue }
             ProjectModels.use(model.value, for: role, kind, in: project)
@@ -403,6 +465,7 @@ enum ProjectChanges {
         busy = []
         redone = [:]
         alone = [:]
+        failHistoryWriteForTests = false
     }
 }
 

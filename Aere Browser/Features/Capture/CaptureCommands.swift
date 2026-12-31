@@ -71,6 +71,17 @@ enum CaptureOutcome: Equatable {
     case addedToEasel(UUID)
 }
 
+/// Why the last capture picker was cancelled (diagnostic aid for tests and logs).
+enum CaptureCancelReason: Equatable {
+    case shortcutToggle
+    case escape
+    case overlayAction
+    case overlayNilTarget
+    case targetChanged
+    case newPeek
+    case other
+}
+
 /// One window's capture state.
 @MainActor
 final class CaptureState {
@@ -91,6 +102,8 @@ final class CaptureState {
     /// The picture the card shows, or the last one delivered.
     var picture: CapturedPicture?
     var lastOutcome: CaptureOutcome?
+    /// Diagnostic reason for the most recent picker cancellation (cleared when a new pick starts).
+    var lastCancelReason: CaptureCancelReason?
     /// Requests that finished (made, cancelled or refused) and picks started (tests).
     var finishedCount = 0
     var pickCount = 0
@@ -161,7 +174,7 @@ extension BrowserWindowController {
     func captureRegion(to destination: CaptureDestination = .card) {
         commandBar.dismiss()
         if capture.overlay != nil {
-            _ = cancelCapture()
+            _ = cancelCapture(reason: .shortcutToggle)
             return
         }
         guard beginRegionCapture(destination: destination) else { return }
@@ -171,6 +184,7 @@ extension BrowserWindowController {
         capture.isPageless = tab == nil
         capture.pagelessFront = tab == nil ? whatIsInFront : nil
         capture.destination = destination
+        capture.lastCancelReason = nil
         capture.pickCount += 1
         capture.markTask = tab.map { tab in Task { await tab.beginCaptureMark() } }
         capture.previousResponder = window?.firstResponder
@@ -204,7 +218,7 @@ extension BrowserWindowController {
             // Only a list that scrolls (never the window's own swipe between Spaces).
             return hit.flatMap { $0 as? NSScrollView ?? $0.enclosingScrollView }
         }
-        overlay.onCancel = { [weak self] in _ = self?.cancelCapture() }
+        overlay.onCancel = { [weak self] reason in _ = self?.cancelCapture(reason: reason) }
         rootView.addSubview(overlay)
         capture.overlay = overlay
         learn.cards?.follow()  // Cue's card is never in the picture
@@ -239,8 +253,9 @@ extension BrowserWindowController {
     /// Esc, a press outside the page, a right click, asking again: the picker goes and nothing is captured. True if
     /// there was a picker.
     @discardableResult
-    func cancelCapture() -> Bool {
+    func cancelCapture(reason: CaptureCancelReason = .other) -> Bool {
         guard let overlay = capture.overlay else { return false }
+        capture.lastCancelReason = reason
         endCapturePicker(overlay)
         finishCapture(.cancelled)
         return true
@@ -290,7 +305,7 @@ extension BrowserWindowController {
         } else if let tab = capture.tab, regionCaptureTab === tab {
             return
         }
-        _ = cancelCapture()
+        _ = cancelCapture(reason: .targetChanged)
     }
 
     // MARK: Start

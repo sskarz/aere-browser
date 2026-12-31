@@ -43,7 +43,7 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
     /// Option id currently being updated on the host.
     private var changingOptionID: String?
     /// Pending local file attachments waiting to upload on send.
-    private var pendingFiles: [AgentPaneAttachment] = []
+    private(set) var pendingFiles: [AgentPaneAttachment] = []
     /// It started: that machine knows it now.
     var onStarted: ((UUID) -> Void)?
     /// Plain chat wants to continue in a new chat with another agent.
@@ -100,6 +100,8 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
     private var drafts: [String: String] = [:]
     /// Pending reply quotes for chats that aren't currently on screen, keyed by `(machine, chatOrProject)`.
     private var replyDrafts: [String: AgentMessageReply] = [:]
+    /// Pending file attachments for chats that aren't currently on screen, keyed by `(machine, chatOrProject)`.
+    private var fileDrafts: [String: [AgentPaneAttachment]] = [:]
     static func draftKey(machine: UUID, id: UUID) -> String { "\(machine.uuidString)|\(id.uuidString)" }
     private func draftKey(for place: Place) -> String { Self.draftKey(machine: place.machine, id: place.chat ?? place.project) }
     /// Cached small thumbnails for attachments on the other Mac (`aere-file:<uuid>`).
@@ -255,6 +257,10 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
         closeMenu()
         cleanUpPreviews()
         clearPendingFiles()
+        for files in fileDrafts.values {
+            for file in files { try? FileManager.default.removeItem(at: file.fileURL) }
+        }
+        fileDrafts = [:]
         if isWatching, let chat = place?.chat { link?.unwatch(chat) }
     }
 
@@ -289,9 +295,14 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
                     let oldKey = draftKey(for: old)
                     drafts[oldKey] = composerCard.textView.string
                     replyDrafts[oldKey] = composerCard.replyTo
+                    fileDrafts[oldKey] = pendingFiles.isEmpty ? nil : pendingFiles
+                    pendingFiles = []
+                } else {
+                    clearPendingFiles()
                 }
                 composerCard.textView.string = place.map(takeDraft) ?? ""
                 composerCard.replyTo = place.flatMap(takeReplyDraft)
+                pendingFiles = place.map(takeFileDraft) ?? []
                 composerCard.textView.undoManager?.removeAllActions(withTarget: composerCard.textView)
                 sending = []
                 waitingItems = [:]
@@ -300,7 +311,6 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
                 pendingPicks = [:]
                 pendingIsSure = false
                 pendingFolders = []
-                clearPendingFiles()
                 cleanUpPreviews()
             } else if let place {
                 // Not new, only unknown until that Mac listed its projects again: what was typed in it before comes first.
@@ -308,6 +318,13 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
                 if !kept.isEmpty {
                     composerCard.textView.string = typed.isEmpty ? kept : kept + "\n" + typed
                     composerCard.textView.undoManager?.removeAllActions(withTarget: composerCard.textView)
+                }
+                if composerCard.replyTo == nil, let keptReply = takeReplyDraft(for: place) {
+                    composerCard.replyTo = keptReply
+                }
+                let keptFiles = takeFileDraft(for: place)
+                if !keptFiles.isEmpty {
+                    pendingFiles.insert(contentsOf: keptFiles, at: 0)
                 }
             }
             // It was in front until now.
@@ -345,6 +362,10 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
 
     private func takeReplyDraft(for place: Place) -> AgentMessageReply? {
         draftKeys(for: place).compactMap { replyDrafts.removeValue(forKey: $0) }.first
+    }
+
+    private func takeFileDraft(for place: Place) -> [AgentPaneAttachment] {
+        draftKeys(for: place).flatMap { fileDrafts.removeValue(forKey: $0) ?? [] }
     }
 
     override func viewDidMoveToWindow() {
@@ -1663,55 +1684,42 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
                         self.pendingIsSure = false
                     }
                 }
-                self.sending.removeAll { $0.id == mine }
                 if let problem {
                     self.onNotice?(problem)
-                    let isHere = self.place?.project == place.project && self.place?.isCoordinator == place.isCoordinator
-                        && (place.chat == nil || self.place?.chat == place.chat)
-                    // Nothing typed or attached is ever lost: back in the box it came from, before what was typed since.
-                    if isHere {
-                        let now = self.composerCard.textView.string
-                        self.composerCard.textView.string = now.isEmpty ? raw : raw + "\n" + now
-                        if self.composerCard.replyTo == nil { self.composerCard.replyTo = reply }
-                        if !filesToSend.isEmpty { self.pendingFiles.insert(contentsOf: filesToSend, at: 0) }
-                    } else {
-                        let key = self.draftKey(for: place)
-                        self.drafts[key] = [raw, self.drafts[key] ?? ""].filter { !$0.isEmpty }.joined(separator: "\n")
-                        if let reply, self.replyDrafts[key] == nil { self.replyDrafts[key] = reply }
-                        for file in filesToSend { try? FileManager.default.removeItem(at: file.fileURL) }
-                    }
+                    self.restoreFailedSend(raw: raw, reply: reply, files: filesToSend, origin: place, sameLink: self.link === link, sendID: mine)
+                } else {
+                    self.sending.removeAll { $0.id == mine }
+                    self.refreshState()
                 }
-                self.refreshState()
             }
         }
 
         if filesToSend.isEmpty {
             finishSend(fileIDs: nil)
         } else {
-            let restoreUnsent: () -> Void = { [weak self] in
-                guard let self else { return }
-                let now = self.composerCard.textView.string
-                self.composerCard.textView.string = now.isEmpty ? raw : raw + "\n" + now
-                self.pendingFiles.insert(contentsOf: filesToSend, at: 0)
-                self.sending.removeAll { $0.id == mine }
-                self.refreshState()
-            }
             func uploadNext(_ index: Int, uploaded: [UUID]) {
                 guard index < filesToSend.count else { return finishSend(fileIDs: uploaded) }
                 let file = filesToSend[index]
                 Task.detached(priority: .userInitiated) { [weak self] in
                     let data = try? Data(contentsOf: file.fileURL, options: .mappedIfSafe)
                     await MainActor.run {
-                        guard let self else { return }
+                        guard let self else {
+                            for file in filesToSend { try? FileManager.default.removeItem(at: file.fileURL) }
+                            return
+                        }
                         guard let data, data.count <= RemoteWire.maxSentFileBytes else {
                             self.onNotice?("Couldn\u{2019}t read \(file.name).")
-                            restoreUnsent()
+                            self.restoreFailedSend(raw: raw, reply: reply, files: filesToSend, origin: place, sameLink: self.link === link, sendID: mine)
                             return
                         }
                         link.uploadFile(data, name: file.name, fileID: file.id) { [weak self] problem in
+                            guard let self else {
+                                for file in filesToSend { try? FileManager.default.removeItem(at: file.fileURL) }
+                                return
+                            }
                             if let problem {
-                                self?.onNotice?(problem)
-                                restoreUnsent()
+                                self.onNotice?(problem)
+                                self.restoreFailedSend(raw: raw, reply: reply, files: filesToSend, origin: place, sameLink: self.link === link, sendID: mine)
                             } else {
                                 uploadNext(index + 1, uploaded: uploaded + [file.id])
                             }
@@ -1721,6 +1729,76 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
             }
             uploadNext(0, uploaded: [])
         }
+    }
+
+    /// Shared destination-aware restore decision for both definitive send failures and failed attachment uploads.
+    /// Never mutates a different open conversation's composer; preserves text, reply target, and attachments under the
+    /// originating draft key when the user has switched chats, machines, or links.
+    static func restoreUnsent(
+        raw: String,
+        reply: AgentMessageReply?,
+        files: [AgentPaneAttachment],
+        origin: Place,
+        sameLink: Bool,
+        currentPlace: Place?,
+        currentText: String,
+        currentReply: AgentMessageReply?,
+        currentFiles: [AgentPaneAttachment],
+        drafts: inout [String: String],
+        replyDrafts: inout [String: AgentMessageReply],
+        fileDrafts: inout [String: [AgentPaneAttachment]]
+    ) -> (isHere: Bool, text: String?, reply: AgentMessageReply?, files: [AgentPaneAttachment]?) {
+        let isHere = sameLink
+            && currentPlace?.machine == origin.machine
+            && currentPlace?.project == origin.project
+            && currentPlace?.isCoordinator == origin.isCoordinator
+            && (origin.chat == nil || currentPlace?.chat == origin.chat)
+        if isHere {
+            let nextText = [raw, currentText].filter { !$0.isEmpty }.joined(separator: "\n")
+            let nextReply = currentReply ?? reply
+            let nextFiles = files.isEmpty ? nil : files + currentFiles
+            return (true, nextText, nextReply, nextFiles)
+        }
+        let key = draftKey(machine: origin.machine, id: origin.chat ?? origin.project)
+        drafts[key] = [raw, drafts[key] ?? ""].filter { !$0.isEmpty }.joined(separator: "\n")
+        if let reply, replyDrafts[key] == nil { replyDrafts[key] = reply }
+        if !files.isEmpty {
+            var existing = fileDrafts[key] ?? []
+            existing.insert(contentsOf: files, at: 0)
+            fileDrafts[key] = existing
+        }
+        return (false, nil, nil, nil)
+    }
+
+    func restoreFailedSend(
+        raw: String,
+        reply: AgentMessageReply?,
+        files: [AgentPaneAttachment],
+        origin: Place,
+        sameLink: Bool,
+        sendID: UUID? = nil
+    ) {
+        if let sendID { sending.removeAll { $0.id == sendID } }
+        let restored = Self.restoreUnsent(
+            raw: raw,
+            reply: reply,
+            files: files,
+            origin: origin,
+            sameLink: sameLink,
+            currentPlace: place,
+            currentText: composerCard.textView.string,
+            currentReply: composerCard.replyTo,
+            currentFiles: pendingFiles,
+            drafts: &drafts,
+            replyDrafts: &replyDrafts,
+            fileDrafts: &fileDrafts
+        )
+        if restored.isHere {
+            if let text = restored.text { composerCard.textView.string = text }
+            composerCard.replyTo = restored.reply
+            if let files = restored.files { pendingFiles = files }
+        }
+        refreshState()
     }
 
     /// (Agents on other machines) What its agent works on, for the page's header.
@@ -1746,19 +1824,21 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
     }
 
     /// Returns the most recent non-refused artifact card UUID created or updated in the current turn of `entries`.
-    /// Mirrors `AgentQuestionReferences.sameTurnArtifactID(in:)` on iPhone by skipping `RemoteEntry.cardAnswers` (and `joinedTurn`).
+    /// Delegates to `AgentQuestionReferences.sameTurnArtifactID(in:startsTurn:artifactID:)` so Mac and iOS share one scan.
     static func sameTurnArtifactID(in entries: [AgentPaneEntry]) -> UUID? {
-        for entry in entries.reversed() {
-            if case .user = entry.kind, !entry.joinedTurn, entry.from != RemoteEntry.cardAnswers {
-                return nil
+        AgentQuestionReferences.sameTurnArtifactID(
+            in: entries,
+            startsTurn: { entry in
+                if case .user = entry.kind { return !entry.joinedTurn && entry.from != RemoteEntry.cardAnswers }
+                return false
+            },
+            artifactID: { entry in
+                guard case .card(let row) = entry.kind,
+                      case .artifact(let artifact) = row.kind,
+                      artifact.state != .refused else { return nil }
+                return artifact.artifact
             }
-            guard case .card(let row) = entry.kind,
-                  case .artifact(let artifact) = row.kind,
-                  artifact.state != .refused,
-                  let id = artifact.artifact else { continue }
-            return id
-        }
-        return nil
+        )
     }
 
     private func questionArtifact(for question: AgentChatQuestion) -> AgentQuestionArtifact? {

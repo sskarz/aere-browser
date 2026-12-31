@@ -433,4 +433,49 @@ final class ProjectChangesUnitTests: AereUnitTestCase {
         XCTAssertTrue(answer.text.contains("Tools: Discord (doesn't work)"), answer.text)
         XCTAssertFalse(answer.text.contains("abc123"))
     }
+
+    func testUndoAndPutBackCompensateOnHistorySaveFailure() async throws {
+        let project = makeProject()
+        let record = try await make(parcels(["X-Parcels-Key"]), ["X-Parcels-Key": "s3cret-value"], in: project)
+        let tool = try XCTUnwrap(ProjectKit.tools(in: project).first)
+
+        // Inject a failure confined to saving changes.json after tool removal runs.
+        ProjectChanges.failHistoryWriteForTests = true
+        let undoFailure = await ProjectChanges.setUndone(true, record.id, in: project)
+        XCTAssertEqual(undoFailure, ProjectKit.saveFailure)
+        XCTAssertEqual(ProjectChanges.record(record.id, in: project)?.isUndone, false, "history record stays active")
+        XCTAssertEqual(ProjectKit.tools(in: project).map(\.id), [tool.id], "tool is compensated back into ProjectKit")
+        var saved = await keys.keys(of: tool.id, project: project, part: .keys)
+        XCTAssertEqual(saved, ["X-Parcels-Key": "s3cret-value"], "tool key is compensated back into Keychain")
+
+        // Simulate relaunch before retry: both stores remain coherent.
+        ProjectChanges.resetForTests()
+        XCTAssertEqual(ProjectKit.tools(in: project).map(\.id), [tool.id])
+        XCTAssertEqual(ProjectChanges.record(record.id, in: project)?.isUndone, false)
+
+        // Retry Undo once history writes work again.
+        let undoOK = await ProjectChanges.setUndone(true, record.id, in: project)
+        XCTAssertNil(undoOK)
+        XCTAssertEqual(ProjectKit.tools(in: project), [])
+        saved = await keys.keys(of: tool.id, project: project, part: .keys)
+        XCTAssertEqual(saved, [:])
+        XCTAssertEqual(ProjectChanges.record(record.id, in: project)?.isUndone, true)
+
+        // Also verify Put Back compensates cleanly when history save fails, keeping keys for retry.
+        ProjectChanges.failHistoryWriteForTests = true
+        let putBackFailure = await ProjectChanges.setUndone(false, record.id, in: project)
+        XCTAssertEqual(putBackFailure, ProjectKit.saveFailure)
+        XCTAssertEqual(ProjectChanges.record(record.id, in: project)?.isUndone, true)
+        XCTAssertEqual(ProjectKit.tools(in: project), [])
+        saved = await keys.keys(of: tool.id, project: project, part: .keys)
+        XCTAssertEqual(saved, [:])
+
+        ProjectChanges.failHistoryWriteForTests = false
+        let putBackOK = await ProjectChanges.setUndone(false, record.id, in: project)
+        XCTAssertNil(putBackOK)
+        XCTAssertEqual(ProjectKit.tools(in: project).map(\.id), [tool.id])
+        saved = await keys.keys(of: tool.id, project: project, part: .keys)
+        XCTAssertEqual(saved, ["X-Parcels-Key": "s3cret-value"])
+        XCTAssertEqual(ProjectChanges.record(record.id, in: project)?.isUndone, false)
+    }
 }

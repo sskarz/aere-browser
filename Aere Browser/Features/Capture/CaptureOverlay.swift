@@ -57,7 +57,10 @@ final class CaptureOverlayView: ScribbleDrawnView {
     var findWindowParts: ((NSPoint) -> [CaptureWindowPart])?
     /// The view that scrolls when the person scrolls over the veil at a point (this view's coordinates).
     var scrollTarget: (NSPoint) -> NSView? = { _ in nil }
-    var onCancel: (() -> Void)?
+    var onCancel: ((CaptureCancelReason) -> Void)?
+    /// Guard against cancelling during initial mount before `target()` has ever returned non-nil in this mount.
+    private var hasObservedTarget = false
+    private var hasScheduledTargetRecheck = false
 
     /// The selection in web view points (relative to the page's top-left); nil before a drag.
     private(set) var selection: CGRect?
@@ -133,7 +136,10 @@ final class CaptureOverlayView: ScribbleDrawnView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if let window { pickWindow = window }
+        if let window {
+            pickWindow = window
+            hasObservedTarget = false
+        }
     }
 
     /// The window's own views that light up on hover (tab rows, the address pill, icon buttons, …) look again at whether
@@ -500,12 +506,12 @@ final class CaptureOverlayView: ScribbleDrawnView {
         }
     }
 
-    override func rightMouseDown(with event: NSEvent) { cancel() }
-    override func otherMouseDown(with event: NSEvent) { cancel() }
+    override func rightMouseDown(with event: NSEvent) { cancel(.overlayAction) }
+    override func otherMouseDown(with event: NSEvent) { cancel(.overlayAction) }
 
     override func keyDown(with event: NSEvent) {
         switch event.keyCode {
-        case 53: cancel()
+        case 53: cancel(.escape)
         case 126: changeLevel(by: 1)    // ↑: the part around this one
         case 125: changeLevel(by: -1)   // ↓: back to the part inside
         case 36, 76, 49:                // Return, Enter, Space: capture the outlined part
@@ -526,12 +532,12 @@ final class CaptureOverlayView: ScribbleDrawnView {
         return true
     }
 
-    override func cancelOperation(_ sender: Any?) { cancel() }
+    override func cancelOperation(_ sender: Any?) { cancel(.escape) }
 
     /// Esc, a right click, a command: the picker goes and nothing is captured.
-    func cancel() {
+    func cancel(_ reason: CaptureCancelReason = .overlayAction) {
         guard !isFinished else { return }
-        onCancel?()
+        onCancel?(reason)
     }
 
     /// The overlay is leaving (completed or cancelled): no more events.
@@ -625,8 +631,19 @@ final class CaptureOverlayView: ScribbleDrawnView {
 
     override func layout() {
         super.layout()
-        if target() == nil, !isFinished {
-            DispatchQueue.main.async { [weak self] in self?.cancel() }
+        if !isFinished {
+            if target() != nil {
+                hasObservedTarget = true
+            } else if hasObservedTarget, !hasScheduledTargetRecheck {
+                hasScheduledTargetRecheck = true
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    self.hasScheduledTargetRecheck = false
+                    if !self.isFinished, self.target() == nil {
+                        self.cancel(.overlayNilTarget)
+                    }
+                }
+            }
         }
         // The page moved under the window's parts: they are measured again where the pointer is.
         // Over the window alone the "page" is the whole window: a relayout (the sidebar collapsing, a resize) shows as

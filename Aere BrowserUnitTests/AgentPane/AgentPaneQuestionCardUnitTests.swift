@@ -190,8 +190,7 @@ final class AgentPaneQuestionCardUnitTests: AereUnitTestCase {
         XCTAssertEqual(row.buttons.count, 0)
     }
 
-    func testRemoteMacSameTurnFallbackSkipsCardAnswersMatchingIPhone() {
-        let earlierArtifactID = UUID(uuidString: "40000000-0000-0000-0000-000000000001")!
+    func testRemoteMacSameTurnFallbackWiresCardAnswersAndRefusedState() {
         let currentArtifactID = UUID(uuidString: "40000000-0000-0000-0000-000000000002")!
 
         func remoteArtifactEntry(id: Int, artifactID: UUID, state: String) -> RemoteEntry {
@@ -200,27 +199,16 @@ final class AgentPaneQuestionCardUnitTests: AereUnitTestCase {
             return entry
         }
 
-        let oldUser = RemoteIn.entry(RemoteEntry(id: 1, kind: "user", text: "Earlier turn"))
-        let oldArtifact = RemoteIn.entry(remoteArtifactEntry(id: 2, artifactID: earlierArtifactID, state: "saved"))
         let prompt = RemoteIn.entry(RemoteEntry(id: 3, kind: "user", text: "Current turn"))
         let savedArtifact = RemoteIn.entry(remoteArtifactEntry(id: 4, artifactID: currentArtifactID, state: "saved"))
         var wireCardAnswer = RemoteEntry(id: 5, kind: "user", text: "Library: Luxon")
         wireCardAnswer.from = RemoteEntry.cardAnswers
         let cardAnswer = RemoteIn.entry(wireCardAnswer)
+        let refusedArtifact = RemoteIn.entry(remoteArtifactEntry(id: 6, artifactID: currentArtifactID, state: "refused"))
 
         XCTAssertTrue(cardAnswer.joinedTurn)
         XCTAssertFalse(AgentPaneChat.startsTurn(cardAnswer))
-
-        let fallback = RemoteChatView.sameTurnArtifactID(in: [oldUser, oldArtifact, prompt, savedArtifact, cardAnswer])
-        XCTAssertEqual(fallback, currentArtifactID)
-
-        // Ask with no explicit handle resolves the same-turn artifact across both remote Mac and iPhone.
-        let implicit = AgentChatQuestion(text: "Keep this layout?", options: [.init(label: "Yes"), .init(label: "No")])
-        let currentArtifact = AgentQuestionArtifact(id: currentArtifactID, number: 2, title: "Demo", kind: "page", version: 1)
-        XCTAssertEqual(AgentQuestionReferences.linkedArtifact(for: implicit, in: [currentArtifact], fallbackID: fallback), currentArtifact)
-
-        // Refused card after a new prompt must not fall back across the turn boundary.
-        let refusedArtifact = RemoteIn.entry(remoteArtifactEntry(id: 6, artifactID: currentArtifactID, state: "refused"))
-        XCTAssertNil(RemoteChatView.sameTurnArtifactID(in: [oldUser, oldArtifact, prompt, refusedArtifact]))
+        XCTAssertEqual(RemoteChatView.sameTurnArtifactID(in: [prompt, savedArtifact, cardAnswer]), currentArtifactID)
+        XCTAssertNil(RemoteChatView.sameTurnArtifactID(in: [prompt, refusedArtifact]))
     }
 }

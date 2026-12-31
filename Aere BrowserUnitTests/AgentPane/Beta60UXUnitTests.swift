@@ -395,4 +395,54 @@ final class Beta60UXUnitTests: AereUnitTestCase {
         XCTAssertGreaterThanOrEqual(badge.frame.height, neededBadgeHeight, "decision badge frame must fit full wrapped text")
         XCTAssertGreaterThanOrEqual(totalHeight, row.style.room(AgentPanePermissionHistoryRow.lineHeight) + 4 + neededBadgeHeight)
     }
+
+    func testDelayedUploadFailureAfterChatSwitchRestoresOriginDraftWithoutTouchingActiveComposer() throws {
+        let machine = UUID(), project = UUID(), chatA = UUID(), chatB = UUID()
+        let placeA = RemoteChatView.Place(machine: machine, project: project, chat: chatA, isCoordinator: false)
+        let placeB = RemoteChatView.Place(machine: machine, project: project, chat: chatB, isCoordinator: false)
+
+        let tempFileA = FileManager.default.temporaryDirectory.appendingPathComponent("upload-fail-a-\(UUID().uuidString).txt")
+        let tempFileB = FileManager.default.temporaryDirectory.appendingPathComponent("upload-fail-b-\(UUID().uuidString).txt")
+        try Data("file A".utf8).write(to: tempFileA)
+        try Data("file B".utf8).write(to: tempFileB)
+        addTeardownBlock {
+            try? FileManager.default.removeItem(at: tempFileA)
+            try? FileManager.default.removeItem(at: tempFileB)
+        }
+
+        let fileA = AgentPaneAttachment(id: UUID(), name: "spec.txt", mimeType: "text/plain", byteCount: 6, fileURL: tempFileA)
+        let fileB = AgentPaneAttachment(id: UUID(), name: "notes.txt", mimeType: "text/plain", byteCount: 6, fileURL: tempFileB)
+        let replyA = AgentMessageReply(messageID: 10, speaker: "Claude Code", excerpt: "Earlier question in chat A")
+        let replyB = AgentMessageReply(messageID: 20, speaker: "Codex", excerpt: "Active question in chat B")
+
+        let view = RemoteChatView(isThread: false)
+        view.show(placeA, link: nil)
+
+        // User switches to chat B before chat A's delayed upload failure arrives.
+        view.show(placeB, link: nil)
+        view.composerCard.textView.string = "Typing in B"
+        view.composerCard.replyTo = replyB
+        view.restoreFailedSend(raw: "", reply: nil, files: [fileB], origin: placeB, sameLink: true)
+
+        // Delayed upload failure for chat A arrives while chat B is open.
+        view.restoreFailedSend(raw: "From chat A", reply: replyA, files: [fileA], origin: placeA, sameLink: true)
+
+        // Chat B's active composer must remain completely untouched.
+        XCTAssertEqual(view.composerCard.textView.string, "Typing in B")
+        XCTAssertEqual(view.composerCard.replyTo, replyB)
+        XCTAssertEqual(view.pendingFiles, [fileB])
+
+        // Switching back to chat A restores its text, reply target, and attachments.
+        view.show(placeA, link: nil)
+        XCTAssertEqual(view.composerCard.textView.string, "From chat A")
+        XCTAssertEqual(view.composerCard.replyTo, replyA)
+        XCTAssertEqual(view.pendingFiles, [fileA])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: tempFileA.path))
+
+        // Switching back to chat B preserves chat B's own draft and attachment too.
+        view.show(placeB, link: nil)
+        XCTAssertEqual(view.composerCard.textView.string, "Typing in B")
+        XCTAssertEqual(view.composerCard.replyTo, replyB)
+        XCTAssertEqual(view.pendingFiles, [fileB])
+    }
 }

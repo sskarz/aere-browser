@@ -82,9 +82,21 @@ final class RemoteArtifactStore {
     private var wasConnected = false
     /// Own design change IDs so an echo from the host does not reload the active canvas.
     private var ownChanges: Set<UUID> = []
-    private var inFlightInfo: Set<UUID> = []
-    private var inFlightThumbs: Set<UUID> = []
+    /// Per-artifact refresh generation; bumped on every `fetchInfo` start and invalidation (`evict`) so stale responses are ignored.
+    private var refreshGenerations: [UUID: Int] = [:]
+    private var inFlightInfo: [UUID: Int] = [:]
+    private var inFlightThumbs: [UUID: (token: Int, generation: Int)] = [:]
+    private var nextThumbToken = 0
     private var observer: NSObjectProtocol?
+
+    private func bumpGeneration(for id: UUID) -> Int {
+        let next = (refreshGenerations[id] ?? 0) + 1
+        refreshGenerations[id] = next
+        return next
+    }
+
+    /// True while a metadata refresh is currently in flight for `id`.
+    func isInfoInFlight(_ id: UUID) -> Bool { inFlightInfo[id] != nil }
 
     private final class CachedThumb {
         let stamp: Int
@@ -179,8 +191,6 @@ final class RemoteArtifactStore {
 
     var canEditDesigns: Bool { editOverride != nil || (link?.isOn == true && link?.capabilities.changesDesigns == true) }
     var isConnected: Bool { connectedOverride ?? (fetchOverride != nil || link?.isOn == true) }
-    /// Test helper: count of live store entries in the static per-machine cache.
-    static var cachedStoreCount: Int { stores.count }
 
     // MARK: Listing & Cards
 
@@ -224,13 +234,19 @@ final class RemoteArtifactStore {
         if let cached, wantedStamp == 0 || cached.stamp == wantedStamp {
             return cached.image
         }
-        if isConnected, !inFlightThumbs.contains(id), !gone.contains(id), !missing.contains(id) {
-            inFlightThumbs.insert(id)
+        if isConnected, inFlightThumbs[id] == nil, !gone.contains(id), !missing.contains(id) {
+            nextThumbToken += 1
+            let token = nextThumbToken
+            let generation = refreshGenerations[id] ?? 0
+            inFlightThumbs[id] = (token, generation)
             places[id] = project
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                defer { self.inFlightThumbs.remove(id) }
+                defer {
+                    if self.inFlightThumbs[id]?.token == token { self.inFlightThumbs[id] = nil }
+                }
                 let reply = await self.performFetch(RemoteArtifactAsk(id), in: project)
+                guard (self.refreshGenerations[id] ?? 0) == generation else { return }
                 let hadPicture = reply.picture != nil
                 self.ingest(reply, for: id, in: project, postChange: false)
                 if hadPicture, self.thumbCache.object(forKey: id as NSUUID) != nil {
@@ -250,6 +266,9 @@ final class RemoteArtifactStore {
     }
 
     private func evict(artifact id: UUID, clearPlace: Bool = true) {
+        _ = bumpGeneration(for: id)
+        inFlightInfo[id] = nil
+        inFlightThumbs[id] = nil
         thumbCache.removeObject(forKey: id as NSUUID)
         metadata[id] = nil
         if let keys = fileCacheKeys.removeValue(forKey: id) {
@@ -365,7 +384,7 @@ final class RemoteArtifactStore {
     @discardableResult
     func fetchInfo(_ id: UUID, in place: UUID, force: Bool = false) async -> RemoteArtifact? {
         places[id] = place
-        if !force, let cached = metadata[id], !inFlightInfo.contains(id) { return cached }
+        if !force, let cached = metadata[id], inFlightInfo[id] == nil { return cached }
         guard isConnected else {
             pendingInfo.insert(id)
             if metadata[id] == nil {
@@ -374,9 +393,13 @@ final class RemoteArtifactStore {
             }
             return metadata[id]
         }
-        inFlightInfo.insert(id)
-        defer { inFlightInfo.remove(id) }
+        let generation = bumpGeneration(for: id)
+        inFlightInfo[id] = generation
+        defer {
+            if inFlightInfo[id] == generation { inFlightInfo[id] = nil }
+        }
         let reply = await performFetch(RemoteArtifactAsk(id), in: place)
+        guard refreshGenerations[id] == generation else { return nil }
         ingest(reply, for: id, in: place, postChange: true)
         return reply.state == .here ? metadata[id] : nil
     }
@@ -564,7 +587,7 @@ final class RemoteArtifactStore {
     private func handleProjectChanged(_ project: UUID) {
         let liveIDs = Set(items(for: project).map(\.id))
         let stale = places.compactMap { id, place -> UUID? in
-            guard place == project, !liveIDs.contains(id), !inFlightInfo.contains(id), !inFlightThumbs.contains(id) else { return nil }
+            guard place == project, !liveIDs.contains(id), inFlightInfo[id] == nil, inFlightThumbs[id] == nil else { return nil }
             return id
         }
         for id in stale { evict(artifact: id) }
@@ -613,8 +636,7 @@ final class RemoteArtifactSchemeHandler: NSObject, WKURLSchemeHandler {
     let artifactID: UUID
     let version: Int
     let place: UUID
-    let link: RemoteMachineLink?
-    let store: RemoteArtifactStore?
+    let store: RemoteArtifactStore
     let kind: ArtifactKind
     let entry: String
     /// When playing a frame of a design/page live, its file name; nil means the Edit canvas.
@@ -622,12 +644,11 @@ final class RemoteArtifactSchemeHandler: NSObject, WKURLSchemeHandler {
     let ownOnly: Bool
     private var stopped = Set<ObjectIdentifier>()
 
-    init(artifactID: UUID, version: Int, place: UUID, link: RemoteMachineLink? = nil, store: RemoteArtifactStore? = nil,
+    init(artifactID: UUID, version: Int, place: UUID, store: RemoteArtifactStore,
          kind: ArtifactKind = .page, entry: String = "index.html", page: String? = nil, ownOnly: Bool = false) {
         self.artifactID = artifactID
         self.version = version
         self.place = place
-        self.link = link ?? store?.link
         self.store = store
         self.kind = kind
         self.entry = entry
@@ -666,17 +687,13 @@ final class RemoteArtifactSchemeHandler: NSObject, WKURLSchemeHandler {
             respond(task, url: url, data: local.data, mime: local.mime, ownCSP: false)
             return
         }
-        if let store {
-            Task { @MainActor [weak self] in
-                guard let self else { return }
-                let resolved = await self.resolveViaStore(path, store: store)
-                guard self.stopped.remove(key) == nil else { return }
-                guard let resolved else { return task.didFailWithError(URLError(.fileDoesNotExist)) }
-                self.respond(task, url: url, data: resolved.data, mime: resolved.mime, ownCSP: self.ownOnly && self.page == nil)
-            }
-            return
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let resolved = await self.resolveViaStore(path, store: self.store)
+            guard self.stopped.remove(key) == nil else { return }
+            guard let resolved else { return task.didFailWithError(URLError(.fileDoesNotExist)) }
+            self.respond(task, url: url, data: resolved.data, mime: resolved.mime, ownCSP: self.ownOnly && self.page == nil)
         }
-        fetchViaLink(file: path, key: key, task: task, url: url)
     }
 
     func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) {
@@ -763,39 +780,5 @@ final class RemoteArtifactSchemeHandler: NSObject, WKURLSchemeHandler {
         task.didReceive(response)
         task.didReceive(data)
         task.didFinish()
-    }
-
-    private func fetchViaLink(file: String, key: ObjectIdentifier, task: any WKURLSchemeTask, url: URL) {
-        guard let link else { return task.didFailWithError(URLError(.cannotConnectToHost)) }
-        var buffer = Data()
-        var stamp: String?
-        var mime = "application/octet-stream"
-        func next(from offset: Int) {
-            let ask = RemoteArtifactAsk(artifactID, part: .init(version: version, file: file, from: offset))
-            link.fetchArtifact(ask, in: place) { [weak self] reply in
-                guard let self, self.stopped.remove(key) == nil else { return }
-                guard reply.state == .here, let part = reply.part else {
-                    task.didFailWithError(URLError(.fileDoesNotExist))
-                    return
-                }
-                guard Self.isValidChunk(part: part, expectedOffset: buffer.count, expectedStamp: stamp, currentStamp: reply.stamp) else {
-                    task.didFailWithError(URLError(.dataLengthExceedsMaximum))
-                    return
-                }
-                stamp = reply.stamp
-                mime = part.type
-                buffer.append(part.data)
-                if buffer.count < part.total {
-                    guard !part.data.isEmpty else {
-                        task.didFailWithError(URLError(.networkConnectionLost))
-                        return
-                    }
-                    next(from: buffer.count)
-                    return
-                }
-                self.respond(task, url: url, data: buffer, mime: mime, ownCSP: self.ownOnly)
-            }
-        }
-        next(from: 0)
     }
 }
