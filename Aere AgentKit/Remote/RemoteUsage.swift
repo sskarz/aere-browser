@@ -97,45 +97,6 @@ nonisolated public struct RemoteUsage: Codable, Equatable, Sendable {
             total == 0 && input == 0 && output == 0 && cacheRead == 0 && cacheWrite == 0 && unreportedTurns == 0
         }
 
-        /// Converts raw `AgentChatUsage.Tokens` using `shape` so cached and reasoning tokens are never double-counted.
-        public static func from(_ tokens: AgentChatUsage.Tokens, models: [AgentChatUsage.ModelTokens] = [],
-                                agent: String, model: String? = nil, unreportedTurns: Int = 0) -> TokenTotals {
-            let cacheRead = max(0, tokens.cacheRead ?? 0)
-            let cacheWrite = max(0, tokens.cacheWrite ?? 0)
-            let normalizedInput: Int
-            let normalizedOutput: Int
-            switch tokens.shape {
-            case .cacheInsideInput:
-                normalizedInput = tokens.newInput ?? max(0, (tokens.input ?? 0) - cacheRead - cacheWrite)
-                normalizedOutput = max(0, tokens.output ?? 0)
-            case .cacheBesideInput:
-                normalizedInput = max(0, tokens.input ?? 0)
-                normalizedOutput = max(0, tokens.output ?? 0)
-            case .thoughtBesideOutput:
-                normalizedInput = max(0, tokens.input ?? 0)
-                normalizedOutput = max(0, (tokens.output ?? 0) + (tokens.thought ?? 0))
-            case nil:
-                normalizedInput = max(0, tokens.input ?? 0)
-                normalizedOutput = max(0, tokens.output ?? 0)
-            }
-            let entries: [ModelEntry]?
-            if !models.isEmpty {
-                entries = mergeModels(models.map { row in
-                    let sub = from(row.tokens, agent: agent, model: row.model)
-                    return ModelEntry(agent: agent, model: row.model, total: sub.total, input: sub.input,
-                                      output: sub.output, cacheRead: sub.cacheRead, cacheWrite: sub.cacheWrite)
-                })
-            } else if let model = model?.trimmingCharacters(in: .whitespacesAndNewlines), !model.isEmpty, tokens.total > 0 {
-                entries = [ModelEntry(agent: agent, model: model, total: tokens.total, input: normalizedInput,
-                                      output: normalizedOutput, cacheRead: cacheRead, cacheWrite: cacheWrite)]
-            } else {
-                entries = nil
-            }
-            return TokenTotals(total: tokens.total, input: normalizedInput, output: normalizedOutput,
-                               cacheRead: cacheRead, cacheWrite: cacheWrite, thought: tokens.thought,
-                               unreportedTurns: unreportedTurns, byModel: entries)
-        }
-
         public static func + (lhs: TokenTotals, rhs: TokenTotals) -> TokenTotals {
             let thought: Int?
             if let lt = lhs.thought, let rt = rhs.thought { thought = lt + rt }
@@ -155,7 +116,7 @@ nonisolated public struct RemoteUsage: Codable, Equatable, Sendable {
             list.reduce(.zero, +)
         }
 
-        private static func mergeModels(_ entries: [ModelEntry]) -> [ModelEntry] {
+        static func mergeModels(_ entries: [ModelEntry]) -> [ModelEntry] {
             var merged: [String: ModelEntry] = [:]
             for entry in entries where entry.total > 0 || entry.input > 0 || entry.output > 0 || entry.cacheRead > 0 || entry.cacheWrite > 0 {
                 if var existing = merged[entry.id] {

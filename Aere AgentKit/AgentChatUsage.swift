@@ -257,6 +257,47 @@ nonisolated public struct AgentChatUsage: Sendable, Equatable {
     }
 }
 
+extension RemoteUsage.TokenTotals {
+    /// Converts raw `AgentChatUsage.Tokens` using `shape` so cached and reasoning tokens are never double-counted.
+    public static func from(_ tokens: AgentChatUsage.Tokens, models: [AgentChatUsage.ModelTokens] = [],
+                            agent: String, model: String? = nil, unreportedTurns: Int = 0) -> RemoteUsage.TokenTotals {
+        let cacheRead = max(0, tokens.cacheRead ?? 0)
+        let cacheWrite = max(0, tokens.cacheWrite ?? 0)
+        let normalizedInput: Int
+        let normalizedOutput: Int
+        switch tokens.shape {
+        case .cacheInsideInput:
+            normalizedInput = tokens.newInput ?? max(0, (tokens.input ?? 0) - cacheRead - cacheWrite)
+            normalizedOutput = max(0, tokens.output ?? 0)
+        case .cacheBesideInput:
+            normalizedInput = max(0, tokens.input ?? 0)
+            normalizedOutput = max(0, tokens.output ?? 0)
+        case .thoughtBesideOutput:
+            normalizedInput = max(0, tokens.input ?? 0)
+            normalizedOutput = max(0, (tokens.output ?? 0) + (tokens.thought ?? 0))
+        case nil:
+            normalizedInput = max(0, tokens.input ?? 0)
+            normalizedOutput = max(0, tokens.output ?? 0)
+        }
+        let entries: [ModelEntry]?
+        if !models.isEmpty {
+            entries = Self.mergeModels(models.map { row in
+                let sub = from(row.tokens, agent: agent, model: row.model)
+                return ModelEntry(agent: agent, model: row.model, total: sub.total, input: sub.input,
+                                  output: sub.output, cacheRead: sub.cacheRead, cacheWrite: sub.cacheWrite)
+            })
+        } else if let model = model?.trimmingCharacters(in: .whitespacesAndNewlines), !model.isEmpty, tokens.total > 0 {
+            entries = [ModelEntry(agent: agent, model: model, total: tokens.total, input: normalizedInput,
+                                  output: normalizedOutput, cacheRead: cacheRead, cacheWrite: cacheWrite)]
+        } else {
+            entries = nil
+        }
+        return RemoteUsage.TokenTotals(total: tokens.total, input: normalizedInput, output: normalizedOutput,
+                                       cacheRead: cacheRead, cacheWrite: cacheWrite, thought: tokens.thought,
+                                       unreportedTurns: unreportedTurns, byModel: entries)
+    }
+}
+
 /// Monotonic cumulative token ledger for one chat, safe across process restarts, session resumes, agent switches,
 /// per-turn-only agents, and zero-reporting turns.
 nonisolated public struct AgentChatTokenLedger: Codable, Equatable, Sendable {
