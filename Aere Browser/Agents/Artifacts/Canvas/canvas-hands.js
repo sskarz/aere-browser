@@ -336,10 +336,10 @@
 
   // MARK: Wheel and pinch
 
-  const handleWheel = (deltaX, deltaY, deltaMode, ctrlKey, metaKey, shiftKey, clientX, clientY, pageHeight = root.clientHeight) => {
+  const handleWheel = (deltaX, deltaY, deltaMode, ctrlKey, metaKey, shiftKey, clientX, clientY, pageHeight = root.clientHeight, source = 'root') => {
     const unit = deltaMode === 1 ? 16 : deltaMode === 2 ? pageHeight : 1;
     if (ctrlKey || metaKey) {
-      if (gestureOwner !== null && ctrlKey) return;
+      if (gestureOwner === source && ctrlKey) return;
       return it.zoomAt(Math.exp(-deltaY * unit * (ctrlKey ? 0.01 : 0.002)), clientX, clientY);
     }
     const [dx, dy] = shiftKey && !deltaX ? [deltaY, 0] : [deltaX, deltaY];
@@ -350,12 +350,12 @@
   root.addEventListener('wheel', (event) => {
     if (event.target.closest('.ui')) return;
     event.preventDefault();
-    handleWheel(event.deltaX, event.deltaY, event.deltaMode, event.ctrlKey, event.metaKey, event.shiftKey, event.clientX, event.clientY, root.clientHeight);
+    handleWheel(event.deltaX, event.deltaY, event.deltaMode, event.ctrlKey, event.metaKey, event.shiftKey, event.clientX, event.clientY, root.clientHeight, 'root');
   }, { passive: false });
   // (A Mac's trackpad in WebKit.)
   let scale = 1;
   root.addEventListener('gesturestart', (event) => { event.preventDefault(); gestureOwner = 'root'; scale = 1; });
-  root.addEventListener('gesturechange', (event) => { event.preventDefault(); if (fingers.size) return; it.zoomAt(event.scale / scale, event.clientX, event.clientY); scale = event.scale; });
+  root.addEventListener('gesturechange', (event) => { event.preventDefault(); if (fingers.size || gestureOwner !== 'root') return; it.zoomAt(event.scale / scale, event.clientX, event.clientY); scale = event.scale; });
   root.addEventListener('gestureend', (event) => { event.preventDefault(); if (gestureOwner === 'root') gestureOwner = null; });
 
   // MARK: Messages from opaque-origin interactive iframes (pinch/pan/wheel/shortcuts)
@@ -375,51 +375,37 @@
     }
     return null;
   };
-  /// Snapshots the frame's current transform so a local-space gesture never feeds its own pan/zoom back into itself.
-  const captureFrameSnap = (frame) => {
-    const b = root.getBoundingClientRect();
-    return { x: it.x, y: it.y, zoom: it.zoom, fx: frame.x, fy: frame.y, left: b.left, top: b.top };
-  };
-  const snapPoint = (snap, lx, ly) => {
-    const x = clampNum(lx, -100000, 100000), y = clampNum(ly, -100000, 100000);
-    if (x === null || y === null || !snap) return null;
-    return [snap.left + snap.x + (snap.fx + x) * snap.zoom, snap.top + snap.y + (snap.fy + y) * snap.zoom];
-  };
   /// Maps a point in iframe-local CSS coordinates using the logical canvas transform (no rAF DOM lag).
-  const logicalFramePoint = (frame, lx, ly) => snapPoint(captureFrameSnap(frame), lx, ly);
+  const logicalFramePoint = (frame, lx, ly) => {
+    const x = clampNum(lx, -100000, 100000), y = clampNum(ly, -100000, 100000);
+    if (x === null || y === null) return null;
+    const b = root.getBoundingClientRect();
+    return [b.left + it.x + (frame.x + x) * it.zoom, b.top + it.y + (frame.y + y) * it.zoom];
+  };
+  /// Ongoing iframe contacts require physical screen coordinates (`sx`/`sy`) so iframe CSS moves never feed back into deltas.
   const upsertFrameContact = (frameId, frame, t) => {
     const tid = clampNum(t?.id, -1e9, 1e9);
     if (tid === null || !Number.isInteger(tid)) return null;
-    const key = `f:${frameId}:${tid}`;
     const sx = clampNum(t?.sx, -100000, 100000), sy = clampNum(t?.sy, -100000, 100000);
+    if (sx === null || sy === null) return null;
+    const key = `f:${frameId}:${tid}`;
     const existing = fingers.get(key);
     if (existing) {
-      if (existing.space === 'screen') {
-        if (sx === null || sy === null) return key;
-        existing.x = existing.anchorX + (sx - existing.anchorSX);
-        existing.y = existing.anchorY + (sy - existing.anchorSY);
-        existing.sx = sx;
-        existing.sy = sy;
-      } else {
-        const p = snapPoint(existing.snap, t?.x, t?.y);
-        if (!p) return key;
-        [existing.x, existing.y] = p;
-      }
+      existing.x = existing.anchorX + (sx - existing.anchorSX);
+      existing.y = existing.anchorY + (sy - existing.anchorSY);
+      existing.sx = sx;
+      existing.sy = sy;
       return key;
     }
     if (frameContactCount(frameId) >= MAX_FRAME_CONTACTS || fingers.size >= MAX_TOTAL_CONTACTS) return null;
-    const snap = captureFrameSnap(frame);
-    const space = sx !== null && sy !== null ? 'screen' : 'local';
     let anchor = null;
-    if (space === 'screen') {
-      const sibling = firstFrameContact(frameId);
-      if (sibling && sibling.space === 'screen' && sibling.sx !== null && sibling.sy !== null) {
-        anchor = [sibling.x + (sx - sibling.sx), sibling.y + (sy - sibling.sy)];
-      }
+    const sibling = firstFrameContact(frameId);
+    if (sibling && sibling.sx !== null && sibling.sy !== null) {
+      anchor = [sibling.x + (sx - sibling.sx), sibling.y + (sy - sibling.sy)];
     }
-    if (!anchor) anchor = snapPoint(snap, t?.x, t?.y);
+    if (!anchor) anchor = logicalFramePoint(frame, t?.x, t?.y);
     if (!anchor) return null;
-    fingers.set(key, { x: anchor[0], y: anchor[1], sx, sy, anchorX: anchor[0], anchorY: anchor[1], anchorSX: sx, anchorSY: sy, space, snap, frameId });
+    fingers.set(key, { x: anchor[0], y: anchor[1], sx, sy, anchorX: anchor[0], anchorY: anchor[1], anchorSX: sx, anchorSY: sy, frameId });
     return key;
   };
   const reconcileFrameContacts = (frameId, frame, list) => {
@@ -444,12 +430,12 @@
       const mode = msg.deltaMode === 1 || msg.deltaMode === 2 ? msg.deltaMode : 0;
       const pageHeight = clampNum(msg.pageHeight, 1, 100000) ?? root.clientHeight;
       if (!p || dx === null || dy === null) return;
-      return handleWheel(dx, dy, mode, !!msg.ctrlKey, !!msg.metaKey, !!msg.shiftKey, p[0], p[1], pageHeight);
+      return handleWheel(dx, dy, mode, !!msg.ctrlKey, !!msg.metaKey, !!msg.shiftKey, p[0], p[1], pageHeight, id);
     }
     if (msg.type === 'gesture') {
       if (msg.phase === 'start') { gestureOwner = id; return; }
       if (msg.phase === 'end') { if (gestureOwner === id) gestureOwner = null; return; }
-      if (fingers.size || msg.phase !== 'change') return;
+      if (fingers.size || msg.phase !== 'change' || gestureOwner !== id) return;
       const p = logicalFramePoint(frame, msg.clientX, msg.clientY);
       const factor = clampNum(msg.factor, 0.2, 5);
       if (!p || factor === null) return;
@@ -472,21 +458,16 @@
     if (msg.type === 'middle' || msg.type === 'spacedrag') {
       const key = `${prefix}${msg.type}`;
       if (msg.phase === 'down') {
-        const snap = captureFrameSnap(frame);
-        const p = snapPoint(snap, msg.x, msg.y);
         const sx = clampNum(msg.sx, -100000, 100000), sy = clampNum(msg.sy, -100000, 100000);
+        if (sx === null || sy === null) return;
+        const p = logicalFramePoint(frame, msg.x, msg.y);
         if (!p) return;
-        const space = sx !== null && sy !== null ? 'screen' : 'local';
-        setDrag({ kind: 'pan', inputKind: msg.type, frameId: id, id: key, x: p[0], y: p[1], anchorX: p[0], anchorY: p[1], anchorSX: sx, anchorSY: sy, space, snap, from: [it.x, it.y], isMoving: true, fromFrame: true });
+        setDrag({ kind: 'pan', inputKind: msg.type, frameId: id, id: key, x: p[0], y: p[1], anchorX: p[0], anchorY: p[1], anchorSX: sx, anchorSY: sy, from: [it.x, it.y], isMoving: true, fromFrame: true });
       } else if (msg.phase === 'move' && drag?.kind === 'pan' && drag.inputKind === msg.type && drag.frameId === id && drag.id === key) {
         const sx = clampNum(msg.sx, -100000, 100000), sy = clampNum(msg.sy, -100000, 100000);
-        let p = null;
-        if (drag.space === 'screen') {
-          if (sx !== null && sy !== null) p = [drag.anchorX + (sx - drag.anchorSX), drag.anchorY + (sy - drag.anchorSY)];
-        } else {
-          p = snapPoint(drag.snap, msg.x, msg.y);
-        }
-        if (p) it.setView(drag.from[0] + (p[0] - drag.x), drag.from[1] + (p[1] - drag.y), it.zoom);
+        if (sx === null || sy === null) return;
+        const px = drag.anchorX + (sx - drag.anchorSX), py = drag.anchorY + (sy - drag.anchorSY);
+        it.setView(drag.from[0] + (px - drag.x), drag.from[1] + (py - drag.y), it.zoom);
       } else if (msg.phase === 'up' && drag?.inputKind === msg.type && drag.frameId === id && drag.id === key) {
         setDrag(null);
       }
