@@ -1321,6 +1321,170 @@ final class PhoneLinkTests: XCTestCase {
         XCTAssertEqual(two.scarce()?.used, 0.96)
     }
 
+    @MainActor func testUsageIndicatorTwinRingsAndFallback() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func group(_ id: String, _ name: String, _ meters: RemoteUsage.Meter...) -> RemoteUsage.Limits {
+            .init(id: id, name: name, meters: meters)
+        }
+
+        // Dual-window normal: outer = 5h, inner = weekly; primary readout stays 5h.
+        let normal = RemoteUsageIndicator.make(limits: [
+            group("plan", "Plan usage",
+                  .init(id: "primary", name: "5-hour limit", used: 0.28, resetsAt: now.addingTimeInterval(7_200)),
+                  .init(id: "secondary", name: "Weekly limit", used: 0.64, resetsAt: now.addingTimeInterval(86_400)))
+        ], contextFraction: 0.15, now: now)
+        XCTAssertTrue(normal.isDual)
+        XCTAssertEqual(normal.outerRing, .init(fraction: 0.28, tone: .calm))
+        XCTAssertEqual(normal.innerRing, .init(fraction: 0.64, tone: .calm))
+        XCTAssertEqual(normal.labelText, "28%")
+        XCTAssertEqual(normal.primaryTone, .calm)
+        XCTAssertEqual(normal.accessibilityValue, "5-hour 28%, weekly 64%")
+
+        // 5h warning >= 80% and >= 95% keeps 5h primary with amber/red urgency.
+        let fiveWarn = RemoteUsageIndicator.make(limits: [
+            group("plan", "Plan",
+                  .init(id: "five_hour", name: "5-hour limit", used: 0.92),
+                  .init(id: "seven_day", name: "Weekly limit", used: 0.41))
+        ], contextFraction: 0.2, now: now)
+        XCTAssertEqual(fiveWarn.labelText, "92%")
+        XCTAssertEqual(fiveWarn.primaryTone, .low)
+        XCTAssertEqual(fiveWarn.outerRing?.tone, .low)
+        XCTAssertEqual(fiveWarn.innerRing?.tone, .calm)
+
+        let fiveOut = RemoteUsageIndicator.make(limits: [
+            group("plan", "Plan",
+                  .init(id: "five_hour", name: "5-hour limit", used: 0.97),
+                  .init(id: "seven_day", name: "Weekly limit", used: 0.50))
+        ], contextFraction: 0.2, now: now)
+        XCTAssertEqual(fiveOut.labelText, "97%")
+        XCTAssertEqual(fiveOut.primaryTone, .out)
+
+        // Weekly >= 80% and tighter than 5h switches primary readout to weekly amber/red.
+        let weekWarn = RemoteUsageIndicator.make(limits: [
+            group("plan", "Plan",
+                  .init(id: "rolling", name: "5-hour limit", used: 0.18),
+                  .init(id: "weekly", name: "Weekly limit", used: 0.91))
+        ], contextFraction: 0.1, now: now)
+        XCTAssertEqual(weekWarn.labelText, "91%")
+        XCTAssertEqual(weekWarn.primaryTone, .low)
+        XCTAssertEqual(weekWarn.outerRing?.tone, .calm)
+        XCTAssertEqual(weekWarn.innerRing?.tone, .low)
+        XCTAssertEqual(weekWarn.accessibilityValue, "5-hour 18%, weekly 91%")
+
+        let weekOut = RemoteUsageIndicator.make(limits: [
+            group("plan", "Plan",
+                  .init(id: "rolling", name: "5-hour limit", used: 0.82),
+                  .init(id: "weekly", name: "Weekly limit", used: 0.95))
+        ], contextFraction: nil, now: now)
+        XCTAssertEqual(weekOut.labelText, "95%")
+        XCTAssertEqual(weekOut.primaryTone, .out)
+
+        // Tie at >= 80% or 5h higher keeps 5h as primary.
+        let tie = RemoteUsageIndicator.make(limits: [
+            group("plan", "Plan",
+                  .init(id: "5h", name: "5-hour limit", used: 0.85),
+                  .init(id: "7d", name: "Weekly limit", used: 0.85))
+        ], contextFraction: nil, now: now)
+        XCTAssertEqual(tie.outerRing?.fraction, 0.85)
+        XCTAssertEqual(tie.primaryTone, .low)
+        XCTAssertEqual(tie.labelText, "85%")
+
+        let fiveTighter = RemoteUsageIndicator.make(limits: [
+            group("plan", "Plan",
+                  .init(id: "5h", name: "5-hour limit", used: 0.88),
+                  .init(id: "7d", name: "Weekly limit", used: 0.82))
+        ], contextFraction: nil, now: now)
+        XCTAssertEqual(fiveTighter.labelText, "88%")
+
+        // Single-window plans collapse cleanly to a single ring.
+        let fiveOnly = RemoteUsageIndicator.make(limits: [
+            group("plan", "Plan", .init(id: "five_hour", name: "5-hour limit", used: 0.35))
+        ], contextFraction: 0.12, now: now)
+        XCTAssertFalse(fiveOnly.isDual)
+        XCTAssertNil(fiveOnly.innerRing)
+        XCTAssertEqual(fiveOnly.outerRing, .init(fraction: 0.35, tone: .calm))
+        XCTAssertEqual(fiveOnly.accessibilityValue, "5-hour 35%")
+
+        let weekOnly = RemoteUsageIndicator.make(limits: [
+            group("plan", "Plan", .init(id: "weekly", name: "Weekly limit", used: 0.48))
+        ], contextFraction: 0.12, now: now)
+        XCTAssertFalse(weekOnly.isDual)
+        XCTAssertNil(weekOnly.innerRing)
+        XCTAssertEqual(weekOnly.outerRing, .init(fraction: 0.48, tone: .calm))
+        XCTAssertEqual(weekOnly.accessibilityValue, "Weekly 48%")
+
+        let monthlyOnly = RemoteUsageIndicator.make(limits: [
+            group("go", "Go plan", .init(id: "monthly", name: "Monthly limit", used: 0.42))
+        ], contextFraction: 0.12, now: now)
+        XCTAssertFalse(monthlyOnly.isDual)
+        XCTAssertEqual(monthlyOnly.accessibilityValue, "Monthly 42%")
+
+        // No plan limit (or credits-only without percentages) falls back to context window.
+        let creditsOnly = RemoteUsageIndicator.make(limits: [
+            group("codex", "Plan", .init(id: "credits", name: "Credits", text: "Unlimited"))
+        ], contextFraction: 0.25, now: now)
+        XCTAssertEqual(creditsOnly.mode, .context(fraction: 0.25))
+        XCTAssertNil(creditsOnly.innerRing)
+        XCTAssertEqual(creditsOnly.labelText, "25%")
+        XCTAssertEqual(creditsOnly.accessibilityValue, "25% full")
+
+        let empty = RemoteUsageIndicator.make(limits: [], contextFraction: nil, now: now)
+        XCTAssertEqual(empty.mode, .none)
+        XCTAssertFalse(empty.hasValue)
+        XCTAssertEqual(empty.labelText, "Usage")
+
+        // Zero, negative, >1, NaN, and Infinity clamp safely.
+        let clamped = RemoteUsageIndicator.make(limits: [
+            group("plan", "Plan",
+                  .init(id: "5h", name: "5-hour limit", used: -0.2),
+                  .init(id: "7d", name: "Weekly limit", used: 1.4))
+        ], contextFraction: nil, now: now)
+        XCTAssertEqual(clamped.outerRing?.fraction, 0)
+        XCTAssertEqual(clamped.innerRing?.fraction, 1)
+        XCTAssertEqual(clamped.labelText, "100%")
+        XCTAssertEqual(clamped.primaryTone, .out)
+        XCTAssertEqual(RemoteUsageIndicator.clamp(.nan), 0)
+        XCTAssertEqual(RemoteUsageIndicator.clamp(.infinity), 1)
+        XCTAssertEqual(RemoteUsageIndicator.clamp(-.infinity), 0)
+
+        // Expired window resets to 0 calm while keeping dual-ring structure.
+        let expired = RemoteUsageIndicator.make(limits: [
+            group("plan", "Plan",
+                  .init(id: "5h", name: "5-hour limit", used: 0.25, resetsAt: now.addingTimeInterval(3600)),
+                  .init(id: "7d", name: "Weekly limit", used: 0.92, resetsAt: now.addingTimeInterval(-60)))
+        ], contextFraction: 0.1, now: now)
+        XCTAssertTrue(expired.isDual)
+        XCTAssertEqual(expired.innerRing, .init(fraction: 0, tone: .calm))
+        XCTAssertEqual(expired.labelText, "25%")
+        XCTAssertEqual(expired.primaryTone, .calm)
+
+        // isReached without a numeric percent still renders red/full instead of falling back.
+        let reachedNil = RemoteUsageIndicator.make(limits: [
+            group("plan", "Plan",
+                  .init(id: "5h", name: "5-hour limit", used: 0.3),
+                  .init(id: "7d", name: "Weekly limit", used: nil, isReached: true))
+        ], contextFraction: 0.1, now: now)
+        XCTAssertTrue(reachedNil.isDual)
+        XCTAssertEqual(reachedNil.innerRing, .init(fraction: 1, tone: .out))
+        XCTAssertEqual(reachedNil.labelText, "100%")
+        XCTAssertEqual(reachedNil.primaryTone, .out)
+
+        // Multiple model-family pools (e.g. Antigravity) pick the tightest 5-hour and tightest weekly.
+        let multiPool = RemoteUsageIndicator.make(limits: [
+            group("gemini", "Gemini Models",
+                  .init(id: "five-hour-limit-remaining", name: "5-hour limit", used: 0.12),
+                  .init(id: "weekly-limit-remaining", name: "Weekly limit", used: 0.40)),
+            group("claude", "Claude and GPT models",
+                  .init(id: "five-hour-limit-remaining", name: "5-hour limit", used: 0.65),
+                  .init(id: "weekly-limit-remaining", name: "Weekly limit", used: 0.86)),
+        ], contextFraction: nil, now: now)
+        XCTAssertTrue(multiPool.isDual)
+        XCTAssertEqual(multiPool.outerRing?.fraction, 0.65)
+        XCTAssertEqual(multiPool.innerRing?.fraction, 0.86)
+        XCTAssertEqual(multiPool.labelText, "86%")
+        XCTAssertEqual(multiPool.primaryTone, .low)
+    }
+
     @MainActor func testHowFullAChatIs() async {
         let mac = FakeMac(), link = known(mac)
         mac[\.usage] = []

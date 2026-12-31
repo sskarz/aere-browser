@@ -16,11 +16,16 @@ import AppKit
 import Foundation
 import SwiftUI
 
-/// The ring in the header.
+/// The ring in the header (Option A: Concentric Twin Rings for 5-hour + weekly plans, collapsing to one ring for
+/// single-window plans or falling back to context window when no plan limit applies).
 final class AgentInkwellButton: FlippedDrawnView {
     var onPress: ((NSView) -> Void)?
-    /// How full the context is (0…1); nil: not reported (the ring stays empty and the word "Usage" shows).
-    private(set) var fraction: Double?
+    /// Current indicator model driving the rings, readout, color, and accessibility value.
+    private(set) var indicator = RemoteUsageIndicator(mode: .none)
+    /// Optional chat context fraction (0…1), shown in the tooltip alongside plan limits.
+    private(set) var contextFraction: Double?
+    /// Primary displayed fraction (0…1); nil when nothing numeric is known.
+    var fraction: Double? { indicator.primaryFraction }
 
     init(identifier: String) {
         super.init(frame: .zero)
@@ -37,35 +42,38 @@ final class AgentInkwellButton: FlippedDrawnView {
     private(set) var hasUsage = false
 
     /// Shows `usage` (nil or nothing worth showing: the ring hides).
-    func show(_ usage: AgentChatUsage?) {
+    func show(_ usage: AgentChatUsage?, now: Date = Date()) {
         let shows = usage.map { AgentInkwell.hasSomethingToShow($0) } ?? false
-        let next = shows ? usage?.contextFraction : nil
-        guard shows != hasUsage || next != fraction else { return }
-        hasUsage = shows
-        fraction = next
-        isHidden = !shows
-        setAccessibilityValue(text)
-        needsDisplay = true
-        superview?.needsLayout = true
+        let next = shows ? usage.map { AgentInkwell.indicator($0, now: now) } ?? RemoteUsageIndicator(mode: .none) : RemoteUsageIndicator(mode: .none)
+        let nextContext = shows ? usage?.contextFraction : nil
+        apply(shows: shows, indicator: next, contextFraction: nextContext)
     }
 
     /// Shows remote usage from another Mac (`RemoteUsage`).
-    func show(remote usage: RemoteUsage?, limits: RemoteUsage?) {
+    func show(remote usage: RemoteUsage?, limits: RemoteUsage?, now: Date = Date()) {
         let shows = AgentInkwell.hasSomethingToShow(remote: usage, limits: limits)
-        let next = shows ? usage?.full : nil
-        guard shows != hasUsage || next != fraction else { return }
+        let next = shows ? AgentInkwell.indicator(remote: usage, limits: limits, now: now) : RemoteUsageIndicator(mode: .none)
+        let nextContext = shows ? usage?.full : nil
+        apply(shows: shows, indicator: next, contextFraction: nextContext)
+    }
+
+    private func apply(shows: Bool, indicator next: RemoteUsageIndicator, contextFraction nextContext: Double?) {
+        guard shows != hasUsage || next != indicator || nextContext != contextFraction else { return }
         hasUsage = shows
-        fraction = next
+        indicator = next
+        contextFraction = nextContext
         isHidden = !shows
-        setAccessibilityValue(text)
+        setAccessibilityValue(next.accessibilityValue)
+        toolTip = next.tooltip(contextFraction: nextContext)
         needsDisplay = true
         superview?.needsLayout = true
     }
 
-    var text: String { fraction.map { AgentInkwell.percent($0) } ?? "Usage" }
+    var text: String { indicator.labelText }
     private var font: NSFont { AereTheme.nsBodyFont(size: 11.5, weight: .semibold) }
+    private static let ringBox: CGFloat = 16
     /// The whole pill: the ring and its words.
-    var preferredWidth: CGFloat { ceil((text as NSString).size(withAttributes: [.font: font]).width) + 6 + 15 + 5 + 9 }
+    var preferredWidth: CGFloat { ceil((text as NSString).size(withAttributes: [.font: font]).width) + 6 + Self.ringBox + 5 + 9 }
     /// Just the ring, for a header with no room for the words (they stay the accessibility value).
     static let compactWidth: CGFloat = 24
     var isCompact = false { didSet { if isCompact != oldValue { needsDisplay = true } } }
@@ -90,8 +98,7 @@ final class AgentInkwellButton: FlippedDrawnView {
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        let tone = AgentInkwell.tone(fraction ?? 0)
-        let ink = tone.resolved(dark: dark)
+        let primarySwatch = AgentInkwell.swatch(indicator.primaryTone)
         let face = bounds.insetBy(dx: 1, dy: 1)
         // The ring and its words sit right on the header, tinted under the pointer.
         if hovering {
@@ -99,25 +106,49 @@ final class AgentInkwellButton: FlippedDrawnView {
             ctx.setFillColor(AereTheme.Swatch.hover.cgColor(dark: dark))
             ctx.fillPath()
         }
-        // The ring: faint all round, inked as far as the context is full (clockwise from the top).
-        let ring = CGRect(x: isCompact ? bounds.midX - 7.5 : 6, y: bounds.midY - 7.5, width: 15, height: 15).insetBy(dx: 1.3, dy: 1.3)
-        ctx.setLineWidth(2.4)
-        ctx.addEllipse(in: ring)
-        ctx.setStrokeColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark))
-        ctx.strokePath()
-        if let fraction, fraction > 0 {
-            let center = CGPoint(x: ring.midX, y: ring.midY)
-            // Flipped view: -π/2 is the top, and a growing angle runs clockwise on screen.
-            ctx.addArc(center: center, radius: ring.width / 2, startAngle: -.pi / 2, endAngle: -.pi / 2 + 2 * .pi * CGFloat(max(0.03, fraction)),
-                       clockwise: false)
-            ctx.setStrokeColor(tone.cgColor(dark: dark))
-            ctx.setLineCap(.round)
-            ctx.strokePath()
+        let ringRect = CGRect(x: isCompact ? bounds.midX - Self.ringBox / 2 : 5, y: bounds.midY - Self.ringBox / 2, width: Self.ringBox, height: Self.ringBox)
+        let center = CGPoint(x: ringRect.midX, y: ringRect.midY)
+        let inkColor = AereTheme.Swatch.ink.resolved(dark: dark)
+        let outerTrack = inkColor.withAlphaComponent(dark ? 0.19 : 0.16).cgColor
+        let innerTrack = inkColor.withAlphaComponent(dark ? 0.14 : 0.12).cgColor
+        ctx.setLineCap(.round)
+
+        if let outer = indicator.outerRing, let inner = indicator.innerRing {
+            // Dual-window Concentric Twin Rings (a3/0.html proportions at 16×16): outer = 5h, inner = weekly.
+            drawRing(ctx, center: center, radius: 6.2, lineWidth: 2.05, fraction: outer.fraction, track: outerTrack,
+                     stroke: AgentInkwell.swatch(outer.tone).cgColor(dark: dark), alpha: 1)
+            drawRing(ctx, center: center, radius: 3.25, lineWidth: 1.8, fraction: inner.fraction, track: innerTrack,
+                     stroke: AgentInkwell.swatch(inner.tone).cgColor(dark: dark), alpha: inner.tone == .calm ? 0.56 : 1)
+        } else {
+            // Single-window plan, context fallback, or empty track (no dead inner ring).
+            let single = indicator.outerRing
+            drawRing(ctx, center: center, radius: 6.1, lineWidth: 2.1, fraction: single?.fraction ?? 0, track: outerTrack,
+                     stroke: AgentInkwell.swatch(single?.tone ?? .calm).cgColor(dark: dark), alpha: 1)
         }
+
         guard !isCompact else { return }
-        let label = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: fraction == nil ? AereTheme.Swatch.ink.resolved(dark: dark) : ink])
+        let labelColor = indicator.primaryFraction == nil ? inkColor : primarySwatch.resolved(dark: dark)
+        let label = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: labelColor])
         let size = label.size()
-        label.draw(at: NSPoint(x: ring.maxX + 6, y: bounds.midY - size.height / 2))
+        label.draw(at: NSPoint(x: ringRect.maxX + 6, y: bounds.midY - size.height / 2))
+    }
+
+    private func drawRing(_ ctx: CGContext, center: CGPoint, radius: CGFloat, lineWidth: CGFloat, fraction: Double, track: CGColor, stroke: CGColor, alpha: CGFloat) {
+        ctx.setLineWidth(lineWidth)
+        ctx.addArc(center: center, radius: radius, startAngle: 0, endAngle: 2 * .pi, clockwise: false)
+        ctx.setStrokeColor(track)
+        ctx.strokePath()
+        guard fraction > 0 else { return }
+        ctx.saveGState()
+        ctx.setAlpha(alpha)
+        // Flipped view: -π/2 is the top, and a growing angle runs clockwise on screen.
+        let clamped = min(1, max(0.03, fraction))
+        ctx.addArc(center: center, radius: radius, startAngle: -.pi / 2, endAngle: -.pi / 2 + 2 * .pi * CGFloat(clamped), clockwise: false)
+        ctx.setStrokeColor(stroke)
+        ctx.setLineWidth(lineWidth)
+        ctx.setLineCap(.round)
+        ctx.strokePath()
+        ctx.restoreGState()
     }
 }
 
@@ -138,30 +169,57 @@ enum AgentInkwell {
             || limits?.limits.contains(where: { !$0.meters.isEmpty }) == true || limits?.needsSignIn == true
     }
 
-    /// Inkwell menu rows for a remote chat on another Mac.
+    /// Converts local `AgentChatUsage` pools to the shared `RemoteUsage.Limits` representation for ring selection.
+    static func remoteLimits(_ usage: AgentChatUsage) -> [RemoteUsage.Limits] {
+        usage.pools.filter { !$0.meters.isEmpty }.map { pool in
+            RemoteUsage.Limits(id: pool.id, name: pool.label, meters: pool.meters.map { meter in
+                RemoteUsage.Meter(id: meter.id, name: meter.label, used: meter.usedPercent.map { $0 / 100 }, text: amounts(meter),
+                                  resetsAt: meter.resetsAt, isReached: meter.status == "exceeded" ? true : nil)
+            })
+        }
+    }
+
+    static func indicator(_ usage: AgentChatUsage, now: Date = Date()) -> RemoteUsageIndicator {
+        RemoteUsageIndicator.make(limits: remoteLimits(usage), contextFraction: usage.contextFraction, now: now)
+    }
+
+    static func indicator(remote usage: RemoteUsage?, limits: RemoteUsage?, now: Date = Date()) -> RemoteUsageIndicator {
+        RemoteUsageIndicator.make(limits: limits?.limits ?? [], contextFraction: usage?.full, now: now)
+    }
+
+    static func swatch(_ tone: RemoteUsageText.Tone) -> AereTheme.Swatch {
+        switch tone {
+        case .out: .accent
+        case .low: .warningText
+        case .calm: .ink
+        }
+    }
+
+    /// Inkwell menu rows for a remote chat on another Mac (plan limits first, Context cleanly below).
     static func items(remote usage: RemoteUsage?, limits: RemoteUsage?, agent: String, details: Bool, span: RemoteUsage.Span = .reply, now: Date = Date()) -> [AgentPaneMenuItem] {
         var items: [AgentPaneMenuItem] = []
+        let hasLimits = limits?.limits.contains(where: { !$0.meters.isEmpty }) == true
+        if let limits, hasLimits {
+            for pool in limits.limits where !pool.meters.isEmpty {
+                items.append(.heading(pool.name ?? limits.plan ?? "Plan limits"))
+                for meter in pool.meters {
+                    let parts = [meter.line(now), meter.resets(now)].compactMap { $0 }.filter { !$0.isEmpty }
+                    let fraction = meter.used.map { meter.isOver(now) ? 0 : $0 }
+                    items.append(.meter("aere.agentPane.usage.\(pool.id).\(meter.id)", meter.name, value: parts.joined(separator: " · "), fraction: fraction, tone: swatch(meter.tone(now))))
+                }
+            }
+        }
         if let full = usage?.full {
+            if hasLimits { items.append(.separator) }
             items.append(.heading("Context"))
             items.append(.meter("aere.agentPane.usage.context", "Context window", value: "\(percent(full)) full", fraction: full, tone: tone(full)))
         }
-        if let limits, !limits.limits.isEmpty {
-            for pool in limits.limits where !pool.meters.isEmpty {
-                items.append(.heading(pool.name ?? limits.plan ?? "Limits"))
-                for meter in pool.meters {
-                    let parts = [meter.line(now), meter.resets(now)].compactMap { $0 }.filter { !$0.isEmpty }
-                    let tone: AereTheme.Swatch = switch meter.tone(now) {
-                    case .out: .accent
-                    case .low: .warningText
-                    case .calm: .ink
-                    }
-                    items.append(.meter("aere.agentPane.usage.\(pool.id).\(meter.id)", meter.name, value: parts.joined(separator: " · "), fraction: meter.used, tone: tone))
-                }
+        if !hasLimits {
+            if limits?.isComing == true {
+                items.append(.note("Asking \(agent) for limits…"))
+            } else if limits?.needsSignIn == true {
+                items.append(.note("Sign in to \(agent) on that Mac to see limits."))
             }
-        } else if limits?.isComing == true {
-            items.append(.note("Asking \(agent) for limits…"))
-        } else if limits?.needsSignIn == true {
-            items.append(.note("Sign in to \(agent) on that Mac to see limits."))
         }
         if let spent = usage?.spent {
             items.append(.heading("Spent"))
@@ -182,11 +240,7 @@ enum AgentInkwell {
 
     /// Ink up to 80 %, orange from 80 %, red from 95 % (or a limit reached).
     static func tone(_ fraction: Double, exceeded: Bool = false) -> AereTheme.Swatch {
-        switch RemoteUsageText.tone(fraction, isReached: exceeded) {
-        case .out: .accent
-        case .low: .warningText
-        case .calm: .ink
-        }
+        swatch(RemoteUsageText.tone(fraction, isReached: exceeded))
     }
 
     static func percent(_ fraction: Double) -> String { RemoteUsageText.percent(fraction) }
@@ -267,18 +321,19 @@ enum AgentInkwell {
     static func items(_ usage: AgentChatUsage, agent: String, details: Bool, span: RemoteUsage.Span = .reply, offersContextCommand: Bool, tooOldForLimits: String? = nil, notesMissingLimits: Bool = true,
                       updateNote: String? = nil, now: Date = Date()) -> [AgentPaneMenuItem] {
         var items: [AgentPaneMenuItem] = []
-        if let used = usage.contextUsed, let size = usage.contextSize, let fraction = usage.contextFraction {
-            items.append(.heading("Context"))
-            items.append(.meter("aere.agentPane.usage.context", "\(count(used)) of \(count(size)) tokens", value: "\(percent(fraction)) full",
-                                fraction: fraction, tone: tone(fraction)))
-        }
         if usage.hasLimits {
             for pool in usage.pools where !pool.meters.isEmpty || pool.description != nil {
-                let title = pool.label ?? (pool.id == usage.pools.first?.id ? usage.accountLabel : nil) ?? "Limits"
+                let title = pool.label ?? (pool.id == usage.pools.first?.id ? usage.accountLabel : nil) ?? "Plan limits"
                 items.append(.heading(title))
                 for meter in pool.meters { items.append(meterItem(meter, poolID: pool.id, now: now)) }
                 if let description = pool.description { items.append(.note(description)) }
             }
+        }
+        if let used = usage.contextUsed, let size = usage.contextSize, let fraction = usage.contextFraction {
+            if usage.hasLimits { items.append(.separator) }
+            items.append(.heading("Context"))
+            items.append(.meter("aere.agentPane.usage.context", "\(count(used)) of \(count(size)) tokens", value: "\(percent(fraction)) full",
+                                fraction: fraction, tone: tone(fraction)))
         }
         // Money: what the session cost when the account pays per token (or the agent didn't say); on a plan it's only
         // the agent's own price at API rates, so it waits under Tokens, named as such.

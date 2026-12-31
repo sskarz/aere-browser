@@ -279,3 +279,249 @@ nonisolated public enum RemoteUsageText {
         return "resets " + formatter.string(from: date)
     }
 }
+
+/// Shared indicator model for the header usage ring (Option A: Concentric Twin Rings).
+///
+/// - Dual-window plans (5-hour + weekly): outer ring = 5-hour window, inner ring = weekly window.
+///   Readout shows 5-hour % by default, switching to weekly % when weekly is >= 80% and tighter than 5-hour.
+/// - Single-window plans (only 5-hour, only weekly, or another single percentage window): one full ring.
+/// - No plan limit (API key, local model, or usage unavailable): falls back to the chat's context window ring.
+nonisolated public struct RemoteUsageIndicator: Equatable, Sendable {
+    public struct Window: Equatable, Sendable {
+        public enum Kind: String, Equatable, Sendable {
+            case fiveHour
+            case weekly
+            case other
+        }
+
+        public var kind: Kind
+        public var label: String
+        public var shortLabel: String
+        /// Clamped to 0…1.
+        public var fraction: Double
+        public var isReached: Bool
+
+        public init(kind: Kind, label: String, shortLabel: String, fraction: Double, isReached: Bool = false) {
+            self.kind = kind
+            self.label = label
+            self.shortLabel = shortLabel
+            self.fraction = RemoteUsageIndicator.clamp(fraction)
+            self.isReached = isReached
+        }
+
+        public var tone: RemoteUsageText.Tone {
+            RemoteUsageText.tone(fraction, isReached: isReached)
+        }
+    }
+
+    public enum Mode: Equatable, Sendable {
+        case dual(outer: Window, inner: Window)
+        case single(Window)
+        case context(fraction: Double)
+        case none
+    }
+
+    public struct Ring: Equatable, Sendable {
+        public var fraction: Double
+        public var tone: RemoteUsageText.Tone
+
+        public init(fraction: Double, tone: RemoteUsageText.Tone) {
+            self.fraction = RemoteUsageIndicator.clamp(fraction)
+            self.tone = tone
+        }
+    }
+
+    public var mode: Mode
+
+    public init(mode: Mode) {
+        self.mode = mode
+    }
+
+    public static func clamp(_ value: Double) -> Double {
+        if value.isNaN { return 0 }
+        return min(1, max(0, value))
+    }
+
+    /// Builds the indicator from plan limit groups and the chat's optional context fraction (0…1).
+    public static func make(limits: [RemoteUsage.Limits], contextFraction: Double?, now: Date = Date()) -> RemoteUsageIndicator {
+        var fiveHour: Window?
+        var weekly: Window?
+        var other: Window?
+
+        for group in limits {
+            for meter in group.meters {
+                let over = meter.isOver(now)
+                let rawFraction: Double?
+                if over {
+                    rawFraction = 0
+                } else if let used = meter.used {
+                    rawFraction = clamp(used)
+                } else if meter.isReached == true {
+                    rawFraction = 1
+                } else {
+                    rawFraction = nil
+                }
+                guard let fraction = rawFraction else { continue }
+                let reached = !over && meter.isReached == true
+                let classified = classify(id: meter.id, name: meter.name)
+                let candidate = Window(kind: classified.kind, label: meter.name, shortLabel: classified.shortLabel, fraction: fraction, isReached: reached)
+                switch candidate.kind {
+                case .fiveHour: fiveHour = tightest(fiveHour, candidate)
+                case .weekly: weekly = tightest(weekly, candidate)
+                case .other: other = tightest(other, candidate)
+                }
+            }
+        }
+
+        if let outer = fiveHour, let inner = weekly {
+            return RemoteUsageIndicator(mode: .dual(outer: outer, inner: inner))
+        }
+        if let single = fiveHour ?? weekly ?? other {
+            return RemoteUsageIndicator(mode: .single(single))
+        }
+        if let contextFraction {
+            return RemoteUsageIndicator(mode: .context(fraction: clamp(contextFraction)))
+        }
+        return RemoteUsageIndicator(mode: .none)
+    }
+
+    public var isDual: Bool {
+        if case .dual = mode { return true }
+        return false
+    }
+
+    public var hasValue: Bool {
+        if case .none = mode { return false }
+        return true
+    }
+
+    public var outerRing: Ring? {
+        switch mode {
+        case .dual(let outer, _): Ring(fraction: outer.fraction, tone: outer.tone)
+        case .single(let window): Ring(fraction: window.fraction, tone: window.tone)
+        case .context(let fraction): Ring(fraction: fraction, tone: RemoteUsageText.tone(fraction))
+        case .none: nil
+        }
+    }
+
+    public var innerRing: Ring? {
+        if case .dual(_, let inner) = mode {
+            return Ring(fraction: inner.fraction, tone: inner.tone)
+        }
+        return nil
+    }
+
+    /// Whether the numeric readout switches from the outer 5-hour window to the inner weekly window.
+    public static func showsInnerAsPrimary(outer: Window, inner: Window) -> Bool {
+        guard inner.tone != .calm else { return false }
+        return (inner.tone, inner.fraction) > (outer.tone, outer.fraction)
+    }
+
+    public var primaryFraction: Double? {
+        switch mode {
+        case .dual(let outer, let inner): Self.showsInnerAsPrimary(outer: outer, inner: inner) ? inner.fraction : outer.fraction
+        case .single(let window): window.fraction
+        case .context(let fraction): fraction
+        case .none: nil
+        }
+    }
+
+    public var primaryTone: RemoteUsageText.Tone {
+        switch mode {
+        case .dual(let outer, let inner): Self.showsInnerAsPrimary(outer: outer, inner: inner) ? inner.tone : outer.tone
+        case .single(let window): window.tone
+        case .context(let fraction): RemoteUsageText.tone(fraction)
+        case .none: .calm
+        }
+    }
+
+    /// Short readout next to the ring ("28%", "91%", or "Usage" when nothing numeric is known).
+    public var labelText: String {
+        primaryFraction.map(RemoteUsageText.percent) ?? "Usage"
+    }
+
+    /// Concise VoiceOver / accessibility value describing every shown window.
+    public var accessibilityValue: String {
+        switch mode {
+        case .dual(let outer, let inner):
+            return "\(Self.capitalized(outer.shortLabel)) \(Self.spoken(outer)), \(inner.shortLabel) \(Self.spoken(inner))"
+        case .single(let window):
+            return "\(Self.capitalized(window.shortLabel)) \(Self.spoken(window))"
+        case .context(let fraction):
+            return "\(RemoteUsageText.percent(fraction)) full"
+        case .none:
+            return "Usage"
+        }
+    }
+
+    public func tooltip(contextFraction: Double? = nil) -> String {
+        switch mode {
+        case .dual, .single:
+            if let contextFraction {
+                return "\(accessibilityValue) \u{B7} Context \(RemoteUsageText.percent(Self.clamp(contextFraction)))"
+            }
+            return accessibilityValue
+        case .context(let fraction):
+            return "Context \(RemoteUsageText.percent(fraction)) full"
+        case .none:
+            return "How full this chat is, and your limits"
+        }
+    }
+
+    private static func spoken(_ window: Window) -> String {
+        if window.isReached && window.fraction < 1 {
+            return "limit reached"
+        }
+        return RemoteUsageText.percent(window.fraction)
+    }
+
+    private static func capitalized(_ text: String) -> String {
+        guard let first = text.first else { return text }
+        return first.uppercased() + text.dropFirst()
+    }
+
+    private static func tightest(_ current: Window?, _ candidate: Window) -> Window {
+        guard let current else { return candidate }
+        let currentKey = (current.tone, current.isReached ? 1 : 0, current.fraction)
+        let candidateKey = (candidate.tone, candidate.isReached ? 1 : 0, candidate.fraction)
+        return candidateKey > currentKey ? candidate : current
+    }
+
+    private static func classify(id: String, name: String) -> (kind: Window.Kind, shortLabel: String) {
+        let lowerID = id.lowercased()
+        let lowerName = name.lowercased()
+        let both = "\(lowerID) \(lowerName)"
+        if lowerID == "rolling"
+            || lowerID == "5h"
+            || both.contains("5-hour")
+            || both.contains("5 hour")
+            || both.contains("five-hour")
+            || both.contains("five hour")
+            || both.contains("five_hour")
+        {
+            return (.fiveHour, "5-hour")
+        }
+        if lowerID == "week"
+            || lowerID == "7d"
+            || both.contains("weekly")
+            || both.contains("7-day")
+            || both.contains("7 day")
+            || both.contains("seven-day")
+            || both.contains("seven day")
+            || both.contains("seven_day")
+        {
+            return (.weekly, "weekly")
+        }
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let short: String
+        if trimmed.lowercased().hasSuffix(" limit") {
+            let base = String(trimmed.dropLast(" limit".count)).trimmingCharacters(in: .whitespacesAndNewlines)
+            short = base.isEmpty ? "limit" : base.lowercased()
+        } else if !trimmed.isEmpty {
+            short = trimmed.lowercased()
+        } else {
+            short = "limit"
+        }
+        return (.other, short)
+    }
+}
