@@ -37,8 +37,10 @@ final class Beta60UXKitTests: XCTestCase {
         let reply = AgentMessageReply(messageID: 1, speaker: "You", excerpt: "Hi")
         var withReply = RemoteEntry(id: 2, kind: "user", text: "Follow-up")
         withReply.replyTo = reply
+        withReply.hasReplyEnvelope = false
         let decodedEntry = try JSONDecoder().decode(RemoteEntry.self, from: JSONEncoder().encode(withReply))
         XCTAssertEqual(decodedEntry.replyTo, reply)
+        XCTAssertEqual(decodedEntry.hasReplyEnvelope, false)
 
         let chat = UUID(), project = UUID()
         let request = RemoteRequest.send(id: "r1", project: project, chat: chat, text: "Follow-up", replyTo: reply)

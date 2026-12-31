@@ -581,6 +581,25 @@ final class Beta60UXUnitTests: AereUnitTestCase {
         let rebuiltRow = AgentPaneUserRow(entry: rebuilt)
         XCTAssertEqual(rebuiltRow.shownBubbleText, typed)
         XCTAssertEqual(rebuiltRow.quoteChip?.reply.excerpt, "Build status for Friday\u{2026}")
+
+        // Production remote round-trip: plain host body with attached replyTo keeps `hasReplyEnvelope = false`.
+        let wirePlain = RemoteOut.entry(localEntry)
+        XCTAssertEqual(wirePlain.hasReplyEnvelope, false)
+        let decodedPlain = try JSONDecoder().decode(RemoteEntry.self, from: JSONEncoder().encode(wirePlain))
+        XCTAssertEqual(decodedPlain.hasReplyEnvelope, false)
+        let mappedPlain = RemoteIn.entry(decodedPlain)
+        XCTAssertFalse(mappedPlain.hasWireEnvelope)
+        let remotePlainRow = AgentPaneUserRow(entry: mappedPlain)
+        XCTAssertEqual(remotePlainRow.shownBubbleText, typed)
+        XCTAssertEqual(remotePlainRow.quoteChip?.reply.excerpt, "Build status for Friday\u{2026}")
+
+        // Backwards compatibility: older pre-fix host omitting `hasReplyEnvelope` still strips trusted wire envelope.
+        let legacyJSON = #"{"id":14,"kind":"user","text":"Replying to Codex:\n> Build status for Friday\n\nHi","replyTo":{"messageID":5,"speaker":"Codex","excerpt":"Build status for Friday"}}"#
+        let decodedLegacy = try JSONDecoder().decode(RemoteEntry.self, from: Data(legacyJSON.utf8))
+        XCTAssertNil(decodedLegacy.hasReplyEnvelope)
+        let mappedLegacy = RemoteIn.entry(decodedLegacy)
+        XCTAssertTrue(mappedLegacy.hasWireEnvelope)
+        XCTAssertEqual(AgentPaneUserRow(entry: mappedLegacy).shownBubbleText, "Hi")
     }
 
     func testTranscriptMarksMissingReplyTargetAsTrimmedAndKeepsLiveTargetNavigable() throws {

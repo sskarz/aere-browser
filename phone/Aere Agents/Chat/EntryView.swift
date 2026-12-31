@@ -33,6 +33,15 @@ struct EntryView: View {
         guard let reply, reply.isNavigable else { return false }
         return renderedEntries.chatID == chat && renderedEntries.ids.contains(reply.messageID)
     }
+    private func resolveUserEntry(_ entry: RemoteEntry) -> (reply: AgentMessageReply?, body: String, hasWireEnvelope: Bool) {
+        let shouldStrip = entry.hasReplyEnvelope ?? (entry.replyTo != nil)
+        if shouldStrip {
+            let resolved = AgentMessageReply.resolveForDisplay(text: entry.text, replyTo: entry.replyTo)
+            return (resolved.reply, resolved.body, true)
+        }
+        guard let safe = entry.replyTo?.sanitized() else { return (nil, entry.text, false) }
+        return (safe.excerpt.isEmpty ? nil : safe, entry.text, false)
+    }
 
     private func makeReply(speaker: String, text: String) -> AgentMessageReply? {
         let excerpt = AgentMessageReply.clean(text)
@@ -62,7 +71,7 @@ struct EntryView: View {
                            told: PhoneText.pickUp(entry)?.rows() ?? [], earlier: shown?.state.earlier.map { .chat(mac: link.id, project: RemoteWire.noProject, $0) })
             } else if let from = entry.from, from != PhoneChatRow.forwarded {
                 let speaker = RemoteEntry.senderName(from)
-                let resolved = AgentMessageReply.resolveForDisplay(text: entry.text, replyTo: entry.replyTo)
+                let resolved = resolveUserEntry(entry)
                 let isTargetAvailable = isTargetReachable(resolved.reply)
                 VStack(alignment: .leading, spacing: 4) {
                     Text("From \(speaker)").font(.small).soft()
@@ -84,7 +93,7 @@ struct EntryView: View {
             } else {
                 let sent = media.isShown ? entry.media ?? [] : []
                 let note = ([entry.context].compactMap { $0 } + PhoneText.files(of: entry, showsMedia: media.isShown)).joined(separator: ", ")
-                let resolved = AgentMessageReply.resolveForDisplay(text: entry.text, replyTo: entry.replyTo)
+                let resolved = resolveUserEntry(entry)
                 let isTargetAvailable = isTargetReachable(resolved.reply)
                 VStack(alignment: .trailing, spacing: 8) {
                     if !sent.isEmpty { MediaView(names: sent.map(PhoneMediaName.init), from: media, isTrailing: true).padding(.leading, 50) }
@@ -93,6 +102,7 @@ struct EntryView: View {
                             text: entry.text,
                             note: note,
                             replyTo: resolved.reply,
+                            hasWireEnvelope: resolved.hasWireEnvelope,
                             isTargetAvailable: isTargetAvailable,
                             onReply: onReply.flatMap { callback in
                                 makeReply(speaker: "You", text: resolved.body).map { reply in { callback(reply) } }
@@ -377,6 +387,8 @@ struct Bubble: View {
     var note = ""
     /// Optional ink-tether reply shown above the bubble (`a9` Option A).
     var replyTo: AgentMessageReply? = nil
+    /// Whether `text` may still carry a leading `Replying to …:\n> …` wire envelope (`false` for plain host bodies).
+    var hasWireEnvelope = true
     /// Whether the referenced target message still exists in this chat (`false` renders the trimmed state).
     var isTargetAvailable: Bool? = nil
     /// Triggered by Reply in the hold menu or swipe-to-reply.
@@ -399,9 +411,17 @@ struct Bubble: View {
     }
 
     var body: some View {
-        let resolved = AgentMessageReply.resolveForDisplay(text: text, replyTo: replyTo)
-        let safeReply = resolved.reply
-        let shownBody = resolved.body
+        let safeReply: AgentMessageReply?
+        let shownBody: String
+        if hasWireEnvelope {
+            let resolved = AgentMessageReply.resolveForDisplay(text: text, replyTo: replyTo)
+            safeReply = resolved.reply
+            shownBody = resolved.body
+        } else {
+            let safe = replyTo?.sanitized()
+            safeReply = safe?.excerpt.isEmpty == false ? safe : nil
+            shownBody = text
+        }
         let canJump = isTargetAvailable ?? (safeReply?.isNavigable ?? false)
         let hasBubbleContent = !shownBody.isEmpty || !note.isEmpty
         let folded = PhoneText.folded(shownBody)
