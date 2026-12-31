@@ -250,7 +250,7 @@ extension AgentPaneE2ETests {
         XCTAssertFalse(AgentPaneChat.isHiddenRelay(try XCTUnwrap(site.entries.first { $0.from == source })), "the person can read it there")
         XCTAssertNil(ProjectNoteLine.lines(site.entries).values.first { $0.kind == .wrote }, "nor is it one of the site's own threads")
         XCTAssertEqual(asked(thread).map(\.name), ["Website"])
-        XCTAssertEqual(ProjectMessageGuard.exchanges(in: space.id), 0, "it counts between the projects, not inside this one")
+        XCTAssertEqual(ProjectMessageGuard.pairBounceCount(between: thread.projectKey, and: site.projectKey, in: space.id), 0, "it counts between the projects, not inside this one")
         XCTAssertEqual(ProjectMessageGuard.exchanges(between: space.id, and: other.id), 1)
 
         // The answer, as Aere's line says. Only that thread hears it.
@@ -512,7 +512,7 @@ extension AgentPaneE2ETests {
         let browser = try await paneCoordinator(controller, space.id, message: "Go")
         let mine = try projectMCP(browser), theirs = try projectMCP(site)
         ProjectMessageGuard.perMinute = 100
-        XCTAssertGreaterThan(ProjectMessageGuard.maxAcross, ProjectMessageGuard.maxExchanges, "projects can get something done together")
+        XCTAssertGreaterThan(ProjectMessageGuard.maxAcross, ProjectLoopFuse.maxPairBounces, "projects can get something done together")
         ProjectMessageGuard.maxAcross = 6
         for n in 1...3 {
             let ask = await projectCall(mine, "message_thread", ["project": "Website", "text": "question \(n)"])

@@ -921,11 +921,10 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(rig.launcher.clients.count, before + 2)
     }
 
-    /// (2026-12-29, review) Threads that a coordinator starts on what a first one found let it go on for longer, up to a point: one that
-    /// answers every note with a new thread stops, and its chat says so.
+    /// A coordinator that keeps starting a fresh autonomous thread for every note trips the fresh-thread loop fuse
+    /// even below the burst rate, posts a plain-English notice, and resumes cleanly once the person writes.
     func testAThreadForEveryNoteDoesNotGoOnForEver() async throws {
         _ = paneRig()
-        ProjectMessageGuard.mostAlone = 8
         let (controller, _, space, _) = try coordinatorProject("loop-site")
         let coordinator = try await paneCoordinator(controller, space.id, message: "Go")
         let mcp = try projectMCP(coordinator)
@@ -936,24 +935,29 @@ extension AgentPaneE2ETests {
         }
         var rounds = 0
         try await startOne(1)
-        func saysTheyWait() -> Int {
-            coordinator.entries.count { if case .notice(let text, _) = $0.kind { text == ProjectInbox.theyWait } else { false } }
+        func loopNotices() -> Int {
+            coordinator.entries.count {
+                if case .notice(let text, _) = $0.kind { text.contains("new threads spawned one after another") } else { false }
+            }
         }
-        while rounds < 16, ProjectInbox.deliverNotes(space.id) {
+        while rounds < 15, ProjectInbox.deliverNotes(space.id) {
             rounds += 1
             _ = await waitUntil(timeout: 10) { coordinator.phase == .ready }
             try await startOne(rounds + 1)
         }
-        XCTAssertEqual(rounds, 10, "two for the thread the person's message started, and the eight")
-        XCTAssertGreaterThan(rounds, ProjectInbox.maxNotesWithoutPerson)
+        XCTAssertEqual(rounds, 10, "1 user-started thread + 9 autonomous thread deliveries go through; the 10th autonomous trips")
         XCTAssertFalse(ProjectInbox.deliverNotes(space.id))
-        XCTAssertEqual(saysTheyWait(), 1)
-        // The person writes: it goes on.
+        if case .freshThreadLoop? = ProjectInbox.trippedFuse(in: space.id) {} else {
+            XCTFail("Expected freshThreadLoop, got \(String(describing: ProjectInbox.trippedFuse(in: space.id)))")
+        }
+        XCTAssertEqual(loopNotices(), 1)
+        // The person writes: fuse resets and queued updates go.
         XCTAssertTrue(coordinator.send("Keep going", context: [], contextNames: nil))
         _ = await waitUntil(timeout: 10) { coordinator.phase == .ready }
         ProjectInbox.deliverNotes(space.id)
         _ = await waitUntil(timeout: 10) { ProjectInbox.waitingNotes(in: space.id).isEmpty }
         XCTAssertTrue(ProjectInbox.waitingNotes(in: space.id).isEmpty)
+        XCTAssertNil(ProjectInbox.trippedFuse(in: space.id))
     }
 
     func testMessagesBetweenAgentsAreLimited() async throws {
@@ -983,33 +987,38 @@ extension AgentPaneE2ETests {
         let toCoordinator = await projectCall(oneMCP, "ask_coordinator", ["question": "question 5?"])
         XCTAssertFalse(toCoordinator.isError, toCoordinator.text)
 
-        // After 6 messages between threads with nothing from the person, more wait until the person writes.
+        // Different pairs don't share an arbitrary 6-message cap; only a rapid same-pair bounce loop trips.
         ProjectMessageGuard.perMinute = 100
         for n in 6...7 {
             let sent = await projectCall(oneMCP, "ask_coordinator", ["question": "question \(n)?"])
             XCTAssertFalse(sent.isError, sent.text)
         }
-        XCTAssertEqual(ProjectMessageGuard.exchanges(in: space.id), 6)
-        let stopped = await projectCall(oneMCP, "message_thread", ["thread": "t2", "text": "part 8"])
+        let two = try XCTUnwrap(ProjectSpaces.thread("t2", in: space.id))
+        for n in 4...9 {
+            let sent = await projectCall(oneMCP, "message_thread", ["thread": "t2", "text": "part \(n)"])
+            XCTAssertFalse(sent.isError, sent.text)
+        }
+        XCTAssertEqual(ProjectMessageGuard.pairBounceCount(between: one.projectKey, and: two.projectKey, in: space.id), 9)
+        let stopped = await projectCall(oneMCP, "message_thread", ["thread": "t2", "text": "part 10"])
         XCTAssertTrue(stopped.isError)
-        XCTAssertTrue(stopped.text.contains("no more until they do"), stopped.text)
-        // The coordinator isn't stopped (it answers the person's work).
+        XCTAssertTrue(stopped.text.contains("Paused:"), stopped.text)
+        // Another pair (coordinator <-> t2) isn't blocked by t1 <-> t2 bouncing.
         let fromCoordinator = await projectCall(mcp, "message_thread", ["thread": "t2", "text": "carry on"])
         XCTAssertFalse(fromCoordinator.isError, fromCoordinator.text)
-        // The person writes: threads may talk again.
+        // The person writes: pair fuse resets and threads may talk again.
         _ = await waitUntil(timeout: 10) { coordinator.phase == .ready && coordinator.queuedMessages.isEmpty }
         XCTAssertTrue(coordinator.send("Keep going", context: [], contextNames: nil))
-        XCTAssertEqual(ProjectMessageGuard.exchanges(in: space.id), 0)
-        let again = await projectCall(oneMCP, "message_thread", ["thread": "t2", "text": "part 9"])
+        XCTAssertEqual(ProjectMessageGuard.pairBounceCount(between: one.projectKey, and: two.projectKey, in: space.id), 0)
+        let again = await projectCall(oneMCP, "message_thread", ["thread": "t2", "text": "part 11"])
         XCTAssertFalse(again.isError, again.text)
 
         // A busy thread gets messages when its turn ends (in order).
-        let two = try XCTUnwrap(ProjectSpaces.thread("t2", in: space.id))
         _ = await waitUntil(timeout: 20) { two.queuedMessages.isEmpty && two.phase == .ready }
         let fromOne = two.entries.compactMap { entry -> String? in
             if case .user(let text, _) = entry.kind, entry.from == "thread t1" { return text } else { return nil }
         }
-        XCTAssertEqual(fromOne, ["the API shape, part 1", "the API shape, part 2", "the API shape, part 3", "part 9"])
+        XCTAssertEqual(fromOne, ["the API shape, part 1", "the API shape, part 2", "the API shape, part 3",
+                                 "part 4", "part 5", "part 6", "part 7", "part 8", "part 9", "part 11"])
     }
 
     // MARK: Hand to

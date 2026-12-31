@@ -17,11 +17,11 @@ struct ProjectSettingsScreen: View {
     @State private var settings: RemoteProjectSettings?
     /// That Mac was asked and said nothing.
     @State private var isSilent = false
-    /// The model whose choices are on screen.
-    @State private var opened: String?
-    /// The effort sheet currently open for a role option.
+    /// The model card whose picker sheet is open (`a16` Option A).
+    @State private var openedModel: ProjectModelCards.Card?
+    /// The effort sheet currently open for a role option (when > 4 choices or accessibility dynamic type).
     @State private var openedEffort: EffortAsk?
-    /// True once the user taps "Customize…" on the collapsed 1-row Models state (`a2` Option A).
+    /// True once the user taps "Customize" on the collapsed 1-row Models state (`a16` Option A).
     @State private var customizesModels = false
     @State private var picksIcon = false
 
@@ -35,6 +35,14 @@ struct ProjectSettingsScreen: View {
     }
     /// How many changes are on their way: what that Mac says meanwhile is from before them.
     @State private var going = 0
+    /// In-flight model changes keyed by slot ID (`"<role>.<agent>"`) to suppress stale effort bars while saving.
+    @State private var pendingModelRequests: [String: Int] = [:]
+    /// Monotonic counter for independent `look()` reads so they cannot overwrite active writes.
+    @State private var lookGeneration = 0
+    /// Monotonic counter incremented on every model/effort/reset write so recovery fetches never apply stale snapshots.
+    @State private var writeGeneration = 0
+    /// Monotonic counter uniquely identifying each model write.
+    @State private var modelWriteID = 0
     @State private var asksForNewChat = false
     /// The folder whose × was pressed.
     @State private var removes: RemoteProjectSettings.Folder?
@@ -66,14 +74,34 @@ struct ProjectSettingsScreen: View {
                 .animation(.fade, value: isSilent)
                 .animation(Feel.quiet.moving(isCalm) ?? .fade, value: picksIcon)
                 .motion(value: "\(settings?.folders?.map(\.path) ?? []) \(settings?.parts?.map(\.id) ?? []) \(settings?.allowed?.map(\.id) ?? [])")
-                .animation(Feel.quiet.moving(isCalm) ?? .fade, value: opened)
+                .animation(Feel.quiet.moving(isCalm) ?? .fade, value: customizesModels)
             }
             // Again when that Mac is back, when an agent there has said its models, when one was picked there, and when the instructions were saved.
             .task(id: "\(isThere) \(isSaving) \(link.agents?.count { link.options(for: $0.kind) != nil } ?? 0) \(found.threadModels?.sorted { $0.key < $1.key }.description ?? "") \(found.threadAgent ?? "")") { if isThere { await look() } }
             // Changed on that Mac, or from another phone, while this is open.
-            .onChange(of: link.setups[project]) { if going == 0, let new = link.setups[project] { take(new) } }
+            .onChange(of: link.setups[project]) {
+                if going == 0, pendingModelRequests.isEmpty, let new = link.setups[project] { take(new) }
+            }
             .onAppear { link.beginSettings(of: project) }
             .onDisappear { link.endSettings(of: project) }
+            .sheet(item: $openedModel) { card in
+                let defaultChoice = card.option.choices.first { $0.value.isEmpty }
+                let nonDefaultChoices = card.option.choices.filter { !$0.value.isEmpty }
+                let sheetOption = RemoteOption(id: card.option.id, name: card.option.name, kind: card.option.kind,
+                                               value: card.option.value, choices: nonDefaultChoices)
+                GroupedModelPickerSheet(
+                    title: card.role == "coordinator" ? "Coordinator \u{00B7} \(card.agentName)" : "\(card.agentName) threads",
+                    agentKind: card.agentKind,
+                    option: sheetOption,
+                    selected: card.option.value.isEmpty ? nil : card.option.value,
+                    allowsAutomatic: defaultChoice != nil,
+                    automaticTitle: defaultChoice?.name ?? "Automatic"
+                ) { chosen in
+                    pick(chosen ?? "", for: card.option)
+                }
+                .fontDesign(.rounded)
+                .tint(.ink)
+            }
             .sheet(item: $openedEffort) { ask in
                 EffortPickerSheet(title: ask.title, choices: ask.choices, selected: ask.selected) { chosen in
                     pickEffort(chosen ?? "", for: ask.optionID, model: ask.model)
@@ -104,8 +132,7 @@ struct ProjectSettingsScreen: View {
     @ViewBuilder private func all(of settings: RemoteProjectSettings, _ found: RemoteProject) -> some View {
         instructions(settings).disabled(!isThere || isSaving).transition(.opacity)
         if !settings.models.isEmpty {
-            heading("Models").padding(.top, 26)
-            modelsSection(of: settings, found).disabled(!isThere).transition(.opacity)
+            modelsSection(of: settings, found).padding(.top, 26).transition(.opacity)
         }
         if let all = settings.folders { folders(all).disabled(!isThere).transition(.opacity) }
         VStack(alignment: .leading, spacing: 0) {
@@ -129,8 +156,13 @@ struct ProjectSettingsScreen: View {
 
     private func look() async {
         isSilent = false
-        guard let new = await link.settings(of: project) else { return isSilent = settings == nil && !Task.isCancelled }
-        guard !Task.isCancelled else { return }
+        lookGeneration += 1
+        let myLook = lookGeneration
+        guard let new = await link.settings(of: project) else {
+            if myLook == lookGeneration, going == 0 { isSilent = settings == nil && !Task.isCancelled }
+            return
+        }
+        guard !Task.isCancelled, myLook == lookGeneration, going == 0, pendingModelRequests.isEmpty else { return }
         take(new)
     }
 
@@ -150,14 +182,13 @@ struct ProjectSettingsScreen: View {
             now(&new)
             settings = new
         }
+        lookGeneration += 1
+        writeGeneration += 1
         going += 1
         Task {
             let problem = await send()
             if let problem { app.editProblem = problem }
-            let there = going == 1 ? await link.settings(of: project) : nil
-            going -= 1
-            // (What it said meanwhile, where it didn't answer.)
-            if going == 0, let now = there ?? link.setups[project] { take(now) }
+            await settleWrite()
         }
     }
 
@@ -288,211 +319,157 @@ struct ProjectSettingsScreen: View {
         }
     }
 
-    // MARK: Models
-
-    private func isCustomized(_ settings: RemoteProjectSettings) -> Bool {
-        settings.usesCustomModels ?? settings.models.contains { !$0.value.isEmpty }
-    }
+    // MARK: Models (`a16` Option A)
 
     @ViewBuilder private func modelsSection(of settings: RemoteProjectSettings, _ found: RemoteProject) -> some View {
-        let customized = isCustomized(settings)
-        if !customized && !customizesModels {
-            let coord = settings.models.first { $0.id.hasPrefix("coordinator.") }?.id.split(separator: ".").dropFirst().joined(separator: ".")
-            let thread = settings.models.first { $0.id.hasPrefix("thread.") }?.id.split(separator: ".").dropFirst().joined(separator: ".")
-            let summary = [coord, thread].compactMap { kind in kind.flatMap { id in link.agents?.first { $0.kind == id }?.name } }.joined(separator: " \u{00B7} ")
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Using AI Agents defaults").bold()
-                    if !summary.isEmpty { Text(verbatim: summary).font(.subheadline).soft() }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                Button("Customize\u{2026}") {
-                    Keyboard.putAway()
-                    customizesModels = true
-                }
-                .buttonStyle(.inkSmall)
+        let cards = ProjectModelCards.from(settings: settings, agents: link.agents ?? [],
+                                           threadAgent: found.threadAgent,
+                                           pendingModelOptions: Set(pendingModelRequests.keys))
+        ProjectModelsSection(
+            cards: cards,
+            isExpanded: customizesModels,
+            isDisabled: !isThere,
+            onCustomize: { customizesModels = true },
+            onReset: { resetModels(of: settings) },
+            onPickModel: { card in openedModel = card },
+            onPickEffort: { effort, chosen in
+                pickEffort(chosen ?? "", for: effort.optionID, model: effort.model)
+            },
+            onOpenEffortSheet: { card, effort in
+                let label = card.role == "coordinator" ? "Coordinator" : card.agentName
+                openedEffort = EffortAsk(optionID: effort.optionID, model: effort.model,
+                                         title: "\(label) \(effort.title)",
+                                         choices: effort.choices, selected: effort.selected)
             }
-            .padding(.vertical, 6)
-            .frame(minHeight: 50)
-        } else {
-            HStack(spacing: 12) {
-                Text(customized ? "Custom for this project" : "Using AI Agents defaults")
-                    .font(.subheadline.bold())
-                    .soft()
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                Button("Use defaults") {
-                    resetModels(of: settings)
-                }
-                .buttonStyle(.word)
+        )
+    }
+
+    private func settleWrite(resetProblem: String? = nil, isReset: Bool = false) async {
+        // Only the last active write owns reconciliation; while it fetches, `going` stays >= 1 so any overlapping
+        // write bumps `writeGeneration`, decrements `going`, and lets this loop re-fetch a snapshot taken after it.
+        guard going == 1 else {
+            going -= 1
+            if isReset, resetProblem != nil { customizesModels = true }
+            return
+        }
+        while true {
+            let startedAt = writeGeneration
+            let now = await link.settings(of: project)
+            if startedAt != writeGeneration {
+                // If the newer write already finished its RPC while we fetched, loop once to re-fetch after it.
+                // If it is still in flight, hand reconciliation ownership to it without spinning.
+                if going == 1, pendingModelRequests.isEmpty { continue }
+                going -= 1
+                if isReset, resetProblem != nil { customizesModels = true }
+                return
             }
-            .padding(.bottom, 4)
-            ForEach(settings.models) { option in
-                model(option)
-                if let effortOpt = settings.modelEfforts?[option.id],
-                   let modelValue = effortOpt.line,
-                   effortOpt.choices.contains(where: { !$0.value.isEmpty }) {
-                    effortRow(option: option, effort: effortOpt, model: modelValue)
+            going -= 1
+            if going == 0, pendingModelRequests.isEmpty {
+                let reconciled = now ?? link.setups[project]
+                if let reconciled { take(reconciled) }
+                if isReset {
+                    let stillCustom = reconciled.map { ProjectModelCards.from(settings: $0, agents: link.agents ?? []).isCustomized } ?? false
+                    customizesModels = resetProblem != nil || stillCustom
                 }
+            } else if isReset, resetProblem != nil {
+                customizesModels = true
             }
+            return
         }
     }
 
     private func resetModels(of settings: RemoteProjectSettings) {
-        opened = nil
-        customizesModels = false
+        openedModel = nil
+        openedEffort = nil
+        lookGeneration += 1
+        writeGeneration += 1
+        going += 1
         Task {
+            var resetProblem: String?
             if settings.usesCustomModels != nil {
-                if let problem = await link.resetModels(of: project) { app.editProblem = problem }
+                resetProblem = await link.resetModels(of: project)
             } else {
+                // Legacy host without `resetModels`: clear every non-empty model and effort override explicitly.
                 for option in settings.models where !option.value.isEmpty {
                     if let problem = await link.pick(model: "", for: option.id, in: project) {
-                        app.editProblem = problem
+                        resetProblem = problem
                         break
                     }
                 }
+                if resetProblem == nil, let efforts = settings.modelEfforts {
+                    for (optionID, effortOpt) in efforts where !effortOpt.value.isEmpty {
+                        guard let model = effortOpt.line?.trimmingCharacters(in: .whitespacesAndNewlines), !model.isEmpty else {
+                            resetProblem = "Update Aere on \(link.name) to reset effort overrides."
+                            break
+                        }
+                        if let problem = await link.pick(effort: "", for: optionID, model: model, in: project) {
+                            resetProblem = problem
+                            break
+                        }
+                    }
+                }
             }
-            if let now = await link.settings(of: project) { self.settings = now }
+            if let resetProblem { app.editProblem = resetProblem }
+            await settleWrite(resetProblem: resetProblem, isReset: true)
         }
-    }
-
-    private func effortRow(option: RemoteOption, effort: RemoteOption, model: String) -> some View {
-        let liveChoices = effort.choices.filter { !$0.value.isEmpty }.map {
-            AgentModelEffort(value: $0.value, name: $0.name, description: $0.line)
-        }
-        let selected = effort.value.isEmpty ? nil : effort.value
-        let label = selected.flatMap { val in liveChoices.first { $0.value == val }?.name } ?? "Default"
-        return Button {
-            Keyboard.putAway()
-            openedEffort = EffortAsk(optionID: option.id, model: model, title: "\(option.name) \(effort.name)",
-                                     choices: liveChoices, selected: selected)
-        } label: {
-            ModelSummaryLine(title: "\(option.name) \(effort.name)", value: label)
-        }
-        .buttonStyle(.pressRow)
     }
 
     private func pickEffort(_ value: String, for optionID: String, model: String) {
+        guard pendingModelRequests[optionID] == nil,
+              !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              settings?.modelEfforts?[optionID]?.line == model else { return }
         if var effort = settings?.modelEfforts?[optionID] {
             effort.value = value
             settings?.modelEfforts?[optionID] = effort
         }
+        lookGeneration += 1
+        writeGeneration += 1
+        going += 1
         Task {
             if let problem = await link.pick(effort: value, for: optionID, model: model, in: project) {
                 app.editProblem = problem
             }
-            if let now = await link.settings(of: project) { settings = now }
+            await settleWrite()
         }
     }
 
-    @ViewBuilder private func model(_ option: RemoteOption) -> some View {
-        let isOpen = opened == option.id
-        Button {
-            // (The models would come below it.)
-            Keyboard.putAway()
-            opened = isOpen ? nil : option.id
-        } label: {
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 10) {
-                    Text(verbatim: option.name).bold().fixedSize()
-                    Spacer(minLength: 8)
-                    value(of: option, isOpen: isOpen).fixedSize()
-                }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: option.name).bold()
-                    value(of: option, isOpen: isOpen)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .padding(.vertical, 6)
-            .frame(minHeight: 48)
-            .contentShape(.rect)
-        }
-        .buttonStyle(.pressRow)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(option.name)
-        .accessibilityValue(option.choice?.name ?? option.value)
-        .accessibilityHint(isOpen ? "Hides the models" : "Shows the models")
-        if isOpen {
-            let defaults = option.choices.filter { $0.value.isEmpty }
-            let groups = option.menuGroups(of: option.choices.filter { !$0.value.isEmpty })
-            LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(defaults) { choice in
-                    let isPicked = choice.value == option.value
-                    Button { pick(choice.value, for: option) } label: {
-                        HStack(spacing: 12) {
-                            Text(verbatim: choice.name).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
-                            DrawnTick(isOn: isPicked, side: 20)
-                        }
-                        .padding(.leading, 14)
-                        .padding(.trailing, 4)
-                        .frame(minHeight: 46)
-                        .contentShape(.rect)
-                    }
-                    .buttonStyle(.pressRow)
-                    .accessibilityAddTraits(isPicked ? .isSelected : [])
-                }
-                if !defaults.isEmpty, !groups.isEmpty {
-                    Rectangle().fill(Color.line).frame(height: 1.5).padding(.leading, 14)
-                }
-                ForEach(Array(groups.enumerated()), id: \.offset) { groupIndex, group in
-                    if let title = group.title, !title.isEmpty {
-                        HStack(spacing: 6) {
-                            Text(verbatim: title)
-                                .font(.system(.caption, design: .rounded, weight: .heavy))
-                                .textCase(.uppercase)
-                                .soft()
-                            if group.isGo { OpenCodeGoBadge() }
-                        }
-                        .padding(.leading, 14)
-                        .padding(.top, groupIndex == 0 && defaults.isEmpty ? 6 : 12)
-                        .padding(.bottom, 2)
-                        .accessibilityAddTraits(.isHeader)
-                    }
-                    ForEach(group.choices) { choice in
-                        let isPicked = choice.value == option.value
-                        Button { pick(choice.value, for: option) } label: {
-                            HStack(spacing: 12) {
-                                Text(verbatim: choice.name).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
-                                DrawnTick(isOn: isPicked, side: 20)
-                            }
-                            .padding(.leading, 14)
-                            .padding(.trailing, 4)
-                            .frame(minHeight: 46)
-                            .contentShape(.rect)
-                        }
-                        .buttonStyle(.pressRow)
-                        .accessibilityAddTraits(isPicked ? .isSelected : [])
-                    }
-                }
-            }
-            .transition(.opacity)
-        }
-    }
-
-    private func value(of option: RemoteOption, isOpen: Bool) -> some View {
-        HStack(spacing: 8) {
-            Text(verbatim: option.choice?.name ?? option.value).font(.subheadline).soft().contentTransition(.opacity)
-            PenMark(.down, side: 12, weight: 3).rotationEffect(.degrees(isOpen ? 180 : 0)).opacity(0.7)
-        }
-    }
-
-    /// At once, as in the card of a message box.
+    /// At once, as in the card of a message box. Suppresses the previous model's effort option until reconciled.
     private func pick(_ value: String, for option: RemoteOption) {
-        opened = nil
-        func show(_ value: String) {
+        openedModel = nil
+        openedEffort = nil
+        let previousValue = option.value
+        let previousEffort = settings?.modelEfforts?[option.id]
+        func show(_ newValue: String, effort: RemoteOption?) {
             guard let index = settings?.models.firstIndex(where: { $0.id == option.id }) else { return }
-            settings?.models[index].value = value
+            settings?.models[index].value = newValue
+            if let effort {
+                settings?.modelEfforts?[option.id] = effort
+            } else {
+                settings?.modelEfforts?.removeValue(forKey: option.id)
+            }
         }
         // (Picked for another agent than the threads have, it makes that one theirs.)
         let used = link.project(project)?.threadAgent
         guard value != option.value || used != nil && option.id.hasPrefix("thread.") && option.id != "thread.\(used ?? "")" else { return }
-        show(value)
+        lookGeneration += 1
+        writeGeneration += 1
+        modelWriteID += 1
+        let myWriteID = modelWriteID
+        pendingModelRequests[option.id] = myWriteID
+        going += 1
+        show(value, effort: nil)
         Task {
-            if let problem = await link.pick(model: value, for: option.id, in: project) {
-                show(option.value)
+            let problem = await link.pick(model: value, for: option.id, in: project)
+            if let problem {
+                if pendingModelRequests[option.id] == myWriteID {
+                    show(previousValue, effort: previousEffort)
+                }
                 app.editProblem = problem
             }
-            if let now = await link.settings(of: project) { settings = now }
+            if pendingModelRequests[option.id] == myWriteID {
+                pendingModelRequests.removeValue(forKey: option.id)
+            }
+            await settleWrite()
         }
     }
 }

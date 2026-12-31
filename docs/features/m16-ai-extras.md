@@ -86,7 +86,9 @@ went on are left alone until their title changes.
 - `<storage root>/TabTitles/<profile uuid>.json`, folder 0700, file 0600, at most 4 MB and 5,000 entries, written 0.4 s after a change. Reading
   and writing happen off the main actor in one serial queue.
 - **A damaged file must not reach the sidebar** (#855): entries are bounded and free of control and direction characters, and a linked
-  folder is never written through. A file that can't be read is copied to `<uuid>.unreadable`, and sync asks iCloud for the names (#2412).
+  folder is never written through. A file that can't be read is copied to `<uuid>.unreadable`, and a `<uuid>.lost` recovery state (listing
+  any names explicitly cleared during recovery) persists until Sync finishes applying iCloud's names and the recovered JSON file has been
+  durably written (`TabTitleFile.write(...) -> Bool`, #2412, #2640). Startup orphan cleanup checks `.json`, `.unreadable`, and `.lost` files.
 - Nothing is written for a profile before its file was read (#832). A tab that moves to another profile takes its title along, and a file's
   entries for another profile's tabs are ignored (#856).
 - **Pruned:** entries of tabs that are gone, titles the page replaced (not while it loads or sleeps), and files of deleted profiles. A *name*

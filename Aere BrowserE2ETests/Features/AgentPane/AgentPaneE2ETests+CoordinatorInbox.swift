@@ -731,8 +731,8 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 8) { ProjectInbox.waitingNotes(in: space.id).isEmpty && coordinator.phase == .ready }
         XCTAssertTrue(ProjectInbox.waitingNotes(in: space.id).isEmpty, "delivered once its turn ended")
 
-        // No more than a few without the person: then they wait until the person writes.
-        ProjectInbox.maxNotesWithoutPerson = 2
+        // Rapid same-thread bouncing trips the loop fuse until the person writes.
+        ProjectLoopFuse.maxPairBounces = 3
         _ = await waitUntil(timeout: 5) { coordinator.phase == .ready }
         ProjectInbox.personWrote(in: space.id)
         for n in 1...2 {
@@ -742,9 +742,11 @@ extension AgentPaneE2ETests {
         ProjectInbox.tellCoordinator(about: thread, what: "reported", text: "held")
         try? await Task.sleep(for: .milliseconds(800))
         XCTAssertEqual(ProjectInbox.waitingNotes(in: space.id).count, 1, "held until the person writes")
+        XCTAssertNotNil(ProjectInbox.trippedFuse(in: space.id))
         XCTAssertTrue(coordinator.send("ok", context: [], contextNames: nil))
         _ = await waitUntil(timeout: 10) { ProjectInbox.waitingNotes(in: space.id).isEmpty && coordinator.phase == .ready }
         XCTAssertTrue(ProjectInbox.waitingNotes(in: space.id).isEmpty, "the person wrote: it goes")
+        XCTAssertNil(ProjectInbox.trippedFuse(in: space.id))
         // (Agent experience PR A) There is no switch to stop the coordinator hearing about its threads any more.
     }
 
@@ -832,22 +834,20 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 0.8) { waiting() == 0 }
         XCTAssertEqual(waiting(), 1, "held for the first thread")
         ProjectInbox.maxHold = 1
-        let counted = ProjectInbox.countedNotes(in: space.id)
         _ = await waitUntil(timeout: 5) { told().count == 6 && coordinator.phase == .ready }
         XCTAssertEqual(told().count, 6, "\(told())")
         XCTAssertTrue(thread.isBusy, "it still works")
-        XCTAssertEqual(ProjectInbox.countedNotes(in: space.id), counted + 1)
+        XCTAssertNil(ProjectInbox.trippedFuse(in: space.id))
 
-        // What the thread at work beside it says soon after belongs to the same round: the loop guard counts it once.
+        // Branch-check lines don't count as thread bounces, and distinct rounds deliver without pausing.
         ProjectInbox.maxSettle = 0.5
-        for (n, more) in [(7, 1), (8, 2)] {
-            // (Its report has the others' branches looked at: a line about one of those isn't that thread speaking.)
+        for n in [7, 8] {
             ProjectInbox.tellCoordinator(about: second, what: ProjectInbox.branchChecked("aere/second"),
                                           text: "Merges cleanly into main.", isBranch: true)
-            ProjectInbox.tellCoordinator(about: thread, what: "reported", text: "The first piece is done, too.")
+            ProjectInbox.tellCoordinator(about: thread, what: "reported", text: "The first piece round \(n) is done.")
             _ = await waitUntil(timeout: 5) { told().count == n && coordinator.phase == .ready }
             XCTAssertEqual(told().count, n, "\(told())")
-            XCTAssertEqual(ProjectInbox.countedNotes(in: space.id), counted + more, "only the first time")
+            XCTAssertNil(ProjectInbox.trippedFuse(in: space.id))
         }
         thread.cancel()
         _ = await waitUntil(timeout: 5) { !thread.isBusy }

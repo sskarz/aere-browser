@@ -191,7 +191,7 @@ final class ContextBudgetUnitTests: AereUnitTestCase {
 
         // A full batch of thread notes (the coordinator's extra turn) stays small: details come from read_thread.
         let long = String(repeating: "word ", count: 400)
-        let lines = (1...ProjectInbox.maxNotesWithoutPerson).map {
+        let lines = (1...6).map {
             ProjectInbox.noteLine(thread: "t\($0) · A thread with a fairly long title for its work", agent: "Claude Code",
                                   what: "reported", waits: $0 == 1, outcome: long)
         }

@@ -105,7 +105,8 @@ final class ArtifactCardView: PressableRowView {
         ctx.setStrokeColor((isHovering ? AereTheme.Swatch.inkSecondary : AereTheme.Swatch.rule).cgColor(dark: dark))
         ctx.setLineWidth(1.2)
         ctx.strokePath()
-        if style == .shelf, item.isNew, tick == nil { drawNew(dark: dark, ctx: ctx) }
+        if item.isPinned { drawPin(dark: dark, ctx: ctx) }
+        if style == .shelf, item.isNew, tick == nil { drawNew(dark: dark, ctx: ctx, shifted: item.isPinned) }
         if let tick { drawTick(tick, ctx: ctx, dark: dark, seed: seed) }
     }
 
@@ -170,12 +171,36 @@ final class ArtifactCardView: PressableRowView {
         }
     }
 
+    /// Subtle pin mark at the picture's top left for pinned foundation artifacts.
+    private func drawPin(dark: Bool, ctx: CGContext) {
+        let box = CGRect(x: 8, y: 8, width: 18, height: 18)
+        ctx.addPath(CGPath(roundedRect: box, cornerWidth: 6, cornerHeight: 6, transform: nil))
+        ctx.setFillColor(AereTheme.Swatch.card.cgColor(dark: dark))
+        ctx.fillPath()
+        ctx.addPath(CGPath(roundedRect: box.insetBy(dx: 0.5, dy: 0.5), cornerWidth: 5.5, cornerHeight: 5.5, transform: nil))
+        ctx.setStrokeColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark))
+        ctx.setLineWidth(1)
+        ctx.strokePath()
+        if let symbol = NSImage(systemSymbolName: "pin.fill", accessibilityDescription: nil) {
+            let tinted = symbol.withSymbolConfiguration(.init(pointSize: 9.5, weight: .semibold)) ?? symbol
+            let tint = AereTheme.Swatch.accent.resolved(dark: dark)
+            let drawRect = NSRect(x: box.midX - 5, y: box.midY - 5, width: 10, height: 10)
+            let painted = NSImage(size: drawRect.size, flipped: false) { rect in
+                tinted.draw(in: rect)
+                tint.set()
+                rect.fill(using: .sourceAtop)
+                return true
+            }
+            painted.draw(in: drawRect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+        }
+    }
+
     /// (Roomier project page) "New", at the picture's top left: its thread finished and wasn't looked at since.
-    private func drawNew(dark: Bool, ctx: CGContext) {
+    private func drawNew(dark: Bool, ctx: CGContext, shifted: Bool = false) {
         let label = NSAttributedString(string: "New", attributes: [.font: AereTheme.nsBodyFont(size: 11.5, weight: .semibold),
                                                                    .foregroundColor: AereTheme.Swatch.card.resolved(dark: dark)])
         let size = label.size()
-        let box = CGRect(x: 8, y: 8, width: ceil(size.width) + 14, height: 18)
+        let box = CGRect(x: shifted ? 30 : 8, y: 8, width: ceil(size.width) + 14, height: 18)
         ctx.addPath(CGPath(roundedRect: box, cornerWidth: 6, cornerHeight: 6, transform: nil))
         ctx.setFillColor(AereTheme.Swatch.unread.cgColor(dark: dark))
         ctx.fillPath()

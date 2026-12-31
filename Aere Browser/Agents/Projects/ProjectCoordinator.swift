@@ -188,6 +188,28 @@ nonisolated struct ProjectChatRecord: Codable, Equatable, Sendable {
     var tokens: RemoteUsage.TokenTotals?
     /// Monotonic token ledger preserving session ID baseline so resuming never double-counts.
     var tokenLedger: AgentChatTokenLedger?
+    /// Saved state of an in-progress `openForms` question run (Codex `request_user_input_async`).
+    /// Sensitive answers (`question.hidesAnswer`) are always scrubbed before persistence.
+    struct SavedOpenForm: Codable, Equatable, Sendable {
+        var id: String
+        var text: String
+        var questions: [AgentChatQuestion]
+        var answers: [[String]?]
+        var askedIndices: [Int]
+        var index: Int
+        /// Index into `record.entries` of the agent message row marked `isOnCard` (nil if trimmed or unavailable).
+        var entryIndex: Int?
+    }
+
+    /// Waiting `ask_person` questions still unanswered when the chat was saved (nil when none or resolved).
+    var waitingQuestions: [AgentChatQuestion]? = nil
+    /// Waiting `openForms` question runs still unanswered when the chat was saved (nil when none or resolved).
+    var waitingForms: [SavedOpenForm]? = nil
+    /// Exact queue order of waiting cards (`"q:<idx>"` for `waitingQuestions`, `"f:<idx>"` for `waitingForms`).
+    var waitingOrder: [String]? = nil
+    /// Original workbench folder layout (source paths, copy modes, subpaths, entry names) so reopening a finished multi-folder
+    /// thread after its workbench is removed never substitutes the project's current folders, copy modes, or entry names.
+    var workbenchLayout: [AgentChatWorkplace.Part]? = nil
     var updatedAt: Date
     var entries: [Entry] = []
 
@@ -365,6 +387,17 @@ enum ProjectChatStore {
     /// Also one saved when it kept fewer.
     static func isTrimmedNotice(_ text: String) -> Bool { text.hasPrefix(trimmedStart) }
 
+    /// Maps an in-memory entry ID to its saved index in `stored(entries, limit:)`, or nil if trimmed out.
+    static func storedEntryIndex(for entryID: Int, in entries: [AgentPaneEntry], limit: Int = ProjectChatRecord.maxEntries) -> Int? {
+        let isTrimmed = entries.count > limit || entries.contains { if case .notice(let text, _) = $0.kind { isTrimmedNotice(text) } else { false } }
+        let headCount = isTrimmed ? 1 : 0
+        let kept = entries.suffix(limit - headCount).filter { entry in
+            if case .notice(let text, _) = entry.kind { !isTrimmedNotice(text) } else { true }
+        }
+        guard let offset = kept.firstIndex(where: { $0.id == entryID }) else { return nil }
+        return headCount + offset
+    }
+
     static func stored(_ entries: [AgentPaneEntry], limit: Int = ProjectChatRecord.maxEntries) -> [ProjectChatRecord.Entry] {
         // (PR 97 review) Past the cap, the oldest go, and the chat says so where they were.
         let isTrimmed = entries.count > limit || entries.contains { if case .notice(let text, _) = $0.kind { isTrimmedNotice(text) } else { false } }
@@ -387,7 +420,13 @@ enum ProjectChatStore {
                              typed: entry.typed.map(clip), folds: entry.foldsAnswer ? true : nil, replyTo: remappedReply)
             case .agent(let text): return .init(type: "agent", text: clip(text))
             case .notice(let text, let problem): return .init(type: "notice", text: clip(text), problem: problem)
-            case .activity(let activity): return .init(type: "activity", text: activity.summary)
+            case .activity(let activity):
+                if activity.isRunning {
+                    var stopped = activity
+                    stopped.stop(interrupted: true)
+                    return .init(type: "activity", text: stopped.summary)
+                }
+                return .init(type: "activity", text: activity.summary)
             case .card(let card): return .init(type: "card", text: "", card: card)
             }
         }
@@ -445,7 +484,8 @@ enum ProjectChatStore {
                 kept.append((oldIndex, (.notice(text: entry.text, isProblem: entry.problem ?? false), nil, nil, nil, false, nil)))
             case "activity":
                 if !entry.text.isEmpty {
-                    kept.append((oldIndex, (.notice(text: "\(savedStepsPrefix)\(entry.text)", isProblem: false), nil, nil, nil, false, nil)))
+                    let text = entry.text == "Working…" ? "Stopped" : entry.text
+                    kept.append((oldIndex, (.notice(text: "\(savedStepsPrefix)\(text)", isProblem: false), nil, nil, nil, false, nil)))
                 }
             case "card":
                 if let card = entry.card {
@@ -1089,6 +1129,16 @@ enum ProjectCoordinator {
         record.branch = chat.workplace.branch ?? old?.branch
         record.folders = kept.addedFolders.isEmpty ? nil : kept.addedFolders
         record.realFolders = kept.workplace.realFolders.isEmpty ? nil : kept.workplace.realFolders
+        if kept.workplace.mode == .workbench, let parts = kept.workplace.parts, !parts.isEmpty {
+            record.workbenchLayout = parts.map {
+                AgentChatWorkplace.Part(folder: $0.folder.standardizedFileURL, ownCopy: $0.ownCopy,
+                                        entryName: $0.entryName ?? $0.entry?.lastPathComponent,
+                                        subpath: $0.subpath, copyFellBack: $0.copyFellBack,
+                                        requiresOwnCopy: $0.requiresOwnCopy)
+            }
+        } else {
+            record.workbenchLayout = kept.savedWorkbenchLayout ?? old?.workbenchLayout
+        }
         record.tokens = chat.tokenLedger.isEmpty ? nil : chat.tokenLedger.total
         record.tokenLedger = chat.tokenLedger.isEmpty ? nil : chat.tokenLedger
         record.origin = chat.isCoordinator ? nil : chat.threadOrigin
@@ -1098,7 +1148,18 @@ enum ProjectCoordinator {
             earlier.append(session)
         }
         record.earlierSessions = earlier.isEmpty ? nil : Array(earlier.suffix(ProjectChatRecord.maxEarlierSessions))
-        record.entries = ProjectChatStore.stored(chat.entriesToSave)
+        let savedEntries = chat.entriesToSave
+        record.entries = ProjectChatStore.stored(savedEntries)
+        if record.resolved {
+            record.waitingQuestions = nil
+            record.waitingForms = nil
+            record.waitingOrder = nil
+        } else {
+            let waiting = chat.waitingState(in: savedEntries)
+            record.waitingQuestions = waiting.questions.isEmpty ? nil : waiting.questions
+            record.waitingForms = waiting.forms.isEmpty ? nil : waiting.forms
+            record.waitingOrder = waiting.order.isEmpty ? nil : waiting.order
+        }
         ProjectChatStore.save(record)
     }
 
@@ -1118,6 +1179,9 @@ enum ProjectCoordinator {
         record.resolved = true
         record.isUnseen = nil
         record.resolvedNote = note
+        record.waitingQuestions = nil
+        record.waitingForms = nil
+        record.waitingOrder = nil
         ProjectChatStore.save(record)
         ThreadStatusLines.forget(chat.projectKey)  // a finished thread isn't still "running the tests"
         ProjectSpaces.changed()
@@ -1143,6 +1207,9 @@ enum ProjectCoordinator {
         record.resolved = true
         record.isUnseen = nil
         record.resolvedNote = note
+        record.waitingQuestions = nil
+        record.waitingForms = nil
+        record.waitingOrder = nil
         record.settledPulls = Array(Set((record.settledPulls ?? []) + pulls)).sorted()
         ProjectChatStore.save(record)
         ThreadStatusLines.forget(key)
@@ -1293,15 +1360,122 @@ enum ProjectCoordinator {
 
 // MARK: - Agents messaging each other
 
+/// Deterministic stuck-loop and flood fuse shared by `ProjectInbox` (thread-to-coordinator updates)
+/// and `ProjectMessageGuard` (agent-to-agent messages). Healthy multi-thread work runs without an
+/// arbitrary session cap; only rapid bouncing, consecutive nearly-identical loops, or abnormal bursts pause.
+@MainActor
+enum ProjectLoopFuse {
+    /// Updates from the same thread or messages between the same agent pair allowed inside `pairWindow`
+    /// before tripping the rapid-bounce fuse (the Nth event trips).
+    static var maxPairBounces = 10
+    static var pairWindow: TimeInterval = 300
+
+    /// Consecutive nearly identical outcomes/errors from the same thread (or messages from the same pair)
+    /// before tripping (the Nth consecutive match trips).
+    static var maxRepeatedOutcomes = 6
+
+    /// Project-wide coordinator update deliveries allowed inside `burstWindow` before tripping (the Nth trips).
+    static var maxDeliveriesInBurst = 20
+    static var burstWindow: TimeInterval = 180
+
+    /// Maximum causal depth of threads spawned serially one after another without the person writing.
+    /// Parallel siblings started in the same turn share the same depth and never advance this counter.
+    static var maxCausalThreadDepth = 10
+
+    enum Reason: Equatable, Hashable, Sendable {
+        case rapidThreadBounce(label: String, count: Int, windowSeconds: Int)
+        case rapidPairBounce(count: Int, windowSeconds: Int)
+        case repeatedOutcome(label: String, count: Int)
+        case repeatedMessages(count: Int)
+        case burstFlood(count: Int, windowSeconds: Int)
+        case freshThreadLoop(depth: Int)
+
+        var shortTitle: String {
+            switch self {
+            case .rapidThreadBounce, .rapidPairBounce: "Loop paused"
+            case .repeatedOutcome, .repeatedMessages: "Repeated loop paused"
+            case .burstFlood: "Update flood paused"
+            case .freshThreadLoop: "Thread loop paused"
+            }
+        }
+
+        var explanation: String {
+            switch self {
+            case .rapidThreadBounce(let label, let count, let windowSeconds):
+                let mins = max(1, Int((Double(windowSeconds) / 60).rounded()))
+                return "Paused automatic thread updates: \(label) bounced \(count) times in \(mins) minute\(mins == 1 ? "" : "s"). Write to resume."
+            case .rapidPairBounce(let count, let windowSeconds):
+                let mins = max(1, Int((Double(windowSeconds) / 60).rounded()))
+                return "Stopped agent-to-agent messages: this pair bounced \(count) times in \(mins) minute\(mins == 1 ? "" : "s"). Write to resume."
+            case .repeatedOutcome(let label, let count):
+                return "Paused automatic thread updates: \(label) repeated the same outcome \(count) times in a row. Write to resume."
+            case .repeatedMessages(let count):
+                return "Stopped agent-to-agent messages: this pair repeated the same message \(count) times in a row. Write to resume."
+            case .burstFlood(let count, let windowSeconds):
+                let mins = max(1, Int((Double(windowSeconds) / 60).rounded()))
+                return "Paused automatic thread updates: \(count) updates arrived in \(mins) minute\(mins == 1 ? "" : "s") (rapid flood). Write to resume."
+            case .freshThreadLoop(let depth):
+                return "Paused automatic thread updates: \(depth) new threads spawned one after another without you writing. Write to resume."
+            }
+        }
+
+        var messageRefusal: String {
+            switch self {
+            case .rapidPairBounce(let count, let windowSeconds):
+                let mins = max(1, Int((Double(windowSeconds) / 60).rounded()))
+                return "Paused: these agents exchanged \(count) messages in \(mins) minute\(mins == 1 ? "" : "s") without the person writing. Use report to tell them where things stand."
+            case .repeatedMessages(let count):
+                return "Paused: these agents sent the same message \(count) times in a row without the person writing. Use report to tell them where things stand."
+            case .rapidThreadBounce(let label, let count, let windowSeconds):
+                let mins = max(1, Int((Double(windowSeconds) / 60).rounded()))
+                return "Paused: \(label) bounced \(count) times in \(mins) minute\(mins == 1 ? "" : "s") without the person writing. Use report to tell them where things stand."
+            case .repeatedOutcome(let label, let count):
+                return "Paused: \(label) repeated the same outcome \(count) times in a row without the person writing. Use report to tell them where things stand."
+            case .burstFlood(let count, let windowSeconds):
+                let mins = max(1, Int((Double(windowSeconds) / 60).rounded()))
+                return "Paused: \(count) updates arrived in \(mins) minute\(mins == 1 ? "" : "s") without the person writing. Use report to tell them where things stand."
+            case .freshThreadLoop(let depth):
+                return "Paused: \(depth) new threads spawned one after another without the person writing. Use report to tell them where things stand."
+            }
+        }
+    }
+
+    /// Normalizes an outcome/error/message string so casing, whitespace, punctuation, timestamps,
+    /// UUIDs, hex pointers, PIDs, and elapsed durations don't evade repeated-loop detection, while
+    /// distinct identifiers like PR numbers ("PR 551" vs "PR 552") or step counts stay distinct.
+    nonisolated static func normalize(_ raw: String) -> String {
+        var text = raw.lowercased()
+        text = text.replacingOccurrences(of: #"\b\d{4}-\d{2}-\d{2}[t ]\d{2}:\d{2}:\d{2}(?:\.\d+)?z?\b"#, with: " ", options: .regularExpression)
+        text = text.replacingOccurrences(of: #"\b\d{2}:\d{2}:\d{2}(?:\.\d+)?\b"#, with: " ", options: .regularExpression)
+        text = text.replacingOccurrences(of: #"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b"#, with: " ", options: .regularExpression)
+        text = text.replacingOccurrences(of: #"\b0x[0-9a-f]+\b"#, with: " ", options: .regularExpression)
+        text = text.replacingOccurrences(of: #"\bpid[:=\s]+\d+\b"#, with: "pid", options: .regularExpression)
+        text = text.replacingOccurrences(of: #"\b\d+(?:\.\d+)?\s*(?:ms|secs?|seconds?|mins?|minutes?|s)\b"#, with: " ", options: .regularExpression)
+        text = text.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+        let trimSet = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ".!?;:,"))
+        let trimmed = text.trimmingCharacters(in: trimSet)
+        return trimmed.isEmpty ? "(empty)" : trimmed
+    }
+
+    static func resetForTests() {
+        maxPairBounces = 10
+        pairWindow = 300
+        maxRepeatedOutcomes = 6
+        maxDeliveriesInBurst = 20
+        burstWindow = 180
+        maxCausalThreadDepth = 10
+    }
+}
+
 /// Limits on messages between agents of a project (message_thread, ask_coordinator), so that no two of them go on for ever:
-/// at most `perMinute` from one to the same other one; an exact repeat of the last message to the same chat is dropped; after
-/// `maxExchanges` messages from threads with nothing from the person (or two for each thread that wrote, when that is more: `allowance`),
-/// further ones are refused until the person writes. (2026-12-29) They no longer depend on how many threads a project has:
-/// a coordinator may write to forty of them in one turn, and each of those may ask it something.
+/// at most `perMinute` from one to the same other one; an exact repeat of the last message to the same chat is dropped;
+/// inside a project, `ProjectLoopFuse` pauses rapid same-pair ping-pong (`maxPairBounces` in `pairWindow`) and consecutive
+/// nearly identical messages (`maxRepeatedOutcomes`); across projects, `maxAcross` / `maxAcrossInAll` keep a safety ceiling.
 @MainActor
 enum ProjectMessageGuard {
     static var perMinute = 3
-    static var maxExchanges = 6
+    static var maxTrackedPairs = 200
+    static var inactiveRetention: TimeInterval = 3600
     /// (2026-12-29) Between two sides that aren't one project (two projects, or a project and a chat outside projects), and
     /// for one side with all the others together: enough for work done together, and still an end to it.
     static var maxAcross = 20
@@ -1309,62 +1483,184 @@ enum ProjectMessageGuard {
     /// When each wrote to each ("sender>target").
     private static var sent: [String: [Date]] = [:]
     private static var last: [String: String] = [:]
-    private static var exchanges: [UUID: Int] = [:]
-    /// The threads that sent those.
-    private static var writers: [UUID: Set<UUID>] = [:]
-    /// The threads started since then without the person (`threadStarted`).
-    private static var startedAlone: [UUID: Set<UUID>] = [:]
+    /// Directed keys ("sender>target") owned by each project for bounded eviction and project-deletion cleanup.
+    private static var directedByProject: [UUID: Set<String>] = [:]
+    private static var directedLastSeen: [UUID: [String: Date]] = [:]
+    /// Symmetric pair timestamps inside `ProjectLoopFuse.pairWindow`, scoped per project.
+    private static var pairBounces: [UUID: [Set<UUID>: [Date]]] = [:]
+    /// Latched pair trips: stay stopped until the person writes in the project (never expire on rolling window).
+    private static var trippedPairs: [UUID: [Set<UUID>: ProjectLoopFuse.Reason]] = [:]
+    /// Consecutive normalized message streaks per directed "sender>target", scoped per project.
+    private static var messageStreaks: [UUID: [String: (normalized: String, count: Int)]] = [:]
     /// (2026-12-24) Messages between two sides, both ways together, since the person last wrote in either. A side is a
     /// project (all its chats), or a chat outside projects (its `projectKey`).
     private static var across: [Set<UUID>: Int] = [:]
 
-    enum Verdict: Equatable { case ok, duplicate, tooMany(String), stopped }
+    enum Verdict: Equatable { case ok, duplicate, tooMany(String), stopped, tripped(ProjectLoopFuse.Reason) }
 
     static func check(from sender: AgentPaneChat, to target: UUID, text: String, project: UUID, otherProject: UUID? = nil,
                       now: Date = Date()) -> Verdict {
-        if last["\(sender.projectKey)>\(target)"] == text { return .duplicate }
-        // (2026-12-24) A coordinator isn't stopped in its own project, but two of them could go on for ever.
+        let directed = "\(sender.projectKey)>\(target)"
+        let pair: Set<UUID> = [sender.projectKey, target]
+        if otherProject == nil, let latched = trippedPairs[project]?[pair] {
+            return .tripped(latched)
+        }
+        if last[directed] == text { return .duplicate }
         if let otherProject {
             if exchanges(between: project, and: otherProject) >= maxAcross || exchangesAcross(project) >= maxAcrossInAll { return .stopped }
-        } else if !sender.isCoordinator,
-                  (exchanges[project] ?? 0) >= allowance(maxExchanges, for: (writers[project] ?? []).union([sender.projectKey]), in: project) {
-            return .stopped
+        } else {
+            let recentPair = (pairBounces[project]?[pair] ?? []).filter { now.timeIntervalSince($0) < ProjectLoopFuse.pairWindow }
+            if recentPair.count + 1 >= ProjectLoopFuse.maxPairBounces {
+                let reason = ProjectLoopFuse.Reason.rapidPairBounce(count: recentPair.count + 1, windowSeconds: Int(ProjectLoopFuse.pairWindow))
+                trippedPairs[project, default: [:]][pair] = reason
+                return .tripped(reason)
+            }
+            let normalized = ProjectLoopFuse.normalize(text)
+            if let streak = messageStreaks[project]?[directed], streak.normalized == normalized,
+               streak.count + 1 >= ProjectLoopFuse.maxRepeatedOutcomes {
+                let reason = ProjectLoopFuse.Reason.repeatedMessages(count: streak.count + 1)
+                trippedPairs[project, default: [:]][pair] = reason
+                return .tripped(reason)
+            }
         }
-        let recent = (sent["\(sender.projectKey)>\(target)"] ?? []).filter { now.timeIntervalSince($0) < 60 }
+        let recent = (sent[directed] ?? []).filter { now.timeIntervalSince($0) < 60 }
         if recent.count >= perMinute { return .tooMany("you've sent it \(perMinute) messages in the last minute") }
         return .ok
     }
 
-    /// How many times agents may go on without the person: `least`, or twice for each of the `threads` that take part. Those
-    /// the coordinator started on its own meanwhile (after a first one's report, say) add `mostAlone` at most: one that answers
-    /// every note with a new thread would never stop.
-    static func allowance(_ least: Int, for threads: Set<UUID>, in project: UUID) -> Int {
-        let alone = threads.intersection(startedAlone[project] ?? []).count
-        return max(least, 2 * (threads.count - alone) + min(2 * alone, mostAlone))
-    }
-    static var mostAlone = 40
-
-    /// A thread started. What its coordinator does about its threads' notes and questions, it does on its own.
-    static func threadStarted(_ thread: UUID, by coordinator: AgentPaneChat, in project: UUID) {
-        guard let from = coordinator.newestMessage?.from, from == AgentPaneChat.aereNoteSource || from.hasPrefix("thread ") else { return }
-        startedAlone[project, default: []].insert(thread)
-    }
-
-    /// The person, or another project's coordinator, wrote: what is there now is part of what they want.
-    static func startCounting(in project: UUID) { startedAlone[project] = nil }
-
     static func record(from sender: AgentPaneChat, to target: UUID, text: String, project: UUID, otherProject: UUID? = nil,
                        now: Date = Date()) {
         if let otherProject { across[[project, otherProject], default: 0] += 1 }
-        let pair = "\(sender.projectKey)>\(target)"
-        last[pair] = text
-        sent[pair] = (sent[pair] ?? []).filter { now.timeIntervalSince($0) < 60 } + [now]
-        guard otherProject == nil, !sender.isCoordinator else { return }
-        exchanges[project, default: 0] += 1
-        writers[project, default: []].insert(sender.projectKey)
+        let directed = "\(sender.projectKey)>\(target)"
+        last[directed] = text
+        sent[directed] = (sent[directed] ?? []).filter { now.timeIntervalSince($0) < 60 } + [now]
+        directedByProject[project, default: []].insert(directed)
+        directedLastSeen[project, default: [:]][directed] = now
+        guard otherProject == nil else {
+            pruneInactive(in: project, now: now)
+            return
+        }
+        let pair: Set<UUID> = [sender.projectKey, target]
+        var bounces = pairBounces[project] ?? [:]
+        bounces[pair] = (bounces[pair] ?? []).filter { now.timeIntervalSince($0) < ProjectLoopFuse.pairWindow } + [now]
+        pairBounces[project] = bounces
+        let normalized = ProjectLoopFuse.normalize(text)
+        var streaks = messageStreaks[project] ?? [:]
+        if let current = streaks[directed], current.normalized == normalized {
+            streaks[directed] = (normalized, current.count + 1)
+        } else {
+            streaks[directed] = (normalized, 1)
+        }
+        messageStreaks[project] = streaks
+        pruneInactive(in: project, now: now)
     }
 
-    static func exchanges(in project: UUID) -> Int { exchanges[project] ?? 0 }
+    static func pairBounceCount(between a: UUID, and b: UUID, in project: UUID, now: Date = Date()) -> Int {
+        (pairBounces[project]?[[a, b]] ?? []).filter { now.timeIntervalSince($0) < ProjectLoopFuse.pairWindow }.count
+    }
+
+    static func trippedPairReason(between a: UUID, and b: UUID, in project: UUID) -> ProjectLoopFuse.Reason? {
+        trippedPairs[project]?[[a, b]]
+    }
+
+    static func trackedCountsForTests(in project: UUID) -> (pairBounces: Int, messageStreaks: Int, trippedPairs: Int, directed: Int) {
+        (pairBounces[project]?.count ?? 0, messageStreaks[project]?.count ?? 0, trippedPairs[project]?.count ?? 0, directedByProject[project]?.count ?? 0)
+    }
+
+    private static func pruneInactive(in project: UUID, now: Date) {
+        if var bounces = pairBounces[project] {
+            for (pair, stamps) in bounces {
+                let kept = stamps.filter { now.timeIntervalSince($0) < ProjectLoopFuse.pairWindow }
+                if kept.isEmpty { bounces.removeValue(forKey: pair) } else { bounces[pair] = kept }
+            }
+            pairBounces[project] = bounces.isEmpty ? nil : bounces
+        }
+        for (key, stamps) in sent {
+            let kept = stamps.filter { now.timeIntervalSince($0) < 60 }
+            if kept.isEmpty { sent.removeValue(forKey: key) } else { sent[key] = kept }
+        }
+        for (key, stamps) in reports {
+            let kept = stamps.filter { now.timeIntervalSince($0) < 60 }
+            if kept.isEmpty { reports.removeValue(forKey: key) } else { reports[key] = kept }
+        }
+        for (key, entry) in lastReport where now.timeIntervalSince(entry.at) >= 600 {
+            lastReport.removeValue(forKey: key)
+        }
+        guard var seen = directedLastSeen[project] else { return }
+        let liveKeys = Set(ProjectSpaces.allChats.filter { $0.projectSpaceID == project && $0.phase != .closed }.map { $0.projectKey.uuidString })
+        func isLiveDirected(_ directed: String) -> Bool {
+            let parts = directed.split(separator: ">", maxSplits: 1)
+            return parts.count == 2 && liveKeys.contains(String(parts[0])) && liveKeys.contains(String(parts[1]))
+        }
+        // Evict stale inactive directed keys (retaining live active pairs and latched trips).
+        let stale = seen.keys.filter { key in
+            !isLiveDirected(key) && now.timeIntervalSince(seen[key] ?? .distantPast) >= inactiveRetention
+        }
+        for key in stale {
+            seen.removeValue(forKey: key)
+            directedByProject[project]?.remove(key)
+            last.removeValue(forKey: key)
+            sent.removeValue(forKey: key)
+            messageStreaks[project]?.removeValue(forKey: key)
+        }
+        if seen.count > maxTrackedPairs {
+            let overflow = seen.sorted { $0.value < $1.value }.filter { !isLiveDirected($0.key) }.prefix(seen.count - maxTrackedPairs)
+            for (key, _) in overflow {
+                seen.removeValue(forKey: key)
+                directedByProject[project]?.remove(key)
+                last.removeValue(forKey: key)
+                sent.removeValue(forKey: key)
+                messageStreaks[project]?.removeValue(forKey: key)
+            }
+        }
+        directedLastSeen[project] = seen.isEmpty ? nil : seen
+        if messageStreaks[project]?.isEmpty == true { messageStreaks[project] = nil }
+        if directedByProject[project]?.isEmpty == true { directedByProject[project] = nil }
+    }
+
+    /// Removes all history for a permanently deleted thread inside `project`.
+    static func forget(thread key: UUID, in project: UUID) {
+        let token = key.uuidString
+        let matchesKey: (String) -> Bool = { $0.hasPrefix(token + ">") || $0.hasSuffix(">" + token) }
+        if let keys = directedByProject[project]?.filter(matchesKey) {
+            for directed in keys {
+                directedByProject[project]?.remove(directed)
+                directedLastSeen[project]?.removeValue(forKey: directed)
+                last.removeValue(forKey: directed)
+                sent.removeValue(forKey: directed)
+                messageStreaks[project]?.removeValue(forKey: directed)
+            }
+        }
+        if directedByProject[project]?.isEmpty == true { directedByProject[project] = nil }
+        if directedLastSeen[project]?.isEmpty == true { directedLastSeen[project] = nil }
+        if messageStreaks[project]?.isEmpty == true { messageStreaks[project] = nil }
+        if var bounces = pairBounces[project] {
+            for pair in bounces.keys where pair.contains(key) { bounces.removeValue(forKey: pair) }
+            pairBounces[project] = bounces.isEmpty ? nil : bounces
+        }
+        if var trips = trippedPairs[project] {
+            for pair in trips.keys where pair.contains(key) { trips.removeValue(forKey: pair) }
+            trippedPairs[project] = trips.isEmpty ? nil : trips
+        }
+        reports.removeValue(forKey: key)
+        lastReport.removeValue(forKey: key)
+    }
+
+    /// Removes all message-guard history for a deleted project.
+    static func forget(project: UUID) {
+        if let keys = directedByProject.removeValue(forKey: project) {
+            for directed in keys {
+                last.removeValue(forKey: directed)
+                sent.removeValue(forKey: directed)
+            }
+        }
+        directedLastSeen.removeValue(forKey: project)
+        pairBounces.removeValue(forKey: project)
+        trippedPairs.removeValue(forKey: project)
+        messageStreaks.removeValue(forKey: project)
+        across = across.filter { !$0.key.contains(project) }
+    }
+
     static func exchanges(between project: UUID, and other: UUID) -> Int { across[[project, other]] ?? 0 }
     /// Those of one side with every other.
     static func exchangesAcross(_ side: UUID) -> Int { across.reduce(0) { $1.key.contains(side) ? $0 + $1.value : $0 } }
@@ -1381,7 +1677,7 @@ enum ProjectMessageGuard {
 
     // (Nightly SEC-C5) Reports: at most `reportsPerMinute` from one thread a minute, and an exact repeat of its last
     // one is dropped (each makes a card in the coordinator chat, whose saved history keeps only the latest entries).
-    // Kept apart from messages: a report doesn't count toward `maxExchanges`.
+    // Kept apart from messages: a report doesn't count toward pair bounces.
     static var reportsPerMinute = 3
     private static var reports: [UUID: [Date]] = [:]
     private static var lastReport: [UUID: (text: String, at: Date)] = [:]
@@ -1399,10 +1695,11 @@ enum ProjectMessageGuard {
         reports[sender.projectKey] = (reports[sender.projectKey] ?? []).filter({ now.timeIntervalSince($0) < 60 }) + [now]
     }
 
-    /// The person wrote in one of the project's chats: threads may talk again.
+    /// The person wrote in one of the project's chats: loop fuses reset and threads may talk again.
     static func personWrote(in project: UUID) {
-        exchanges[project] = 0
-        writers[project] = nil
+        pairBounces[project] = nil
+        trippedPairs[project] = nil
+        messageStreaks[project] = nil
         across = across.filter { !$0.key.contains(project) }
         ProjectInbox.personWrote(in: project)
         ProjectChanges.personWrote(in: project)
@@ -1420,18 +1717,21 @@ enum ProjectMessageGuard {
     static func resetForTests() {
         sent = [:]
         last = [:]
-        exchanges = [:]
-        writers = [:]
-        startedAlone = [:]
+        directedByProject = [:]
+        directedLastSeen = [:]
+        pairBounces = [:]
+        trippedPairs = [:]
+        messageStreaks = [:]
         across = [:]
         reports = [:]
         lastReport = [:]
         perMinute = 3
-        maxExchanges = 6
-        mostAlone = 40
+        maxTrackedPairs = 200
+        inactiveRetention = 3600
         maxAcross = 20
         maxAcrossInAll = 60
         reportsPerMinute = 3
+        ProjectLoopFuse.resetForTests()
     }
 }
 

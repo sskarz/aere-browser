@@ -53,6 +53,16 @@ enum SettingsText {
         return label
     }
 
+    /// Configures a row label (e.g. a Mac name) to truncate cleanly on one line with an ellipsis (`…`).
+    @discardableResult
+    static func singleLine(_ label: NSTextField) -> NSTextField {
+        label.lineBreakMode = .byTruncatingTail
+        label.maximumNumberOfLines = 1
+        label.cell?.wraps = false
+        label.cell?.truncatesLastVisibleLine = true
+        return label
+    }
+
     /// The label's height at `width` (0 while it is hidden or says nothing).
     static func height(_ label: NSTextField, _ width: CGFloat) -> CGFloat {
         guard !label.isHidden, !label.stringValue.isEmpty else { return 0 }

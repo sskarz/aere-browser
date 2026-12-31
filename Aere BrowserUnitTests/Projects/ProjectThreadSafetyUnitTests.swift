@@ -451,4 +451,169 @@ final class ProjectThreadMergeUnitTests: AereUnitTestCase {
                        "Your branch aere/claude-3f2a conflicts with main in README.md. Merge main into your branch, fix the conflicts, "
                            + "commit, and report when it merges cleanly.")
     }
+
+    func testWorkplaceOfFinishedMultiFolderThreadMarksWorkbenchRemake() async throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("workbench-reopen-\(UUID().uuidString)", isDirectory: true)
+        let copies = base.appendingPathComponent("copies", isDirectory: true)
+        let folderA = base.appendingPathComponent("alpha", isDirectory: true)
+        let folderB = base.appendingPathComponent("beta", isDirectory: true)
+        let folderC = base.appendingPathComponent("gamma", isDirectory: true)
+        try FileManager.default.createDirectory(at: folderA, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: folderB, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: folderC, withIntermediateDirectories: true)
+        let previousOverride = AgentWorktrees.rootOverride
+        AgentWorktrees.rootOverride = copies
+        defer {
+            AgentWorktrees.rootOverride = previousOverride
+            try? FileManager.default.removeItem(at: base)
+        }
+
+        let removedBench = AgentWorkbench.root
+            .appendingPathComponent("multi-proj", isDirectory: true)
+            .appendingPathComponent("codex-abcd", isDirectory: true)
+        let savedLayout = [
+            AgentChatWorkplace.Part(folder: folderA, ownCopy: true),
+            AgentChatWorkplace.Part(folder: folderB, ownCopy: false),
+        ]
+        // Even if the project later adds folderC and flips folderA to in-place, the thread must keep its saved layout.
+        let mutatedProject = AereProject(
+            profileID: UUID(),
+            name: "Multi Proj",
+            icon: .stamp(.star, .ink),
+            folders: [
+                AereProject.Folder(path: folderA.path, mode: .inPlace, isGit: true),
+                AereProject.Folder(path: folderB.path, mode: .inPlace, isGit: false),
+                AereProject.Folder(path: folderC.path, mode: .inPlace, isGit: false),
+            ],
+            coordinator: .codex
+        )
+        let record = ProjectChatRecord(
+            key: UUID(),
+            projectID: mutatedProject.id,
+            role: .thread,
+            kind: .codex,
+            sessionID: "s-multi",
+            cwd: removedBench.path,
+            resolved: true,
+            realFolders: [folderA, folderB],
+            workbenchLayout: savedLayout,
+            updatedAt: Date()
+        )
+
+        let place = AgentPaneController.workplace(ofThread: record)
+        XCTAssertEqual(place.mode, .workbench)
+        XCTAssertEqual(place.remakeWorkbenchAt?.standardizedFileURL, removedBench.standardizedFileURL)
+        XCTAssertTrue(place.needsWorkbench)
+        XCTAssertEqual(place.parts?.map(\.folder.standardizedFileURL), [folderA.standardizedFileURL, folderB.standardizedFileURL])
+        XCTAssertEqual(place.parts?.map(\.ownCopy), [true, false])
+
+        // Actually recreate a saved link-only workbench at the exact original path.
+        let linkOnlyRecord = ProjectChatRecord(
+            key: UUID(),
+            projectID: mutatedProject.id,
+            role: .thread,
+            kind: .codex,
+            sessionID: "s-links",
+            cwd: removedBench.path,
+            resolved: true,
+            realFolders: [folderA, folderB],
+            workbenchLayout: [
+                AgentChatWorkplace.Part(folder: folderA, ownCopy: false),
+                AgentChatWorkplace.Part(folder: folderB, ownCopy: false),
+            ],
+            updatedAt: Date()
+        )
+        let linkPlace = AgentPaneController.workplace(ofThread: linkOnlyRecord)
+        let recreated = try await AgentWorkbench.make(linkPlace, agent: "Codex")
+        XCTAssertEqual(recreated.workbench?.standardizedFileURL, removedBench.standardizedFileURL)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: removedBench.path))
+        XCTAssertEqual(recreated.parts?.count, 2)
+        _ = try await AgentWorkbench.remove(recreated, discardChanges: true)
+
+        // Legacy records without workbenchLayout return .none explicitly instead of guessing from project.folders.
+        let legacyRecord = ProjectChatRecord(
+            key: UUID(),
+            projectID: mutatedProject.id,
+            role: .thread,
+            kind: .codex,
+            sessionID: "s-legacy",
+            cwd: removedBench.path,
+            resolved: true,
+            realFolders: [folderA, folderB],
+            workbenchLayout: nil,
+            updatedAt: Date()
+        )
+        XCTAssertEqual(AgentPaneController.workplace(ofThread: legacyRecord).mode, .none)
+    }
+
+    func testRebuiltNestedGitFolderWorktreePreservesOriginalEntryName() async throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("workbench-nested-\(UUID().uuidString)", isDirectory: true)
+        let copies = base.appendingPathComponent("copies", isDirectory: true)
+        let repo = base.appendingPathComponent("monorepo", isDirectory: true)
+        let nested = repo.appendingPathComponent("packages/app", isDirectory: true)
+        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+        let previousOverride = AgentWorktrees.rootOverride
+        AgentWorktrees.rootOverride = copies
+        defer {
+            AgentWorktrees.rootOverride = previousOverride
+            try? FileManager.default.removeItem(at: base)
+        }
+
+        func runGit(_ args: [String], in dir: URL) throws {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+            process.arguments = args
+            process.currentDirectoryURL = dir
+            process.standardOutput = Pipe()
+            process.standardError = Pipe()
+            try process.run()
+            process.waitUntilExit()
+            XCTAssertEqual(process.terminationStatus, 0, "git \(args.joined(separator: " ")) failed")
+        }
+        try runGit(["init"], in: repo)
+        try runGit(["config", "user.name", "Test"], in: repo)
+        try runGit(["config", "user.email", "test@example.com"], in: repo)
+        try "hello\n".write(to: nested.appendingPathComponent("index.txt"), atomically: true, encoding: .utf8)
+        try runGit(["add", "."], in: repo)
+        try runGit(["commit", "-m", "init"], in: repo)
+
+        let initial = AgentChatWorkplace.workbench([AgentChatWorkplace.Part(folder: nested, ownCopy: true)], project: "Mono")
+        let made = try await AgentWorkbench.make(initial, agent: "Codex")
+        let originalBench = try XCTUnwrap(made.workbench)
+        let originalPart = try XCTUnwrap(made.parts?.first)
+        XCTAssertEqual(originalPart.entryName, "app")
+        XCTAssertEqual(originalPart.entry?.lastPathComponent, "app")
+        XCTAssertEqual(originalPart.subpath, "packages/app")
+        _ = try await AgentWorkbench.remove(made, discardChanges: true)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: originalBench.path))
+
+        // Persist the stripped layout exactly as ProjectCoordinator.saveNow does (Git root + subpath + entryName).
+        let savedLayout = [
+            AgentChatWorkplace.Part(
+                folder: originalPart.folder.standardizedFileURL,
+                ownCopy: originalPart.ownCopy,
+                entryName: originalPart.entryName ?? originalPart.entry?.lastPathComponent,
+                subpath: originalPart.subpath,
+                copyFellBack: originalPart.copyFellBack
+            ),
+        ]
+        let record = ProjectChatRecord(
+            key: UUID(),
+            projectID: UUID(),
+            role: .thread,
+            kind: .codex,
+            sessionID: "s-nested",
+            cwd: originalBench.path,
+            resolved: true,
+            workbenchLayout: savedLayout,
+            updatedAt: Date()
+        )
+        let place = AgentPaneController.workplace(ofThread: record)
+        let rebuilt = try await AgentWorkbench.make(place, agent: "Codex")
+        let rebuiltPart = try XCTUnwrap(rebuilt.parts?.first)
+        XCTAssertEqual(rebuilt.workbench?.standardizedFileURL, originalBench.standardizedFileURL)
+        XCTAssertEqual(rebuiltPart.entry?.lastPathComponent, "app", "must reuse nested folder entry name, not Git root 'monorepo'")
+        XCTAssertEqual(rebuiltPart.subpath, "packages/app")
+        _ = try? await AgentWorkbench.remove(rebuilt, discardChanges: true)
+    }
 }

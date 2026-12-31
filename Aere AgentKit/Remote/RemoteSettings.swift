@@ -43,14 +43,23 @@ nonisolated public struct RemoteAgentSettings: Codable, Equatable, Sendable {
         /// Per-role, per-harness, per-model effort defaults: `["coordinator.codex": ["gpt-6": "high"]]`.
         /// Nil on older Macs that predate per-model effort defaults.
         public var efforts: [String: [String: String]]?
+        /// Host-resolved effective model ID for each `"<role>.<kind>"` slot (handles Automatic per-role pairing
+        /// and unavailable saved-pick fallback). Nil on older Macs.
+        public var resolvedModels: [String: String]?
+        /// Host-resolved live effort option for each `"<role>.<kind>"` slot, with `line` set to the exact
+        /// resolved model ID. Omitted when unsupported. Nil on older Macs.
+        public var roleEfforts: [String: RemoteOption]?
 
         public init(coordinatorAgent: String? = nil, threadAgent: String? = nil, resolvedCoordinatorAgent: String? = nil,
-                    models: [String: String] = [:], efforts: [String: [String: String]]? = nil) {
+                    models: [String: String] = [:], efforts: [String: [String: String]]? = nil,
+                    resolvedModels: [String: String]? = nil, roleEfforts: [String: RemoteOption]? = nil) {
             self.coordinatorAgent = coordinatorAgent
             self.threadAgent = threadAgent
             self.resolvedCoordinatorAgent = resolvedCoordinatorAgent
             self.models = models
             self.efforts = efforts
+            self.resolvedModels = resolvedModels
+            self.roleEfforts = roleEfforts
         }
 
         public func agent(for role: String) -> String? {
@@ -103,15 +112,26 @@ nonisolated public struct RemoteAgentSettings: Codable, Equatable, Sendable {
             new.projectDefaults = defaults
         case .defaultModel(let role, let agent, let value):
             var defaults = new.projectDefaults ?? ProjectDefaults()
-            defaults.models["\(role).\(agent)"] = value
+            let slot = "\(role).\(agent)"
+            defaults.models[slot] = value
+            if defaults.resolvedModels != nil {
+                defaults.resolvedModels?[slot] = value
+            }
+            // Clear the previous model's live effort option until the host sends the matching snapshot.
+            defaults.roleEfforts?[slot] = nil
             new.projectDefaults = defaults
         case .defaultEffort(let role, let agent, let model, let value):
+            guard !model.isEmpty else { break }
             var defaults = new.projectDefaults ?? ProjectDefaults()
+            let slot = "\(role).\(agent)"
             var all = defaults.efforts ?? [:]
-            var byModel = all["\(role).\(agent)"] ?? [:]
+            var byModel = all[slot] ?? [:]
             byModel[model] = value
-            all["\(role).\(agent)"] = byModel.isEmpty ? nil : byModel
+            all[slot] = byModel.isEmpty ? nil : byModel
             defaults.efforts = all
+            if defaults.roleEfforts?[slot]?.line == model {
+                defaults.roleEfforts?[slot]?.value = value ?? ""
+            }
             new.projectDefaults = defaults
         }
         return new
