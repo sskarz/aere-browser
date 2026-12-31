@@ -233,9 +233,13 @@ enum ProjectKit {
 
     static func tool(_ id: UUID, in project: UUID) -> ProjectTool? { tools(in: project).first { $0.id == id } }
 
+    /// Test hook: when set, called before writing `tools.json`; returning true simulates a write failure.
+    static var shouldFailWriteForTests: (() -> Bool)?
+
     /// Writes the list; false (and nothing changed) when it couldn't be.
     @discardableResult
     private static func write(_ tools: [ProjectTool], in project: UUID) -> Bool {
+        if shouldFailWriteForTests?() == true { return false }
         let folder = folder(for: project)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
@@ -486,6 +490,7 @@ enum ProjectKit {
     static func resetForTests() {
         folderOverride = nil
         loaded = [:]
+        shouldFailWriteForTests = nil
         keys = makeKeyStore()
         ProjectToolStarter.resetForTests()
         ProjectToolSignIn.resetForTests()

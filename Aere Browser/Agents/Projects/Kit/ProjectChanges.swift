@@ -273,7 +273,14 @@ enum ProjectChanges {
     // MARK: Undo and Put back
 
     /// Keys, sign-ins and skills' own files of what was undone since Aere started: only in memory, so nothing is left behind.
-    private static var kept: [UUID: (tool: ProjectKit.Removed?, keys: ProjectKit.TakenKeys?, skill: ProjectSkills.Removed?)] = [:]
+    private struct Kept {
+        var tool: ProjectKit.Removed?
+        /// Set when Put Back already wrote `tool.id` back into `ProjectKit`, but restoring its keys and rolling back failed.
+        var restoredToolID: UUID?
+        var keys: ProjectKit.TakenKeys?
+        var skill: ProjectSkills.Removed?
+    }
+    private static var kept: [UUID: Kept] = [:]
     /// Being undone or put back just now.
     private static var busy: Set<UUID> = []
 
@@ -375,8 +382,9 @@ enum ProjectChanges {
             guard let removed = ProjectKit.remove(tool, in: project) else {
                 return ProjectKit.tool(tool, in: project) == nil ? "\(change.added ?? "It") isn’t in the project any more." : ProjectKit.saveFailure
             }
-            var saved = kept[record.id] ?? (nil, nil, nil)
+            var saved = kept[record.id] ?? Kept()
             saved.tool = removed
+            saved.restoredToolID = nil
             let taken = await ProjectKit.takeKeys(of: tool, in: project)
             // Keep any previously retained unrestored keys/sign-in if the Keychain didn't have them yet.
             var mergedKeys = saved.keys ?? .init()
@@ -396,7 +404,7 @@ enum ProjectChanges {
                 let isThere = ProjectSkills.skills(in: project).contains { $0.id == skill }
                 return isThere ? "Aere couldn’t move that skill to the Trash." : "\(change.added ?? "It") isn’t in the project any more."
             }
-            var saved = kept[record.id] ?? (nil, nil, nil)
+            var saved = kept[record.id] ?? Kept()
             saved.skill = removed
             kept[record.id] = saved
         }
@@ -429,16 +437,33 @@ enum ProjectChanges {
         // (Kept until it is back: what fails now can be tried again.)
         let had = kept[record.id]
         if let wanted = change.tool {
-            if ProjectKit.tools(in: project).contains(where: { $0.name.localizedCaseInsensitiveCompare(wanted.name) == .orderedSame }) {
+            let resumingToolID = had?.restoredToolID.flatMap { ProjectKit.tool($0, in: project)?.id }
+            if ProjectKit.tools(in: project).contains(where: {
+                $0.id != resumingToolID && $0.name.localizedCaseInsensitiveCompare(wanted.name) == .orderedSame
+            }) {
                 return "This project already has a tool called \(wanted.name)."
             }
-            if let removed = had?.tool, ProjectKit.putBack(removed, in: project) {
+            if let resumingToolID {
+                if let keys = had?.keys {
+                    let unrestored = await ProjectKit.giveBackKeys(keys, of: resumingToolID, in: project)
+                    if !unrestored.keys.isEmpty || !unrestored.signIn.isEmpty {
+                        kept[record.id] = Kept(tool: nil, restoredToolID: resumingToolID, keys: unrestored, skill: had?.skill)
+                        return ProjectKit.keyFailure
+                    }
+                }
+                now.undo.tool = resumingToolID
+            } else if let removed = had?.tool, ProjectKit.putBack(removed, in: project) {
                 if let keys = had?.keys {
                     let unrestored = await ProjectKit.giveBackKeys(keys, of: removed.tool.id, in: project)
                     if !unrestored.keys.isEmpty || !unrestored.signIn.isEmpty {
                         let rolledBack = ProjectKit.remove(removed.tool.id, in: project) != nil
                         if rolledBack { await ProjectKit.keys.remove(tool: removed.tool.id, project: project) }
-                        kept[record.id] = (rolledBack ? removed : nil, rolledBack ? keys : unrestored, had?.skill)
+                        kept[record.id] = Kept(
+                            tool: rolledBack ? removed : nil,
+                            restoredToolID: rolledBack ? nil : removed.tool.id,
+                            keys: rolledBack ? keys : unrestored,
+                            skill: had?.skill
+                        )
                         return ProjectKit.keyFailure
                     }
                 }

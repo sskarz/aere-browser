@@ -556,4 +556,50 @@ final class ProjectChangesUnitTests: AereUnitTestCase {
         let saved = await keys.keys(of: tool.id, project: project, part: .keys)
         XCTAssertEqual(saved, ["X-Parcels-Key": "s3cret-value"])
     }
+
+    func testPutBackRollbackWriteFailureAllowsRetryAndRestoresKeys() async throws {
+        let project = makeProject()
+        let record = try await make(parcels(["X-Parcels-Key"]), ["X-Parcels-Key": "s3cret-value"], in: project)
+        let tool = try XCTUnwrap(ProjectKit.tools(in: project).first)
+
+        // Complete Undo cleanly so the tool is gone and its key is held in memory.
+        let undoOK = await ProjectChanges.setUndone(true, record.id, in: project)
+        XCTAssertNil(undoOK)
+        XCTAssertEqual(ProjectKit.tools(in: project), [])
+
+        // Inject BOTH a Keychain write failure AND a failure on the compensating tool removal write.
+        var toolWrites = 0
+        keys.fails.withLock { $0 = true }
+        ProjectKit.shouldFailWriteForTests = {
+            toolWrites += 1
+            // Call 1: ProjectKit.putBack succeeds. Call 2: compensating ProjectKit.remove fails.
+            return toolWrites >= 2
+        }
+        let putBackFailed = await ProjectChanges.setUndone(false, record.id, in: project)
+        ProjectKit.shouldFailWriteForTests = nil
+        XCTAssertEqual(putBackFailed, ProjectKit.keyFailure)
+        XCTAssertEqual(ProjectKit.tools(in: project).map(\.id), [tool.id], "tool stayed in store after failed rollback write")
+        XCTAssertEqual(ProjectChanges.record(record.id, in: project)?.isUndone, true, "history record stays undone")
+
+        // Confirm the key is genuinely missing from the Keychain before retry.
+        keys.fails.withLock { $0 = false }
+        let beforeRetry = await keys.keys(of: tool.id, project: project, part: .keys)
+        XCTAssertEqual(beforeRetry, [:])
+
+        // Retrying Put Back must recognize the partially restored tool (no duplicate-name error),
+        // restore its retained keys, and commit the active history record.
+        let retryOK = await ProjectChanges.setUndone(false, record.id, in: project)
+        XCTAssertNil(retryOK)
+        XCTAssertEqual(ProjectKit.tools(in: project).map(\.id), [tool.id])
+        XCTAssertEqual(ProjectChanges.record(record.id, in: project)?.isUndone, false)
+        let afterRetry = await keys.keys(of: tool.id, project: project, part: .keys)
+        XCTAssertEqual(afterRetry, ["X-Parcels-Key": "s3cret-value"])
+
+        // A subsequent Undo still removes the tool and its restored key cleanly.
+        let undoAgain = await ProjectChanges.setUndone(true, record.id, in: project)
+        XCTAssertNil(undoAgain)
+        XCTAssertEqual(ProjectKit.tools(in: project), [])
+        let afterUndo = await keys.keys(of: tool.id, project: project, part: .keys)
+        XCTAssertEqual(afterUndo, [:])
+    }
 }
