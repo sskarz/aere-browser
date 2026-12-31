@@ -22,6 +22,14 @@ enum RemoteHostUsage {
         /// It would say them of an account it isn't signed in to (`OpenCodeGoPlan.needsAccount`).
         var needsAccount = false
     }
+    /// Thread-safe launch gate passed into detached probes (e.g. `OpenCodeGoLook`) so sign-out cancels right before spawn.
+    final class ProbeGate: @unchecked Sendable {
+        private let lock = NSLock()
+        private var open = true
+        func cancel() { lock.lock(); open = false; lock.unlock() }
+        var isOpen: Bool { lock.lock(); defer { lock.unlock() }; return open }
+    }
+
     private struct QueuedProbe {
         var choice: AgentPaneAgentChoice
         var forLocalUI: Bool
@@ -34,12 +42,23 @@ enum RemoteHostUsage {
     private static var askedAt: [AgentPaneAgentKind: Date] = [:]
     /// Monotonic generation per harness, bumped whenever sign-out invalidates in-flight/queued probes.
     private static var probeGenerations: [AgentPaneAgentKind: Int] = [:]
+    private static var generationGates: [AgentPaneAgentKind: ProbeGate] = [:]
     /// (Tests) Optional override for the OpenCode Go plan HTTP probe.
     static var openCodePlanProbe: ((URL, [String: String], URL?) async -> OpenCodeGoPlan?)?
     /// (Tests) Exposes whether any queued probe currently carries local UI demand.
     static var hasQueuedLocalDemandForTests: Bool { toAsk.contains(where: \.forLocalUI) }
     /// (Tests) Off there, as `RemoteHostOptions.asksInTests`.
     static var asksInTests = false
+
+    private static func gate(for kind: AgentPaneAgentKind, generation: Int) -> ProbeGate {
+        if let existing = generationGates[kind], existing.isOpen, probeGenerations[kind, default: 0] == generation {
+            return existing
+        }
+        let fresh = ProbeGate()
+        if !stillAllowed(kind, generation: generation) { fresh.cancel() }
+        generationGates[kind] = fresh
+        return fresh
+    }
 
     // MARK: What travels
 
@@ -111,6 +130,7 @@ enum RemoteHostUsage {
     /// Invalidates queued/in-flight probes and clears cached account-derived usage when a harness is signed out.
     static func invalidateSignOut(_ kind: AgentPaneAgentKind) {
         probeGenerations[kind, default: 0] += 1
+        generationGates.removeValue(forKey: kind)?.cancel()
         asking.remove(kind)
         toAsk.removeAll { $0.choice.kind == kind }
         forget(kind)
@@ -183,11 +203,13 @@ enum RemoteHostUsage {
         guard case .openCode(let program, let environment, let folder)? = await AgentPaneServices.launcher?.signInRoute(.opencode) else { return }
         // Re-check right at the last app-controlled boundary before calling the probe.
         guard stillAllowed(.opencode, generation: generation) else { return }
+        let gate = gate(for: .opencode, generation: generation)
         let plan: OpenCodeGoPlan?
         if let openCodePlanProbe {
             plan = await openCodePlanProbe(program, environment, folder)
         } else {
-            plan = await OpenCodeGoLook.shared.plan(program: program, environment: environment, workingDirectory: folder)
+            plan = await OpenCodeGoLook.shared.plan(program: program, environment: environment, workingDirectory: folder,
+                                                    canStart: { gate.isOpen })
         }
         guard stillAllowed(.opencode, generation: generation), let plan else { return }
         var usage = AgentChatUsage()
@@ -222,6 +244,8 @@ enum RemoteHostUsage {
         toAsk = []
         askedAt = [:]
         probeGenerations = [:]
+        generationGates.values.forEach { $0.cancel() }
+        generationGates = [:]
         openCodePlanProbe = nil
         asksInTests = false
     }

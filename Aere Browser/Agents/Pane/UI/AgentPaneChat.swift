@@ -3504,6 +3504,7 @@ final class AgentPaneChat {
         turnEndedEarly = false
         answeredWhileWriting = false
         turnStartedAt = Date()
+        tokenLedger.beginTurn()
         cumulativeGrewThisTurn = false
         turnTokensReportedThisTurn = nil
         turnModelsReportedThisTurn = []

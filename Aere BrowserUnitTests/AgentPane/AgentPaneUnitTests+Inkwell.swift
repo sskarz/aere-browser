@@ -1298,6 +1298,78 @@ extension AgentPaneUnitTests {
         XCTAssertEqual(missing.total.total, 112_000, "catching-up cumulative snapshot must not double-count pending delta")
         XCTAssertNil(missing.pendingTurnDelta)
         XCTAssertNil(missing.pendingCumulativeBaseline)
+
+        // Partial catch-up during a later turn:
+        // Start 100 -> turn 12 (no snapshot) -> turn 2 starts (watermark 112) -> late snapshot 115 -> turn 10 (no final snap) -> 122.
+        var partial = AgentChatTokenLedger()
+        partial.recordCumulative(.init(total: 100, input: 80, output: 20), agent: "claude", model: "Opus", sessionID: "s3")
+        partial.beginTurn()
+        partial.finishTurn(agent: "claude", model: "Opus", sessionID: "s3",
+                           turnTokens: .init(total: 12, input: 10, output: 2), cumulativeGrew: false)
+        XCTAssertEqual(partial.total.total, 112)
+        partial.beginTurn()
+        partial.recordCumulative(.init(total: 115, input: 92, output: 23), agent: "claude", model: "Opus", sessionID: "s3")
+        XCTAssertEqual(partial.total.total, 115)
+        partial.finishTurn(agent: "claude", model: "Opus", sessionID: "s3",
+                           turnTokens: .init(total: 10, input: 8, output: 2), cumulativeGrew: true)
+        XCTAssertEqual(partial.total.total, 122, "partial catch-up mid-turn must not hide the uncovered part of the new turn")
+        // Final snapshot catching up to 122 clears the pending delta cleanly with no double-count.
+        partial.recordCumulative(.init(total: 122, input: 98, output: 24), agent: "claude", model: "Opus", sessionID: "s3")
+        XCTAssertEqual(partial.total.total, 122)
+        XCTAssertNil(partial.pendingTurnDelta)
+    }
+
+    func testOpenCodeDetachedLaunchGateBlocksAfterSignOut() async {
+        actor Spy {
+            var launches = 0
+            var hasEntered = false
+            var gateCont: CheckedContinuation<Void, Never>?
+            var enteredCont: CheckedContinuation<Void, Never>?
+            func recordLaunch() { launches += 1 }
+            func waitEntered() async {
+                if hasEntered { return }
+                await withCheckedContinuation { enteredCont = $0 }
+            }
+            func signalEnteredAndPause() async {
+                hasEntered = true
+                enteredCont?.resume()
+                enteredCont = nil
+                await withCheckedContinuation { gateCont = $0 }
+            }
+            func resume() {
+                gateCont?.resume()
+                gateCont = nil
+            }
+        }
+        let look = OpenCodeGoLook()
+        let spy = Spy()
+        let gate = RemoteHostUsage.ProbeGate()
+        await look.configureForTests(
+            processStarter: { _, _, _ in
+                await spy.recordLaunch()
+                return OpenCodeGoPlan()
+            },
+            beforeLaunch: {
+                await spy.signalEnteredAndPause()
+            }
+        )
+        let enteredTask = Task { await spy.waitEntered() }
+        let probeTask = Task {
+            await look.plan(
+                program: URL(fileURLWithPath: "/usr/bin/true"),
+                environment: ["HOME": "/tmp/oc-gate-test"],
+                workingDirectory: FileManager.default.temporaryDirectory,
+                canStart: { gate.isOpen }
+            )
+        }
+        await enteredTask.value
+        // Sign out after detached task was scheduled and entered, right before process launch.
+        gate.cancel()
+        await spy.resume()
+        let result = await probeTask.value
+        let launches = await spy.launches
+        XCTAssertNil(result)
+        XCTAssertEqual(launches, 0, "detached OpenCode launch must not start after gate cancellation")
     }
 
     func testProjectTokenRollupExcludesDeletedThreadsDuringUndoAndRestoresOnUndo() {

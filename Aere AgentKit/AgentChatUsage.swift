@@ -331,11 +331,13 @@ nonisolated public struct AgentChatTokenLedger: Codable, Equatable, Sendable {
     public var pendingTurnDelta: RemoteUsage.TokenTotals?
     /// Whether the active session ever emitted a cumulative `chatTotal`.
     public var usesCumulative: Bool
+    /// Active-session total watermark recorded at the start of the current turn (`beginTurn()`).
+    public var turnStartSessionTotal: Int?
 
     public init(base: RemoteUsage.TokenTotals = .zero, sessionID: String? = nil,
                 current: RemoteUsage.TokenTotals? = nil, sessionTurnDeltas: RemoteUsage.TokenTotals? = nil,
                 pendingCumulativeBaseline: RemoteUsage.TokenTotals? = nil, pendingTurnDelta: RemoteUsage.TokenTotals? = nil,
-                usesCumulative: Bool = false) {
+                usesCumulative: Bool = false, turnStartSessionTotal: Int? = nil) {
         self.base = base
         self.sessionID = sessionID
         self.current = current
@@ -343,6 +345,12 @@ nonisolated public struct AgentChatTokenLedger: Codable, Equatable, Sendable {
         self.pendingCumulativeBaseline = pendingCumulativeBaseline
         self.pendingTurnDelta = pendingTurnDelta
         self.usesCumulative = usesCumulative
+        self.turnStartSessionTotal = turnStartSessionTotal
+    }
+
+    /// Marks the start of a new turn so partial late cumulative catch-ups cannot hide the new turn's uncovered delta.
+    public mutating func beginTurn() {
+        turnStartSessionTotal = activeSessionTotal.total
     }
 
     private var activeSessionTotal: RemoteUsage.TokenTotals {
@@ -375,6 +383,7 @@ nonisolated public struct AgentChatTokenLedger: Codable, Equatable, Sendable {
         self.pendingTurnDelta = nil
         self.sessionID = newSessionID
         self.usesCumulative = false
+        self.turnStartSessionTotal = nil
     }
 
     /// Records a cumulative `chatTotal` snapshot (`AgentChatUsage.chatTotal`).
@@ -432,12 +441,35 @@ nonisolated public struct AgentChatTokenLedger: Codable, Equatable, Sendable {
             }
         }
         if usesCumulative {
-            if cumulativeGrew { return false }
+            let watermark = turnStartSessionTotal ?? activeSessionTotal.total
+            turnStartSessionTotal = nil
             if let turnTokens, turnTokens.total > 0 {
                 let delta = RemoteUsage.TokenTotals.from(turnTokens, models: turnModels, agent: agent, model: model)
-                if pendingCumulativeBaseline == nil { pendingCumulativeBaseline = current }
-                pendingTurnDelta = (pendingTurnDelta ?? .zero) + delta
+                let expectedTotal = watermark + delta.total
+                let currentTotal = current?.total ?? 0
+                if expectedTotal <= currentTotal {
+                    // Cumulative snapshot already covers this turn completely.
+                    if let pending = pendingTurnDelta,
+                       currentTotal >= (pendingCumulativeBaseline ?? .zero).total + pending.total {
+                        pendingTurnDelta = nil
+                        pendingCumulativeBaseline = nil
+                    }
+                    return false
+                }
+                let uncovered = expectedTotal - currentTotal
+                if currentTotal == watermark || (pendingCumulativeBaseline != nil && currentTotal == pendingCumulativeBaseline?.total) {
+                    // Snapshot did not move during this turn (or across consecutive missing turns): keep full normalized breakdown.
+                    if pendingCumulativeBaseline == nil { pendingCumulativeBaseline = current }
+                    pendingTurnDelta = (pendingTurnDelta ?? .zero) + delta
+                } else {
+                    // Snapshot partially caught up mid-turn: preserve exact grand total without guessing category splits.
+                    pendingCumulativeBaseline = current
+                    pendingTurnDelta = RemoteUsage.TokenTotals(total: uncovered)
+                }
                 return true
+            }
+            if cumulativeGrew, (current?.total ?? 0) > watermark {
+                return false
             }
             if countsIfUnreported {
                 base.unreportedTurns += 1
@@ -445,6 +477,7 @@ nonisolated public struct AgentChatTokenLedger: Codable, Equatable, Sendable {
             }
             return false
         }
+        turnStartSessionTotal = nil
         if let turnTokens, turnTokens.total > 0 {
             let delta = RemoteUsage.TokenTotals.from(turnTokens, models: turnModels, agent: agent, model: model)
             sessionTurnDeltas = (sessionTurnDeltas ?? .zero) + delta
