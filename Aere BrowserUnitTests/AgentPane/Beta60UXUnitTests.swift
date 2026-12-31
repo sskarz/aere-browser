@@ -204,7 +204,7 @@ final class Beta60UXUnitTests: AereUnitTestCase {
         XCTAssertTrue(sameResult.shouldFocus)
     }
 
-    func testRemoteMachinePredecessorsFollowsReplacementChainsAndAvoidsCycles() {
+    func testRemoteMachinePredecessorsFollowsReplacementChainsAndIsolatesOtherHosts() {
         RemoteMachines.shared.resetForTests()
         defer { RemoteMachines.shared.resetForTests() }
 

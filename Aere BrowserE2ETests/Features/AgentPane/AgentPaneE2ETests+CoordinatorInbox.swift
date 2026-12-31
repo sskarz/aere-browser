@@ -1181,13 +1181,25 @@ extension AgentPaneE2ETests {
         let row = try XCTUnwrap(controller.agentPaneController.view?.transcript.awayRows.last)
         XCTAssertEqual(row.title, "3 updates while away · 10 min")
         XCTAssertFalse(row.isExpanded)
+        XCTAssertEqual(row.pill.accessibilityValue() as? String, "collapsed")
         XCTAssertTrue(row.pill.accessibilityPerformPress())
+        XCTAssertTrue(row.isExpanded)
+        XCTAssertEqual(row.pill.accessibilityValue() as? String, "expanded")
         row.layoutSubtreeIfNeeded()
         let labels = row.threadLinks.map { $0.accessibilityLabel() ?? "" }
         XCTAssertEqual(labels.count, 3)
-        XCTAssertTrue(labels[0].contains("Reported") && labels[0].contains("redrawing the toolbar icons"), labels[0])
-        XCTAssertTrue(labels[1].contains("Paused") && labels[1].contains("Tidy the footer"), labels[1])
-        XCTAssertTrue(labels[2].contains("Working") && labels[2].contains("fixing the export button"), labels[2])
+        if labels.count >= 3 {
+            XCTAssertTrue(labels[0].contains("Reported") && labels[0].contains("redrawing the toolbar icons"), labels[0])
+            XCTAssertTrue(labels[1].contains("Paused") && labels[1].contains("Tidy the footer"), labels[1])
+            XCTAssertTrue(labels[2].contains("Working") && labels[2].contains("fixing the export button"), labels[2])
+        }
+        // Pressing again collapses cleanly, then re-expand to test opening the reported thread.
+        XCTAssertTrue(row.pill.accessibilityPerformPress())
+        XCTAssertFalse(row.isExpanded)
+        XCTAssertEqual(row.pill.accessibilityValue() as? String, "collapsed")
+        XCTAssertTrue(row.pill.accessibilityPerformPress())
+        XCTAssertTrue(row.isExpanded)
+        row.layoutSubtreeIfNeeded()
         let firstLink = try XCTUnwrap(row.threadLinks.first)
         XCTAssertTrue(firstLink.accessibilityPerformPress())
         _ = await waitUntil(timeout: 5) { controller.agentPaneController.panelThread === done }

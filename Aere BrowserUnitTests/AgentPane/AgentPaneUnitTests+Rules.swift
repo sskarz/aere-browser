@@ -1432,4 +1432,103 @@ extension AgentPaneUnitTests {
         XCTAssertNil(driftChat.pickedModel)
         XCTAssertNil(driftChat.pickedEffort)
     }
+
+    func testEffortPresentationHoldsAcrossDisjointMissingAndMatchingInitialModelSwitch() async {
+        final class HeldSwitchClient: AgentChatClient, @unchecked Sendable {
+            let (events, continuation) = AsyncStream<AgentChatEvent>.makeStream()
+            let sendsTurnEnded = false
+            var calls: [(String, String)] = []
+            var onCall: ((String, String) async -> [AgentChatConfigOption])?
+            func start() async throws -> AgentChatAgentInfo { .init(name: "stub", version: nil, acceptsImages: false, acceptsEmbeddedContext: false) }
+            func newSession(_ options: AgentChatSessionOptions) async throws -> String { "s" }
+            func prompt(_ content: [AgentChatContent]) async throws -> AgentChatStopReason { .endTurn }
+            func respond(to requestID: String, with answer: AgentChatPermissionAnswer) async {}
+            func setConfigOption(_ id: String, value: String) async throws -> [AgentChatConfigOption] {
+                calls.append((id, value))
+                return await onCall?(id, value) ?? []
+            }
+            func cancel() async {}
+            func close() async { continuation.finish() }
+        }
+
+        let rememberedModelKey = AgentPaneChat.rememberedKey(.claude, "model")
+        let rememberedEffortKey = AgentPaneChat.rememberedKey(.claude, "thought")
+        let prevModel = AereSettings.shared.defaults.string(forKey: rememberedModelKey)
+        let prevEffort = AereSettings.shared.defaults.string(forKey: rememberedEffortKey)
+        defer {
+            if let prevModel { AereSettings.shared.defaults.set(prevModel, forKey: rememberedModelKey) }
+            else { AereSettings.shared.defaults.removeObject(forKey: rememberedModelKey) }
+            if let prevEffort { AereSettings.shared.defaults.set(prevEffort, forKey: rememberedEffortKey) }
+            else { AereSettings.shared.defaults.removeObject(forKey: rememberedEffortKey) }
+            AgentPaneOptionsMemory.clear()
+        }
+
+        let targetModel = AgentChatConfigOption(id: "model", name: "Model", category: "model", currentValue: "m-target", choices: [
+            .init(value: "m-init", name: "Init"), .init(value: "m-target", name: "Target"),
+        ])
+        let targetEffortDefault = AgentChatConfigOption(id: "thought", name: "Think", category: "thought_level", currentValue: "medium", choices: [
+            .init(value: "medium", name: "Medium"), .init(value: "high", name: "High"),
+        ])
+        let targetEffortHigh = AgentChatConfigOption(id: "thought", name: "Think", category: "thought_level", currentValue: "high", choices: [
+            .init(value: "medium", name: "Medium"), .init(value: "high", name: "High"),
+        ])
+        let initialModel = AgentChatConfigOption(id: "model", name: "Model", category: "model", currentValue: "m-init", choices: [
+            .init(value: "m-init", name: "Init"), .init(value: "m-target", name: "Target"),
+        ])
+        let choice = AgentPaneAgentChoice(kind: .claude, displayName: "Claude Code", isAvailable: true, unavailableReason: nil, models: [])
+        let folder = FileManager.default.temporaryDirectory
+
+        let scenarios: [(name: String, initial: [AgentChatConfigOption])] = [
+            ("matching", [initialModel, targetEffortHigh]),
+            ("disjoint", [initialModel, AgentChatConfigOption(id: "thought", name: "Think", category: "thought_level", currentValue: "low", choices: [.init(value: "low", name: "Low")])]),
+            ("missing", [initialModel]),
+        ]
+
+        for scenario in scenarios {
+            AgentPaneOptionsMemory.clear()
+            AgentPaneOptionsMemory.remember([targetModel, targetEffortHigh], for: .claude, asDefaults: true)
+            AereSettings.shared.defaults.set("m-target", forKey: rememberedModelKey)
+            AereSettings.shared.defaults.set("high", forKey: rememberedEffortKey)
+
+            var modelGate: CheckedContinuation<Void, Never>?
+            var effortGate: CheckedContinuation<Void, Never>?
+            var seenEffortValues: [String?] = []
+            let client = HeldSwitchClient()
+            let chat = AgentPaneChat(choice: choice, workplace: .sameFolder(folder), isProjectChat: false)
+            chat.onChange = { kind in
+                if case .options = kind {
+                    seenEffortValues.append(chat.otherOptions.first(where: \.isEffort)?.currentValue)
+                }
+            }
+            client.onCall = { id, value in
+                if id == "model", value == "m-target" {
+                    await withCheckedContinuation { modelGate = $0 }
+                    return [targetModel, targetEffortDefault]
+                }
+                if id == "thought", value == "high" {
+                    await withCheckedContinuation { effortGate = $0 }
+                    return [targetModel, targetEffortHigh]
+                }
+                return []
+            }
+            chat.becomeReadyForTests(client)
+            chat.handle(.configOptions(scenario.initial))
+            XCTAssertEqual(chat.otherOptions.first(where: \.isEffort)?.currentValue, "high", "\(scenario.name): initial hold")
+
+            let modelStarted = await waitUntil(timeout: 2) { modelGate != nil }
+            XCTAssertTrue(modelStarted, "\(scenario.name): model switch started")
+            XCTAssertEqual(chat.otherOptions.first(where: \.isEffort)?.currentValue, "high", "\(scenario.name): held during model call")
+            modelGate?.resume()
+
+            let effortStarted = await waitUntil(timeout: 2) { effortGate != nil }
+            XCTAssertTrue(effortStarted, "\(scenario.name): effort switch started")
+            XCTAssertEqual(chat.otherOptions.first(where: \.isEffort)?.currentValue, "high", "\(scenario.name): held after model response")
+            effortGate?.resume()
+
+            let settled = await waitUntil(timeout: 2) { client.calls.count == 2 && !chat.showsRememberedOptions }
+            XCTAssertTrue(settled, "\(scenario.name): settled")
+            XCTAssertEqual(chat.otherOptions.first(where: \.isEffort)?.currentValue, "high", "\(scenario.name): final effort")
+            XCTAssertEqual(Set(seenEffortValues), ["high"], "\(scenario.name): never flickered (\(seenEffortValues))")
+        }
+    }
 }

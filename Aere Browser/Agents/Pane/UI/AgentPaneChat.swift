@@ -688,6 +688,8 @@ final class AgentPaneChat {
     /// (Instant agent switch) Picks not applied by the agent yet: made in the box before the agent listed its settings,
     /// or remembered picks on their way to it. The chips show them meanwhile, so nothing flips back and forth.
     private var pendingPicks: [String: String] = [:]
+    /// Predicted effort option held across a model switch when the initial model omits or doesn't support it.
+    private var deferredEffortDisplay: AgentChatConfigOption?
     /// (Review) The agent listed settings before but not this time (the wait for its list ran out): last time's list no
     /// longer shows, and messages don't wait for it again.
     private var listNeverCame = false
@@ -3494,10 +3496,12 @@ final class AgentPaneChat {
         if configOptions.isEmpty, !appliedRememberedOptions, listedBefore, Date() >= listWait {
             listNeverCame = true
             pendingPicks = [:]
+            deferredEffortDisplay = nil
             onChange?(.options)
         } else if Date() >= until {
             listNeverCame = modeComesLater
             pendingPicks = [:]
+            deferredEffortDisplay = nil
             onChange?(.options)
         }
     }
@@ -4777,6 +4781,15 @@ final class AgentPaneChat {
             list.append(mode)
         }
         list = AgentPaneOptionsMemory.applying(pendingPicks, to: list)
+        if let held = deferredEffortDisplay {
+            if let index = list.firstIndex(where: { $0.id == held.id }) {
+                if !AgentPaneOptionsMemory.isValid(held.currentValue, for: list[index]) {
+                    list[index] = held
+                }
+            } else if !list.contains(where: \.isEffort) {
+                list.append(held)
+            }
+        }
         return AgentPaneOptionsMemory.saysPayLater(choice.kind) && !hasSaidWhoPays ? AgentPaneOptionsMemory.paying(list, for: choice.kind) : list
     }
 
@@ -4965,6 +4978,7 @@ final class AgentPaneChat {
         }
         // Whichever mode the person picks, the chat no longer waits for the one it was in.
         if id == permissionOption?.id { (owedMode, modeToStartIn, modePickedMeanwhile) = (nil, nil, value) }
+        if deferredEffortDisplay?.id == id || modelOption?.id == id { deferredEffortDisplay = nil }
         // (Instant agent switch) Picked from last time's list while the agent starts: kept, shown, and applied with the
         // remembered picks once the agent lists its settings.
         if beforeFirstList, changingOption == nil,
@@ -5041,7 +5055,8 @@ final class AgentPaneChat {
     /// The first time the agent lists its settings, the person's earlier picks for this agent are applied (when the
     /// agent still offers them).
     /// `knownMode`: the mode setting it listed in an earlier chat.
-    private func applyRememberedOptions(knownMode: AgentChatConfigOption?) {
+    /// `knownEfforts`: effort settings cached before `remember` updated the store with this session's initial list.
+    private func applyRememberedOptions(knownMode: AgentChatConfigOption?, knownEfforts: [AgentChatConfigOption] = []) {
         let modeOption = AgentPanePermissionDefault.option(in: configOptions), isFirst = !appliedRememberedOptions
         guard isFirst || (!appliedMode && modeOption != nil), let client else { return }
         appliedRememberedOptions = true
@@ -5101,23 +5116,48 @@ final class AgentPaneChat {
         // Never queue an effort validated only against the initial model alongside a model switch — re-read and validate
         // effort only AFTER the harness confirms the target model.
         let modelOptionID = options.first(where: \.isModel)?.id
-        let cachedEffortIDs = Set(AgentPaneOptionsMemory.last(for: choice.kind).filter(\.isEffort).map(\.id))
+        let cachedEffortIDs = Set((knownEfforts + AgentPaneOptionsMemory.last(for: choice.kind).filter(\.isEffort)).map(\.id))
         let effortOptionIDs = Set(options.filter(\.isEffort).map(\.id)).union(cachedEffortIDs)
         let switchesModel = modelOptionID.map { id in wanted.contains { $0.0 == id } } ?? false
-        // Capture standalone effort intent BEFORE initial-model filtering so disjoint choices (or initial models
-        // that advertise no effort option at all) are re-validated only after the target model switch is confirmed.
+        // Capture effort intent BEFORE initial-model filtering so equal, disjoint, or absent initial effort
+        // options stay visually held until the target model switch confirms and effort is reconciled.
         var explicitStandaloneEffortValue: String?
         var rememberedStandaloneEffortFallback: String?
         var deferredEffortValues: [String: String] = [:]
+        var heldEffortDisplay: AgentChatConfigOption?
         if switchesModel {
+            let targetModelValue = modelOptionID.flatMap { id in wanted.first { $0.0 == id }?.1 }
             if projectSpaceID == nil {
                 explicitStandaloneEffortValue = pendingPicks.first { effortOptionIDs.contains($0.key) }?.value
                 rememberedStandaloneEffortFallback = effortOptionIDs.lazy.compactMap {
                     AereSettings.shared.defaults.string(forKey: Self.rememberedKey(self.choice.kind, $0))
                 }.first
+                for effortID in effortOptionIDs {
+                    if let value = pendingPicks[effortID]
+                        ?? picks[effortID]
+                        ?? AereSettings.shared.defaults.string(forKey: Self.rememberedKey(choice.kind, effortID)) {
+                        deferredEffortValues[effortID] = value
+                    }
+                }
+            } else {
+                for effortID in effortOptionIDs {
+                    if let value = pendingPicks[effortID] ?? picks[effortID] {
+                        deferredEffortValues[effortID] = value
+                    }
+                }
             }
-            for (id, value) in wanted where effortOptionIDs.contains(id) {
-                deferredEffortValues[id] = value
+            let cachedEffort = targetModelValue.flatMap { AgentPaneOptionsMemory.effortOption(for: choice.kind, model: $0) }
+                ?? AgentPaneOptionsMemory.last(for: choice.kind).first(where: \.isEffort)
+                ?? knownEfforts.first
+                ?? options.first(where: \.isEffort)
+            if var display = cachedEffort,
+               let desired = deferredEffortValues[display.id]
+                   ?? explicitStandaloneEffortValue
+                   ?? rememberedStandaloneEffortFallback,
+               AgentPaneOptionsMemory.isValid(desired, for: display) {
+                display.currentValue = desired
+                deferredEffortValues[display.id] = desired
+                heldEffortDisplay = display
             }
             wanted.removeAll { effortOptionIDs.contains($0.0) }
         }
@@ -5134,6 +5174,7 @@ final class AgentPaneChat {
             if switchesModel && effortOptionIDs.contains(key) { return deferredEffortValues[key] != nil }
             return isFirst ? key == laterMode : !known.contains(key)
         }.merging(wanted) { _, new in new }.merging(deferredEffortValues) { _, new in new }
+        if switchesModel { deferredEffortDisplay = heldEffortDisplay }
         if let mode = reopenedMode(in: options), pendingPicks[mode.id] == mode.value { owedMode = mode.value }
         // (In a mode that never asks no message goes before the other one is there.)
         if neverAsks, let modeOption, let value = pendingPicks[modeOption.id] { owedMode = value }
@@ -5145,6 +5186,16 @@ final class AgentPaneChat {
         let projectEffortID = projectSpaceID == nil ? nil : configOptions.first(where: \.isEffort)?.id
         let generation = clientGeneration
         Task {
+            @MainActor func clearDeferredEffort() {
+                for (effortKey, heldValue) in deferredEffortValues where self.pendingPicks[effortKey] == heldValue {
+                    self.pendingPicks[effortKey] = nil
+                }
+                if let held = heldEffortDisplay,
+                   self.deferredEffortDisplay?.id == held.id,
+                   self.deferredEffortDisplay?.currentValue == held.currentValue {
+                    self.deferredEffortDisplay = nil
+                }
+            }
             for (id, value) in wanted {
                 // (The chat rests: they are set when it wakes.)
                 if self.clientGeneration != generation, !self.hasFailed, self.phase != .closed { return }
@@ -5195,20 +5246,14 @@ final class AgentPaneChat {
                                 self.pendingPicks[freshEffort.id] = nil
                             }
                         }
-                        for (effortKey, heldValue) in deferredEffortValues where self.pendingPicks[effortKey] == heldValue {
-                            self.pendingPicks[effortKey] = nil
-                        }
+                        clearDeferredEffort()
                     } else if id == modelOptionID {
-                        for (effortKey, heldValue) in deferredEffortValues where self.pendingPicks[effortKey] == heldValue {
-                            self.pendingPicks[effortKey] = nil
-                        }
+                        clearDeferredEffort()
                     }
                 } else if self.clientGeneration != generation, !self.hasFailed, self.phase != .closed {
                     return
                 } else if id == modelOptionID {
-                    for (effortKey, heldValue) in deferredEffortValues where self.pendingPicks[effortKey] == heldValue {
-                        self.pendingPicks[effortKey] = nil
-                    }
+                    clearDeferredEffort()
                 }
                 if self.pendingPicks[id] == value { self.pendingPicks[id] = nil }
                 if self.configOptions.first(where: { $0.id == id })?.currentValue == value { self.keepMode() }
@@ -5678,12 +5723,14 @@ final class AgentPaneChat {
             if list.first(where: \.isModel)?.choices.contains(where: { $0.pay != nil }) == true {
                 hasSaidWhoPays = true
             } else if hasSaidWhoPays { AgentPaneOptionsMemory.forgetPay(of: choice.kind) }
-            let knownMode = AgentPanePermissionDefault.option(in: AgentPaneOptionsMemory.last(for: choice.kind))
+            let previousOptions = AgentPaneOptionsMemory.last(for: choice.kind)
+            let knownMode = AgentPanePermissionDefault.option(in: previousOptions)
+            let knownEfforts = previousOptions.filter(\.isEffort)
             // (Review) The agent's own defaults come only from a fresh session's first list; later lists (a pick, a
             // reopened session) refresh what it offers but never stand for its defaults.
             AgentPaneOptionsMemory.remember(list, for: choice.kind, asDefaults: !appliedRememberedOptions && resume == nil && !isWaking
                                                 && model == choice.models.first, expectedGeneration: optionsGeneration)
-            applyRememberedOptions(knownMode: knownMode)
+            applyRememberedOptions(knownMode: knownMode, knownEfforts: knownEfforts)
             onChange?(.options)
             // (Project models) The Models in a project's settings name models from this list.
             if projectSpaceID != nil { ProjectSpaces.changed() }

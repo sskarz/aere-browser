@@ -220,8 +220,8 @@ final class AwayCatchUpPillButton: ScribbleDrawnButton {
     override func mouseExited(with event: NSEvent) { isHovering = false }
 
     override func accessibilityPerformPress() -> Bool {
-        sendAction(action, to: target)
-        return true
+        guard isEnabled, let action, target != nil else { return false }
+        return sendAction(action, to: target)
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -269,8 +269,8 @@ final class AwayCatchUpPillButton: ScribbleDrawnButton {
 /// Transparent overlay button that still responds reliably to VoiceOver presses.
 private final class BulletButton: NSButton {
     override func accessibilityPerformPress() -> Bool {
-        sendAction(action, to: target)
-        return true
+        guard isEnabled, let action, target != nil else { return false }
+        return sendAction(action, to: target)
     }
 }
 
