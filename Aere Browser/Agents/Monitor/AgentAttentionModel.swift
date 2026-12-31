@@ -139,7 +139,18 @@ final class AgentAttentionModel {
     /// (2026-12-14) An Agent pane chat's turn ended: its session (and a command-line session its agent used) no longer
     /// reads "Reading the page" in the monitor until the idle timer runs out; it is done now, when no call is in flight.
     func turnEnded(_ session: AgentSessionID) {
-        guard (inflight[session] ?? 0) == 0, let entry = center.entry(for: session), case .working = entry.state else { return }
+        guard (inflight[session] ?? 0) == 0, !waitingForLook.contains(session), let entry = center.entry(for: session) else { return }
+        switch entry.state {
+        case .working, .needsYou: break
+        case .done, .failed: return
+        }
+        // Clear stale untilSuccess needs (e.g. a refused field the agent worked past) so the tab picture doesn't keep
+        // "Needs you" after the turn finishes; keep active hand-offs, grants, and downloads.
+        if let open = needs[session], !open.isEmpty {
+            let remaining = open.filter { !$0.untilSuccess }
+            needs[session] = remaining.isEmpty ? nil : remaining
+            if !remaining.isEmpty { return refresh(session) }
+        }
         idles.removeValue(forKey: session)?.cancel()
         set(session, .done)
         scheduleRemoval(session, after: Self.doneRemovalDelay)

@@ -898,9 +898,31 @@ class ScribbleIconButton: ScribbleDrawnButton, HoverTipped {
         }
     }
 
+    override var isHidden: Bool {
+        didSet {
+            if isHidden {
+                pointerInside = false
+                isHovering = false
+            }
+        }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil {
+            pointerInside = false
+            isHovering = false
+        }
+    }
+
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         refreshHoverArea(&trackingArea)
+        if !AereLaunchOptions.current.isXCTestHost, let window {
+            let point = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+            pointerInside = window.isVisible && !isHiddenOrHasHiddenAncestor && bounds.contains(point)
+            refreshHoverForCapture()
+        }
     }
 
     /// The pointer is over the view, whether or not it lights up (it doesn't under a capture picker's veil).
