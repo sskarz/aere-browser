@@ -4082,10 +4082,11 @@ final class AgentPaneChat {
 
     /// Waits for explicit `start_thread(model?, effort?)` overrides to be confirmed or refused by the new session.
     func waitForStartupOverrides(timeout: Duration = .seconds(35)) async -> StartupOverrideOutcome {
+        // Check settled outcome FIRST: `finishStartupOverrides` clears `startupOverrides` for both confirmation and refusal.
+        if let outcome = startupOverrideOutcome { return outcome }
         guard let overrides = startupOverrides, overrides.model != nil || overrides.effort != nil else {
             return .confirmed(model: nil, effort: nil)
         }
-        if let outcome = startupOverrideOutcome { return outcome }
         guard phase != .closed, !hasFailed else {
             return .refused("The chat stopped before confirming its startup model/effort overrides.")
         }
@@ -5121,18 +5122,19 @@ final class AgentPaneChat {
                                                client: any AgentChatClient,
                                                generation: Int) async {
         func fail(_ reason: String) {
+            guard startupOverrideOutcome == nil else { return }
             finishStartupOverrides(.refused(reason))
             onChange?(.options)
         }
         func stillValid() -> Bool {
-            guard clientGeneration == generation, phase != .closed, !hasFailed else { return false }
+            guard startupOverrideOutcome == nil, clientGeneration == generation, phase != .closed, !hasFailed else { return false }
             if let expected = overrides.expectedGeneration, expected != AgentPaneOptionsMemory.generation(for: choice.kind) {
                 return false
             }
             return !AgentPaneSignInMemory.signedOutInSettings.contains(choice.kind)
                 && !RemoteHostOptions.explicitlySignedOut.contains(choice.kind)
         }
-        guard clientGeneration == generation, phase != .closed, !hasFailed else {
+        guard stillValid() else {
             return fail("The chat stopped before confirming its startup model/effort overrides.")
         }
         if let expected = overrides.expectedGeneration, expected != AgentPaneOptionsMemory.generation(for: choice.kind) {
@@ -5230,6 +5232,8 @@ final class AgentPaneChat {
             return fail("\(choice.displayName) did not stay on requested effort \"\(AgentAttentionCaption.singleLine(requestedEffort, limit: 80))\".")
         }
 
+        // Stop if a timeout or external cancellation settled the outcome while awaiting configuration.
+        guard startupOverrideOutcome == nil else { return }
         keepMode()
         if let requestedModel = overrides.model { setPickedModel(requestedModel) }
         if let requestedEffort = overrides.effort, let finalModel {

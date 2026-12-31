@@ -531,10 +531,7 @@ enum ProjectMCPTools {
             guard let opt = recorded, !opt.choices.isEmpty else { return (nil, true) }
             return (opt, false)
         }
-        if !modelOption.currentValue.isEmpty, modelID == modelOption.currentValue,
-           let base = live?.first(where: \.isEffort), !base.choices.isEmpty {
-            return (base, false)
-        }
+        // Do NOT fall back to the model snapshot's base effort when the model's independent effort observation is missing or stale.
         return (nil, false)
     }
 
@@ -603,7 +600,8 @@ enum ProjectMCPTools {
         }
     }
 
-    private static func startThreadTool(from coordinator: AgentPaneChat, in space: UUID, _ arguments: [String: Any]) async -> [String: Any] {
+    /// Internal so tests can drive the real `start_thread` MCP dispatch entry point directly.
+    static func startThreadTool(from coordinator: AgentPaneChat, in space: UUID, _ arguments: [String: Any]) async -> [String: Any] {
         let isNamed = (arguments["agent"] as? String)?.isEmpty == false
         guard let kind = threadAgent(arguments["agent"], in: space) else { return error("agent is \(agentNames). Leave it out for the project's own.") }
         let task = (arguments["task"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -768,6 +766,12 @@ enum ProjectMCPTools {
         var confirmedEffort: String? = nil
     }
 
+    /// (Tests) Substitutes window-backed chat start/close while keeping the real `startThreadTool`/`startThread` path.
+    static var threadStartHooksForTests: (
+        start: @MainActor (AgentPaneAgentChoice, AgentChatWorkplace, AgentProjectStart) -> AgentPaneChat?,
+        close: @MainActor (AgentPaneChat) -> Void
+    )?
+
     /// Starts a thread of project `space` with `kind` (out of sight, in the coordinator's window or the window that
     /// shows the project): `start_thread`, or the person's Start on a plan card (`byCoordinator` nil).
     /// `afar`: the person's first message from their phone, where the thread has the key `key` already; `task` is empty then.
@@ -782,9 +786,11 @@ enum ProjectMCPTools {
         case .failure(let why): return .failure(why)
         case .success(let value): validated = value
         }
-        guard let owner = given ?? coordinator.flatMap(ProjectSpaces.controller(of:))
-                ?? ProjectSpaces.coordinator(in: space).flatMap(ProjectSpaces.controller(of:)),
-              owner.browser != nil, let project = AereProjects.project(space), !project.isArchived else {
+        let hooks = threadStartHooksForTests
+        let resolvedOwner = given ?? coordinator.flatMap(ProjectSpaces.controller(of:))
+            ?? ProjectSpaces.coordinator(in: space).flatMap(ProjectSpaces.controller(of:))
+        guard (hooks != nil || resolvedOwner?.browser != nil),
+              let project = AereProjects.project(space), !project.isArchived else {
             return .failure(Refusal(text: "The project isn't there any more."))
         }
         guard let choice = await ProjectSpaces.availableChoice(kind) else {
@@ -796,7 +802,7 @@ enum ProjectMCPTools {
         // (2026-12-18, thread safety) Uncommitted changes in the real folder that the thread's copy won't have.
         let stale = await ProjectThreadSafety.staleStart(for: place)
         // (Review) The call may have been cancelled, the coordinator ended or the project changed while Aere looked.
-        if let coordinator {
+        if let coordinator, hooks == nil {
             guard !Task.isCancelled, coordinator.phase != .closed, ProjectSpaces.coordinator(in: space) === coordinator else {
                 return .failure(Refusal(text: "The coordinator changed while the thread was starting, so it wasn't started."))
             }
@@ -833,11 +839,14 @@ enum ProjectMCPTools {
         }
         // (Review) A thread's own scratch folder is made only now that it starts.
         guard AereProjects.makeThreadScratch(place) else { return .failure(Refusal(text: "Aere couldn't make the thread's scratch folder.")) }
-        let started = owner.startChat(choice, workplace: place, project: start, shows: false)
+        let started = hooks?.start(choice, place, start) ?? resolvedOwner?.startChat(choice, workplace: place, project: start, shows: false)
+        let closeChat: @MainActor (AgentPaneChat) -> Void = { chat in
+            if let hooks { hooks.close(chat) } else { resolvedOwner?.closeChat(chat, ask: false, reselect: false) }
+        }
         started?.isBegunElsewhere = coordinator != nil || fromPlan || afar != nil
         if let started, let afar {
             guard started.takeFromAfar(afar) else {
-                owner.closeChat(started, ask: false, reselect: false)
+                closeChat(started)
                 AereProjects.removeEmptyThreadScratch(place)
                 return .failure(Refusal(text: RemoteHostActions.cantTake))
             }
@@ -854,7 +863,7 @@ enum ProjectMCPTools {
             forward: forward,
             deferredMessage: deferredMessage,
             cleanup: {
-                owner.closeChat(thread, ask: false, reselect: false)
+                closeChat(thread)
                 AereProjects.removeEmptyThreadScratch(place)
             }
         )
@@ -879,7 +888,7 @@ enum ProjectMCPTools {
             : "the project folder"
         if let notice = notice ?? stale?.forPerson {
             // The person is at their phone: in the thread they read it there.
-            if afar != nil { thread.appendAereNotice(notice) } else { owner.browser?.rootView.pageNotice.show(notice, kind: .info) }
+            if afar != nil { thread.appendAereNotice(notice) } else { resolvedOwner?.browser?.rootView.pageNotice.show(notice, kind: .info) }
         }
         if let forward { ProjectForwards.record(forward.forward.key, thread: thread.projectKey) }
         let warnings = [ProjectThreadSafety.sharedSentence(for: place, in: space, thread: thread), stale?.forAgent,
