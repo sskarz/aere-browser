@@ -20,6 +20,14 @@ struct MacScreen: View {
     @State private var problem: String?
     /// What the switch was just set to, until that Mac says so.
     @State private var remembers: Bool?
+    @State private var pairingPicker: PairingAsk?
+    @Environment(\.horizontalSizeClass) private var horizontalSize
+
+    private struct PairingAsk: Identifiable {
+        let role: String
+        let title: String
+        var id: String { role }
+    }
 
     var body: some View {
         let settings = link.shownSettings, trouble = link.troubleText
@@ -47,17 +55,48 @@ struct MacScreen: View {
                 .onInk()
                 .transition(.opacity)
             }
-            if !agents.isEmpty || hasPlugins {
-                SettingsGroup(title: "Agents") {
-                    ForEach(agents) { agent in
-                        NavigationLink(value: SettingsPage.agent(mac: link.id, agent.kind)) {
-                            SettingsLine(name: agent.name, note: link.isSignedOut(agent.kind) ? "Signed out" : settings?.agent(agent.kind)?.usual, needsLook: link.needsSignIn(agent.kind)) { AgentMark(kind: agent.kind, side: 24) }
-                        }
-                        .buttonStyle(.pressRow)
-                    }
-                    if hasPlugins { NavigationLink(value: SettingsPage.plugins(mac: link.id)) { SettingsLine(name: "Plugins & Skills") { PenMark(.plug, side: 20) } }.buttonStyle(.pressRow) }
+            if let defaults = settings?.projectDefaults, !agents.isEmpty {
+                SettingsGroup(title: "Projects") {
+                    pairingRow(role: "coordinator", title: "Coordinator", defaults: defaults, settings: settings)
+                    pairingRow(role: "thread", title: "Threads", defaults: defaults, settings: settings)
                 }
+                .disabled(!link.isOn)
                 .transition(.opacity)
+            }
+            if !agents.isEmpty || hasPlugins {
+                if horizontalSize == .regular, !agents.isEmpty, settings?.projectDefaults != nil {
+                    // Duo opened / wide canvas: adaptive 2×2 grid of compact agent tiles (`d.html` frame 3).
+                    VStack(alignment: .leading, spacing: 9) {
+                        Text("Your agents")
+                            .font(.system(.subheadline, design: .rounded, weight: .heavy))
+                            .soft()
+                            .padding(.leading, 6)
+                            .accessibilityAddTraits(.isHeader)
+                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                            ForEach(agents) { agent in agentTile(agent, settings: settings) }
+                        }
+                        if hasPlugins {
+                            SettingsGroup {
+                                NavigationLink(value: SettingsPage.plugins(mac: link.id)) {
+                                    SettingsLine(name: "Plugins & Skills") { PenMark(.plug, side: 20) }
+                                }
+                                .buttonStyle(.pressRow)
+                            }
+                        }
+                    }
+                    .transition(.opacity)
+                } else {
+                    SettingsGroup(title: "Your agents") {
+                        ForEach(agents) { agent in
+                            NavigationLink(value: SettingsPage.agent(mac: link.id, agent.kind)) {
+                                SettingsLine(name: agent.name, note: link.isSignedOut(agent.kind) ? "Signed out" : settings?.agent(agent.kind)?.usual, needsLook: link.needsSignIn(agent.kind)) { AgentMark(kind: agent.kind, side: 24) }
+                            }
+                            .buttonStyle(.pressRow)
+                        }
+                        if hasPlugins { NavigationLink(value: SettingsPage.plugins(mac: link.id)) { SettingsLine(name: "Plugins & Skills") { PenMark(.plug, side: 20) } }.buttonStyle(.pressRow) }
+                    }
+                    .transition(.opacity)
+                }
             }
             if link.isOn, link.hasScreen || link.hasTerminal {
                 SettingsGroup {
@@ -100,6 +139,18 @@ struct MacScreen: View {
         // (An older Aere there would never answer.)
         .task(id: link.isOn && link.update != nil && !link.isUpdating) { link.lookForUpdate() }
         .onChange(of: link.shownNotes?.isOn) { if link.shownNotes?.isOn == remembers { remembers = nil } }
+        .sheet(item: $pairingPicker) { ask in
+            ProjectPairingSheet(
+                title: ask.title,
+                role: ask.role,
+                agents: agents,
+                selected: settings?.projectDefaults?.agent(for: ask.role)
+            ) { chosen in
+                change(.defaultAgent(role: ask.role, agent: chosen))
+            }
+            .fontDesign(.rounded)
+            .tint(.ink)
+        }
         .tells($problem)
         .background {
             Color.clear.alert("Take \(link.name) off this iPhone?", isPresented: $asksToRemove) {
@@ -120,6 +171,67 @@ struct MacScreen: View {
 
     private var hasPlugins: Bool { link.pluginAgents?.isEmpty == false }
 
+    private func pairingRow(role: String, title: String, defaults: RemoteAgentSettings.ProjectDefaults, settings: RemoteAgentSettings?) -> some View {
+        let kind = defaults.agent(for: role) ?? agents.first?.kind
+        let agentName = kind.flatMap { id in agents.first { $0.kind == id }?.name } ?? "Automatic"
+        let modelOption = kind.flatMap { settings?.agent($0)?.options.first { $0.kind == "model" } }
+        let modelPick = kind.flatMap { defaults.model(for: role, agent: $0) }
+        let choice = modelPick.flatMap { val in modelOption?.offered.first { $0.value == val } }
+        let display = choice.map { RemoteOption.short($0.name) } ?? agentName
+        let isGo = choice.map(RemoteOption.isGoModel) ?? false
+        return Button { pairingPicker = PairingAsk(role: role, title: title) } label: {
+            ModelSummaryLine(title: title, value: display, isGo: isGo, agentKind: kind)
+        }
+        .buttonStyle(.pressRow)
+    }
+
+    private func agentTile(_ agent: RemoteAgent, settings: RemoteAgentSettings?) -> some View {
+        let defaults = settings?.projectDefaults
+        let modelOption = settings?.agent(agent.kind)?.options.first { $0.kind == "model" }
+        func label(for role: String) -> (text: String, isGo: Bool) {
+            let pick = defaults?.model(for: role, agent: agent.kind)
+            guard let choice = pick.flatMap({ val in modelOption?.offered.first { $0.value == val } }) else {
+                return ("Automatic", false)
+            }
+            return (RemoteOption.short(choice.name), RemoteOption.isGoModel(choice))
+        }
+        let coord = label(for: "coordinator")
+        let thread = label(for: "thread")
+        return NavigationLink(value: SettingsPage.agent(mac: link.id, agent.kind)) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 7) {
+                    AgentMark(kind: agent.kind, side: 20)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(verbatim: agent.name).font(.subheadline.bold()).lineLimit(1)
+                        Text(link.isSignedOut(agent.kind) ? "Signed out" : "Ready")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(link.isSignedOut(agent.kind) ? Color.signal : .moss)
+                    }
+                    Spacer(minLength: 0)
+                    PenMark(.next, side: 11, weight: 2.6).soft()
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    tileLine("Coordinator", coord.text, isGo: coord.isGo)
+                    tileLine("Threads", thread.text, isGo: thread.isGo)
+                }
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .onInk()
+        }
+        .buttonStyle(.pressRow)
+    }
+
+    private func tileLine(_ role: String, _ value: String, isGo: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(verbatim: role).font(.caption2.weight(.semibold)).soft()
+            HStack(spacing: 4) {
+                if isGo { OpenCodeGoBadge() }
+                Text(verbatim: value).font(.caption.weight(.semibold)).lineLimit(1)
+            }
+        }
+    }
+
     private func change(_ change: RemoteSettingChange) { Task { if let why = await link.change(change) { problem = why } } }
 
     private func remember(_ on: Bool) {
@@ -131,6 +243,40 @@ struct MacScreen: View {
             if why != nil || link.shownNotes?.isOn == on { remembers = nil }
             problem = why
         }
+    }
+}
+
+private struct ProjectPairingSheet: View {
+    let title: String
+    let role: String
+    let agents: [RemoteAgent]
+    let selected: String?
+    let onPick: (String?) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                SettingsGroup {
+                    SettingsChoice(name: role == "coordinator" ? "Automatic" : "Same as Coordinator", isPicked: selected == nil) { EmptyView() } action: {
+                        onPick(nil)
+                        dismiss()
+                    }
+                    ForEach(agents) { agent in
+                        SettingsChoice(name: agent.name, isPicked: selected == agent.kind) { AgentMark(kind: agent.kind, side: 22) } action: {
+                            onPick(agent.kind)
+                            dismiss()
+                        }
+                    }
+                }
+                .padding(18)
+            }
+            .onPaper()
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        }
+        .presentationDetents([.medium])
     }
 }
 

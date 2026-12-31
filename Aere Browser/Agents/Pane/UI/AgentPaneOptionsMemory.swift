@@ -14,6 +14,9 @@ import AereAgentKit
 import Foundation
 
 enum AgentPaneOptionsMemory {
+    /// Posted on the main actor when an agent's cached options list changes or is cleared.
+    static let didChange = Notification.Name("aere.agentPane.optionsMemory.didChange")
+
     static func key(_ kind: AgentPaneAgentKind) -> String { "aere.agentPane.lastOptions.\(kind.rawValue)" }
 
     /// A bound on what is kept per agent (an agent listing hundreds of models still fits; anything past it isn't kept).
@@ -63,7 +66,11 @@ enum AgentPaneOptionsMemory {
         }
         guard let data = try? JSONEncoder().encode(stored), data.count <= maxBytes else { return }
         let defaults = AereSettings.shared.defaults
-        if defaults.data(forKey: key(kind)) != data { defaults.set(data, forKey: key(kind)) }
+        if defaults.data(forKey: key(kind)) != data {
+            defaults.set(data, forKey: key(kind))
+            read[kind] = (data, options)
+            NotificationCenter.default.post(name: didChange, object: kind.rawValue)
+        }
     }
 
     /// What paid for each model when a chat last heard it. Kept only while Aere runs: whose turn it is to pay may change meanwhile.
@@ -75,11 +82,26 @@ enum AgentPaneOptionsMemory {
     /// It doesn't hold any more, and nobody knows yet what does.
     static func forgetPay(of kind: AgentPaneAgentKind) { pays[kind] = nil }
 
+    /// Clears both the pay tags and the cached option/model list for `kind` so the next probe fetches live models
+    /// (for example after signing in to or out of OpenCode Go).
+    static func forget(of kind: AgentPaneAgentKind) {
+        forgetPay(of: kind)
+        read[kind] = nil
+        let defaults = AereSettings.shared.defaults
+        let hadData = defaults.data(forKey: key(kind)) != nil
+        defaults.removeObject(forKey: key(kind))
+        if hadData { NotificationCenter.default.post(name: didChange, object: kind.rawValue) }
+    }
+
+    /// Ensures the sign-in change observer is registered before the first `remember` call in a launch.
+    static func startFollowingSignIns() { _ = followsSignIns }
+
     private static let followsSignIns: Void = {
         NotificationCenter.default.addObserver(forName: OpenCodePayLook.signInsDidChange, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated {
-                forgetPay(of: .opencode)
-                RemoteHost.shared.projectsChanged()
+                forget(of: .opencode)
+                RemoteHostOptions.resetRetries(for: .opencode)
+                RemoteHostOptions.broadcastOptions()
             }
         }
     }()
@@ -96,11 +118,13 @@ enum AgentPaneOptionsMemory {
     /// Forgets every agent's list (tests).
     static func clear() {
         pays = [:]
+        read = [:]
         for kind in AgentPaneAgentKind.allCases { AereSettings.shared.defaults.removeObject(forKey: key(kind)) }
     }
 
     /// The list `kind` last sent, as it was sent.
     static func last(for kind: AgentPaneAgentKind) -> [AgentChatConfigOption] {
+        _ = followsSignIns
         guard let data = AereSettings.shared.defaults.data(forKey: key(kind)), data.count <= maxBytes else { return [] }
         if let read = read[kind], read.data == data { return read.options }
         guard let stored = try? JSONDecoder().decode([Stored].self, from: data) else { return [] }

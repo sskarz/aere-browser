@@ -124,14 +124,16 @@ extension AgentCredentials {
     func forgetOwnKey(of kind: AgentPaneAgentKind) async {
         guard let info = await ownKeyInfo(of: kind) else { return }
         _ = await store.remove(provider: info.provider, account: info.account, profileID: AgentAccountCatalog.thisMac)
-        AgentPaneOptionsMemory.forgetPay(of: kind)
+        AgentPaneOptionsMemory.forget(of: kind)
+        RemoteHostOptions.signInsChanged(for: kind)
         NotificationCenter.default.post(name: AgentOwnKey.didChange, object: kind.rawValue)
         // (Not waited for: Codex is asked too, and the person is waiting.)
         Task { await RemoteHostKeys.look() }
     }
 
     private func keyChanged(_ kind: AgentPaneAgentKind) {
-        AgentPaneOptionsMemory.forgetPay(of: kind)
+        AgentPaneOptionsMemory.forget(of: kind)
+        RemoteHostOptions.signInsChanged(for: kind)
         RemoteHostSignIns.shared.keyChanged(kind)
         NotificationCenter.default.post(name: AgentOwnKey.didChange, object: kind.rawValue)
     }

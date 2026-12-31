@@ -297,6 +297,38 @@ final class RemoteHostUnitTests: XCTestCase {
         XCTAssertEqual(decoded, web)
     }
 
+    /// Global project defaults (`a2` Option A) round-trip cleanly and stay backwards compatible with older hosts.
+    @MainActor
+    func testRemoteSettingsMirrorsProjectDefaultsAndRoundTrips() throws {
+        let oldJSON = #"{"agents":[],"answersProjects":false}"#
+        let old = try JSONDecoder().decode(RemoteAgentSettings.self, from: Data(oldJSON.utf8))
+        XCTAssertNil(old.projectDefaults)
+
+        let defaults = RemoteAgentSettings.ProjectDefaults(
+            coordinatorAgent: "antigravity",
+            threadAgent: "opencode",
+            models: ["thread.opencode": "opencode-go/deepseek-v4.1-flash"]
+        )
+        let settings = RemoteAgentSettings(agents: [], answersProjects: false, projectDefaults: defaults)
+        let roundTripped = try JSONDecoder().decode(RemoteAgentSettings.self, from: JSONEncoder().encode(settings))
+        XCTAssertEqual(roundTripped, settings)
+
+        let updated = settings
+            .with(.defaultAgent(role: "coordinator", agent: "claude"))
+            .with(.defaultModel(role: "thread", agent: "opencode", value: "opencode-go/kimi-k3"))
+        XCTAssertEqual(updated.projectDefaults?.coordinatorAgent, "claude")
+        XCTAssertEqual(updated.projectDefaults?.model(for: "thread", agent: "opencode"), "opencode-go/kimi-k3")
+        XCTAssertTrue(RemoteSettingChange.defaultAgent(role: "coordinator", agent: "claude")
+            .isAbout(.defaultAgent(role: "coordinator", agent: "codex")))
+        XCTAssertTrue(RemoteSettingChange.defaultModel(role: "thread", agent: "opencode", value: "a")
+            .isAbout(.defaultModel(role: "thread", agent: "opencode", value: "b")))
+
+        let projectOld = try JSONDecoder().decode(RemoteProjectSettings.self, from: Data(#"{"instructions":"","most":4000,"models":[]}"#.utf8))
+        XCTAssertNil(projectOld.usesCustomModels)
+        let projectNew = RemoteProjectSettings(instructions: "", most: 4000, models: [], usesCustomModels: true)
+        XCTAssertEqual(try JSONDecoder().decode(RemoteProjectSettings.self, from: JSONEncoder().encode(projectNew)).usesCustomModels, true)
+    }
+
     /// The ends of a real connection of this process, as the check reads them from `sshd`.
     func testTheEndsOfAConnectionAreRead() throws {
         let server = socket(AF_INET, SOCK_STREAM, 0), client = socket(AF_INET, SOCK_STREAM, 0)

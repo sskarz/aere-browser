@@ -33,9 +33,17 @@ enum ProjectModelRole: String, CaseIterable {
 
 @MainActor
 enum ProjectModels {
-    /// [project id: ["coordinator.codex": the model's value]]; an agent that isn't there is on Automatic. And the threads'
-    /// agent ("threadAgent": "opencode").
+    /// Posted on the main actor when global AI Agents project defaults change.
+    static let defaultsDidChange = Notification.Name("aere.projects.defaultsDidChange")
+
+    /// [project id: ["coordinator.codex": the model's value]]; an agent that isn't there uses AI Agents defaults (or Automatic).
+    /// And the threads' agent ("threadAgent": "opencode").
     static let key = "aere.projects.models"
+    /// Global per-harness defaults set in Settings ▸ AI Agents (`["coordinator.claude": "opus", "thread.opencode": "opencode-go/deepseek"]`).
+    static let defaultModelsKey = "aere.projects.defaultModels"
+    /// Global default project pairing set in Settings ▸ AI Agents.
+    static let defaultCoordinatorAgentKey = "aere.projects.defaults.coordinatorAgent"
+    static let defaultThreadAgentKey = "aere.projects.defaults.threadAgent"
 
     /// Whether Aere can tell this agent's bigger models from its smaller ones.
     static func hasAutomatic(_ kind: AgentPaneAgentKind) -> Bool {
@@ -47,7 +55,72 @@ enum ProjectModels {
 
     private static func slot(_ role: ProjectModelRole, _ kind: AgentPaneAgentKind) -> String { "\(role.rawValue).\(kind.rawValue)" }
 
-    /// The person's pick (nil: Automatic).
+    // MARK: Global AI Agents defaults
+
+    private static func defaultAgentKey(for role: ProjectModelRole) -> String {
+        role == .coordinator ? defaultCoordinatorAgentKey : defaultThreadAgentKey
+    }
+
+    /// Global default harness for `role` set in Settings ▸ AI Agents (nil: follows the usual fallback).
+    static func defaultAgent(for role: ProjectModelRole) -> AgentPaneAgentKind? {
+        AereSettings.shared.defaults.string(forKey: defaultAgentKey(for: role)).flatMap(AgentPaneAgentKind.init(rawValue:))
+    }
+
+    static func setDefaultAgent(_ kind: AgentPaneAgentKind?, for role: ProjectModelRole) {
+        guard defaultAgent(for: role) != kind else { return }
+        if let kind {
+            AereSettings.shared.defaults.set(kind.rawValue, forKey: defaultAgentKey(for: role))
+        } else {
+            AereSettings.shared.defaults.removeObject(forKey: defaultAgentKey(for: role))
+        }
+        defaultsChanged()
+    }
+
+    /// All global per-harness role model picks (`["coordinator.claude": "opus"]`).
+    static func allDefaultPicks() -> [String: String] {
+        (AereSettings.shared.defaults.dictionary(forKey: defaultModelsKey) as? [String: String]) ?? [:]
+    }
+
+    /// The global AI Agents default model pick for `role` and `kind` (nil: Automatic / agent's own).
+    static func defaultPicked(_ role: ProjectModelRole, _ kind: AgentPaneAgentKind) -> String? {
+        allDefaultPicks()[slot(role, kind)]
+    }
+
+    static func setDefaultPick(_ value: String?, for role: ProjectModelRole, _ kind: AgentPaneAgentKind) {
+        guard defaultPicked(role, kind) != value else { return }
+        var all = allDefaultPicks()
+        all[slot(role, kind)] = value
+        if all.isEmpty {
+            AereSettings.shared.defaults.removeObject(forKey: defaultModelsKey)
+        } else {
+            AereSettings.shared.defaults.set(all, forKey: defaultModelsKey)
+        }
+        defaultsChanged()
+    }
+
+    private static func defaultsChanged() {
+        NotificationCenter.default.post(name: defaultsDidChange, object: nil)
+        ProjectSpaces.changed()
+        RemoteHostOptions.broadcastOptions()
+    }
+
+    /// Whether this project stores any custom per-project override (models or threadAgent).
+    static func hasCustomModels(in project: UUID) -> Bool {
+        let all = AereSettings.shared.defaults.dictionary(forKey: key)
+        guard let mine = all?[project.uuidString] as? [String: String] else { return false }
+        return !mine.isEmpty
+    }
+
+    /// Removes all per-project model/agent overrides so the project goes back to using AI Agents defaults.
+    static func clearCustomModels(in project: UUID) {
+        guard var all = AereSettings.shared.defaults.dictionary(forKey: key), all[project.uuidString] != nil else { return }
+        all[project.uuidString] = nil
+        AereSettings.shared.defaults.set(all, forKey: key)
+        ProjectSpaces.changed()
+        if let chat = ProjectSpaces.coordinator(in: project) { chat.takeProjectModel() }
+    }
+
+    /// The person's per-project pick (nil: inherits global default / Automatic).
     static func picked(_ role: ProjectModelRole, _ kind: AgentPaneAgentKind, in project: UUID) -> String? {
         let all = AereSettings.shared.defaults.dictionary(forKey: key)
         return (all?[project.uuidString] as? [String: String])?[slot(role, kind)]
@@ -98,7 +171,9 @@ enum ProjectModels {
 
     /// What a new thread starts with unless another agent is asked for. A picked one that isn't set up any more stays:
     /// starting says so, rather than another agent doing the work unasked.
-    static func threadAgent(of project: AereProject) -> AgentPaneAgentKind? { pickedThreadAgent(in: project.id) ?? agent(of: project) }
+    static func threadAgent(of project: AereProject) -> AgentPaneAgentKind? {
+        pickedThreadAgent(in: project.id) ?? defaultAgent(for: .thread) ?? agent(of: project)
+    }
 
     /// The agent `role`'s row is about.
     static func agent(for role: ProjectModelRole, of project: AereProject) -> AgentPaneAgentKind? {
@@ -107,7 +182,7 @@ enum ProjectModels {
 
     /// The coordinator's agent.
     static func agent(of project: AereProject) -> AgentPaneAgentKind? {
-        ProjectSpaces.coordinator(in: project.id)?.choice.kind ?? project.coordinator ?? AgentPaneLastAgent.load()
+        ProjectSpaces.coordinator(in: project.id)?.choice.kind ?? project.coordinator ?? defaultAgent(for: .coordinator) ?? AgentPaneLastAgent.load()
             ?? AgentPaneAgentKind.allCases.first { ProjectSpaces.availableKinds?.contains($0) ?? false }
     }
 
@@ -122,14 +197,27 @@ enum ProjectModels {
         return role == .coordinator ? pair.coordinator : pair.thread
     }
 
-    /// The model a chat of `role` uses: the pick while the agent offers it, else Automatic. Nil: the project has no say
-    /// (the chat uses what any chat with this agent does).
+    /// The model a chat of `role` uses: the per-project pick while offered, else the global AI Agents default while
+    /// offered, else Automatic. Nil: no say (the chat uses what any chat with this agent does).
     static func model(for role: ProjectModelRole, _ kind: AgentPaneAgentKind, in project: UUID, from option: AgentChatConfigOption) -> String? {
         if let pick = picked(role, kind, in: project), AgentPaneOptionsMemory.isValid(pick, for: option) { return pick }
+        if let global = defaultPicked(role, kind), AgentPaneOptionsMemory.isValid(global, for: option) { return global }
         return automatic(role, kind, from: option)
     }
 
-    static func resetForTests() { AereSettings.shared.defaults.removeObject(forKey: key) }
+    /// The effective default model for `role` and `kind` (global pick if valid, else Automatic).
+    static func defaultModel(for role: ProjectModelRole, _ kind: AgentPaneAgentKind, from option: AgentChatConfigOption) -> String? {
+        if let global = defaultPicked(role, kind), AgentPaneOptionsMemory.isValid(global, for: option) { return global }
+        return automatic(role, kind, from: option)
+    }
+
+    static func resetForTests() {
+        let defaults = AereSettings.shared.defaults
+        defaults.removeObject(forKey: key)
+        defaults.removeObject(forKey: defaultModelsKey)
+        defaults.removeObject(forKey: defaultCoordinatorAgentKey)
+        defaults.removeObject(forKey: defaultThreadAgentKey)
+    }
 
     // MARK: What the settings show
 
@@ -140,23 +228,38 @@ enum ProjectModels {
         return short.isEmpty ? name : short
     }
 
+    /// The compact summary shown in Project ▸ General (`a2` Option A).
+    static func summary(for project: AereProject) -> ProjectModelsView.Summary {
+        let isCustom = hasCustomModels(in: project.id)
+        let coord = agent(for: .coordinator, of: project).map { AereAgent(kind: $0).displayName }
+        let thread = agent(for: .thread, of: project).map { AereAgent(kind: $0).displayName }
+        let detail = [coord, thread].compactMap { $0 }.joined(separator: " \u{00B7} ")
+        return .init(isCustomized: isCustom, title: isCustom ? "Custom for this project" : "Using AI Agents defaults", detail: detail)
+    }
+
     /// The row for `role`, about `kind` (`agent(for:of:)`).
     static func row(_ role: ProjectModelRole, _ kind: AgentPaneAgentKind, in project: UUID) -> ProjectModelsView.Row {
         let agent = AereAgent(kind: kind).displayName
         let pick = picked(role, kind, in: project)
+        let global = defaultPicked(role, kind)
         guard let option = AgentPaneOptionsMemory.last(for: kind).first(where: \.isModel) else {
             // Never started here: the agent hasn't said which models it has.
-            return .init(role: role, value: pick ?? (hasAutomatic(kind) ? "Automatic" : "\(agent)’s own"),
+            let shown = pick ?? global
+            return .init(role: role, value: shown ?? (hasAutomatic(kind) ? "Automatic" : "\(agent)’s own"),
                          detail: "\(agent) lists its models once it has started.")
         }
         guard let value = model(for: role, kind, in: project, from: option) else {
             return .init(role: role, value: "\(agent)’s own",
-                         detail: pick.map { "\(agent) doesn’t offer \($0) any more." } ?? "The model your other \(agent) chats use.")
+                         detail: pick.map { "\(agent) doesn’t offer \($0) any more." }
+                             ?? global.map { "\(agent) doesn’t offer \($0) any more." }
+                             ?? "The model your other \(agent) chats use.")
         }
         let detail = if let pick, pick != value {
             "Automatic. \(agent) doesn’t offer \(pick) any more."
         } else if pick != nil {
             "Your pick for \(agent)."
+        } else if let global, global == value {
+            "AI Agents default for \(agent)."
         } else if role == .coordinator {
             "Automatic: \(agent)’s biggest model."
         } else {

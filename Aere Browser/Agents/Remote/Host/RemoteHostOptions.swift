@@ -151,16 +151,67 @@ enum RemoteHostOptions {
         return chat
     }
 
+    /// Clears retry backoff and signed-out tracking for `kind` so the next probe runs immediately.
+    static func resetRetries(for kind: AgentPaneAgentKind) {
+        tries[kind] = nil
+        signedOut.remove(kind)
+    }
+
+    /// Seeds retry state (tests).
+    static func recordRetryForTests(_ kind: AgentPaneAgentKind, times: Int, last: Date = Date(), isSignedOut: Bool = false) {
+        tries[kind] = (times, last)
+        if isSignedOut { signedOut.insert(kind) }
+    }
+
+    static func retryCount(for kind: AgentPaneAgentKind) -> Int { tries[kind]?.times ?? 0 }
+
+    /// Broadcasts the current option lists and settings to every connected Mac or iPhone.
+    static func broadcastOptions() {
+        for connection in RemoteHost.shared.connections where connection.device != nil {
+            connection.sayOptionsOfNewChats()
+            connection.saySettings()
+        }
+        RemoteHost.shared.projectsChanged()
+    }
+
     /// Who is signed in changed on this Mac: the phones hear which agents there are, and one that is signed in now is asked at once.
     static func signInsChanged() {
         for kind in signedOut.subtracting(AgentPaneSignInMemory.signedOutInSettings) {
-            signedOut.remove(kind)
-            tries[kind] = nil
+            resetRetries(for: kind)
+            AgentPaneOptionsMemory.forget(of: kind)
         }
+        broadcastOptions()
         guard !RemoteHost.shared.connections.isEmpty else { return }
         Task {
             await RemoteHostProjects.lookForAgents()
             await askAgents()
+        }
+    }
+
+    /// Sign-ins for `kind` changed (e.g. OpenCode Go connected or disconnected): drop the stale cached model list,
+    /// reset retry state, immediately re-probe live models (without requiring a dummy chat), and broadcast updates.
+    static func signInsChanged(for kind: AgentPaneAgentKind) {
+        resetRetries(for: kind)
+        AgentPaneOptionsMemory.forget(of: kind)
+        broadcastOptions()
+        guard asksInTests || !AereBuildIdentity.isTestProcess, let profile = RemoteHostProjects.profile else { return }
+        guard !asking.contains(kind) else { return }
+        asking.insert(kind)
+        open.insert(kind)
+        Task {
+            defer {
+                asking.remove(kind)
+                open.remove(kind)
+                broadcastOptions()
+            }
+            await RemoteHostProjects.lookForAgents()
+            let readsKeys = await AgentPaneLauncher.readsSavedKeys(profileID: profile)
+            guard !(kind == .opencode && readsKeys) else { return }
+            guard let choice = RemoteHostProjects.ready.first(where: { $0.kind == kind })
+                    ?? (await AgentPaneServices.launcher?.choices().first(where: { $0.kind == kind && $0.isAvailable })) else { return }
+            guard shouldAsk(kind) else { return }
+            broadcastOptions()
+            await ask(choice, profile: profile)
         }
     }
 

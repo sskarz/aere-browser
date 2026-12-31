@@ -237,6 +237,7 @@ final class ProjectSettingsCard: ProjectPanelCard {
         onSubmit = { [weak self] in self?.commitName() }
         instructions.save = { [weak self] text, before in self?.actions.onSaveInstructions?(text, before) }
         modelsView.onPress = { [weak self] role, view in self?.actions.onPressModel?(role, view) }
+        modelsView.onResetToDefaults = { [weak self] in self?.actions.onResetModels?() }
         agentItems.onOpen = { [weak self] in self?.actions.onLookAtAgents?() }
         agentItems.onSwitch = { [weak self] item, isOn in
             guard let self, self.actions.onSwitchAgentItem?(item, nil, isOn) != true else { return }
@@ -258,7 +259,7 @@ final class ProjectSettingsCard: ProjectPanelCard {
         nameBlock.show(name: model.name, icon: model.icon, about: model.about, isReadOnly: isArchived)
         instructions.apply(model.instructions, isReadOnly: isArchived)
         modelsGroup.isHidden = model.models.isEmpty
-        modelsView.apply(model.models, isReadOnly: isArchived)
+        modelsView.apply(model.models, summary: model.modelSummary, isReadOnly: isArchived)
         notificationsSwitch.isOn = !model.isMuted
         archiveRow.label.stringValue = isArchived ? "Archived" : "Archive project"
         archiveButton.title = isArchived ? "Unarchive" : "Archive"

@@ -1577,6 +1577,9 @@ public final class PhoneLink: Identifiable {
 
     public func disallow(_ rule: String, in project: UUID) async -> String? { await press { .project(id: $0, .disallow(project: project, rule: rule)) } }
 
+    /// Clears custom per-project model overrides so the project uses global AI Agents defaults again.
+    public func resetModels(of project: UUID) async -> String? { await press { .project(id: $0, .resetModels(project: project)) } }
+
     /// (Only where its settings say what is so now, and so for the next.) Whether its agents may change it.
     public func change(agentsMay rule: RemoteProjectSettings.AgentsMay, of project: UUID) async -> String? { await press { .project(id: $0, .agentsMay(project: project, rule.rawValue)) } }
 

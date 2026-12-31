@@ -2,8 +2,9 @@
 //  AgentSettingsScreen.swift
 //  Aere Agents
 //
-//  (2026-12-29) One agent on one Mac, in Settings: how its new chats begin, who it is signed in as, and the person's own keys. All of it is
-//  what that Mac says of it (`RemoteAgentSettings`), nothing here knows a model or a mode.
+//  (2026-12-29; `a2` Option A, 2026-12-30) One agent on one Mac, in Settings: how its new chats begin, its default
+//  Coordinator / Threads project models (with grouped OpenCode Go above Free), who it is signed in as, and the person's
+//  own keys. All of it is what that Mac says of it (`RemoteAgentSettings`), nothing here knows a model or a mode.
 //
 
 import AereAgentKit
@@ -19,10 +20,13 @@ struct AgentSettingsScreen: View {
     @State private var problem: String?
     @State private var warning: FreeMode?
     @State private var keyAsk: KeyAsk?
+    @State private var rolePicker: RoleModelAsk?
 
     var body: some View {
         let agent = link.shownSettings?.agent(kind), options = agent?.options ?? [], name = agent?.name ?? app.name(of: .agent(mac: link.id, kind))
         let signsIn = link.needsSignIn(kind) || link.signIn(of: kind) != nil
+        let modelOption = options.first { $0.kind == "model" }
+        let defaults = link.shownSettings?.projectDefaults
         SettingsPaper(title: name) {
             HStack(spacing: 14) {
                 AgentMark(kind: kind, side: 38).frame(minWidth: 44)
@@ -35,6 +39,14 @@ struct AgentSettingsScreen: View {
             .accessibilityElement(children: .combine)
             if let trouble = link.troubleText { TroubleView(link: link, text: trouble).transition(.opacity) }
             if signsIn { SignInCard(link: link, agent: kind).transition(.opacity) }
+            if let defaults, let modelOption, !modelOption.offered.isEmpty {
+                SettingsGroup(title: "Project defaults") {
+                    roleRow(role: "coordinator", title: "Coordinator", agentName: name, modelOption: modelOption, defaults: defaults)
+                    roleRow(role: "thread", title: "Threads", agentName: name, modelOption: modelOption, defaults: defaults)
+                }
+                .disabled(!link.isOn)
+                .transition(.opacity)
+            }
             if !options.isEmpty {
                 let uses = options.filter { $0.kind != "mode" }
                 if !uses.isEmpty { SettingsGroup(title: "New chats use") { ForEach(uses) { self.use($0) } }.disabled(!link.isOn).transition(.opacity) }
@@ -56,7 +68,52 @@ struct AgentSettingsScreen: View {
         .task { await link.followSettings() }
         .warns(of: $warning)
         .sheet(item: $keyAsk) { KeySheet(ask: $0).fontDesign(.rounded).tint(.ink) }
+        .sheet(item: $rolePicker) { ask in
+            GroupedModelPickerSheet(
+                title: "\(ask.agentName) \u{00B7} \(ask.roleTitle)",
+                agentKind: kind,
+                option: ask.option,
+                selected: ask.selected,
+                allowsAutomatic: true
+            ) { chosen in
+                setDefaultModel(chosen, role: ask.role)
+            }
+            .fontDesign(.rounded)
+            .tint(.ink)
+        }
         .tells($problem)
+    }
+
+    // MARK: Project role defaults (`a2` Option A)
+
+    private struct RoleModelAsk: Identifiable {
+        let role: String
+        let roleTitle: String
+        let agentName: String
+        let option: RemoteOption
+        let selected: String?
+        var id: String { role }
+    }
+
+    private func roleRow(role: String, title: String, agentName: String, modelOption: RemoteOption, defaults: RemoteAgentSettings.ProjectDefaults) -> some View {
+        let picked = defaults.model(for: role, agent: kind)
+        let choice = picked.flatMap { value in modelOption.offered.first { $0.value == value } }
+        let label = choice.map { RemoteOption.short($0.name) } ?? "Automatic"
+        let isGo = choice.map(RemoteOption.isGoModel) ?? false
+        return Button {
+            rolePicker = RoleModelAsk(role: role, roleTitle: title, agentName: agentName, option: modelOption, selected: picked)
+        } label: {
+            ModelSummaryLine(title: title, value: label, isGo: isGo)
+        }
+        .buttonStyle(.pressRow)
+    }
+
+    private func setDefaultModel(_ value: String?, role: String) {
+        Task {
+            if let why = await link.change(.defaultModel(role: role, agent: kind, value: value)) {
+                problem = why
+            }
+        }
     }
 
     // MARK: How its new chats begin
@@ -132,6 +189,144 @@ struct AgentSettingsScreen: View {
     }
 }
 
+/// Subtle **`Go`** pill badge matching `d.html` Option A.
+struct OpenCodeGoBadge: View {
+    var body: some View {
+        Text("Go")
+            .font(.system(size: 10, weight: .heavy, design: .rounded))
+            .foregroundStyle(Color.web)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 2)
+            .background(Color.web.opacity(0.12), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+            .overlay { RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(Color.web.opacity(0.32), lineWidth: 1) }
+            .fixedSize()
+    }
+}
+
+/// Adaptive row for model pickers (stacks cleanly on narrow iPhone Duo cover screen).
+struct ModelSummaryLine: View {
+    let title: String
+    let value: String
+    var isGo = false
+    var agentKind: String?
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                Text(verbatim: title).bold().fixedSize()
+                Spacer(minLength: 6)
+                valueStack
+                PenMark(.next, side: 12, weight: 2.8).soft()
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                HStack {
+                    Text(verbatim: title).bold()
+                    Spacer(minLength: 4)
+                    PenMark(.next, side: 12, weight: 2.8).soft()
+                }
+                valueStack
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.vertical, 8)
+        .frame(minHeight: 50)
+        .contentShape(.rect)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var valueStack: some View {
+        HStack(spacing: 5) {
+            if let agentKind { AgentMark(kind: agentKind, side: 15) }
+            if isGo { OpenCodeGoBadge() }
+            Text(verbatim: value).font(.subheadline).soft().lineLimit(1)
+        }
+    }
+}
+
+/// Grouped bottom-sheet model picker (`OpenCode Go` with `Go` pill above `Free`, matching `d.html`).
+struct GroupedModelPickerSheet: View {
+    let title: String
+    let agentKind: String
+    let option: RemoteOption
+    let selected: String?
+    var allowsAutomatic = false
+    let onPick: (String?) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var words = ""
+
+    var body: some View {
+        let all = option.offered
+        let wanted = words.trimmingCharacters(in: .whitespaces)
+        let filtered = wanted.isEmpty ? all : all.filter {
+            $0.name.localizedStandardContains(wanted) || $0.group?.localizedStandardContains(wanted) == true
+        }
+        let groups = option.menuGroups(of: filtered)
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    if all.count > 9 {
+                        HStack(spacing: 9) {
+                            PenMark(.search, side: 18).soft()
+                            TextField("Search", text: $words, prompt: Text("Search").foregroundStyle(Color.inkSoft))
+                                .submitLabel(.search)
+                                .autocorrectionDisabled()
+                                .textInputAutocapitalization(.never)
+                        }
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 46)
+                        .onInk()
+                    }
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        if allowsAutomatic, wanted.isEmpty {
+                            SettingsChoice(name: "Automatic", isPicked: selected == nil) { EmptyView() } action: {
+                                onPick(nil)
+                                dismiss()
+                            }
+                            if !groups.isEmpty { Rectangle().fill(Color.line).frame(height: 1.5) }
+                        }
+                        ForEach(Array(groups.enumerated()), id: \.offset) { groupIndex, group in
+                            if groupIndex > 0 {
+                                Rectangle().fill(Color.line).frame(height: 1.5).padding(.vertical, 4)
+                            }
+                            if let header = group.title, !header.isEmpty {
+                                HStack(spacing: 6) {
+                                    Text(verbatim: header)
+                                        .font(.system(.footnote, design: .rounded, weight: .heavy))
+                                        .textCase(.uppercase)
+                                        .soft()
+                                    if group.isGo { OpenCodeGoBadge() }
+                                }
+                                .padding(.top, groupIndex == 0 && !allowsAutomatic ? 6 : 12)
+                                .padding(.bottom, 4)
+                                .accessibilityAddTraits(.isHeader)
+                            }
+                            ForEach(group.choices) { choice in
+                                SettingsChoice(name: choice.name, line: choice.line, isPicked: choice.value == selected) { EmptyView() } action: {
+                                    onPick(choice.value)
+                                    dismiss()
+                                }
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 3)
+                    .onInk()
+                }
+                .padding(18)
+            }
+            .onPaper()
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
+
 /// The choices of an option with many.
 struct AgentOptionScreen: View {
     let link: PhoneLink
@@ -145,6 +340,7 @@ struct AgentOptionScreen: View {
     var body: some View {
         let option = link.shownSettings?.agent(kind)?.options.first { $0.id == self.option }, all = option?.offered ?? []
         let wanted = words.trimmingCharacters(in: .whitespaces), found = wanted.isEmpty ? all : all.filter { $0.name.localizedStandardContains(wanted) || $0.group?.localizedStandardContains(wanted) == true }
+        let groups = option?.menuGroups(of: found) ?? []
         SettingsPaper(title: option?.name ?? "") {
             if all.count > 9 {
                 HStack(spacing: 9) {
@@ -156,13 +352,23 @@ struct AgentOptionScreen: View {
                 .onInk()
             }
             if let option, !found.isEmpty {
-                // (An agent may offer hundreds.)
+                // (An agent may offer hundreds — grouped cleanly with OpenCode Go above Free.)
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(found.enumerated()), id: \.element.value) { index, choice in
-                        let isNew = index == 0 || found[index - 1].group != choice.group
-                        if isNew, let group = choice.group, !group.isEmpty { Text(verbatim: group).font(.system(.footnote, design: .rounded, weight: .heavy)).soft().padding(.top, 14).padding(.bottom, 2).accessibilityAddTraits(.isHeader) }
-                        else if index > 0 { Rectangle().fill(Color.line).frame(height: 1.5) }
-                        SettingsChoice(name: choice.name, line: choice.line, isPicked: choice.value == option.value) { EmptyView() } action: { set(choice.value, for: option) }
+                    ForEach(Array(groups.enumerated()), id: \.offset) { groupIndex, group in
+                        if groupIndex > 0 { Rectangle().fill(Color.line).frame(height: 1.5) }
+                        if let title = group.title, !title.isEmpty {
+                            HStack(spacing: 6) {
+                                Text(verbatim: title).font(.system(.footnote, design: .rounded, weight: .heavy)).textCase(.uppercase).soft()
+                                if group.isGo { OpenCodeGoBadge() }
+                            }
+                            .padding(.top, 14)
+                            .padding(.bottom, 2)
+                            .accessibilityAddTraits(.isHeader)
+                        }
+                        ForEach(Array(group.choices.enumerated()), id: \.element.value) { index, choice in
+                            if index > 0 { Rectangle().fill(Color.line).frame(height: 1.5) }
+                            SettingsChoice(name: choice.name, line: choice.line, isPicked: choice.value == option.value) { EmptyView() } action: { set(choice.value, for: option) }
+                        }
                     }
                 }
                 .padding(.horizontal, 14)

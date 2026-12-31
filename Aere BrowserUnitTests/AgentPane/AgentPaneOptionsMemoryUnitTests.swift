@@ -121,4 +121,36 @@ final class AgentPaneOptionsMemoryUnitTests: XCTestCase {
         AgentPaneOptionsMemory.remember([many], for: .codex)
         XCTAssertTrue(AgentPaneOptionsMemory.last(for: .codex).isEmpty)
     }
+
+    func testForgetClearsCachedOptionsAndPayTagsOnlyForThatAgent() {
+        let paid = options[0].paid { _ in AgentPay(.plan, "Go plan") }
+        AgentPaneOptionsMemory.remember([paid], for: .opencode)
+        AgentPaneOptionsMemory.remember([paid], for: .codex)
+        AgentPaneOptionsMemory.forget(of: .opencode)
+        XCTAssertTrue(AgentPaneOptionsMemory.last(for: .opencode).isEmpty)
+        XCTAssertTrue(AgentPaneOptionsMemory.predicted(for: .opencode).isEmpty)
+        XCTAssertEqual(AgentPaneOptionsMemory.last(for: .codex).map(\.id), ["model"])
+    }
+
+    func testOpenCodeSignInChangeClearsStaleModelsAndResetsRetries() {
+        defer { RemoteHostOptions.resetForTests() }
+        let stale = AgentChatConfigOption(id: "model", name: "Model", category: "model", currentValue: "opencode/free-1", choices: [
+            .init(value: "opencode/free-1", name: "Big Pickle", pay: AgentPay(.free, "Free")),
+        ])
+        AgentPaneOptionsMemory.remember([stale], for: .opencode)
+        RemoteHostOptions.recordRetryForTests(.opencode, times: 3, last: Date())
+        XCTAssertEqual(AgentPaneOptionsMemory.last(for: .opencode).first?.choices.count, 1)
+        XCTAssertEqual(RemoteHostOptions.retryCount(for: .opencode), 3)
+
+        var notified = false
+        let token = NotificationCenter.default.addObserver(forName: AgentPaneOptionsMemory.didChange, object: nil, queue: .main) { note in
+            if note.object as? String == AgentPaneAgentKind.opencode.rawValue { notified = true }
+        }
+        defer { NotificationCenter.default.removeObserver(token) }
+
+        NotificationCenter.default.post(name: OpenCodePayLook.signInsDidChange, object: nil)
+        XCTAssertTrue(notified, "Settings UI is notified when cached models are invalidated")
+        XCTAssertTrue(AgentPaneOptionsMemory.last(for: .opencode).isEmpty, "stale free-only model list is cleared")
+        XCTAssertEqual(RemoteHostOptions.retryCount(for: .opencode), 0, "retry state resets for immediate re-probe")
+    }
 }

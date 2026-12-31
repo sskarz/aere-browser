@@ -242,6 +242,8 @@ nonisolated public enum RemoteProjectChange: Codable, Equatable, Sendable {
     case instruct(project: UUID, String, before: String)
     /// (The same) One of the models it uses: a `RemoteOption.id` of `RemoteProjectSettings.models`, and one of its choices.
     case model(project: UUID, option: String, value: String)
+    /// Clears all per-project model overrides so the project uses global AI Agents defaults again.
+    case resetModels(project: UUID)
     /// (Only where `RemoteProjectSettings.agentsMay` is said, and so for the next) Whether its agents may change it: a `RemoteProjectSettings.AgentsMay`.
     case agentsMay(project: UUID, String)
     /// Undoes one of `RemoteProjectSettings.changes`, or puts it back.

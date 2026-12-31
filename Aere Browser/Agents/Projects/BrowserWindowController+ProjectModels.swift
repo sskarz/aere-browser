@@ -16,6 +16,11 @@ extension BrowserWindowController {
             guard let self, let project = self.openProject, !project.isArchived else { return }
             self.popUpProjectMenu(self.projectModelMenu(role, for: project), from: view)
         }
+        context.onResetModels = { [weak self] in
+            guard let self, let project = self.openProject, !project.isArchived else { return }
+            ProjectModels.clearCustomModels(in: project.id)
+            self.refreshProjectDesk()
+        }
     }
 
     func projectModelRows(for project: AereProject) -> [ProjectModelsView.Row] {
@@ -50,30 +55,10 @@ extension BrowserWindowController {
     }
 
     private func addModels(of kind: AgentPaneAgentKind, _ role: ProjectModelRole, _ project: UUID, to menu: NSMenu, isUsed: Bool) {
-        let agent = AereAgent(kind: kind).displayName
-        let option = AgentPaneOptionsMemory.last(for: kind).first(where: \.isModel)
         let prefix = "aere.context.models.\(role.rawValue).\(kind.rawValue)"
-        let pick = ProjectModels.picked(role, kind, in: project).flatMap { value in
-            option.map { AgentPaneOptionsMemory.isValid(value, for: $0) } ?? true ? value : nil
-        }
-        let now = option.flatMap { option in
-            ProjectModels.automatic(role, kind, from: option).map { ProjectModels.name(of: $0, in: option) }
-        }
-        let title = ProjectModels.hasAutomatic(kind) ? "Automatic" + (now.map { " (\($0))" } ?? "") : "Same as Other \(agent) Chats"
-        menu.addAction(title, "\(prefix).automatic") { [weak self] in self?.pickProjectModel(nil, for: role, kind, in: project) }
-            .state = isUsed && pick == nil ? .on : .off
-        menu.addItem(.separator())
-        guard let option else {
-            let note = NSMenuItem(title: "\(agent) lists its models once it has started", action: nil, keyEquivalent: "")
-            note.isEnabled = false
-            menu.addItem(note)
-            return
-        }
-        for (index, choice) in option.choices.enumerated() {
-            menu.addAction(choice.name, "\(prefix).\(index)") { [weak self] in
-                self?.pickProjectModel(choice.value, for: role, kind, in: project)
-            }
-            .state = isUsed && pick == choice.value ? .on : .off
+        let pick = ProjectModels.picked(role, kind, in: project)
+        ProjectModelMenus.addGroupedModels(of: kind, role: role, prefix: prefix, pick: pick, isUsed: isUsed, to: menu) { [weak self] value in
+            self?.pickProjectModel(value, for: role, kind, in: project)
         }
     }
 

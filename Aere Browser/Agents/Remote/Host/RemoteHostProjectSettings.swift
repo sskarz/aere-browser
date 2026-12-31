@@ -29,6 +29,7 @@ enum RemoteHostProjectSettings {
         if RemoteHostPlugins.isReadingItems { settings.isReadingAgentItems = true }
         settings.agentsMay = ProjectChanges.rule(in: project.id).rawValue
         settings.changes = ProjectChanges.listed(in: project.id)
+        settings.usesCustomModels = ProjectModels.hasCustomModels(in: project.id)
         return settings
     }
 
@@ -94,6 +95,9 @@ enum RemoteHostProjectSettings {
             }
             // (A model of another agent than the threads have now is a change of agent, also when it was picked there before.)
             if offered.value != value || role == .thread && ProjectModels.threadAgent(of: project) != kind { ProjectModels.use(value.isEmpty ? nil : value, for: role, kind, in: id) }
+        case .resetModels(let id):
+            guard RemoteHostChats.isOpen(id) else { return gone }
+            ProjectModels.clearCustomModels(in: id)
         default: return RemotePhoneLimits.onlyOnTheMac
         }
         return nil

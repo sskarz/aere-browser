@@ -51,8 +51,11 @@ extension AgentPaneE2ETests {
         let first = try await startModelsThread(controller, space, "Tidy the README")
         XCTAssertEqual(model(first), "sonnet", "Automatic: a smaller one")
 
-        // The project's settings show both and changes them.
+        // The project's settings start collapsed to one row, then expand to change Coordinator / Threads.
         let section = try XCTUnwrap(showProjectSettings(controller, window, at: .general).card).modelsView
+        XCTAssertEqual(section.rows.count, 1)
+        XCTAssertFalse(section.customizeButton.isHidden)
+        section.customizeButton.performClick(nil)
         XCTAssertEqual(section.models.map(\.value), ["Opus 5.6", "Sonnet 5.6"])
         XCTAssertNotNil(driver.findView(identifier: "aere.context.models.coordinator", in: window))
         await paneSnapshot(window, "project-models-light")

@@ -1095,6 +1095,40 @@ final class PhoneLinkTests: XCTestCase {
         await wait("nobody looks any more") { if case .settings(false)? = mac.requests.last { true } else { false } }
     }
 
+    /// Global Coordinator / Threads defaults (`a2` Option A) and grouped OpenCode Go model ordering on iOS.
+    @MainActor func testProjectDefaultsMirrorAndGroupedOpenCodeGoOrdering() async {
+        let mac = FakeMac(), link = known(mac)
+        mac[\.agentSettings] = RemoteAgentSettings(
+            agents: [.init(kind: "opencode", name: "OpenCode", options: offered())],
+            answersProjects: false,
+            projectDefaults: .init(coordinatorAgent: "claude", threadAgent: "opencode", models: [:])
+        )
+        link.wake()
+        let page = Task { await link.followSettings() }
+        await wait("settings") { link.shownSettings?.projectDefaults != nil }
+        mac[\.isMute] = true
+        let changeAgent = Task { await link.change(.defaultAgent(role: "coordinator", agent: "opencode")) }
+        let changeModel = Task { await link.change(.defaultModel(role: "thread", agent: "opencode", value: "opencode-go/deepseek-v4.1-flash")) }
+        await wait("optimistic") {
+            link.shownSettings?.projectDefaults?.coordinatorAgent == "opencode"
+                && link.shownSettings?.projectDefaults?.model(for: "thread", agent: "opencode") == "opencode-go/deepseek-v4.1-flash"
+        }
+        mac[\.isMute] = false
+        for ask in mac.requests { if case .changeSetting(let id, _) = ask { mac.send(.done(id: id, problem: nil)) } }
+        let results = await [changeAgent.value, changeModel.value]
+        XCTAssertEqual(results, [nil, nil])
+
+        let option = RemoteOption(id: "model", name: "Model", kind: "model", value: "opencode/pickle", choices: [
+            .init(value: "anthropic/opus", name: "Opus", group: "Anthropic"),
+            .init(value: "opencode/pickle", name: "Big Pickle", pay: AgentPay(.free, "Free")),
+            .init(value: "opencode-go/deepseek-v4.1-flash", name: "DeepSeek V4.1 Flash"),
+        ])
+        let groups = option.menuGroups(of: option.choices)
+        XCTAssertEqual(groups.map(\.title), ["OpenCode Go", "Free", "Anthropic"])
+        XCTAssertEqual(groups.map(\.isGo), [true, false, false])
+        page.cancel()
+    }
+
     /// Bug class: "Signed in" at an agent that isn't, because it can't be signed in from here.
     @MainActor func testWhoIsSignedOutThere() async {
         let mac = FakeMac(), link = known(mac)

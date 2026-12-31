@@ -19,6 +19,8 @@ struct ProjectSettingsScreen: View {
     @State private var isSilent = false
     /// The model whose choices are on screen.
     @State private var opened: String?
+    /// True once the user taps "Customize…" on the collapsed 1-row Models state (`a2` Option A).
+    @State private var customizesModels = false
     @State private var picksIcon = false
     /// How many changes are on their way: what that Mac says meanwhile is from before them.
     @State private var going = 0
@@ -85,7 +87,7 @@ struct ProjectSettingsScreen: View {
         instructions(settings).disabled(!isThere || isSaving).transition(.opacity)
         if !settings.models.isEmpty {
             heading("Models").padding(.top, 26)
-            ForEach(settings.models) { model($0) }.disabled(!isThere).transition(.opacity)
+            modelsSection(of: settings, found).disabled(!isThere).transition(.opacity)
         }
         if let all = settings.folders { folders(all).disabled(!isThere).transition(.opacity) }
         VStack(alignment: .leading, spacing: 0) {
@@ -270,6 +272,64 @@ struct ProjectSettingsScreen: View {
 
     // MARK: Models
 
+    private func isCustomized(_ settings: RemoteProjectSettings) -> Bool {
+        settings.usesCustomModels ?? settings.models.contains { !$0.value.isEmpty }
+    }
+
+    @ViewBuilder private func modelsSection(of settings: RemoteProjectSettings, _ found: RemoteProject) -> some View {
+        let customized = isCustomized(settings)
+        if !customized && !customizesModels {
+            let coord = settings.models.first { $0.id.hasPrefix("coordinator.") }?.id.split(separator: ".").dropFirst().joined(separator: ".")
+            let thread = settings.models.first { $0.id.hasPrefix("thread.") }?.id.split(separator: ".").dropFirst().joined(separator: ".")
+            let summary = [coord, thread].compactMap { kind in kind.flatMap { id in link.agents?.first { $0.kind == id }?.name } }.joined(separator: " \u{00B7} ")
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Using AI Agents defaults").bold()
+                    if !summary.isEmpty { Text(verbatim: summary).font(.subheadline).soft() }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Button("Customize\u{2026}") {
+                    Keyboard.putAway()
+                    customizesModels = true
+                }
+                .buttonStyle(.inkSmall)
+            }
+            .padding(.vertical, 6)
+            .frame(minHeight: 50)
+        } else {
+            HStack(spacing: 12) {
+                Text(customized ? "Custom for this project" : "Using AI Agents defaults")
+                    .font(.subheadline.bold())
+                    .soft()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button("Use defaults") {
+                    resetModels(of: settings)
+                }
+                .buttonStyle(.word)
+            }
+            .padding(.bottom, 4)
+            ForEach(settings.models) { model($0) }
+        }
+    }
+
+    private func resetModels(of settings: RemoteProjectSettings) {
+        opened = nil
+        customizesModels = false
+        Task {
+            if settings.usesCustomModels != nil {
+                if let problem = await link.resetModels(of: project) { app.editProblem = problem }
+            } else {
+                for option in settings.models where !option.value.isEmpty {
+                    if let problem = await link.pick(model: "", for: option.id, in: project) {
+                        app.editProblem = problem
+                        break
+                    }
+                }
+            }
+            if let now = await link.settings(of: project) { self.settings = now }
+        }
+    }
+
     @ViewBuilder private func model(_ option: RemoteOption) -> some View {
         let isOpen = opened == option.id
         Button {
@@ -299,8 +359,10 @@ struct ProjectSettingsScreen: View {
         .accessibilityValue(option.choice?.name ?? option.value)
         .accessibilityHint(isOpen ? "Hides the models" : "Shows the models")
         if isOpen {
+            let defaults = option.choices.filter { $0.value.isEmpty }
+            let groups = option.menuGroups(of: option.choices.filter { !$0.value.isEmpty })
             LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(option.choices) { choice in
+                ForEach(defaults) { choice in
                     let isPicked = choice.value == option.value
                     Button { pick(choice.value, for: option) } label: {
                         HStack(spacing: 12) {
@@ -314,6 +376,39 @@ struct ProjectSettingsScreen: View {
                     }
                     .buttonStyle(.pressRow)
                     .accessibilityAddTraits(isPicked ? .isSelected : [])
+                }
+                if !defaults.isEmpty, !groups.isEmpty {
+                    Rectangle().fill(Color.line).frame(height: 1.5).padding(.leading, 14)
+                }
+                ForEach(Array(groups.enumerated()), id: \.offset) { groupIndex, group in
+                    if let title = group.title, !title.isEmpty {
+                        HStack(spacing: 6) {
+                            Text(verbatim: title)
+                                .font(.system(.caption, design: .rounded, weight: .heavy))
+                                .textCase(.uppercase)
+                                .soft()
+                            if group.isGo { OpenCodeGoBadge() }
+                        }
+                        .padding(.leading, 14)
+                        .padding(.top, groupIndex == 0 && defaults.isEmpty ? 6 : 12)
+                        .padding(.bottom, 2)
+                        .accessibilityAddTraits(.isHeader)
+                    }
+                    ForEach(group.choices) { choice in
+                        let isPicked = choice.value == option.value
+                        Button { pick(choice.value, for: option) } label: {
+                            HStack(spacing: 12) {
+                                Text(verbatim: choice.name).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+                                DrawnTick(isOn: isPicked, side: 20)
+                            }
+                            .padding(.leading, 14)
+                            .padding(.trailing, 4)
+                            .frame(minHeight: 46)
+                            .contentShape(.rect)
+                        }
+                        .buttonStyle(.pressRow)
+                        .accessibilityAddTraits(isPicked ? .isSelected : [])
+                    }
                 }
             }
             .transition(.opacity)

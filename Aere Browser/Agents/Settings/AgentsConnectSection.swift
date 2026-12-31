@@ -107,6 +107,8 @@ final class AgentsConnectSection: AgentsSectionView {
     let messageLabel = AgentsLayout.valueLabel()
     /// A view shown under an agent's row while that agent is on this Mac (the ChatGPT sign-in under Codex).
     private var accessories: [AereAgent: NSView] = [:]
+    /// Per-harness Coordinator / Threads default model pickers (`a2` Option A).
+    private var roleModelAccessories: [AereAgent: AgentRoleModelsAccessoryView] = [:]
     /// Measures an accessory's height for a width.
     private var accessoryHeights: [AereAgent: (CGFloat) -> CGFloat] = [:]
     /// The agent being connected or set up right now (its row says "Connecting…" / "Setting up…").
@@ -170,6 +172,9 @@ final class AgentsConnectSection: AgentsSectionView {
             statusLabels[agent] = status
             connectButtons[agent] = connect
             [logo, name, status, connect, more].forEach(row.addSubview)
+            let roleModels = AgentRoleModelsAccessoryView(kind: agent.paneKind)
+            roleModelAccessories[agent] = roleModels
+            addSubview(roleModels)
         }
         // A chat can find an agent signed out (or signed in) while this page is open.
         NotificationCenter.default.addObserver(self, selector: #selector(signInMemoryChanged), name: AgentPaneSignInMemory.didChange, object: nil)
@@ -711,6 +716,11 @@ final class AgentsConnectSection: AgentsSectionView {
         }
     }
 
+    /// Refreshes per-harness default model pickers without reloading detection or Keychain state.
+    func refreshModelPickers() {
+        for accessory in roleModelAccessories.values { accessory.refresh(enabled: agentsOn) }
+    }
+
     private func render() {
         let available = hasConnector
         unavailableLabel.isHidden = available
@@ -722,6 +732,7 @@ final class AgentsConnectSection: AgentsSectionView {
             logos[agent]?.isHidden = !available
             let here = ["connected", "notConnected", "connectedNeedsSetup", "needsSetup", "ready", "connecting", "updating", "signedOut"].contains(value)
             accessories[agent]?.isHidden = !available || !agentsOn || !here
+            roleModelAccessories[agent]?.isHidden = !(available && agentsOn && here)
             connectButtons[agent]?.isHidden = !available || button == nil
             rowViews[agent]?.isHidden = !available
             let canRemove = agentsOn && (isConnected(agent) || hasLeftovers(agent)) && working != agent
@@ -750,6 +761,7 @@ final class AgentsConnectSection: AgentsSectionView {
         refreshButton.isHidden = !available
         AgentsLayout.setControls(in: self, enabled: agentsOn)
         refreshButton.isEnabled = agentsOn
+        refreshModelPickers()
         // An agent that isn't here is drawn faded, as in the Agent pane (after setControls, which resets alpha).
         if agentsOn {
             for agent in AereAgent.allCases {
@@ -811,6 +823,11 @@ final class AgentsConnectSection: AgentsSectionView {
                 status.frame = NSRect(x: textX, y: top + nameHeight + 2, width: textWidth, height: statusHeight)
             }
             y += rowHeight
+            if let roleModels = roleModelAccessories[agent], !roleModels.isHidden {
+                let height = roleModels.height(forWidth: rowWidth - textX)
+                if apply { roleModels.frame = NSRect(x: textX, y: y - 2, width: rowWidth - textX, height: height) }
+                y += height + 8
+            }
             if let accessory = accessories[agent], !accessory.isHidden, let measure = accessoryHeights[agent] {
                 let height = measure(rowWidth - textX)
                 if apply { accessory.frame = NSRect(x: textX, y: y - 2, width: rowWidth - textX, height: height) }

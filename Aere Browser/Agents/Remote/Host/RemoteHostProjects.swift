@@ -90,7 +90,7 @@ enum RemoteHostProjects {
         // (Without a folder.)
         case .add(let path, _, _, _, _) where path.allSatisfy(\.isWhitespace): return await self.change(change)
         case .add(let path, _, _, _, _), .folder(_, let path, .add): folder = path
-        case .rename, .remove, .mute, .archive, .unarchive, .icon, .newCoordinator, .folder, .part, .agentItem, .disallow, .instruct, .model, .agentsMay, .agentChange: return await self.change(change)
+        case .rename, .remove, .mute, .archive, .unarchive, .icon, .newCoordinator, .folder, .part, .agentItem, .disallow, .instruct, .model, .resetModels, .agentsMay, .agentChange: return await self.change(change)
         case .makeFolder(let path):
             let home = home
             guard await offMain({ RemoteFolderLook.mayMake(path, home: home) }) else { return "Make that folder on the Mac itself." }
@@ -120,7 +120,7 @@ enum RemoteHostProjects {
         case .makeFolder(let path):
             let home = home
             return await offMain { RemoteFolderLook.make(path, home: home) }
-        case .mute, .archive, .unarchive, .icon, .newCoordinator, .folder, .part, .agentItem, .disallow, .instruct, .model, .agentsMay, .agentChange: return await RemoteHostProjectSettings.change(change)
+        case .mute, .archive, .unarchive, .icon, .newCoordinator, .folder, .part, .agentItem, .disallow, .instruct, .model, .resetModels, .agentsMay, .agentChange: return await RemoteHostProjectSettings.change(change)
         case .lookForAgents:
             await lookForAgents()
             Task { await RemoteHostOptions.askAgents() }
