@@ -4762,10 +4762,12 @@ extension AgentPaneE2ETests {
         XCTAssertFalse(card.nameBlock.iconButton.isEnabled)
         card.select(.folders)
         XCTAssertEqual(card.section, .folders)
-        controller.rootView.dismissOverlay()
-
         // Also verify real AppKit caching display of the Context view succeeds cleanly.
         let rep = try XCTUnwrap(page.contextView.bitmapImageRepForCachingDisplay(in: page.contextView.bounds))
         page.contextView.cacheDisplay(in: page.contextView.bounds, to: rep)
+
+        // Triggering a real parent target change on RemoteProjectView must dismiss the open settings overlay.
+        page.show(.init(machine: machine.id, project: UUID()))
+        XCTAssertNil(controller.rootView.overlay?.card, "Parent target change must dismiss the open RemoteProjectSettingsCard")
     }
 }

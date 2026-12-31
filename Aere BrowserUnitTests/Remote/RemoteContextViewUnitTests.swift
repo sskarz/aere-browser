@@ -306,7 +306,8 @@ final class RemoteContextViewUnitTests: AereUnitTestCase {
             _ = target.perform(action, with: deleteItem)
         }
         XCTAssertEqual(dispatched.count, 1)
-        if case .project(_, .instruct(let sentProject, let sentText, let before)) = dispatched[0] {
+        if let first = dispatched.first,
+           case .project(_, .instruct(let sentProject, let sentText, let before)) = first {
             XCTAssertEqual(sentProject, projectA)
             XCTAssertEqual(sentText, "")
             XCTAssertEqual(before, "Alpha")
@@ -323,17 +324,18 @@ final class RemoteContextViewUnitTests: AereUnitTestCase {
         }
         XCTAssertEqual(dispatched.count, 1, "Stale Instructions menu delete must not fire against newly selected project")
 
-        // Open settings card while offline, verify reconnect refreshes from host.
-        var cardFetches = 0
+        // Detach Context so reconnect assertions isolate the open Settings card on Project A.
+        view.show(machine: nil, project: nil, link: nil)
+        var fetchedProjects: [UUID] = []
         link1.setStateForTesting(isOn: false, macSharesAll: false)
-        link1.testSettingsFetcher = { _, done in
-            cardFetches += 1
+        link1.testSettingsFetcher = { project, done in
+            fetchedProjects.append(project)
             done(RemoteProjectSettings(instructions: "Reconnected", most: 4_000, models: []))
         }
         let card = RemoteProjectSettingsCard(project: projectA, link: link1, section: .general)
-        XCTAssertEqual(cardFetches, 0)
+        XCTAssertTrue(fetchedProjects.isEmpty)
         link1.setStateForTesting(isOn: true, macSharesAll: true)
-        XCTAssertEqual(cardFetches, 1, "Open settings card refreshes automatically on reconnect")
+        XCTAssertEqual(fetchedProjects, [projectA], "Open settings card refreshes Project A automatically on reconnect")
         XCTAssertEqual(card.settings?.instructions, "Reconnected")
 
         // Replacing the link instance for the same machine UUID invalidates via matches / isParentCurrent.
