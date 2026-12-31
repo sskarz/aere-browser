@@ -1,0 +1,336 @@
+//
+//  PhoneLink+AgentDefaults.swift
+//  AerePhoneKit
+//
+//  (`a16` Option A) Capability check for global AI Agents project defaults and pure grouping logic that turns flat
+//  `RemoteProjectSettings.models` + `modelEfforts` wire entries into visual Coordinator + per-harness Thread role cards
+//  with zero hardcoded model or effort names.
+//
+
+import AereAgentKit
+import Foundation
+
+extension PhoneLink {
+    /// True when this Mac supports settings and mirrors global Coordinator/Threads defaults (`projectDefaults`).
+    /// Older Macs omit `projectDefaults` and degrade gracefully.
+    public var hasProjectDefaults: Bool {
+        takesSettings && shownSettings?.projectDefaults != nil
+    }
+
+    /// Global Coordinator/Threads defaults mirrored from this Mac, or `nil` on older Macs.
+    public var projectDefaults: RemoteAgentSettings.ProjectDefaults? {
+        shownSettings?.projectDefaults
+    }
+}
+
+/// Pure representation of a project's Models section or a harness's global role defaults (`a16` Option A).
+nonisolated public struct ProjectModelCards: Equatable, Sendable {
+    /// Parsed display label for a live model choice (zero hardcoded model names).
+    public struct DisplayModel: Equatable, Sendable {
+        /// Subtle leading chip (`"Auto"`, `"OpenCode Go"`, or provider name), if applicable.
+        public var badge: String?
+        /// Primary single-line model label with trailing parentheticals stripped.
+        public var primary: String
+        /// True when the model belongs to OpenCode Go (styled with the Go accent).
+        public var isGo: Bool
+
+        public init(badge: String? = nil, primary: String, isGo: Bool = false) {
+            self.badge = badge
+            self.primary = primary
+            self.isGo = isGo
+        }
+
+        /// Parses a live wire `RemoteOption.Choice` into a compact badge + model name.
+        public static func parse(value: String, choice: RemoteOption.Choice?, fallbackName: String? = nil) -> DisplayModel {
+            guard let choice else {
+                if value.isEmpty {
+                    return DisplayModel(badge: "Auto", primary: fallbackName ?? "Automatic", isGo: false)
+                }
+                let isGo = AgentModelMenuOrdering.isGoModel(value: value, group: nil)
+                let cleaned = stripParenthetical(value)
+                if let slash = cleaned.range(of: " / ", options: .backwards) {
+                    let provider = String(cleaned[..<slash.lowerBound]).trimmingCharacters(in: .whitespaces)
+                    let name = String(cleaned[slash.upperBound...]).trimmingCharacters(in: .whitespaces)
+                    return DisplayModel(badge: isGo ? "OpenCode Go" : (provider.isEmpty ? nil : provider),
+                                        primary: name.isEmpty ? cleaned : name,
+                                        isGo: isGo)
+                }
+                return DisplayModel(badge: isGo ? "OpenCode Go" : nil, primary: cleaned.isEmpty ? value : cleaned, isGo: isGo)
+            }
+
+            if choice.value.isEmpty {
+                let raw = choice.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                if raw.hasPrefix("Automatic ("), raw.hasSuffix(")") {
+                    let inner = String(raw.dropFirst("Automatic (".count).dropLast()).trimmingCharacters(in: .whitespaces)
+                    if !inner.isEmpty {
+                        return DisplayModel(badge: "Auto", primary: inner, isGo: false)
+                    }
+                }
+                if raw.caseInsensitiveCompare("Automatic") == .orderedSame {
+                    return DisplayModel(badge: "Auto", primary: "Automatic", isGo: false)
+                }
+                let lower = raw.lowercased()
+                if lower.hasPrefix("same as other "), lower.hasSuffix(" chats") {
+                    return DisplayModel(badge: nil, primary: "Same as other chats", isGo: false)
+                }
+                return DisplayModel(badge: nil, primary: raw.isEmpty ? (fallbackName ?? "Automatic") : raw, isGo: false)
+            }
+
+            let isGo = RemoteOption.isGoModel(choice)
+            let cleaned = stripParenthetical(choice.name)
+            if let slash = cleaned.range(of: " / ", options: .backwards) {
+                let provider = String(cleaned[..<slash.lowerBound]).trimmingCharacters(in: .whitespaces)
+                let modelName = String(cleaned[slash.upperBound...]).trimmingCharacters(in: .whitespaces)
+                return DisplayModel(badge: isGo ? "OpenCode Go" : (provider.isEmpty ? nil : provider),
+                                    primary: modelName.isEmpty ? cleaned : modelName,
+                                    isGo: isGo)
+            }
+
+            let groupTitle = choice.group?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let badge: String? = isGo ? "OpenCode Go" : (groupTitle?.isEmpty == false ? groupTitle : nil)
+            return DisplayModel(badge: badge, primary: cleaned.isEmpty ? choice.name : cleaned, isGo: isGo)
+        }
+
+        private static func stripParenthetical(_ name: String) -> String {
+            let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let paren = trimmed.range(of: " (") else { return trimmed }
+            let head = String(trimmed[..<paren.lowerBound]).trimmingCharacters(in: .whitespaces)
+            return head.isEmpty ? trimmed : head
+        }
+    }
+
+    /// Paired live effort control embedded directly inside a role card.
+    public struct Effort: Equatable, Sendable, Identifiable {
+        public var optionID: String
+        public var model: String
+        public var title: String
+        /// Nil means the harness's `"Default"`.
+        public var selected: String?
+        /// Non-empty live effort choices reported by the harness.
+        public var choices: [AgentModelEffort]
+
+        public var id: String { "\(optionID).\(model)" }
+
+        public var selectedName: String {
+            guard let selected, let match = choices.first(where: { $0.value == selected }) else { return "Default" }
+            return match.name
+        }
+
+        /// Inline segmented bar holds `"Default"` + up to 3 live choices cleanly on iPhone / Duo cover.
+        public var usesInlineBar: Bool {
+            choices.count <= 3
+        }
+
+        public init(optionID: String, model: String, title: String, selected: String?, choices: [AgentModelEffort]) {
+            self.optionID = optionID
+            self.model = model
+            self.title = title
+            self.selected = selected
+            self.choices = choices
+        }
+    }
+
+    /// One visual role card (Coordinator hero card or a per-harness Thread card).
+    public struct Card: Equatable, Sendable, Identifiable {
+        public var option: RemoteOption
+        /// `"coordinator"` or `"thread"`.
+        public var role: String
+        /// `RemoteAgent.kind`.
+        public var agentKind: String
+        public var agentName: String
+        /// True for the active default Threads harness.
+        public var isPrimary: Bool
+        public var display: DisplayModel
+        /// Non-nil only when the active model advertises live effort options.
+        public var effort: Effort?
+
+        public var id: String { option.id }
+
+        public init(option: RemoteOption, role: String, agentKind: String, agentName: String,
+                    isPrimary: Bool, display: DisplayModel, effort: Effort?) {
+            self.option = option
+            self.role = role
+            self.agentKind = agentKind
+            self.agentName = agentName
+            self.isPrimary = isPrimary
+            self.display = display
+            self.effort = effort
+        }
+    }
+
+    /// Resolved display + live effort info for one global role row on `AgentDefaultsScreen`.
+    public struct GlobalRoleInfo: Equatable, Sendable {
+        public var agentKind: String
+        public var display: DisplayModel
+        public var activeModel: String?
+        public var modelOption: RemoteOption?
+        public var effortTitle: String?
+        public var effortChoices: [AgentModelEffort]
+        public var selectedEffort: String?
+
+        public var hasEffort: Bool { !effortChoices.isEmpty && activeModel != nil }
+        public var selectedEffortName: String {
+            guard let selectedEffort, let match = effortChoices.first(where: { $0.value == selectedEffort }) else { return "Default" }
+            return match.name
+        }
+
+        public init(agentKind: String, display: DisplayModel, activeModel: String?, modelOption: RemoteOption?,
+                    effortTitle: String?, effortChoices: [AgentModelEffort], selectedEffort: String?) {
+            self.agentKind = agentKind
+            self.display = display
+            self.activeModel = activeModel
+            self.modelOption = modelOption
+            self.effortTitle = effortTitle
+            self.effortChoices = effortChoices
+            self.selectedEffort = selectedEffort
+        }
+    }
+
+    public var isCustomized: Bool
+    public var coordinator: Card?
+    public var threads: [Card]
+
+    public var primaryThread: Card? {
+        threads.first(where: \.isPrimary) ?? threads.first
+    }
+
+    /// Ordered agent kinds to show in the compact collapsed `"Using AI Agents defaults"` icon stack.
+    public var summaryAgents: [String] {
+        var result: [String] = []
+        if let coord = coordinator?.agentKind { result.append(coord) }
+        if let thread = primaryThread?.agentKind, !result.contains(thread) { result.append(thread) }
+        return result
+    }
+
+    /// Compact summary line for the collapsed default card (e.g. `"Antigravity · Codex"` or `"Antigravity · Automatic"`).
+    public var summaryText: String {
+        guard let coord = coordinator else {
+            return primaryThread?.agentName ?? ""
+        }
+        guard let thread = primaryThread else {
+            return coord.agentName
+        }
+        if coord.agentKind == thread.agentKind {
+            return "\(coord.agentName) \u{00B7} \(thread.display.primary)"
+        }
+        return "\(coord.agentName) \u{00B7} \(thread.agentName)"
+    }
+
+    public init(isCustomized: Bool, coordinator: Card?, threads: [Card]) {
+        self.isCustomized = isCustomized
+        self.coordinator = coordinator
+        self.threads = threads
+    }
+
+    /// Groups flat wire `RemoteProjectSettings.models` + `modelEfforts` into Coordinator + per-harness Thread cards.
+    public static func from(settings: RemoteProjectSettings, agents: [RemoteAgent] = [], threadAgent: String? = nil) -> ProjectModelCards {
+        let namesByKind = Dictionary(agents.map { ($0.kind, $0.name) }, uniquingKeysWith: { first, _ in first })
+        let hasCustomEffort = settings.modelEfforts?.values.contains { !$0.value.isEmpty } == true
+        let isCustomized = settings.usesCustomModels
+            ?? (settings.models.contains { !$0.value.isEmpty } || hasCustomEffort)
+
+        var coordinatorCard: Card?
+        var threadOptions: [(option: RemoteOption, kind: String)] = []
+
+        for option in settings.models {
+            guard let (role, kind) = splitSlot(option.id) else { continue }
+            if role == "coordinator", coordinatorCard == nil {
+                coordinatorCard = makeCard(option: option, role: role, kind: kind, namesByKind: namesByKind,
+                                           isPrimary: true, modelEfforts: settings.modelEfforts)
+            } else if role == "thread" {
+                threadOptions.append((option, kind))
+            }
+        }
+
+        let explicitPrimaryID = threadAgent.flatMap { wanted in
+            threadOptions.first { $0.kind == wanted }?.option.id
+        }
+        let primaryID = explicitPrimaryID ?? threadOptions.first?.option.id
+
+        let threadCards = threadOptions.map { entry in
+            makeCard(option: entry.option, role: "thread", kind: entry.kind, namesByKind: namesByKind,
+                     isPrimary: entry.option.id == primaryID, modelEfforts: settings.modelEfforts)
+        }
+
+        return ProjectModelCards(isCustomized: isCustomized, coordinator: coordinatorCard, threads: threadCards)
+    }
+
+    /// Resolves live effort choices advertised by a harness for `modelValue` (never hardcoded).
+    public static func liveEffort(for modelValue: String?, in modelOption: RemoteOption,
+                                  allOptions: [RemoteOption]) -> (name: String, choices: [AgentModelEffort])? {
+        let effortOption = allOptions.first(where: \.isEffort)
+        let resolved = modelValue ?? modelOption.value
+        if let choice = modelOption.choices.first(where: { $0.value == resolved }),
+           let supported = choice.supportedEfforts {
+            guard !supported.isEmpty else { return nil }
+            return (effortOption?.name ?? "Reasoning", supported)
+        }
+        guard resolved == modelOption.value, let effortOption, !effortOption.offered.isEmpty else { return nil }
+        return (effortOption.name, effortOption.offered.map {
+            AgentModelEffort(value: $0.value, name: $0.name, description: $0.line)
+        })
+    }
+
+    /// Builds resolved model + effort state for a global Coordinator/Threads default slot.
+    public static func globalRole(role: String, agent: RemoteAgentSettings.Agent,
+                                  defaults: RemoteAgentSettings.ProjectDefaults) -> GlobalRoleInfo {
+        let modelOption = agent.options.first { $0.kind == "model" }
+        let picked = defaults.model(for: role, agent: agent.kind)
+        let choice = picked.flatMap { value in modelOption?.offered.first { $0.value == value } }
+        let display: DisplayModel
+        if let picked, choice != nil {
+            display = DisplayModel.parse(value: picked, choice: choice)
+        } else if let picked {
+            display = DisplayModel.parse(value: picked, choice: nil)
+        } else {
+            display = DisplayModel(badge: nil, primary: "Automatic", isGo: false)
+        }
+        let activeModel = picked ?? modelOption?.value
+        guard let modelOption, let activeModel,
+              let live = liveEffort(for: activeModel, in: modelOption, allOptions: agent.options) else {
+            return GlobalRoleInfo(agentKind: agent.kind, display: display, activeModel: activeModel, modelOption: modelOption,
+                                  effortTitle: nil, effortChoices: [], selectedEffort: nil)
+        }
+        let selected = defaults.effort(for: role, agent: agent.kind, model: activeModel)
+            .flatMap { saved in live.choices.contains { $0.value == saved } ? saved : nil }
+        return GlobalRoleInfo(agentKind: agent.kind, display: display, activeModel: activeModel, modelOption: modelOption,
+                              effortTitle: live.name, effortChoices: live.choices, selectedEffort: selected)
+    }
+
+    private static func makeCard(option: RemoteOption, role: String, kind: String,
+                                 namesByKind: [String: String], isPrimary: Bool,
+                                 modelEfforts: [String: RemoteOption]?) -> Card {
+        let agentName = namesByKind[kind] ?? fallbackAgentName(for: option, role: role, kind: kind)
+        let display = DisplayModel.parse(value: option.value, choice: option.choice, fallbackName: "Automatic")
+        let effort: Effort? = {
+            guard let effortOpt = modelEfforts?[option.id],
+                  let model = effortOpt.line, !model.isEmpty else { return nil }
+            let liveChoices = effortOpt.choices.filter { !$0.value.isEmpty }.map {
+                AgentModelEffort(value: $0.value, name: $0.name, description: $0.line)
+            }
+            guard !liveChoices.isEmpty else { return nil }
+            let selected = effortOpt.value.isEmpty ? nil
+                : (liveChoices.contains { $0.value == effortOpt.value } ? effortOpt.value : nil)
+            return Effort(optionID: option.id, model: model, title: effortOpt.name, selected: selected, choices: liveChoices)
+        }()
+        return Card(option: option, role: role, agentKind: kind, agentName: agentName,
+                    isPrimary: isPrimary, display: display, effort: effort)
+    }
+
+    private static func fallbackAgentName(for option: RemoteOption, role: String, kind: String) -> String {
+        if role == "thread" {
+            let trimmed = option.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.lowercased().hasSuffix(" threads") {
+                let prefix = String(trimmed.dropLast(" threads".count)).trimmingCharacters(in: .whitespaces)
+                if !prefix.isEmpty { return prefix }
+            }
+        }
+        return kind.prefix(1).uppercased() + kind.dropFirst()
+    }
+
+    private static func splitSlot(_ id: String) -> (role: String, kind: String)? {
+        let parts = id.split(separator: ".", maxSplits: 1).map(String.init)
+        guard parts.count == 2, (parts[0] == "coordinator" || parts[0] == "thread"), !parts[1].isEmpty else { return nil }
+        return (parts[0], parts[1])
+    }
+}
