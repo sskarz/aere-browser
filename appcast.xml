@@ -5,6 +5,19 @@
         <link>https://raw.githubusercontent.com/sskarz/aere-browser/main/appcast.xml</link>
         <language>en</language>
         <item>
+            <title>Aere Browser 1.0.0 (v1.0.0-beta.59)</title>
+            <pubDate>Thu, 31 Dec 2026 04:53:39 +0000</pubDate>
+            <sparkle:version>2032</sparkle:version>
+            <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <link>https://github.com/sskarz/aere-browser/releases/tag/v1.0.0-beta.59</link>
+            <description sparkle:format="markdown"><![CDATA[Look at and use another Mac's screen, full project and chat parity across your Macs, and cleaner agent permissions and options.
+
+Background web app icons, isolated extension update checks, and a Listen to Page speaker mark.
+]]></description>
+            <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.59/Aere-Browser-1.0.0-2032.dmg" length="54926461" type="application/octet-stream" sparkle:edSignature="bJzOPoCZN/8QkYFqbvdmBLEWJ1uPQ6W5L4WLy/4UDOEOEi1TVryL1o+LfuPAs+28pJHD76jbKAujn+9kxIG4Cg=="/>
+        </item>
+        <item>
             <title>Aere Browser 1.0.0 (v1.0.0-beta.58)</title>
             <pubDate>Wed, 30 Dec 2026 18:16:08 +0000</pubDate>
             <sparkle:version>2006</sparkle:version>
@@ -120,19 +133,6 @@ Your other Macs' open tabs stand under Today, every Mac in Your Machines can be 
 Your Macs connect over Tailscale from the first press, and Check for Updates tries once more by itself.
 ]]></description>
             <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.50/Aere-Browser-1.0.0-1423.dmg" length="38752534" type="application/octet-stream" sparkle:edSignature="Ng0xg06zIEf5W8BRm3H7Vjp7QzbIffvoqk/ll+5uu99BgwYP/37D/RUFnqIzgqT13WTHfaj2vBi86kLYtoyICQ=="/>
-        </item>
-        <item>
-            <title>Aere Browser 1.0.0 (v1.0.0-beta.49)</title>
-            <pubDate>Thu, 24 Dec 2026 23:19:12 +0000</pubDate>
-            <sparkle:version>1414</sparkle:version>
-            <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-            <link>https://github.com/sskarz/aere-browser/releases/tag/v1.0.0-beta.49</link>
-            <description sparkle:format="markdown"><![CDATA[Agents' private keys are out of their settings files, the whole plan shows before you approve it, and a reopened chat keeps its mode.
-
-Projects can write to each other, older chats open right after launch, and a sleeping tab shows its page while it wakes.
-]]></description>
-            <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.49/Aere-Browser-1.0.0-1414.dmg" length="38610008" type="application/octet-stream" sparkle:edSignature="yVRDy3iqc+kjw4/Uguli6uKvBXWMo0DFeO7mTH/EcU0EjpxVWAU0tqi+GS5uPbvrVf+zSoL3WwTR/hTWTEQwCA=="/>
         </item>
     </channel>
 </rss>
