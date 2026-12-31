@@ -142,15 +142,19 @@ nonisolated public final class OpenCodeSignInServer: @unchecked Sendable {
     deinit { session.invalidateAndCancel() }
 
     /// Starts the server and waits until it says where it listens (127.0.0.1 only).
-    public func start() async throws {
-        if lock.withLock({ closed }) { throw AgentSignInError.cancelled }
+    /// When `gate` is supplied, cancellation and `posix_spawn` share the gate's lock atomically;
+    /// the gate lock is never held during async startup waits.
+    public func start(gate: AgentLaunchGate? = nil) async throws {
+        if lock.withLock({ closed }) || gate?.isOpen == false { throw AgentSignInError.cancelled }
         do {
-            try process.start(launch)
+            try process.start(launch, gate: gate)
+        } catch is CancellationError {
+            throw AgentSignInError.cancelled
         } catch {
             throw OpenCodeSignInError.couldNotStart("OpenCode couldn't be started.")
         }
         // Closed while it was being started (`close` found nothing running yet): end it now.
-        if lock.withLock({ closed }) {
+        if lock.withLock({ closed }) || gate?.isOpen == false {
             await process.close()
             throw AgentSignInError.cancelled
         }

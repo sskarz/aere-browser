@@ -524,7 +524,7 @@ final class HostChat {
             letGo()
             if turnStartedAt == nil, wasBusy { say(problem: failure ?? "") }
         case .plan(let entries): steps = RemoteStep.all(entries)
-        case .media, .commands, .title, .usage, .userMessageChunk, .historyLoaded, .steerRead, .forgotWhatItWasTold, .forkedSession: break
+        case .media, .commands, .title, .usage, .turnUsage, .userMessageChunk, .historyLoaded, .steerRead, .forgotWhatItWasTold, .forkedSession: break
         }
         changed()
     }

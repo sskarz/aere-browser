@@ -728,6 +728,9 @@ nonisolated public enum AgentChatEvent: Sendable, Equatable {
     case background(tasks: Int, inTurn: Bool)
     /// (Inkwell) What the agent reported about its usage (the whole picture each time a part of it changes).
     case usage(AgentChatUsage)
+    /// Explicit token report for the just-completed prompt turn (`nil` = omitted or zero usage).
+    /// Separate from `AgentChatUsage.lastTurn`, which preserves the last positive reply for display.
+    case turnUsage(tokens: AgentChatUsage.Tokens?, models: [AgentChatUsage.ModelTokens])
     /// Something went wrong that the person should see (one line, already cleaned); the chat may continue.
     case failed(String)
     /// (PR 2, agent commands) A line for the person outside any turn, not a problem (Codex: "Signed in to Linear.").

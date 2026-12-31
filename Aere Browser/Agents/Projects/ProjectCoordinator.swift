@@ -176,6 +176,10 @@ nonisolated struct ProjectChatRecord: Codable, Equatable, Sendable {
     var folders: [AgentChatFolder]?
     /// The folders behind the workbench of a thread that has several (`AgentChatWorkplace.realFolders`; nil in records saved before).
     var realFolders: [URL]?
+    /// Cumulative normalized token totals for this chat (optional, backwards-compatible).
+    var tokens: RemoteUsage.TokenTotals?
+    /// Monotonic token ledger preserving session ID baseline so resuming never double-counts.
+    var tokenLedger: AgentChatTokenLedger?
     var updatedAt: Date
     var entries: [Entry] = []
 
@@ -1030,6 +1034,8 @@ enum ProjectCoordinator {
         record.branch = chat.workplace.branch ?? old?.branch
         record.folders = kept.addedFolders.isEmpty ? nil : kept.addedFolders
         record.realFolders = kept.workplace.realFolders.isEmpty ? nil : kept.workplace.realFolders
+        record.tokens = chat.tokenLedger.isEmpty ? nil : chat.tokenLedger.total
+        record.tokenLedger = chat.tokenLedger.isEmpty ? nil : chat.tokenLedger
         record.origin = chat.isCoordinator ? nil : chat.threadOrigin
         var earlier: [ProjectChatRecord.Session] = []
         let current = record.sessionID.map { ProjectChatRecord.Session(kind: record.kind, id: $0) }
@@ -1345,5 +1351,30 @@ enum ProjectMessageGuard {
         maxAcross = 20
         maxAcrossInAll = 60
         reportsPerMinute = 3
+    }
+}
+
+/// Rolls up normalized cumulative token totals across live and persisted chats without double-counting.
+@MainActor
+enum ProjectTokenRollup {
+    /// Totals for one project (coordinator + visible threads, excluding deleted/undo-window threads and stepped-behind chats).
+    static func totals(in projectID: UUID) -> RemoteUsage.TokenTotals {
+        var liveKeys = Set<UUID>()
+        var parts: [RemoteUsage.TokenTotals] = []
+        for chat in ProjectSpaces.allChats where chat.projectSpaceID == projectID && chat.phase != .closed && !chat.isNewChat && !chat.isBehind && !ProjectDeletion.isHidden(thread: chat.projectKey) {
+            liveKeys.insert(chat.projectKey)
+            if !chat.tokenLedger.isEmpty { parts.append(chat.tokenLedger.total) }
+        }
+        for record in ProjectChatStore.records(in: projectID) where !liveKeys.contains(record.key) && !ProjectDeletion.isHidden(thread: record.key) {
+            let stored = record.tokenLedger?.total ?? record.tokens
+            if let stored, !stored.isEmpty { parts.append(stored) }
+        }
+        return RemoteUsage.TokenTotals.sum(parts)
+    }
+
+    /// Totals across every open (non-archived) project on this Mac.
+    static func allProjectsTotals() -> RemoteUsage.TokenTotals {
+        let projectIDs = AereProjects.allOpen().map(\.id)
+        return RemoteUsage.TokenTotals.sum(projectIDs.map(totals(in:)))
     }
 }

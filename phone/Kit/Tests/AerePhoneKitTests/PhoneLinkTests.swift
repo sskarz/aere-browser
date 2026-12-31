@@ -2002,4 +2002,36 @@ final class PhoneLinkTests: XCTestCase {
         XCTAssertEqual(restored?.first { $0.id == "web_search" }?.isBoolean, true)
         XCTAssertEqual(restored?.first { $0.id == "web_search" }?.line, "Let the agent search the web")
     }
+
+    @MainActor func testUsageSessionAndProjectTokenTotalsRollup() async throws {
+        let projectA = UUID(), projectB = UUID(), chatID = UUID()
+        let totalsA = RemoteUsage.TokenTotals(total: 120_000, input: 10_000, output: 10_000, cacheRead: 100_000,
+                                              byModel: [.init(agent: "claude", model: "Sonnet", total: 120_000, input: 10_000, output: 10_000, cacheRead: 100_000)])
+        let totalsB = RemoteUsage.TokenTotals(total: 30_000, input: 5_000, output: 5_000, cacheRead: 20_000, unreportedTurns: 1,
+                                              byModel: [.init(agent: "opencode", model: "Go", total: 30_000, input: 5_000, output: 5_000, cacheRead: 20_000)])
+        let sum = RemoteUsage.TokenTotals.sum([totalsA, totalsB])
+        XCTAssertEqual(sum.total, 150_000)
+        XCTAssertEqual(sum.input, 15_000)
+        XCTAssertEqual(sum.output, 15_000)
+        XCTAssertEqual(sum.cacheRead, 120_000)
+        XCTAssertEqual(sum.unreportedTurns, 1)
+        XCTAssertNil(totalsA.unreportedNote)
+        XCTAssertEqual(totalsA.compactValue, "120k")
+        XCTAssertEqual(totalsB.compactValue, "30k \u{B7} 1 turn unreported")
+
+        let mac = FakeMac(), keys = InMemoryPhoneKeys(), link = known(mac, keys: keys)
+        let projA = RemoteProject(id: projectA, name: "Alpha", tokenTotals: totalsA)
+        let projB = RemoteProject(id: projectB, name: "Beta", tokenTotals: totalsB)
+        var chatUsage = RemoteUsage(agent: "claude", chat: chatID, full: 0.4)
+        chatUsage.sessionTokens = totalsA
+        chatUsage.projectTokens = totalsA
+        mac[\.projects] = [projA, projB]
+        link.wake()
+        await wait("connected") { link.isFresh && link.projects.count == 2 }
+        mac.send(.usage(chatUsage))
+        let persisted = try JSONDecoder().decode(PhoneMac.self, from: JSONEncoder().encode(link.kept))
+        XCTAssertEqual(persisted.projects.first { $0.id == projectA }?.tokenTotals, totalsA)
+        XCTAssertEqual(persisted.projects.first { $0.id == projectB }?.tokenTotals, totalsB)
+        XCTAssertEqual(RemoteUsage.TokenTotals.sum(persisted.projects.compactMap(\.tokenTotals)).total, 150_000)
+    }
 }

@@ -90,6 +90,7 @@ final class ProjectSettingsCard: ProjectPanelCard {
     let instructions = ProjectInstructionsBox()
     let modelsView = ProjectModelsView()
     private let modelsGroup: SettingsGroupView
+    private let usageGroup = SettingsGroupView("Usage", [])
     let notificationsSwitch = ScribbleToggle(identifier: "aere.projectSettings.notifications", label: "Notifications")
     private(set) var archiveButton: ScribbleNSButton!
     private(set) var deleteButton: ScribbleNSButton!
@@ -211,7 +212,7 @@ final class ProjectSettingsCard: ProjectPanelCard {
         forgetRow = SettingsRowView(rowID: "aere.context.memory.forget", label: "Forget everything", controls: [forgetMemoryButton])
         memoryEndGroup.setBlocks([earlierRow, forgetRow])
         let groups: [Section: [SettingsGroupView]] = [
-            .general: [SettingsGroupView([nameBlock]), SettingsGroupView("Instructions", [instructions]), modelsGroup, SettingsGroupView([notifications, archiveRow, delete])],
+            .general: [SettingsGroupView([nameBlock]), SettingsGroupView("Instructions", [instructions]), modelsGroup, usageGroup, SettingsGroupView([notifications, archiveRow, delete])],
             .memory: [tidyGroup, notesGroup, memoryEndGroup],
             .kit: [kitGroup, agentsGroup],
             .folders: [foldersGroup],
@@ -261,6 +262,27 @@ final class ProjectSettingsCard: ProjectPanelCard {
         instructions.apply(model.instructions, isReadOnly: isArchived)
         modelsGroup.isHidden = model.models.isEmpty
         modelsView.apply(model.models, summary: model.modelSummary, isReadOnly: isArchived)
+        let projectTotals = model.project.map(ProjectTokenRollup.totals(in:)) ?? .zero
+        usageGroup.isHidden = projectTotals.isEmpty
+        if !projectTotals.isEmpty {
+            var blocks: [any SettingsMeasured] = [
+                AgentUsageTokenSummaryBlock(title: "Total tokens", totals: projectTotals, identifier: "aere.projectSettings.usage.total")
+            ]
+            if let models = projectTotals.byModel, !models.isEmpty {
+                for entry in models {
+                    let agentName = AgentPaneAgentKind(rawValue: entry.agent).map { AereAgent(kind: $0).displayName } ?? entry.agent.capitalized
+                    let entryTotals = RemoteUsage.TokenTotals(total: entry.total, input: entry.input, output: entry.output,
+                                                              cacheRead: entry.cacheRead, cacheWrite: entry.cacheWrite)
+                    blocks.append(AgentUsageTokenSummaryBlock(
+                        title: "\(agentName) \u{B7} \(entry.model)",
+                        totals: entryTotals,
+                        identifier: "aere.projectSettings.usage.model.\(entry.agent).\(entry.model)",
+                        showsBreakdown: false
+                    ))
+                }
+            }
+            usageGroup.setBlocks(blocks)
+        }
         notificationsSwitch.isOn = !model.isMuted
         archiveRow.label.stringValue = isArchived ? "Archived" : "Archive project"
         archiveButton.title = isArchived ? "Unarchive" : "Archive"

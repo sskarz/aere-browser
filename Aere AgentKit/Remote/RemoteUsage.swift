@@ -32,6 +32,136 @@ nonisolated public struct RemoteUsage: Codable, Equatable, Sendable {
     public var atRates: String?
     /// The account's last days, the oldest first.
     public var days: [Day]?
+    /// Cumulative normalized token totals for this chat (nil from older Macs or before any tokens/turns).
+    public var sessionTokens: TokenTotals?
+    /// Cumulative normalized token totals across this chat's project (nil outside projects or from older Macs).
+    public var projectTokens: TokenTotals?
+
+    /// Normalized cumulative token totals across turns, sessions, harnesses, and models without double-counting cached or thought tokens.
+    public struct TokenTotals: Codable, Equatable, Sendable {
+        public static let zero = TokenTotals()
+        public static let maxModels = 32
+
+        /// Total tokens (normalized: non-cached input + cacheRead + cacheWrite + output).
+        public var total: Int
+        /// Non-cached ("new") input tokens.
+        public var input: Int
+        /// Written output tokens (includes thinking/reasoning when reported).
+        public var output: Int
+        /// Input tokens read from cache.
+        public var cacheRead: Int
+        /// Input tokens written to cache.
+        public var cacheWrite: Int
+        /// Subset of `output` spent thinking/reasoning, when reported.
+        public var thought: Int?
+        /// Completed turns where token counts were omitted or reported as zero (e.g. local models, unsolicited wakeups).
+        public var unreportedTurns: Int
+        /// Breakdown keyed by harness (`RemoteAgent.kind`) and model name, largest total first.
+        public var byModel: [ModelEntry]?
+
+        public struct ModelEntry: Codable, Equatable, Sendable, Identifiable {
+            public var agent: String
+            public var model: String
+            public var total: Int
+            public var input: Int
+            public var output: Int
+            public var cacheRead: Int
+            public var cacheWrite: Int
+            public var id: String { "\(agent)::\(model)" }
+
+            public init(agent: String, model: String, total: Int, input: Int = 0, output: Int = 0, cacheRead: Int = 0, cacheWrite: Int = 0) {
+                self.agent = agent
+                self.model = model
+                self.total = total
+                self.input = input
+                self.output = output
+                self.cacheRead = cacheRead
+                self.cacheWrite = cacheWrite
+            }
+        }
+
+        public init(total: Int = 0, input: Int = 0, output: Int = 0, cacheRead: Int = 0, cacheWrite: Int = 0,
+                    thought: Int? = nil, unreportedTurns: Int = 0, byModel: [ModelEntry]? = nil) {
+            self.total = max(0, total)
+            self.input = max(0, input)
+            self.output = max(0, output)
+            self.cacheRead = max(0, cacheRead)
+            self.cacheWrite = max(0, cacheWrite)
+            self.thought = thought.map { max(0, $0) }
+            self.unreportedTurns = max(0, unreportedTurns)
+            self.byModel = byModel.flatMap { $0.isEmpty ? nil : Self.sortedModels($0) }
+        }
+
+        public var cached: Int { cacheRead + cacheWrite }
+        public var isEmpty: Bool {
+            total == 0 && input == 0 && output == 0 && cacheRead == 0 && cacheWrite == 0 && unreportedTurns == 0
+        }
+
+        public static func + (lhs: TokenTotals, rhs: TokenTotals) -> TokenTotals {
+            let thought: Int?
+            if let lt = lhs.thought, let rt = rhs.thought { thought = lt + rt }
+            else { thought = lhs.thought ?? rhs.thought }
+            let combinedModels = mergeModels((lhs.byModel ?? []) + (rhs.byModel ?? []))
+            return TokenTotals(total: lhs.total + rhs.total,
+                               input: lhs.input + rhs.input,
+                               output: lhs.output + rhs.output,
+                               cacheRead: lhs.cacheRead + rhs.cacheRead,
+                               cacheWrite: lhs.cacheWrite + rhs.cacheWrite,
+                               thought: thought,
+                               unreportedTurns: lhs.unreportedTurns + rhs.unreportedTurns,
+                               byModel: combinedModels.isEmpty ? nil : combinedModels)
+        }
+
+        public static func sum(_ list: [TokenTotals]) -> TokenTotals {
+            list.reduce(.zero, +)
+        }
+
+        static func mergeModels(_ entries: [ModelEntry]) -> [ModelEntry] {
+            var merged: [String: ModelEntry] = [:]
+            for entry in entries where entry.total > 0 || entry.input > 0 || entry.output > 0 || entry.cacheRead > 0 || entry.cacheWrite > 0 {
+                if var existing = merged[entry.id] {
+                    existing.total += entry.total
+                    existing.input += entry.input
+                    existing.output += entry.output
+                    existing.cacheRead += entry.cacheRead
+                    existing.cacheWrite += entry.cacheWrite
+                    merged[entry.id] = existing
+                } else {
+                    merged[entry.id] = entry
+                }
+            }
+            return sortedModels(Array(merged.values))
+        }
+
+        private static func sortedModels(_ entries: [ModelEntry]) -> [ModelEntry] {
+            Array(entries.sorted { ($0.total, $1.agent, $1.model) > ($1.total, $0.agent, $0.model) }.prefix(maxModels))
+        }
+
+        /// Nil when all turns reported accurately (zero clutter).
+        public var unreportedNote: String? {
+            guard unreportedTurns > 0 else { return nil }
+            return "\(unreportedTurns) \(unreportedTurns == 1 ? "turn" : "turns") unreported"
+        }
+
+        /// Compact right-hand value for rows: "1.2M" or "1.2M · 1 turn unreported" (never adds noise when unreportedTurns == 0).
+        public var compactValue: String {
+            if total == 0, let note = unreportedNote { return note }
+            let base = RemoteUsageText.count(total)
+            if let note = unreportedNote { return "\(base) \u{B7} \(note)" }
+            return base
+        }
+
+        /// Normalized breakdown parts for subtitles: "In 12k · Cache read 80k · Cache write 2k · Out 6k".
+        public var breakdownLine: String? {
+            let parts = [
+                input > 0 ? "In \(RemoteUsageText.count(input))" : nil,
+                cacheRead > 0 ? "Cache read \(RemoteUsageText.count(cacheRead))" : nil,
+                cacheWrite > 0 ? "Cache write \(RemoteUsageText.count(cacheWrite))" : nil,
+                output > 0 ? "Out \(RemoteUsageText.count(output))" : nil,
+            ].compactMap { $0 }
+            return parts.isEmpty ? nil : parts.joined(separator: " \u{B7} ")
+        }
+    }
 
     /// What tokens went to, as the agent counts them. A part it doesn't report is nil.
     public struct Tokens: Codable, Equatable, Sendable {
@@ -181,7 +311,8 @@ nonisolated public struct RemoteUsage: Codable, Equatable, Sendable {
         public func resets(_ now: Date = Date()) -> String? { RemoteUsageText.resets(resetsAt, now: now) }
     }
 
-    public init(agent: String, chat: UUID? = nil, full: Double? = nil, plan: String? = nil, limits: [Limits] = [], isComing: Bool? = nil, needsSignIn: Bool? = nil) {
+    public init(agent: String, chat: UUID? = nil, full: Double? = nil, plan: String? = nil, limits: [Limits] = [], isComing: Bool? = nil, needsSignIn: Bool? = nil,
+                sessionTokens: TokenTotals? = nil, projectTokens: TokenTotals? = nil) {
         self.agent = agent
         self.chat = chat
         self.full = full
@@ -189,6 +320,8 @@ nonisolated public struct RemoteUsage: Codable, Equatable, Sendable {
         self.limits = limits
         self.isComing = isComing
         self.needsSignIn = needsSignIn
+        self.sessionTokens = sessionTokens
+        self.projectTokens = projectTokens
     }
 
     /// Of the limit that has the least left.

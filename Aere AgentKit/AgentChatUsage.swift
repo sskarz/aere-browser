@@ -257,6 +257,241 @@ nonisolated public struct AgentChatUsage: Sendable, Equatable {
     }
 }
 
+extension RemoteUsage.TokenTotals {
+    /// Converts raw `AgentChatUsage.Tokens` using `shape` so cached and reasoning tokens are never double-counted.
+    /// When `shape` is unrecognized, preserves only the reported grand total and omits ambiguous categories.
+    public static func from(_ tokens: AgentChatUsage.Tokens, models: [AgentChatUsage.ModelTokens] = [],
+                            agent: String, model: String? = nil, unreportedTurns: Int = 0) -> RemoteUsage.TokenTotals {
+        let normalizedInput: Int
+        let normalizedOutput: Int
+        let cacheRead: Int
+        let cacheWrite: Int
+        let normalizedThought: Int?
+        switch tokens.shape {
+        case .cacheInsideInput:
+            cacheRead = max(0, tokens.cacheRead ?? 0)
+            cacheWrite = max(0, tokens.cacheWrite ?? 0)
+            normalizedInput = tokens.newInput ?? max(0, (tokens.input ?? 0) - cacheRead - cacheWrite)
+            normalizedOutput = max(0, tokens.output ?? 0)
+            normalizedThought = tokens.thought.flatMap { $0 >= 0 && $0 <= normalizedOutput ? $0 : nil }
+        case .cacheBesideInput:
+            cacheRead = max(0, tokens.cacheRead ?? 0)
+            cacheWrite = max(0, tokens.cacheWrite ?? 0)
+            normalizedInput = max(0, tokens.input ?? 0)
+            normalizedOutput = max(0, tokens.output ?? 0)
+            normalizedThought = tokens.thought.flatMap { $0 >= 0 && $0 <= normalizedOutput ? $0 : nil }
+        case .thoughtBesideOutput:
+            cacheRead = max(0, tokens.cacheRead ?? 0)
+            cacheWrite = max(0, tokens.cacheWrite ?? 0)
+            normalizedInput = max(0, tokens.input ?? 0)
+            let thought = max(0, tokens.thought ?? 0)
+            normalizedOutput = max(0, (tokens.output ?? 0) + thought)
+            normalizedThought = thought
+        case nil:
+            // Unrecognized shape: parts may overlap (e.g. partial report with cache inside input), so keep only total.
+            normalizedInput = 0
+            normalizedOutput = 0
+            cacheRead = 0
+            cacheWrite = 0
+            normalizedThought = nil
+        }
+        let entries: [ModelEntry]?
+        if !models.isEmpty {
+            entries = Self.mergeModels(models.map { row in
+                let sub = from(row.tokens, agent: agent, model: row.model)
+                return ModelEntry(agent: agent, model: row.model, total: sub.total, input: sub.input,
+                                  output: sub.output, cacheRead: sub.cacheRead, cacheWrite: sub.cacheWrite)
+            })
+        } else if let model = model?.trimmingCharacters(in: .whitespacesAndNewlines), !model.isEmpty, tokens.total > 0 {
+            entries = [ModelEntry(agent: agent, model: model, total: tokens.total, input: normalizedInput,
+                                  output: normalizedOutput, cacheRead: cacheRead, cacheWrite: cacheWrite)]
+        } else {
+            entries = nil
+        }
+        return RemoteUsage.TokenTotals(total: tokens.total, input: normalizedInput, output: normalizedOutput,
+                                       cacheRead: cacheRead, cacheWrite: cacheWrite, thought: normalizedThought,
+                                       unreportedTurns: unreportedTurns, byModel: entries)
+    }
+}
+
+/// Monotonic cumulative token ledger for one chat, safe across process restarts, session resumes, agent switches,
+/// late cumulative snapshots, missing cumulative snapshots, per-turn-only agents, and zero-reporting turns.
+nonisolated public struct AgentChatTokenLedger: Codable, Equatable, Sendable {
+    /// Totals banked from prior sessions (e.g. before an agent switch) plus confirmed `unreportedTurns`.
+    public var base: RemoteUsage.TokenTotals
+    /// Session ID associated with the active session fields below (prevents double-counting on resume).
+    public var sessionID: String?
+    /// Latest cumulative snapshot reported by `sessionID` (replaced monotonically, never added).
+    public var current: RemoteUsage.TokenTotals?
+    /// Per-turn reports accumulated for `sessionID` before a cumulative snapshot caught up to them.
+    public var sessionTurnDeltas: RemoteUsage.TokenTotals?
+    /// Baseline cumulative snapshot when a turn-only report arrived after cumulative mode started without matching growth.
+    public var pendingCumulativeBaseline: RemoteUsage.TokenTotals?
+    /// Turn-only deltas received after `pendingCumulativeBaseline`, awaiting a catching-up cumulative snapshot.
+    public var pendingTurnDelta: RemoteUsage.TokenTotals?
+    /// Whether the active session ever emitted a cumulative `chatTotal`.
+    public var usesCumulative: Bool
+    /// Active-session total watermark recorded at the start of the current turn (`beginTurn()`).
+    public var turnStartSessionTotal: Int?
+
+    public init(base: RemoteUsage.TokenTotals = .zero, sessionID: String? = nil,
+                current: RemoteUsage.TokenTotals? = nil, sessionTurnDeltas: RemoteUsage.TokenTotals? = nil,
+                pendingCumulativeBaseline: RemoteUsage.TokenTotals? = nil, pendingTurnDelta: RemoteUsage.TokenTotals? = nil,
+                usesCumulative: Bool = false, turnStartSessionTotal: Int? = nil) {
+        self.base = base
+        self.sessionID = sessionID
+        self.current = current
+        self.sessionTurnDeltas = sessionTurnDeltas
+        self.pendingCumulativeBaseline = pendingCumulativeBaseline
+        self.pendingTurnDelta = pendingTurnDelta
+        self.usesCumulative = usesCumulative
+        self.turnStartSessionTotal = turnStartSessionTotal
+    }
+
+    /// Marks the start of a new turn so partial late cumulative catch-ups cannot hide the new turn's uncovered delta.
+    public mutating func beginTurn() {
+        turnStartSessionTotal = activeSessionTotal.total
+    }
+
+    private var activeSessionTotal: RemoteUsage.TokenTotals {
+        let estimatedFromPending: RemoteUsage.TokenTotals? = {
+            guard let pendingTurnDelta, !pendingTurnDelta.isEmpty else { return nil }
+            let baseline = pendingCumulativeBaseline ?? current ?? .zero
+            return baseline + pendingTurnDelta
+        }()
+        let candidates = [current, sessionTurnDeltas, estimatedFromPending].compactMap { $0 }.filter { !$0.isEmpty }
+        guard let best = candidates.max(by: { $0.total < $1.total }) else { return .zero }
+        return best
+    }
+
+    public var isEmpty: Bool { base.isEmpty && activeSessionTotal.isEmpty }
+
+    public var total: RemoteUsage.TokenTotals {
+        let session = activeSessionTotal
+        return session.isEmpty ? base : base + session
+    }
+
+    /// Moves the reconciled active session total into `base` when starting a genuinely different session or agent.
+    public mutating func bankCurrent(newSessionID: String?) {
+        let session = activeSessionTotal
+        if !session.isEmpty {
+            base = base + session
+        }
+        self.current = nil
+        self.sessionTurnDeltas = nil
+        self.pendingCumulativeBaseline = nil
+        self.pendingTurnDelta = nil
+        self.sessionID = newSessionID
+        self.usesCumulative = false
+        self.turnStartSessionTotal = nil
+    }
+
+    /// Records a cumulative `chatTotal` snapshot (`AgentChatUsage.chatTotal`).
+    /// Returns true when the visible ledger total changed.
+    @discardableResult
+    public mutating func recordCumulative(_ tokens: AgentChatUsage.Tokens, models: [AgentChatUsage.ModelTokens] = [],
+                                          agent: String, model: String? = nil, sessionID incomingSession: String? = nil) -> Bool {
+        guard tokens.total > 0 else { return false }
+        let before = total
+        let incoming = RemoteUsage.TokenTotals.from(tokens, models: models, agent: agent, model: model)
+        if let incomingSession, !incomingSession.isEmpty {
+            if let existing = sessionID, !existing.isEmpty, existing != incomingSession {
+                bankCurrent(newSessionID: incomingSession)
+            } else {
+                sessionID = incomingSession
+            }
+        }
+        usesCumulative = true
+        // Monotonic per session: resuming a saved session must never lower or double-count totals.
+        if let existing = current, incoming.total < existing.total {
+            return total != before
+        }
+        current = incoming
+        // Reconcile pre-cumulative same-session turn deltas once the cumulative snapshot catches up.
+        if let turns = sessionTurnDeltas, incoming.total >= turns.total {
+            sessionTurnDeltas = nil
+        }
+        // Reconcile pending post-cumulative turn-only deltas once cumulative catches up.
+        if let pending = pendingTurnDelta {
+            let expected = (pendingCumulativeBaseline ?? .zero).total + pending.total
+            if incoming.total >= expected {
+                pendingTurnDelta = nil
+                pendingCumulativeBaseline = nil
+            }
+        }
+        return total != before
+    }
+
+    /// Finalizes a completed turn:
+    /// - For cumulative agents when `cumulativeGrew == true`, does not double-add `turnTokens`.
+    /// - For cumulative agents when `cumulativeGrew == false` and a fresh positive `turnTokens` arrived, tracks it
+    ///   as a pending delta on top of `pendingCumulativeBaseline ?? current` until a later cumulative snapshot catches up.
+    /// - For per-turn-only agents, adds `turnTokens` into `sessionTurnDeltas` (separate from `base` so a late first
+    ///   cumulative snapshot reconciles without double-counting).
+    /// - If a real turn finished with zero reported token activity, increments `unreportedTurns`.
+    @discardableResult
+    public mutating func finishTurn(agent: String, model: String? = nil, sessionID incomingSession: String? = nil,
+                                    turnTokens: AgentChatUsage.Tokens? = nil, turnModels: [AgentChatUsage.ModelTokens] = [],
+                                    cumulativeGrew: Bool, countsIfUnreported: Bool = true) -> Bool {
+        if let incomingSession, !incomingSession.isEmpty {
+            if let existing = sessionID, !existing.isEmpty, existing != incomingSession {
+                bankCurrent(newSessionID: incomingSession)
+            } else if sessionID == nil {
+                sessionID = incomingSession
+            }
+        }
+        if usesCumulative {
+            let explicitWatermark = turnStartSessionTotal
+            let watermark = explicitWatermark ?? activeSessionTotal.total
+            turnStartSessionTotal = nil
+            if let turnTokens, turnTokens.total > 0 {
+                let delta = RemoteUsage.TokenTotals.from(turnTokens, models: turnModels, agent: agent, model: model)
+                let expectedTotal = watermark + delta.total
+                let currentTotal = current?.total ?? 0
+                if expectedTotal <= currentTotal {
+                    // Cumulative snapshot already covers this turn completely.
+                    if let pending = pendingTurnDelta,
+                       currentTotal >= (pendingCumulativeBaseline ?? .zero).total + pending.total {
+                        pendingTurnDelta = nil
+                        pendingCumulativeBaseline = nil
+                    }
+                    return false
+                }
+                let uncovered = expectedTotal - currentTotal
+                if currentTotal == watermark || (pendingCumulativeBaseline != nil && currentTotal == pendingCumulativeBaseline?.total) {
+                    // Snapshot did not move during this turn (or across consecutive missing turns): keep full normalized breakdown.
+                    if pendingCumulativeBaseline == nil { pendingCumulativeBaseline = current }
+                    pendingTurnDelta = (pendingTurnDelta ?? .zero) + delta
+                } else {
+                    // Snapshot partially caught up mid-turn: preserve exact grand total without guessing category splits.
+                    pendingCumulativeBaseline = current
+                    pendingTurnDelta = RemoteUsage.TokenTotals(total: uncovered)
+                }
+                return true
+            }
+            if cumulativeGrew, explicitWatermark.map({ (current?.total ?? 0) > $0 }) ?? true {
+                return false
+            }
+            if countsIfUnreported {
+                base.unreportedTurns += 1
+                return true
+            }
+            return false
+        }
+        turnStartSessionTotal = nil
+        if let turnTokens, turnTokens.total > 0 {
+            let delta = RemoteUsage.TokenTotals.from(turnTokens, models: turnModels, agent: agent, model: model)
+            sessionTurnDeltas = (sessionTurnDeltas ?? .zero) + delta
+            return true
+        }
+        if countsIfUnreported {
+            base.unreportedTurns += 1
+            return true
+        }
+        return false
+    }
+}
+
 // MARK: - Reading ACP
 
 nonisolated public enum AgentChatUsageParsing {
@@ -344,17 +579,25 @@ nonisolated public enum AgentChatUsageParsing {
         }
     }
 
+    /// Extracts a fresh positive turn usage report from `session/prompt`'s answer (`nil` when omitted or zero).
+    public static func promptAnswerTokens(_ answer: [String: Any]) -> (tokens: AgentChatUsage.Tokens?, models: [AgentChatUsage.ModelTokens]) {
+        guard let turn = acpTokens(answer["usage"]), turn.total > 0 else { return (nil, []) }
+        let rows = ((answer["_meta"] as? [String: Any])?["quota"] as? [String: Any])?["model_usage"] as? [[String: Any]] ?? []
+        let models = largestFirst(rows.compactMap { row in
+            guard let model = line(row["model"], limit: 60), let tokens = codexTokens(row["token_count"]), tokens.total > 0 else { return nil }
+            return AgentChatUsage.ModelTokens(model: model, tokens: tokens)
+        })
+        return (turn, models)
+    }
+
     /// Applies `session/prompt`'s answer: its `usage` (the turn) and the by-model rows of `_meta.quota`. A turn that used
     /// no tokens (Claude Code answers its own `/context` without the model, and reports zeros) isn't a reply: the last
     /// real one stays.
     public static func applyPromptAnswer(_ answer: [String: Any], to usage: inout AgentChatUsage) {
-        guard let turn = acpTokens(answer["usage"]), turn.total > 0 else { return }
+        let fresh = promptAnswerTokens(answer)
+        guard let turn = fresh.tokens else { return }
         usage.lastTurn = turn
-        let rows = ((answer["_meta"] as? [String: Any])?["quota"] as? [String: Any])?["model_usage"] as? [[String: Any]] ?? []
-        usage.lastTurnModels = largestFirst(rows.compactMap { row in
-            guard let model = line(row["model"], limit: 60), let tokens = codexTokens(row["token_count"]), tokens.total > 0 else { return nil }
-            return AgentChatUsage.ModelTokens(model: model, tokens: tokens)
-        })
+        usage.lastTurnModels = fresh.models
     }
 
     /// The model that did most of the work first: Claude Code names the small one that only wrote the chat's title first.

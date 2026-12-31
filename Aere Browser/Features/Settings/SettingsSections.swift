@@ -42,6 +42,8 @@ extension AereSettingsTabsView {
         // (Plugins & Skills) What an agent's marketplace has, and one plugin.
         Page(id: "pluginMarket", title: "Marketplace", group: .smartHelp, icon: .puzzle, parent: "plugins", isSearched: false) { AgentPluginMarketPage(frame: .zero) },
         Page(id: "plugin", title: "Plugin", group: .smartHelp, icon: .puzzle, parent: "plugins", isSearched: false) { AgentPluginPage(frame: .zero) },
+        // (Usage) Plan usage and cumulative token totals across all agents (local + remote Macs).
+        Page(id: "usage", title: "Usage", group: .smartHelp, icon: .chart, parent: "agents") { AgentUsageSettingsPageView(frame: .zero) },
     ]
 
     private static func pane(_ group: AereSettingsPaneView.Group, _ section: SettingsSectionGroup, _ icon: SettingsIcon?) -> Page {

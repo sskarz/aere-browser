@@ -1020,4 +1020,554 @@ extension AgentPaneUnitTests {
         button.show(nil)
         XCTAssertNil(button.scheduledResetDate)
     }
+
+    // MARK: Token Totals & All Agents Usage
+
+    func testTokenTotalsNormalizationAndRollup() {
+        // Anthropic (cache beside input): 2k + 6k + 80k + 2k = 90k
+        let claude = RemoteUsage.TokenTotals.from(
+            .init(total: 90_000, input: 2_000, output: 6_000, thought: 1_500, cacheRead: 80_000, cacheWrite: 2_000),
+            agent: "claude", model: "Claude Opus"
+        )
+        XCTAssertEqual(claude.input, 2_000)
+        XCTAssertEqual(claude.output, 6_000)
+        XCTAssertEqual(claude.cacheRead, 80_000)
+        XCTAssertEqual(claude.cacheWrite, 2_000)
+        XCTAssertEqual(claude.total, 90_000)
+        XCTAssertEqual(claude.cached, 82_000)
+        XCTAssertNil(claude.unreportedNote)
+        XCTAssertEqual(claude.compactValue, "90k")
+
+        // ACP / OpenAI (cache inside input): input 84k minus 80k read minus 2k write = 2k new input
+        let codex = RemoteUsage.TokenTotals.from(
+            .init(total: 90_000, input: 84_000, output: 6_000, cacheRead: 80_000, cacheWrite: 2_000),
+            agent: "codex", model: "GPT-5"
+        )
+        XCTAssertEqual(codex.input, 2_000)
+        XCTAssertEqual(codex.output, 6_000)
+        XCTAssertEqual(codex.total, 90_000)
+
+        // OpenCode (thought beside output): output 2k + thought 3k = 5k; 1k + 5k + 3.5k + 500 = 10k
+        let openCode = RemoteUsage.TokenTotals.from(
+            .init(total: 10_000, input: 1_000, output: 2_000, thought: 3_000, cacheRead: 3_500, cacheWrite: 500),
+            agent: "opencode", model: "Go model", unreportedTurns: 1
+        )
+        XCTAssertEqual(openCode.input, 1_000)
+        XCTAssertEqual(openCode.output, 5_000)
+        XCTAssertEqual(openCode.thought, 3_000)
+        XCTAssertEqual(openCode.total, 10_000)
+        XCTAssertEqual(openCode.unreportedNote, "1 turn unreported")
+        XCTAssertEqual(openCode.compactValue, "10k \u{B7} 1 turn unreported")
+
+        // Unknown shape keeps exact reported grand total and omits ambiguous categories.
+        let unknown = RemoteUsage.TokenTotals.from(.init(total: 500), agent: "antigravity")
+        XCTAssertEqual(unknown.total, 500)
+        XCTAssertEqual(unknown.input, 0)
+        XCTAssertEqual(unknown.output, 0)
+        XCTAssertNil(unknown.byModel)
+
+        let partial = RemoteUsage.TokenTotals.from(
+            .init(total: 110, input: 100, thought: 40, cacheRead: 80),
+            agent: "codex", model: "Partial"
+        )
+        XCTAssertEqual(partial.total, 110)
+        XCTAssertEqual(partial.input, 0)
+        XCTAssertEqual(partial.output, 0)
+        XCTAssertEqual(partial.cacheRead, 0)
+        XCTAssertEqual(partial.cacheWrite, 0)
+        XCTAssertNil(partial.thought)
+        XCTAssertNil(partial.breakdownLine)
+        XCTAssertEqual(partial.byModel?.first?.total, 110)
+        XCTAssertEqual(partial.byModel?.first?.input, 0)
+        XCTAssertEqual(partial.byModel?.first?.cacheRead, 0)
+
+        // Rollup sums normalized counts and merges duplicate (agent, model) entries largest first.
+        let claudeMore = RemoteUsage.TokenTotals.from(
+            .init(total: 10_000, input: 1_000, output: 1_000, cacheRead: 8_000),
+            agent: "claude", model: "Claude Opus"
+        )
+        let rollup = RemoteUsage.TokenTotals.sum([claude, codex, openCode, claudeMore])
+        XCTAssertEqual(rollup.total, 200_000)
+        XCTAssertEqual(rollup.input, 6_000)
+        XCTAssertEqual(rollup.output, 18_000)
+        XCTAssertEqual(rollup.cacheRead, 171_500)
+        XCTAssertEqual(rollup.cacheWrite, 4_500)
+        XCTAssertEqual(rollup.unreportedTurns, 1)
+        XCTAssertEqual(rollup.byModel?.map(\.model), ["Claude Opus", "GPT-5", "Go model"])
+        XCTAssertEqual(rollup.byModel?.first?.total, 100_000)
+        XCTAssertEqual(rollup.compactValue, "200k \u{B7} 1 turn unreported")
+        XCTAssertEqual(rollup.breakdownLine, "In 6k \u{B7} Cache read 172k \u{B7} Cache write 4.5k \u{B7} Out 18k")
+
+        // Unreported-only total (e.g. only local model turns).
+        let localOnly = RemoteUsage.TokenTotals(unreportedTurns: 2)
+        XCTAssertFalse(localOnly.isEmpty)
+        XCTAssertEqual(localOnly.compactValue, "2 turns unreported")
+    }
+
+    func testAgentChatTokenLedgerResumeAndAgentSwitch() {
+        var ledger = AgentChatTokenLedger()
+        XCTAssertTrue(ledger.isEmpty)
+
+        // Turn 1: cumulative report from Claude session s1.
+        XCTAssertTrue(ledger.recordCumulative(.init(total: 100_000, input: 10_000, output: 10_000, cacheRead: 80_000),
+                                              agent: "claude", model: "Opus", sessionID: "s1"))
+        XCTAssertFalse(ledger.finishTurn(agent: "claude", model: "Opus", sessionID: "s1", cumulativeGrew: true))
+        XCTAssertEqual(ledger.total.total, 100_000)
+        XCTAssertEqual(ledger.total.unreportedTurns, 0)
+
+        // Resume same session s1 with identical or lower total: must never double-count or regress.
+        XCTAssertFalse(ledger.recordCumulative(.init(total: 100_000, input: 10_000, output: 10_000, cacheRead: 80_000),
+                                               agent: "claude", model: "Opus", sessionID: "s1"))
+        XCTAssertFalse(ledger.recordCumulative(.init(total: 80_000, input: 8_000, output: 8_000, cacheRead: 64_000),
+                                               agent: "claude", model: "Opus", sessionID: "s1"))
+        XCTAssertEqual(ledger.total.total, 100_000)
+
+        // Turn 2 grows cumulative total monotonically.
+        XCTAssertTrue(ledger.recordCumulative(.init(total: 150_000, input: 15_000, output: 15_000, cacheRead: 120_000),
+                                              agent: "claude", model: "Opus", sessionID: "s1"))
+        XCTAssertEqual(ledger.total.total, 150_000)
+
+        // Unsolicited turn with no token growth increments unreportedTurns.
+        XCTAssertTrue(ledger.finishTurn(agent: "claude", model: "Opus", sessionID: "s1", cumulativeGrew: false, countsIfUnreported: true))
+        XCTAssertEqual(ledger.total.unreportedTurns, 1)
+
+        // Housekeeping turn does not increment unreportedTurns.
+        XCTAssertFalse(ledger.finishTurn(agent: "claude", model: "Opus", sessionID: "s1", cumulativeGrew: false, countsIfUnreported: false))
+        XCTAssertEqual(ledger.total.unreportedTurns, 1)
+
+        // Switching to a different session (e.g. OpenCode per-turn agent) banks s1 cleanly.
+        ledger.bankCurrent(newSessionID: "oc1")
+        XCTAssertTrue(ledger.finishTurn(agent: "opencode", model: "Go", sessionID: "oc1",
+                                        turnTokens: .init(total: 12_000, input: 2_000, output: 4_000, thought: 6_000),
+                                        cumulativeGrew: false))
+        XCTAssertEqual(ledger.total.total, 162_000)
+        XCTAssertEqual(ledger.total.byModel?.map(\.agent), ["claude", "opencode"])
+
+        // Local OpenCode turn reporting zero increments unreportedTurns.
+        XCTAssertTrue(ledger.finishTurn(agent: "opencode", model: "Local", sessionID: "oc1", turnTokens: nil, cumulativeGrew: false))
+        XCTAssertEqual(ledger.total.unreportedTurns, 2)
+    }
+
+    func testInkwellMenuShowsSessionProjectTotalsAndAllAgentsLink() {
+        var usage = AgentChatUsage()
+        usage.contextUsed = 40_000
+        usage.contextSize = 200_000
+        let session = RemoteUsage.TokenTotals(total: 90_000, input: 2_000, output: 6_000, cacheRead: 80_000, cacheWrite: 2_000)
+        let project = RemoteUsage.TokenTotals(total: 420_000, input: 40_000, output: 30_000, cacheRead: 350_000, unreportedTurns: 1)
+        let localItems = AgentInkwell.items(usage, agent: "Claude Code", details: false, offersContextCommand: false,
+                                            sessionTokens: session, projectTokens: project, showAllAgents: true)
+        XCTAssertEqual(localItems.first { $0.id == AgentInkwell.sessionTotalID }?.value, "90k")
+        XCTAssertEqual(localItems.first { $0.id == AgentInkwell.projectTotalID }?.value, "420k \u{B7} 1 turn unreported")
+        let allAgents = localItems.last
+        XCTAssertEqual(allAgents?.id, AgentInkwell.allAgentsID)
+        XCTAssertEqual(allAgents?.title, "All agents")
+        XCTAssertEqual(allAgents?.isApart, true)
+
+        var remoteChat = RemoteUsage(agent: "codex", chat: UUID(), full: 0.25)
+        remoteChat.sessionTokens = session
+        let remoteItems = AgentInkwell.items(remote: remoteChat, limits: RemoteUsage(agent: "codex"), agent: "Codex",
+                                             details: false, projectTokensFallback: project, showAllAgents: true)
+        XCTAssertEqual(remoteItems.first { $0.id == AgentInkwell.sessionTotalID }?.value, "90k")
+        XCTAssertEqual(remoteItems.first { $0.id == AgentInkwell.projectTotalID }?.value, "420k \u{B7} 1 turn unreported")
+        XCTAssertEqual(remoteItems.last?.id, AgentInkwell.allAgentsID)
+    }
+
+    func testRemoteHostUsageExplicitSignOutGuard() {
+        RemoteHostUsage.resetForTests()
+        RemoteHostOptions.markExplicitSignOut(.codex, true)
+        defer {
+            RemoteHostOptions.markExplicitSignOut(.codex, false)
+            RemoteHostUsage.resetForTests()
+        }
+        XCTAssertFalse(RemoteHostUsage.shouldAsk(.codex))
+        let snapshot = RemoteHostUsage.limits(of: .codex)
+        XCTAssertEqual(snapshot?.needsSignIn, true)
+        XCTAssertEqual(snapshot?.limits, [])
+        let entries = AgentUsageSettingsPageView.localEntries()
+        XCTAssertTrue(entries.contains { $0.kind == "codex" && $0.usage.needsSignIn == true })
+    }
+
+    func testProjectChatRecordBackwardsCompatibleTokenLedger() throws {
+        let key = UUID(), projectID = UUID()
+        let legacyJSON = """
+        {"key":"\(key.uuidString)","projectID":"\(projectID.uuidString)","role":"thread","kind":"claude","startedByCoordinator":false,"resolved":false,"updatedAt":0,"entries":[]}
+        """
+        let decoder = JSONDecoder()
+        let legacy = try decoder.decode(ProjectChatRecord.self, from: Data(legacyJSON.utf8))
+        XCTAssertNil(legacy.tokens)
+        XCTAssertNil(legacy.tokenLedger)
+
+        var modern = legacy
+        var ledger = AgentChatTokenLedger()
+        ledger.recordCumulative(.init(total: 120_000, input: 10_000, output: 10_000, cacheRead: 100_000),
+                                agent: "claude", model: "Sonnet", sessionID: "sess-1")
+        modern.tokenLedger = ledger
+        modern.tokens = ledger.total
+        let roundTrip = try decoder.decode(ProjectChatRecord.self, from: JSONEncoder().encode(modern))
+        XCTAssertEqual(roundTrip.tokenLedger, ledger)
+        XCTAssertEqual(roundTrip.tokens, ledger.total)
+    }
+
+    // MARK: PR 533 Review Regressions
+
+    func testHandoverTransfersAndBanksTokenLedgerAndPreservesOriginalOnCancel() {
+        let claude = AgentPaneAgentChoice(kind: .claude, displayName: "Claude Code", isAvailable: true, unavailableReason: nil, models: [])
+        let openCode = AgentPaneAgentChoice(kind: .opencode, displayName: "OpenCode", isAvailable: true, unavailableReason: nil, models: [])
+        let original = AgentPaneChat(choice: claude, workplace: .sameFolder(FileManager.default.temporaryDirectory))
+        var claudeLedger = AgentChatTokenLedger()
+        claudeLedger.recordCumulative(.init(total: 100_000, input: 10_000, output: 10_000, cacheRead: 80_000),
+                                      agent: "claude", model: "Sonnet", sessionID: "claude-s1")
+        original.restoreTokenLedger(claudeLedger)
+
+        // Cancelled handover: original keeps its exact unbanked sessionID + current ledger untouched.
+        let candidate = AgentPaneChat(choice: openCode, workplace: .sameFolder(FileManager.default.temporaryDirectory))
+        candidate.takeOver(from: original, unsent: .init(), carriesOn: false)
+        XCTAssertEqual(candidate.tokenLedger.base.total, 100_000)
+        XCTAssertNil(candidate.tokenLedger.current)
+        XCTAssertEqual(original.tokenLedger, claudeLedger, "original ledger must not be mutated before commit")
+        let gaveBack = candidate.giveBack()
+        XCTAssertTrue(gaveBack?.chat === original)
+        XCTAssertEqual(original.tokenLedger, claudeLedger)
+
+        // Committed handover: per-turn agent (OpenCode) taking over cumulative agent (Claude) accumulates cleanly on top.
+        let replacement = AgentPaneChat(choice: openCode, workplace: .sameFolder(FileManager.default.temporaryDirectory))
+        replacement.takeOver(from: original, unsent: .init(), carriesOn: false)
+        var nextLedger = replacement.tokenLedger
+        nextLedger.finishTurn(agent: "opencode", model: "Go", sessionID: "oc-s1",
+                              turnTokens: .init(total: 12_000, input: 2_000, output: 4_000, thought: 6_000),
+                              cumulativeGrew: false)
+        replacement.restoreTokenLedger(nextLedger)
+        XCTAssertEqual(replacement.tokenLedger.total.total, 112_000)
+        XCTAssertEqual(replacement.tokenLedger.total.byModel?.map(\.agent), ["claude", "opencode"])
+    }
+
+    func testExplicitTurnUsageDecouplesFromStaleLastTurn() {
+        var usage = AgentChatUsage()
+        let paidAnswer: [String: Any] = [
+            "usage": ["totalTokens": 1_000, "inputTokens": 800, "outputTokens": 200],
+        ]
+        let first = AgentChatUsageParsing.promptAnswerTokens(paidAnswer)
+        XCTAssertEqual(first.tokens?.total, 1_000)
+        AgentChatUsageParsing.applyPromptAnswer(paidAnswer, to: &usage)
+        XCTAssertEqual(usage.lastTurn?.total, 1_000)
+
+        // Zero-reporting turn with an intervening context update keeps `lastTurn` for display,
+        // while `promptAnswerTokens` explicitly reports nil so the ledger records an unreported turn.
+        let zeroAnswer: [String: Any] = [
+            "usage": ["totalTokens": 0, "inputTokens": 0, "outputTokens": 0],
+        ]
+        AgentChatUsageParsing.applyUsageUpdate(["used": 50_000, "size": 200_000], to: &usage)
+        AgentChatUsageParsing.applyPromptAnswer(zeroAnswer, to: &usage)
+        let second = AgentChatUsageParsing.promptAnswerTokens(zeroAnswer)
+        XCTAssertNil(second.tokens)
+        XCTAssertEqual(usage.lastTurn?.total, 1_000, "display keeps last positive reply")
+
+        var ledger = AgentChatTokenLedger()
+        ledger.finishTurn(agent: "opencode", model: "Go", sessionID: "oc1", turnTokens: first.tokens, cumulativeGrew: false)
+        ledger.finishTurn(agent: "opencode", model: "Go", sessionID: "oc1", turnTokens: second.tokens, cumulativeGrew: false)
+        XCTAssertEqual(ledger.total.total, 1_000, "zero turn must not reuse stale positive lastTurn")
+        XCTAssertEqual(ledger.total.unreportedTurns, 1)
+
+        // Two consecutive identical positive turns both count accurately when delivered via promptAnswerTokens.
+        let identical = AgentChatUsageParsing.promptAnswerTokens(paidAnswer)
+        XCTAssertEqual(identical.tokens?.total, 1_000)
+        ledger.finishTurn(agent: "opencode", model: "Go", sessionID: "oc1", turnTokens: identical.tokens, cumulativeGrew: false)
+        XCTAssertEqual(ledger.total.total, 2_000)
+        XCTAssertEqual(ledger.total.unreportedTurns, 1)
+    }
+
+    func testAgentChatTokenLedgerReconcilesLateAndMissingCumulativeSnapshots() {
+        // Late first cumulative snapshot must reconcile against same-session turn deltas without double-counting.
+        var late = AgentChatTokenLedger()
+        late.finishTurn(agent: "claude", model: "Sonnet", sessionID: "s1",
+                        turnTokens: .init(total: 10_000, input: 8_000, output: 2_000), cumulativeGrew: false)
+        late.finishTurn(agent: "claude", model: "Sonnet", sessionID: "s1",
+                        turnTokens: .init(total: 15_000, input: 12_000, output: 3_000), cumulativeGrew: false)
+        XCTAssertEqual(late.total.total, 25_000)
+        late.recordCumulative(.init(total: 25_000, input: 20_000, output: 5_000), agent: "claude", model: "Sonnet", sessionID: "s1")
+        XCTAssertEqual(late.total.total, 25_000, "late cumulative snapshot already covers turns 1 and 2")
+        XCTAssertNil(late.sessionTurnDeltas)
+
+        // Missing cumulative update after cumulative mode started keeps pending turn delta until cumulative catches up.
+        var missing = AgentChatTokenLedger()
+        missing.recordCumulative(.init(total: 100_000, input: 90_000, output: 10_000), agent: "claude", model: "Opus", sessionID: "s2")
+        missing.finishTurn(agent: "claude", model: "Opus", sessionID: "s2",
+                           turnTokens: .init(total: 12_000, input: 10_000, output: 2_000), cumulativeGrew: false)
+        XCTAssertEqual(missing.total.total, 112_000)
+        missing.recordCumulative(.init(total: 112_000, input: 100_000, output: 12_000), agent: "claude", model: "Opus", sessionID: "s2")
+        XCTAssertEqual(missing.total.total, 112_000, "catching-up cumulative snapshot must not double-count pending delta")
+        XCTAssertNil(missing.pendingTurnDelta)
+        XCTAssertNil(missing.pendingCumulativeBaseline)
+
+        // Partial catch-up during a later turn:
+        // Start 100 -> turn 12 (no snapshot) -> turn 2 starts (watermark 112) -> late snapshot 115 -> turn 10 (no final snap) -> 122.
+        var partial = AgentChatTokenLedger()
+        partial.recordCumulative(.init(total: 100, input: 80, output: 20), agent: "claude", model: "Opus", sessionID: "s3")
+        partial.beginTurn()
+        partial.finishTurn(agent: "claude", model: "Opus", sessionID: "s3",
+                           turnTokens: .init(total: 12, input: 10, output: 2), cumulativeGrew: false)
+        XCTAssertEqual(partial.total.total, 112)
+        partial.beginTurn()
+        partial.recordCumulative(.init(total: 115, input: 92, output: 23), agent: "claude", model: "Opus", sessionID: "s3")
+        XCTAssertEqual(partial.total.total, 115)
+        partial.finishTurn(agent: "claude", model: "Opus", sessionID: "s3",
+                           turnTokens: .init(total: 10, input: 8, output: 2), cumulativeGrew: true)
+        XCTAssertEqual(partial.total.total, 122, "partial catch-up mid-turn must not hide the uncovered part of the new turn")
+        // Final snapshot catching up to 122 clears the pending delta cleanly with no double-count.
+        partial.recordCumulative(.init(total: 122, input: 98, output: 24), agent: "claude", model: "Opus", sessionID: "s3")
+        XCTAssertEqual(partial.total.total, 122)
+        XCTAssertNil(partial.pendingTurnDelta)
+    }
+
+    func testOpenCodeDetachedLaunchGateBlocksAfterSignOut() async {
+        actor Spy {
+            var launches = 0
+            var hasEntered = false
+            var gateCont: CheckedContinuation<Void, Never>?
+            var enteredCont: CheckedContinuation<Void, Never>?
+            func recordLaunch() { launches += 1 }
+            func waitEntered() async {
+                if hasEntered { return }
+                await withCheckedContinuation { enteredCont = $0 }
+            }
+            func signalEnteredAndPause() async {
+                hasEntered = true
+                enteredCont?.resume()
+                enteredCont = nil
+                await withCheckedContinuation { gateCont = $0 }
+            }
+            func resume() {
+                gateCont?.resume()
+                gateCont = nil
+            }
+        }
+        let look = OpenCodeGoLook()
+        let spy = Spy()
+        let gate = RemoteHostUsage.ProbeGate()
+        await look.configureForTests(
+            processStarter: { _, _, _ in
+                await spy.recordLaunch()
+                return nil
+            },
+            beforeLaunch: {
+                await spy.signalEnteredAndPause()
+            }
+        )
+        let enteredTask = Task { await spy.waitEntered() }
+        let probeTask = Task {
+            await look.plan(
+                program: URL(fileURLWithPath: "/usr/bin/true"),
+                environment: ["HOME": "/tmp/oc-gate-test"],
+                workingDirectory: FileManager.default.temporaryDirectory,
+                gate: gate
+            )
+        }
+        await enteredTask.value
+        // Sign out after detached task was scheduled and entered, right before process launch.
+        gate.cancel()
+        await spy.resume()
+        let result = await probeTask.value
+        let launches = await spy.launches
+        XCTAssertNil(result)
+        XCTAssertEqual(launches, 0, "detached OpenCode launch must not start after gate cancellation")
+    }
+
+    func testAgentChatProcessLaunchGateBlocksSpawnAndTearsDownAfterSpawn() async throws {
+        // 1. Atomic gate ordering: cancel winning first prevents spawn; spawn winning first fires teardown on cancel.
+        let blockedGate = AgentLaunchGate()
+        blockedGate.cancel()
+        var blockedSpawns = 0
+        let blockedValue: Int? = try blockedGate.performSpawn({ blockedSpawns += 1; return 1 })
+        XCTAssertNil(blockedValue)
+        XCTAssertEqual(blockedSpawns, 0)
+
+        let wonGate = AgentLaunchGate()
+        var wonSpawns = 0
+        final class Counter: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value = 0
+            func inc() { lock.withLock { value += 1 } }
+            func get() -> Int { lock.withLock { value } }
+        }
+        let teardowns = Counter()
+        let wonValue = try wonGate.performSpawn({ wonSpawns += 1; return 42 }, onCancel: { teardowns.inc() })
+        XCTAssertEqual(wonValue, 42)
+        XCTAssertEqual(wonSpawns, 1)
+        XCTAssertEqual(teardowns.get(), 0)
+        wonGate.cancel()
+        XCTAssertEqual(teardowns.get(), 1, "post-spawn cancel must invoke teardown exactly once")
+        wonGate.cancel()
+        XCTAssertEqual(teardowns.get(), 1)
+
+        // 2. Real AgentChatProcess.start(gate:) with cancelled gate never runs posix_spawn.
+        let marker = FileManager.default.temporaryDirectory.appendingPathComponent("aere-gate-marker-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: marker) }
+        let blockedProc = AgentChatProcess()
+        let markerLaunch = AgentChatLaunch(
+            protocolKind: .acp,
+            executable: URL(fileURLWithPath: "/bin/sh"),
+            arguments: ["-c", "touch '\(marker.path)'; sleep 5"],
+            environment: [:],
+            workingDirectory: FileManager.default.temporaryDirectory
+        )
+        XCTAssertThrowsError(try blockedProc.start(markerLaunch, gate: blockedGate)) { error in
+            XCTAssertTrue(error is CancellationError, "expected CancellationError, got \(error)")
+        }
+        XCTAssertEqual(blockedProc.processIdentifier, 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path))
+
+        // 3. Real OpenCodeSignInServer.start(gate:) propagates cancellation without launching.
+        let server = OpenCodeSignInServer(
+            program: URL(fileURLWithPath: "/bin/sh"),
+            environment: [:],
+            workingDirectory: FileManager.default.temporaryDirectory
+        )
+        do {
+            try await server.start(gate: blockedGate)
+            XCTFail("expected AgentSignInError.cancelled")
+        } catch let error as AgentSignInError {
+            if case .cancelled = error {} else { XCTFail("expected .cancelled, got \(error)") }
+        }
+
+        // 4. Spawn winning first followed by gate.cancel() terminates the real child cleanly without leaking.
+        let liveGate = AgentLaunchGate()
+        let liveProc = AgentChatProcess()
+        let sleepLaunch = AgentChatLaunch(
+            protocolKind: .acp,
+            executable: URL(fileURLWithPath: "/bin/sleep"),
+            arguments: ["30"],
+            environment: [:],
+            workingDirectory: FileManager.default.temporaryDirectory
+        )
+        try liveProc.start(sleepLaunch, gate: liveGate)
+        XCTAssertGreaterThan(liveProc.processIdentifier, 0)
+        liveGate.cancel()
+        await liveProc.close()
+        XCTAssertTrue(liveProc.hasExited, "cancelling after spawn must cleanly terminate child process")
+    }
+
+    func testProjectTokenRollupExcludesDeletedThreadsDuringUndoAndRestoresOnUndo() {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("usage-rollup-\(UUID().uuidString)", isDirectory: true)
+        ProjectChatStore.folderOverride = folder
+        let project = AereProjects.create(name: "UsageSite", icon: .stamp(.star, .ink), folders: [],
+                                          coordinator: nil, profileID: UUID())
+        let projectID = project.id
+        let keptKey = UUID()
+        let deletedKey = UUID()
+        var keptRecord = ProjectChatRecord(key: keptKey, projectID: projectID, role: .thread, kind: .claude, updatedAt: Date(), entries: [])
+        keptRecord.tokens = RemoteUsage.TokenTotals(total: 50_000, input: 40_000, output: 10_000)
+        var deletedRecord = ProjectChatRecord(key: deletedKey, projectID: projectID, role: .thread, kind: .codex, updatedAt: Date(), entries: [])
+        deletedRecord.tokens = RemoteUsage.TokenTotals(total: 25_000, input: 20_000, output: 5_000)
+        ProjectChatStore.save(keptRecord)
+        ProjectChatStore.save(deletedRecord)
+        defer {
+            ProjectDeletion.resetForTests()
+            ProjectChatStore.remove(keptKey)
+            ProjectChatStore.remove(deletedKey)
+            AereProjects.delete(projectID)
+            ProjectChatStore.flushNow()
+            ProjectChatStore.folderOverride = nil
+            try? FileManager.default.removeItem(at: folder)
+        }
+        XCTAssertEqual(ProjectTokenRollup.totals(in: projectID).total, 75_000)
+        XCTAssertTrue(ProjectDeletion.beginThread(deletedKey, in: nil))
+        XCTAssertEqual(ProjectTokenRollup.totals(in: projectID).total, 50_000, "hidden thread excluded during undo window")
+        XCTAssertTrue(ProjectDeletion.undoThread(deletedKey))
+        XCTAssertEqual(ProjectTokenRollup.totals(in: projectID).total, 75_000, "undo restores thread tokens")
+        ProjectChatStore.remove(deletedKey)
+        XCTAssertEqual(ProjectTokenRollup.totals(in: projectID).total, 50_000, "final removal drops thread tokens")
+    }
+
+    func testExplicitSignOutDuringSuspendedOpenCodePrepLaunchesZeroProbes() async {
+        final class SuspendedRouteLauncher: AgentPaneLaunching {
+            var continuation: CheckedContinuation<AgentSignInRoute?, Never>?
+            var routeStarted: (() -> Void)?
+            func choices() async -> [AgentPaneAgentChoice] { [] }
+            func setUp(_ kind: AgentPaneAgentKind) async throws {}
+            func signInRoute(_ kind: AgentPaneAgentKind) async -> AgentSignInRoute? {
+                guard kind == .opencode else { return nil }
+                return await withCheckedContinuation { cont in
+                    continuation = cont
+                    routeStarted?()
+                }
+            }
+            func makeClient(for kind: AgentPaneAgentKind, model: String?, projectFolder: URL?, profileID: UUID?) throws -> any AgentChatClient {
+                throw AgentChatError.launchFailed("unused")
+            }
+            func mcpServer(for sessionID: AgentSessionID, of client: (any AgentChatClient)?) throws -> AgentChatMCPServer {
+                throw AgentChatError.launchFailed("unused")
+            }
+        }
+        RemoteHostUsage.resetForTests()
+        RemoteHostOptions.markExplicitSignOut(.opencode, false)
+        let originalLauncher = AgentPaneServices.launcher
+        let stub = SuspendedRouteLauncher()
+        AgentPaneServices.launcher = stub
+        var probeCalls = 0
+        RemoteHostUsage.openCodePlanProbe = { _, _, _ in
+            probeCalls += 1
+            return nil
+        }
+        defer {
+            AgentPaneServices.launcher = originalLauncher
+            RemoteHostOptions.markExplicitSignOut(.opencode, false)
+            RemoteHostUsage.resetForTests()
+        }
+        let entered = expectation(description: "route lookup suspended")
+        stub.routeStarted = { entered.fulfill() }
+        let choice = AgentPaneAgentChoice(kind: .opencode, displayName: "OpenCode", isAvailable: true, unavailableReason: nil, models: [])
+        let task = Task { await RemoteHostUsage.ask(choice, profile: UUID()) }
+        await fulfillment(of: [entered], timeout: 2)
+        // Explicit sign-out lands while signInRoute is suspended.
+        RemoteHostOptions.markExplicitSignOut(.opencode, true)
+        stub.continuation?.resume(returning: .openCode(program: URL(fileURLWithPath: "/usr/bin/true"), environment: [:], workingDirectory: FileManager.default.temporaryDirectory))
+        await task.value
+        XCTAssertEqual(probeCalls, 0, "probe must not launch after explicit sign-out during suspended prep")
+    }
+
+    func testStartUnseenBeforeClientStartBlocksLaunchWhenSignedOut() async {
+        let choice = AgentPaneAgentChoice(kind: .codex, displayName: "Codex", isAvailable: true, unavailableReason: nil, models: [])
+        let chat = await RemoteHostOptions.startUnseen(choice, profile: UUID(), canLaunch: { false })
+        XCTAssertEqual(chat.phase, .closed, "blocked probe closes without launching a client")
+    }
+
+    func testRemoteUsageSuppressesCachedPlanAndRingWhenSignedOut() {
+        RemoteHostUsage.resetForTests()
+        var claude = AgentChatUsage()
+        claude.accountLabel = "Claude Max"
+        claude.isSubscription = true
+        claude.pools = [.init(id: "plan", label: "Plan usage", meters: [.init(id: "h", label: "5-hour limit", usedPercent: 45)])]
+        RemoteHostUsage.heard(claude, before: AgentChatUsage(), from: .claude)
+        XCTAssertEqual(RemoteHostUsage.limits(of: .claude)?.plan, "Claude Max")
+        RemoteHostOptions.markExplicitSignOut(.claude, true)
+        defer {
+            RemoteHostOptions.markExplicitSignOut(.claude, false)
+            RemoteHostUsage.resetForTests()
+        }
+        let signedOut = RemoteHostUsage.limits(of: .claude)
+        XCTAssertEqual(signedOut?.needsSignIn, true)
+        XCTAssertNil(signedOut?.plan, "cached plan must be cleared on sign-out")
+        XCTAssertEqual(signedOut?.limits, [])
+        XCTAssertNil(signedOut?.isComing)
+
+        // Remote display boundary suppresses stale cached plan/meters/coming when marked signed out.
+        let cachedRemote = RemoteUsage(
+            agent: "codex", plan: "ChatGPT Plus plan",
+            limits: [.init(id: "codex", name: "Plan", meters: [.init(id: "primary", name: "5-hour limit", used: 0.72)])],
+            isComing: true
+        )
+        let sanitized = AgentUsageSettingsPageView.sanitized(cachedRemote, agentIsSignedOut: true)
+        XCTAssertEqual(sanitized.needsSignIn, true)
+        XCTAssertNil(sanitized.plan)
+        XCTAssertEqual(sanitized.limits, [])
+        XCTAssertNil(sanitized.isComing)
+    }
+
+    func testRemoteHostUsageLocalDemandDoesNotLeakAcrossNoOpRefresh() async {
+        RemoteHostUsage.resetForTests()
+        defer { RemoteHostUsage.resetForTests() }
+        // No-op refresh when asksInTests is false returns early without leaving local demand queued.
+        await RemoteHostUsage.askAgents(forLocalUI: true)
+        XCTAssertFalse(RemoteHostUsage.hasQueuedLocalDemandForTests)
+    }
 }

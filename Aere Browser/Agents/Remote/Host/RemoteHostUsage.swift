@@ -12,6 +12,9 @@ import Foundation
 
 @MainActor
 enum RemoteHostUsage {
+    /// Posted whenever cached plan usage, asking state, or sign-in status changes (observed by local Mac `All agents` UI).
+    static let didChange = Notification.Name("aere.remoteHostUsage.didChange")
+
     private struct Known {
         var plan: String?
         var limits: [RemoteUsage.Limits]
@@ -19,13 +22,38 @@ enum RemoteHostUsage {
         /// It would say them of an account it isn't signed in to (`OpenCodeGoPlan.needsAccount`).
         var needsAccount = false
     }
+    /// Atomic launch gate shared with `OpenCodeSignInServer.start(gate:)` / `AgentChatProcess.start(_:gate:)`.
+    typealias ProbeGate = AgentLaunchGate
+
+    private struct QueuedProbe {
+        var choice: AgentPaneAgentChoice
+        var forLocalUI: Bool
+        var generation: Int
+    }
     private static var known: [AgentPaneAgentKind: Known] = [:]
     /// Being asked, or about to be.
     private static var asking: Set<AgentPaneAgentKind> = []
-    private static var toAsk: [AgentPaneAgentChoice] = []
+    private static var toAsk: [QueuedProbe] = []
     private static var askedAt: [AgentPaneAgentKind: Date] = [:]
+    /// Monotonic generation per harness, bumped whenever sign-out invalidates in-flight/queued probes.
+    private static var probeGenerations: [AgentPaneAgentKind: Int] = [:]
+    private static var generationGates: [AgentPaneAgentKind: ProbeGate] = [:]
+    /// (Tests) Optional override for the OpenCode Go plan HTTP probe.
+    static var openCodePlanProbe: ((URL, [String: String], URL?) async -> OpenCodeGoPlan?)?
+    /// (Tests) Exposes whether any queued probe currently carries local UI demand.
+    static var hasQueuedLocalDemandForTests: Bool { toAsk.contains(where: \.forLocalUI) }
     /// (Tests) Off there, as `RemoteHostOptions.asksInTests`.
     static var asksInTests = false
+
+    private static func gate(for kind: AgentPaneAgentKind, generation: Int) -> ProbeGate {
+        if let existing = generationGates[kind], existing.isOpen, probeGenerations[kind, default: 0] == generation {
+            return existing
+        }
+        let fresh = ProbeGate()
+        if !stillAllowed(kind, generation: generation) { fresh.cancel() }
+        generationGates[kind] = fresh
+        return fresh
+    }
 
     // MARK: What travels
 
@@ -43,9 +71,26 @@ enum RemoteHostUsage {
 
     /// Nil: nothing is known, and nobody is asking.
     static func limits(of kind: AgentPaneAgentKind) -> RemoteUsage? {
-        let isSignedOut = AgentPaneSignInMemory.signedOutInSettings.contains(kind) || known[kind]?.needsAccount == true
+        let isSignedOut = isBlocked(kind) || known[kind]?.needsAccount == true
         guard known[kind] != nil || asking.contains(kind) || isSignedOut else { return nil }
-        return RemoteUsage(agent: kind.rawValue, plan: known[kind]?.plan, limits: known[kind]?.limits ?? [], isComing: asking.contains(kind) ? true : nil, needsSignIn: isSignedOut ? true : nil)
+        if isSignedOut {
+            return RemoteUsage(agent: kind.rawValue, plan: nil, limits: [], isComing: nil, needsSignIn: true)
+        }
+        return RemoteUsage(agent: kind.rawValue, plan: known[kind]?.plan, limits: known[kind]?.limits ?? [],
+                           isComing: asking.contains(kind) ? true : nil, needsSignIn: nil)
+    }
+
+    static func isBlocked(_ kind: AgentPaneAgentKind) -> Bool {
+        AgentPaneSignInMemory.signedOutInSettings.contains(kind) || RemoteHostOptions.explicitlySignedOut.contains(kind)
+    }
+
+    static func stillAllowed(_ kind: AgentPaneAgentKind, generation: Int) -> Bool {
+        !isBlocked(kind) && probeGenerations[kind, default: 0] == generation
+    }
+
+    /// Always returns a snapshot for `All agents` UI (even when nothing has been reported yet).
+    static func snapshot(of kind: AgentPaneAgentKind) -> RemoteUsage {
+        limits(of: kind) ?? RemoteUsage(agent: kind.rawValue)
     }
 
     /// A chat's agent `reported` this; `before` is what that chat knew. What only came along unchanged may be older than what another chat heard.
@@ -63,27 +108,43 @@ enum RemoteHostUsage {
     /// Known to have none, so that the phones take theirs away too. It may be asked again at once.
     private static func forget(_ kind: AgentPaneAgentKind) { (known[kind], askedAt[kind]) = (Known(plan: nil, limits: [], at: .distantPast), nil) }
 
-    private static func say() { RemoteHost.shared.connections.forEach { $0.sayLimits() } }
+    private static func say() {
+        RemoteHost.shared.connections.forEach { $0.sayLimits() }
+        NotificationCenter.default.post(name: didChange, object: nil)
+    }
 
     // MARK: Asking
 
-    private static func shouldAsk(_ kind: AgentPaneAgentKind) -> Bool {
-        guard !asking.contains(kind),
-              !AgentPaneSignInMemory.signedOutInSettings.contains(kind),
-              !RemoteHostOptions.explicitlySignedOut.contains(kind) else { return false }
+    static func shouldAsk(_ kind: AgentPaneAgentKind) -> Bool {
+        guard !asking.contains(kind), !isBlocked(kind) else { return false }
         // Antigravity keeps a file of every session it opens. A little less than the phone's five minutes: its next question would come too early.
         let wait: TimeInterval = (kind == .antigravity ? 900 : 300) - 60
         return [known[kind]?.at, askedAt[kind]].compactMap { $0 }.max().map { Date().timeIntervalSince($0) >= wait } ?? true
     }
 
-    /// The person looks at it on a phone.
-    static func askAgents() async {
+    /// Invalidates queued/in-flight probes and clears cached account-derived usage when a harness is signed out.
+    static func invalidateSignOut(_ kind: AgentPaneAgentKind) {
+        probeGenerations[kind, default: 0] += 1
+        generationGates.removeValue(forKey: kind)?.cancel()
+        asking.remove(kind)
+        toAsk.removeAll { $0.choice.kind == kind }
+        forget(kind)
+        say()
+    }
+
+    /// The person looks at usage (on a phone, another Mac, or locally in `All agents`).
+    static func askAgents(forLocalUI: Bool = false) async {
         // It just started here.
         if RemoteHostProjects.agents == nil { await RemoteHostProjects.lookForAgents() }
         guard asksInTests || !AereBuildIdentity.isTestProcess, let profile = RemoteHostProjects.profile else { return say() }
+        if forLocalUI {
+            for index in toAsk.indices { toAsk[index].forLocalUI = true }
+        }
         let new = RemoteHostProjects.ready.filter { shouldAsk($0.kind) }
         asking.formUnion(new.map(\.kind))
-        toAsk += new
+        for choice in new {
+            toAsk.append(QueuedProbe(choice: choice, forLocalUI: forLocalUI, generation: probeGenerations[choice.kind, default: 0]))
+        }
         say()
         guard !new.isEmpty else { return }
         // Two at a time.
@@ -94,37 +155,58 @@ enum RemoteHostUsage {
 
     private static func askNext(_ profile: UUID) async {
         while !toAsk.isEmpty {
-            let choice = toAsk.removeFirst()
-            if !RemoteHost.shared.connections.isEmpty { await ask(choice, profile: profile) }
-            asking.remove(choice.kind)
+            let item = toAsk.removeFirst()
+            let kind = item.choice.kind
+            if (item.forLocalUI || !RemoteHost.shared.connections.isEmpty), stillAllowed(kind, generation: item.generation) {
+                await ask(item.choice, profile: profile, generation: item.generation)
+            }
+            if probeGenerations[kind, default: 0] == item.generation { asking.remove(kind) }
             say()
         }
     }
 
-    private static func ask(_ choice: AgentPaneAgentChoice, profile: UUID) async {
-        guard !AgentPaneSignInMemory.signedOutInSettings.contains(choice.kind),
-              !RemoteHostOptions.explicitlySignedOut.contains(choice.kind) else { return }
-        if choice.kind == .opencode { return await askOpenCode() }
+    static func ask(_ choice: AgentPaneAgentChoice, profile: UUID, generation: Int? = nil) async {
+        let gen = generation ?? probeGenerations[choice.kind, default: 0]
+        guard stillAllowed(choice.kind, generation: gen) else { return }
+        if choice.kind == .opencode { return await askOpenCode(generation: gen) }
         // It is being started for what it offers: never twice at once.
-        while RemoteHostOptions.open.contains(choice.kind) { try? await Task.sleep(for: .milliseconds(200)) }
-        guard !AgentPaneSignInMemory.signedOutInSettings.contains(choice.kind),
-              !RemoteHostOptions.explicitlySignedOut.contains(choice.kind) else { return }
+        while RemoteHostOptions.open.contains(choice.kind) {
+            guard stillAllowed(choice.kind, generation: gen) else { return }
+            try? await Task.sleep(for: .milliseconds(200))
+        }
+        guard stillAllowed(choice.kind, generation: gen) else { return }
         let start = Date()
         askedAt[choice.kind] = start
-        let chat = await RemoteHostOptions.startUnseen(choice, profile: profile)
+        let chat = await RemoteHostOptions.startUnseen(choice, profile: profile, canLaunch: { stillAllowed(choice.kind, generation: gen) })
         // It comes right behind (`heard`). Antigravity opens another session for it first.
         let end = Date().addingTimeInterval(choice.kind == .antigravity ? 30 : 12)
-        while chat.phase == .ready, chat.usage.isSubscription != false, known[choice.kind].map({ $0.at < start }) ?? true, Date() < end { try? await Task.sleep(for: .milliseconds(50)) }
+        while chat.phase == .ready, stillAllowed(choice.kind, generation: gen), chat.usage.isSubscription != false,
+              known[choice.kind].map({ $0.at < start }) ?? true, Date() < end {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
         // The plan's name may come after its limits.
-        if chat.phase == .ready, chat.usage.accountLabel == nil { try? await Task.sleep(for: .milliseconds(300)) }
+        if chat.phase == .ready, stillAllowed(choice.kind, generation: gen), chat.usage.accountLabel == nil {
+            try? await Task.sleep(for: .milliseconds(300))
+        }
         chat.close()
     }
 
     /// Without a chat: that would read the person's saved keys, which puts a Touch ID question on this Mac's screen.
-    private static func askOpenCode() async {
+    private static func askOpenCode(generation: Int) async {
+        guard stillAllowed(.opencode, generation: generation) else { return }
         askedAt[.opencode] = Date()
-        guard case .openCode(let program, let environment, let folder)? = await AgentPaneServices.launcher?.signInRoute(.opencode),
-              let plan = await OpenCodeGoLook.shared.plan(program: program, environment: environment, workingDirectory: folder) else { return }
+        guard case .openCode(let program, let environment, let folder)? = await AgentPaneServices.launcher?.signInRoute(.opencode) else { return }
+        // Re-check right at the last app-controlled boundary before calling the probe.
+        guard stillAllowed(.opencode, generation: generation) else { return }
+        let gate = gate(for: .opencode, generation: generation)
+        let plan: OpenCodeGoPlan?
+        if let openCodePlanProbe {
+            plan = await openCodePlanProbe(program, environment, folder)
+        } else {
+            plan = await OpenCodeGoLook.shared.plan(program: program, environment: environment, workingDirectory: folder,
+                                                    gate: gate)
+        }
+        guard stillAllowed(.opencode, generation: generation), let plan else { return }
         var usage = AgentChatUsage()
         usage.pools = plan.pool.map { [$0] } ?? []
         known[.opencode] = Known(plan: nil, limits: wire(usage, of: .opencode).limits, at: Date(), needsAccount: plan.needsAccount)
@@ -138,7 +220,7 @@ enum RemoteHostUsage {
 
     /// Whoever signs in next may be somebody else.
     static func signInsChanged() {
-        AgentPaneSignInMemory.signedOutInSettings.forEach(forget)
+        AgentPaneSignInMemory.signedOutInSettings.union(RemoteHostOptions.explicitlySignedOut).forEach(invalidateSignOut)
         askAgain()
     }
 
@@ -156,6 +238,10 @@ enum RemoteHostUsage {
         asking = []
         toAsk = []
         askedAt = [:]
+        probeGenerations = [:]
+        generationGates.values.forEach { $0.cancel() }
+        generationGates = [:]
+        openCodePlanProbe = nil
         asksInTests = false
     }
 }

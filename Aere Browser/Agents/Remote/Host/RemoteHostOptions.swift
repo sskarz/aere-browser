@@ -142,6 +142,7 @@ enum RemoteHostOptions {
             set.remove(kind)
         }
         persistExplicitSignOuts(set)
+        if isExplicit { RemoteHostUsage.invalidateSignOut(kind) }
     }
 
     /// Forces reloading persisted explicit sign-outs from defaults (simulates app restart in tests).
@@ -249,14 +250,19 @@ enum RemoteHostOptions {
     }
 
     /// In no window's list: nobody here sees it. It is ready when this returns, or won't be.
-    static func startUnseen(_ choice: AgentPaneAgentChoice, profile: UUID, optionsGeneration: Int? = nil) async -> AgentPaneChat {
+    static func startUnseen(_ choice: AgentPaneAgentChoice, profile: UUID, optionsGeneration: Int? = nil,
+                            canLaunch: (@MainActor () -> Bool)? = nil) async -> AgentPaneChat {
         let chat = AgentPaneChat(choice: choice, model: choice.models.first)
         chat.homeWindow = RemoteHostActions.pane(for: nil, opensWindow: false)?.browser
         chat.profileID = profile
         chat.isOnlyRead = true
         chat.isUnseen = true
         chat.optionsGeneration = optionsGeneration ?? AgentPaneOptionsMemory.generation(for: choice.kind)
-        Task { await chat.start() }
+        chat.beforeClientStart = canLaunch
+        Task {
+            guard canLaunch?() != false else { chat.close(); return }
+            await chat.start()
+        }
         let end = Date().addingTimeInterval(60)
         while [.idle, .starting].contains(chat.phase), Date() < end { try? await Task.sleep(for: .milliseconds(50)) }
         return chat

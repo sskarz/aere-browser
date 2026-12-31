@@ -265,6 +265,23 @@ struct UsageOfChat: View {
         .padding(.bottom, 8)
         .task { await link.followUsage() }
         if let usage { TokensOfChat(usage: usage).id(TokensOfChat.place) }
+        let sessionTotals = usage?.sessionTokens.flatMap { $0.isEmpty ? nil : $0 }
+        let projectFallback = link.chats[chat].flatMap { $0.project == RemoteWire.noProject ? nil : link.project($0.project)?.tokenTotals }
+            ?? link.projects.first(where: { $0.chats.contains { $0.id == chat } })?.tokenTotals
+        let projectTotals = (usage?.projectTokens ?? projectFallback).flatMap { $0.isEmpty ? nil : $0 }
+        if sessionTotals != nil || projectTotals != nil {
+            VStack(alignment: .leading, spacing: 8) {
+                if let sessionTotals {
+                    MoneyLine(name: "This session", value: sessionTotals.compactValue, isBold: true)
+                }
+                if let projectTotals {
+                    MoneyLine(name: "Project total", value: projectTotals.compactValue, isBold: true)
+                }
+            }
+            .padding(.horizontal, 9)
+            .padding(.top, 4)
+            .padding(.bottom, 6)
+        }
         Button { app.showUsage(on: link.id) } label: {
             HStack {
                 Text("All agents").bold().frame(maxWidth: .infinity, alignment: .leading)
@@ -567,6 +584,8 @@ private struct AgentsOfMac: View {
 
     var body: some View {
         let agents = link.agentsAndSignedOut ?? []
+        let tokenProjects = link.projects.filter { $0.tokenTotals.map { !$0.isEmpty } == true }
+        let allProjectTotals = RemoteUsage.TokenTotals.sum(tokenProjects.compactMap(\.tokenTotals))
         VStack(alignment: .leading, spacing: 0) {
             MacTrouble(link: link, isInUse: true)
             if link.saysUsage || !link.isFresh {
@@ -579,6 +598,22 @@ private struct AgentsOfMac: View {
                     }
                 }
                 if agents.isEmpty, link.looksForAgents { LoopMark(side: 24).frame(maxWidth: .infinity, minHeight: 92).accessibilityLabel("Loading") }
+                if !allProjectTotals.isEmpty {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Rectangle().fill(Color.line).frame(height: 1.5).padding(.top, 24)
+                        Text("Tokens").font(.small).soft().accessibilityAddTraits(.isHeader)
+                        MoneyLine(name: "Open projects", value: allProjectTotals.compactValue, isBold: true)
+                        if let breakdown = allProjectTotals.breakdownLine {
+                            Text(verbatim: breakdown).font(.small).soft()
+                        }
+                        ForEach(tokenProjects) { project in
+                            if let totals = project.tokenTotals {
+                                MoneyLine(name: project.name, value: totals.compactValue)
+                            }
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
             } else { Text("Update Aere on \(link.name) to see its usage.").font(.subheadline).soft() }
         }
         .motion(value: agents.map(\.kind))

@@ -151,6 +151,11 @@ extension AgentPaneController {
         // Its mode is kept with the agent's session. Without one, it starts in a mode that asks, whatever new chats start in.
         if record.sessionID == nil { chat.isBegunElsewhere = true }
         if record.isUnseen == true { chat.stillUnseen() }
+        if let ledger = record.tokenLedger {
+            chat.restoreTokenLedger(ledger)
+        } else if let tokens = record.tokens, !tokens.isEmpty {
+            chat.restoreTokenLedger(AgentChatTokenLedger(base: tokens))
+        }
         showSaved(record.entries, in: chat)
         // (One whose agent never started has only Aere's own lines.)
         if record.entries.contains(where: { $0.type != "notice" }) {

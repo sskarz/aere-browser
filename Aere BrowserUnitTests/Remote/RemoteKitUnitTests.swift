@@ -972,4 +972,38 @@ final class RemoteSSHUnitTests: XCTestCase {
         XCTAssertEqual(step.next, start.addingTimeInterval(3610))
         XCTAssertEqual(plan.update(waiting: many, seen: [], now: start.addingTimeInterval(3610)).send.count, RemoteAlertPlan.mostPerHour)
     }
+
+    func testRemoteUsageAndProjectTokenTotalsBackwardsCompatible() throws {
+        let chatID = UUID()
+        let legacyUsageJSON = """
+        {"agent":"claude","chat":"\(chatID.uuidString)","limits":[]}
+        """
+        let decodedUsage = try JSONDecoder().decode(RemoteUsage.self, from: Data(legacyUsageJSON.utf8))
+        XCTAssertNil(decodedUsage.sessionTokens)
+        XCTAssertNil(decodedUsage.projectTokens)
+
+        let projectID = UUID()
+        let legacyProjectJSON = """
+        {"id":"\(projectID.uuidString)","name":"Demo","folderLine":"demo","needsYou":0,"threads":[]}
+        """
+        let decodedProject = try JSONDecoder().decode(RemoteProject.self, from: Data(legacyProjectJSON.utf8))
+        XCTAssertNil(decodedProject.tokenTotals)
+
+        let totals = RemoteUsage.TokenTotals(
+            total: 100_000, input: 10_000, output: 10_000, cacheRead: 75_000, cacheWrite: 5_000,
+            thought: 2_000, unreportedTurns: 1,
+            byModel: [.init(agent: "claude", model: "Opus", total: 100_000, input: 10_000, output: 10_000, cacheRead: 75_000, cacheWrite: 5_000)]
+        )
+        var usage = decodedUsage
+        usage.sessionTokens = totals
+        usage.projectTokens = totals
+        let roundTripUsage = try JSONDecoder().decode(RemoteUsage.self, from: JSONEncoder().encode(usage))
+        XCTAssertEqual(roundTripUsage.sessionTokens, totals)
+        XCTAssertEqual(roundTripUsage.projectTokens, totals)
+
+        var project = decodedProject
+        project.tokenTotals = totals
+        let roundTripProject = try JSONDecoder().decode(RemoteProject.self, from: JSONEncoder().encode(project))
+        XCTAssertEqual(roundTripProject.tokenTotals, totals)
+    }
 }

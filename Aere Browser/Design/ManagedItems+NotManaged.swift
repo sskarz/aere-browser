@@ -42,6 +42,8 @@ nonisolated extension ManagedItems {
         .init(source: .row("AgentPaneQueue.Row"), reason: "A message written while the agent works, waiting above the box. Its row has Edit (back into the box) and ×; it leaves once the agent reads it."),
         .init(source: .row("QueuedMessageRowView"), reason: "A message written while the agent works, waiting above the box. Its row has Edit (back into the box) and ×; it leaves once the agent reads it."),
         .init(source: .row("AgentsBrowseRow"), reason: "A line of Settings that shows or hides the list of sites."),
+        .init(source: .row("AgentsUsageRow"), reason: "A line of Settings that opens the plan usage and cumulative tokens page."),
+        .init(source: .row("AgentQuestionArtifactRow"), reason: "A reference chip inside a question card; the artifact itself has its own entry."),
         .init(source: .row("AgentsMemoryRow"), reason: "A line of Settings with a switch, which also shows or hides the notes."),
         .init(source: .row("AgentsOnboardingRow"), reason: "A step of the welcome screens."),
         .init(source: .row("AgentsOnboardingRowView"), reason: "A step of the welcome screens."),

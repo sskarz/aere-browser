@@ -27,6 +27,44 @@ import Glibc
 #endif
 import Foundation
 
+/// Thread-safe atomic admission gate shared between cancellation (e.g. explicit sign-out) and synchronous
+/// process spawn (`posix_spawn`). Whichever acquires the lock first decides whether the process may start.
+/// The lock is never held across async waits.
+nonisolated public final class AgentLaunchGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancelled = false
+    private var spawned = false
+    private var onCancelAfterSpawn: (@Sendable () -> Void)?
+
+    public init() {}
+
+    public var isOpen: Bool { lock.withLock { !cancelled } }
+
+    /// Cancels the gate atomically. If a spawn already won the lock, invokes its teardown hook outside the lock.
+    public func cancel() {
+        let teardown: (@Sendable () -> Void)? = lock.withLock {
+            cancelled = true
+            let hook = spawned ? onCancelAfterSpawn : nil
+            onCancelAfterSpawn = nil
+            return hook
+        }
+        teardown?()
+    }
+
+    /// Atomically checks `!cancelled` and runs the synchronous `spawn` closure while holding the gate lock.
+    /// Returns `nil` without invoking `spawn` if `cancel()` won the race first.
+    @discardableResult
+    public func performSpawn<T>(_ spawn: () throws -> T, onCancel: (@Sendable () -> Void)? = nil) throws -> T? {
+        try lock.withLock {
+            guard !cancelled else { return nil }
+            let value = try spawn()
+            spawned = true
+            onCancelAfterSpawn = onCancel
+            return value
+        }
+    }
+}
+
 /// What the process produced, in order.
 nonisolated public enum AgentChatProcessItem: Sendable, Equatable {
     case line(Data)
@@ -101,7 +139,7 @@ nonisolated public final class AgentChatProcess: @unchecked Sendable {
 
     // MARK: Start
 
-    public func start(_ launch: AgentChatLaunch) throws {
+    public func start(_ launch: AgentChatLaunch, gate: AgentLaunchGate? = nil) throws {
         guard lock.withLock({ if started { return false } else { started = true; return true } }) else {
             throw AgentChatError.launchFailed("The agent was already started.")
         }
@@ -152,19 +190,7 @@ nonisolated public final class AgentChatProcess: @unchecked Sendable {
             argv.forEach { free($0) }
             envp.forEach { free($0) }
         }
-        var child: pid_t = 0
-        #if canImport(Darwin)
-        let status = posix_spawn(&child, launch.executable.path, &actions, &attributes, argv, envp)
-        #else
-        // (Linux) The same there, by hand: `posix_spawn` has no such flag, and a Dispatch thread's blocked signals would go along.
-        var status: Int32 = 0
-        child = aere_spawn(launch.executable.path, argv, envp, launch.workingDirectory?.path, [inPipe[0], outPipe[1], errPipe[1]], &status)
-        #endif
-        Self.closeFile(inPipe[0]); Self.closeFile(outPipe[1]); Self.closeFile(errPipe[1])
-        guard status == 0 else {
-            Self.closeFile(inPipe[1]); Self.closeFile(outPipe[0]); Self.closeFile(errPipe[0])
-            throw AgentChatError.launchFailed("\(launch.executable.lastPathComponent) didn't start (\(String(cString: strerror(status)))).")
-        }
+        // Set non-blocking / CLOEXEC / NOSIGPIPE before spawn so a racing `gate.cancel()` can safely close stdinFD right after spawn.
         #if canImport(Darwin)
         _ = fcntl(inPipe[1], F_SETNOSIGPIPE, 1)
         #endif
@@ -173,11 +199,44 @@ nonisolated public final class AgentChatProcess: @unchecked Sendable {
         _ = fcntl(inPipe[1], F_SETFD, FD_CLOEXEC)
         _ = fcntl(outPipe[0], F_SETFD, FD_CLOEXEC)
         _ = fcntl(errPipe[0], F_SETFD, FD_CLOEXEC)
-        lock.withLock {
-            pid = child
-            stdinFD = inPipe[1]
+        let spawnNow: () -> (pid: pid_t, status: Int32) = {
+            var child: pid_t = 0
+            #if canImport(Darwin)
+            let status = posix_spawn(&child, launch.executable.path, &actions, &attributes, argv, envp)
+            #else
+            // (Linux) The same there, by hand: `posix_spawn` has no such flag, and a Dispatch thread's blocked signals would go along.
+            var status: Int32 = 0
+            child = aere_spawn(launch.executable.path, argv, envp, launch.workingDirectory?.path, [inPipe[0], outPipe[1], errPipe[1]], &status)
+            #endif
+            if status == 0 {
+                // Record pid/stdinFD before releasing `gate`'s lock so a racing `gate.cancel()` can terminate this child immediately.
+                self.lock.withLock {
+                    self.pid = child
+                    self.stdinFD = inPipe[1]
+                }
+                Self.liveGroups.withLock { _ = $0.insert(child) }
+            }
+            return (child, status)
         }
-        Self.liveGroups.withLock { _ = $0.insert(child) }
+        let spawned: (pid: pid_t, status: Int32)?
+        if let gate {
+            spawned = try gate.performSpawn(spawnNow, onCancel: { [weak self] in
+                self?.requestTerminate()
+            })
+        } else {
+            spawned = spawnNow()
+        }
+        Self.closeFile(inPipe[0]); Self.closeFile(outPipe[1]); Self.closeFile(errPipe[1])
+        guard let spawned else {
+            Self.closeFile(inPipe[1]); Self.closeFile(outPipe[0]); Self.closeFile(errPipe[0])
+            throw CancellationError()
+        }
+        let child = spawned.pid
+        let status = spawned.status
+        guard status == 0 else {
+            Self.closeFile(inPipe[1]); Self.closeFile(outPipe[0]); Self.closeFile(errPipe[0])
+            throw AgentChatError.launchFailed("\(launch.executable.lastPathComponent) didn't start (\(String(cString: strerror(status)))).")
+        }
 
         let out = DispatchSource.makeReadSource(fileDescriptor: outPipe[0], queue: queue)
         out.setEventHandler { [weak self] in self?.drainStdout(fd: outPipe[0]) }
@@ -418,8 +477,8 @@ nonisolated public final class AgentChatProcess: @unchecked Sendable {
         for group in left { killpg(group, SIGKILL) }
     }
 
-    /// SIGTERM to the program's group, SIGKILL after 2 s; returns once it exited. Safe to call again.
-    public func close() async {
+    /// Initiates SIGTERM (with a 2 s SIGKILL fallback) without waiting. Safe from synchronous cancellation hooks.
+    private func requestTerminate() {
         let state: (alreadyDone: Bool, group: pid_t) = lock.withLock {
             // (2026-12-13) No program was spawned (start threw before posix_spawn): pid is 0, and killpg(0, …) would
             // signal Aere's own process group.
@@ -436,6 +495,13 @@ nonisolated public final class AgentChatProcess: @unchecked Sendable {
             guard let self, !self.hasExited else { return }
             killpg(state.group, SIGKILL)
         }
+    }
+
+    /// SIGTERM to the program's group, SIGKILL after 2 s; returns once it exited. Safe to call again.
+    public func close() async {
+        let alreadyDone = lock.withLock { !started || finished || pid <= 0 }
+        if alreadyDone { return }
+        requestTerminate()
         await withCheckedContinuation { (waiter: CheckedContinuation<Void, Never>) in
             let done = lock.withLock { () -> Bool in
                 if finished { return true }
