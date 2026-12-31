@@ -809,7 +809,9 @@ final class RemoteProjectView: FlippedDrawnView {
         let showUsage = showsChat && !isMachine && usageButton.hasUsage
         usageButton.isHidden = !showUsage
         if showUsage {
-            let uw = usageButton.preferredWidth
+            let roomBeforeUsage = chatRight - 14 - (buttonWidth == 0 ? 0 : buttonWidth + 8) - 54 - 20
+            usageButton.isCompact = roomBeforeUsage - usageButton.preferredWidth < 180
+            let uw = usageButton.isCompact ? AgentInkwellButton.compactWidth : usageButton.preferredWidth
             let x = chatRight - 14 - (buttonWidth == 0 ? 0 : buttonWidth + 8) - uw
             usageButton.frame = NSRect(x: x, y: 16, width: uw, height: 24)
             buttonWidth = chatRight - 16 - x
@@ -887,7 +889,8 @@ final class RemoteProjectView: FlippedDrawnView {
                 rightEdge -= 32
             }
             if !threadUsageButton.isHidden {
-                let uw = threadUsageButton.preferredWidth
+                threadUsageButton.isCompact = rightEdge - x - threadUsageButton.preferredWidth < 140
+                let uw = threadUsageButton.isCompact ? AgentInkwellButton.compactWidth : threadUsageButton.preferredWidth
                 threadUsageButton.frame = NSRect(x: rightEdge - uw, y: 16, width: uw, height: 24)
                 rightEdge -= uw + 6
             }
