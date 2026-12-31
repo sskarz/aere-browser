@@ -29,6 +29,7 @@ struct ThreadScreen: View {
         let projectName = isPlain ? nil : link.project(project)?.name
         let canEdit = !isPlain && link.mayEdit(chat)
         let canPin = !isPlain && link.mayPin(chat)
+        let sourcePage = Page.chat(mac: link.id, project: project, chat)
         ChatView(link: link, project: project, chat: chat, placeholder: "Reply")
             .safeAreaInset(edge: .top, spacing: 0) {
                 if isPlain {
@@ -58,8 +59,8 @@ struct ThreadScreen: View {
                         onCopyID: { if let label = thread?.label { UIPasteboard.general.string = label } },
                         onRename: { app.startNaming(Naming(chat: chat, place: .top), title) },
                         onToggleResolve: { app.edit(chat, isResolved ? .reopen : .resolve, on: link) },
-                        onOpenTerminal: { app.toggleTerminal() },
-                        onOpenScreen: { app.openScreen(of: link.id) },
+                        onOpenTerminal: { app.press(tool: .terminal, from: sourcePage) },
+                        onOpenScreen: { app.press(tool: .screen, from: sourcePage) },
                         acts: { thread.map { app.acts(for: $0, of: project, on: link, in: .top) } ?? [] }
                     )
                 }

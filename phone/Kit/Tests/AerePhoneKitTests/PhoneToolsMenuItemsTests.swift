@@ -161,4 +161,207 @@ final class PhoneToolsMenuItemsTests: XCTestCase {
         )
         XCTAssertTrue(empty.isEmpty)
     }
+
+    func testResolveActionMatchesActiveOriginAndReturnsContextualRoutes() {
+        let mac = UUID(), project = UUID(), chat = UUID()
+        let projectOrigin = PhoneToolsMenuOrigin(mac: mac, project: project, chat: nil, isProjectRoot: true)
+        let threadOrigin = PhoneToolsMenuOrigin(mac: mac, project: project, chat: chat, isProjectRoot: false)
+        let plainOrigin = PhoneToolsMenuOrigin(mac: mac, project: UUID(), chat: chat, isProjectRoot: false)
+
+        // Project/Coordinator root actions preserve exact origin IDs.
+        XCTAssertEqual(
+            PhoneToolsMenuItems.resolveAction(
+                .terminal,
+                origin: projectOrigin,
+                current: projectOrigin,
+                hasTerminal: true,
+                hasFolder: false,
+                hasScreen: true,
+                isOnline: true,
+                projectExists: true
+            ),
+            .openTerminal(mac: mac, project: project, chat: nil)
+        )
+        XCTAssertEqual(
+            PhoneToolsMenuItems.resolveAction(
+                .screen,
+                origin: projectOrigin,
+                current: projectOrigin,
+                hasTerminal: true,
+                hasFolder: false,
+                hasScreen: true,
+                isOnline: true,
+                projectExists: true
+            ),
+            .openScreen(mac: mac)
+        )
+        // Project Settings remains available on an offline/stale snapshot as long as the project still exists.
+        XCTAssertEqual(
+            PhoneToolsMenuItems.resolveAction(
+                .projectSettings,
+                origin: projectOrigin,
+                current: projectOrigin,
+                hasTerminal: false,
+                hasFolder: false,
+                hasScreen: false,
+                isOnline: false,
+                projectExists: true
+            ),
+            .openProjectSettings(mac: mac, project: project)
+        )
+
+        // Thread and plain chat actions return exact scoped targets.
+        XCTAssertEqual(
+            PhoneToolsMenuItems.resolveAction(
+                .terminal,
+                origin: threadOrigin,
+                current: threadOrigin,
+                hasTerminal: true,
+                hasFolder: true,
+                hasScreen: false,
+                isOnline: true,
+                projectExists: true
+            ),
+            .openTerminal(mac: mac, project: project, chat: chat)
+        )
+        XCTAssertEqual(
+            PhoneToolsMenuItems.resolveAction(
+                .screen,
+                origin: plainOrigin,
+                current: plainOrigin,
+                hasTerminal: false,
+                hasFolder: false,
+                hasScreen: true,
+                isOnline: true,
+                projectExists: false
+            ),
+            .openScreen(mac: mac)
+        )
+    }
+
+    func testResolveActionRejectsStalePageAndRevokedCapabilities() {
+        let mac1 = UUID(), mac2 = UUID(), project1 = UUID(), project2 = UUID(), chat1 = UUID(), chat2 = UUID()
+        let projectOrigin = PhoneToolsMenuOrigin(mac: mac1, project: project1, chat: nil, isProjectRoot: true)
+        let threadOrigin = PhoneToolsMenuOrigin(mac: mac1, project: project1, chat: chat1, isProjectRoot: false)
+
+        // Mismatched or missing active page (navigation occurred before menu dispatch).
+        let stalePages: [PhoneToolsMenuOrigin?] = [
+            nil,
+            PhoneToolsMenuOrigin(mac: mac2, project: project1, chat: nil, isProjectRoot: true),
+            PhoneToolsMenuOrigin(mac: mac1, project: project2, chat: nil, isProjectRoot: true),
+            PhoneToolsMenuOrigin(mac: mac1, project: project1, chat: chat1, isProjectRoot: false),
+        ]
+        for current in stalePages {
+            for item in [PhoneToolsMenuItem.terminal, .screen, .projectSettings] {
+                XCTAssertNil(
+                    PhoneToolsMenuItems.resolveAction(
+                        item,
+                        origin: projectOrigin,
+                        current: current,
+                        hasTerminal: true,
+                        hasFolder: true,
+                        hasScreen: true,
+                        isOnline: true,
+                        projectExists: true
+                    )
+                )
+            }
+        }
+        XCTAssertNil(
+            PhoneToolsMenuItems.resolveAction(
+                .terminal,
+                origin: threadOrigin,
+                current: PhoneToolsMenuOrigin(mac: mac1, project: project1, chat: chat2, isProjectRoot: false),
+                hasTerminal: true,
+                hasFolder: true,
+                hasScreen: true,
+                isOnline: true,
+                projectExists: true
+            )
+        )
+
+        // Capability loss between menu presentation and selection.
+        XCTAssertNil(
+            PhoneToolsMenuItems.resolveAction(
+                .screen,
+                origin: projectOrigin,
+                current: projectOrigin,
+                hasTerminal: true,
+                hasFolder: true,
+                hasScreen: true,
+                isOnline: false,
+                projectExists: true
+            )
+        )
+        XCTAssertNil(
+            PhoneToolsMenuItems.resolveAction(
+                .screen,
+                origin: projectOrigin,
+                current: projectOrigin,
+                hasTerminal: true,
+                hasFolder: true,
+                hasScreen: false,
+                isOnline: true,
+                projectExists: true
+            )
+        )
+        XCTAssertNil(
+            PhoneToolsMenuItems.resolveAction(
+                .terminal,
+                origin: threadOrigin,
+                current: threadOrigin,
+                hasTerminal: false,
+                hasFolder: true,
+                hasScreen: true,
+                isOnline: true,
+                projectExists: true
+            )
+        )
+        XCTAssertNil(
+            PhoneToolsMenuItems.resolveAction(
+                .terminal,
+                origin: threadOrigin,
+                current: threadOrigin,
+                hasTerminal: true,
+                hasFolder: false,
+                hasScreen: true,
+                isOnline: true,
+                projectExists: true
+            )
+        )
+        XCTAssertNil(
+            PhoneToolsMenuItems.resolveAction(
+                .projectSettings,
+                origin: projectOrigin,
+                current: projectOrigin,
+                hasTerminal: true,
+                hasFolder: true,
+                hasScreen: true,
+                isOnline: true,
+                projectExists: false
+            )
+        )
+        XCTAssertNil(
+            PhoneToolsMenuItems.resolveAction(
+                .projectSettings,
+                origin: threadOrigin,
+                current: threadOrigin,
+                hasTerminal: true,
+                hasFolder: true,
+                hasScreen: true,
+                isOnline: true,
+                projectExists: true
+            )
+        )
+    }
+
+    func testOfflineProjectStillOffersProjectSettingsWhileOmittingScreen() {
+        let items = PhoneToolsMenuItems.topBarItems(
+            hasTerminal: false,
+            hasScreen: true,
+            isOnline: false,
+            hasProjectSettings: true
+        )
+        XCTAssertEqual(items, [.projectSettings])
+    }
 }

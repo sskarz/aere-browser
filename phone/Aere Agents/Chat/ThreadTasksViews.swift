@@ -167,7 +167,7 @@ struct ThreadOverflowMenuButton: View {
             .buttonStyle(.press)
             .accessibilityIdentifier("aere.thread.menu")
             .accessibilityLabel("Thread menu")
-            .accessibilityHint(hasMachineTools ? "Shows thread actions and Mac tools" : "Shows tasks, pin, copy ID, rename, and resolve")
+            .accessibilityHint(hasMachineTools ? "Shows thread actions and Mac tools" : "Shows thread actions")
         }
     }
 

@@ -121,6 +121,27 @@ public struct PhoneThreadMenuSection: Equatable, Sendable {
     }
 }
 
+public struct PhoneToolsMenuOrigin: Equatable, Sendable {
+    public let mac: UUID
+    public let project: UUID
+    /// `nil` for a project/coordinator root page so live coordinator chat updates do not invalidate the origin.
+    public let chat: UUID?
+    public let isProjectRoot: Bool
+
+    public init(mac: UUID, project: UUID, chat: UUID?, isProjectRoot: Bool) {
+        self.mac = mac
+        self.project = project
+        self.chat = chat
+        self.isProjectRoot = isProjectRoot
+    }
+}
+
+public enum PhoneToolsMenuDecision: Equatable, Sendable {
+    case openTerminal(mac: UUID, project: UUID, chat: UUID?)
+    case openScreen(mac: UUID)
+    case openProjectSettings(mac: UUID, project: UUID)
+}
+
 public enum PhoneToolsMenuItems {
     /// Builds the unified `•••` tools menu for Project/Coordinator screens and plain chats.
     /// Never includes Usage (which stays separate at the bottom-right usage ring).
@@ -179,5 +200,31 @@ public enum PhoneToolsMenuItems {
             sections.append(PhoneThreadMenuSection(header: header, actions: machineActions))
         }
         return sections
+    }
+
+    /// Validates that a selected contextual `•••` menu action still targets the active page
+    /// and that its required live capability still holds before navigating.
+    public static func resolveAction(
+        _ item: PhoneToolsMenuItem,
+        origin: PhoneToolsMenuOrigin,
+        current: PhoneToolsMenuOrigin?,
+        hasTerminal: Bool,
+        hasFolder: Bool,
+        hasScreen: Bool,
+        isOnline: Bool,
+        projectExists: Bool
+    ) -> PhoneToolsMenuDecision? {
+        guard let current, current == origin else { return nil }
+        switch item {
+        case .terminal:
+            guard hasTerminal, origin.isProjectRoot || hasFolder else { return nil }
+            return .openTerminal(mac: origin.mac, project: origin.project, chat: origin.chat)
+        case .screen:
+            guard isOnline, hasScreen else { return nil }
+            return .openScreen(mac: origin.mac)
+        case .projectSettings:
+            guard origin.isProjectRoot, projectExists else { return nil }
+            return .openProjectSettings(mac: origin.mac, project: origin.project)
+        }
     }
 }
