@@ -673,6 +673,9 @@ struct AgentProjectStart {
     var firstForward: AgentPaneForward? = nil
     /// The key it already has on the phone that starts it.
     var key: UUID? = nil
+    /// Per-thread validated model/effort overrides requested by the coordinator via `start_thread`.
+    var pickedModel: String? = nil
+    var pickedEffort: String? = nil
 }
 
 /// What a project Space's sidebar section draws.

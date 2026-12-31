@@ -170,6 +170,8 @@ nonisolated struct ProjectChatRecord: Codable, Equatable, Sendable {
     var earlierSessions: [Session]?
     /// (Project models) The model the person picked in this thread's own box; nil: the project's model for threads.
     var pickedModel: String?
+    /// Per-thread effort override (from `start_thread` or the thread's own effort chip); nil: the project's default.
+    var pickedEffort: String?
     /// The branch of its own copy, on its row in Threads while that copy is there.
     var branch: String?
     /// The folders added to it (`AgentPaneChat.addedFolders`).
@@ -1027,6 +1029,7 @@ enum ProjectCoordinator {
         record.settledPulls = old?.settledPulls
         record.isUnseen = !chat.isCoordinator && !record.resolved && chat.hasUnseenFinish ? true : nil
         record.pickedModel = kept.pickedModel
+        record.pickedEffort = kept.pickedEffort
         record.branch = chat.workplace.branch ?? old?.branch
         record.folders = kept.addedFolders.isEmpty ? nil : kept.addedFolders
         record.realFolders = kept.workplace.realFolders.isEmpty ? nil : kept.workplace.realFolders

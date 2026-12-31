@@ -131,6 +131,40 @@ final class RemoteHostAlerts {
         }
     }
 
+    /// Forwards an agent's `notify_person` alert to connected iPhone(s) that opted into alerts, with a deep-link back to `chat`.
+    /// Respects sharing, alert opt-in, project mute, and private/archived visibility rules.
+    @discardableResult
+    func sendPersonNotification(for chat: AgentPaneChat, title: String, message: String) async -> Bool {
+        guard isWanted,
+              chat.projectSpaceID.map(ProjectSpaces.isMuted) != true,
+              case .live(let shown) = RemoteHostChats.find(chat.projectKey), shown === chat,
+              let carrier else { return false }
+        let resolvedIdentity: RemoteIdentity?
+        if let cached = identity {
+            resolvedIdentity = cached
+        } else {
+            let fetched = await RemoteMac.identity()
+            if let fetched, self.identity == nil { self.identity = fetched }
+            resolvedIdentity = fetched
+        }
+        guard let resolvedIdentity, isWanted else { return false }
+        let devices = phones
+        guard !devices.isEmpty else { return false }
+        let alert = RemoteAlert(title: AgentAttentionCaption.singleLine(title, limit: RemoteAlert.maxTitleCharacters),
+                                line: AgentAttentionCaption.singleLine(message, limit: RemoteAlert.maxLineCharacters),
+                                project: chat.projectSpaceID ?? RemoteWire.noProject,
+                                chat: chat.projectKey)
+        let id = RemoteIdentity.alertPrefix(of: resolvedIdentity.id) + UUID().uuidString.lowercased()
+        guard let post = RemoteAlertPost(alert, for: devices.map(resolvedIdentity.alertKey), id: id) else { return false }
+        let before = work
+        let sent = Task { @MainActor in
+            await before?.value
+            return await carrier.send(post, id: id)
+        }
+        work = Task { _ = await sent.value }
+        return await sent.value
+    }
+
     private func send(_ alert: RemoteAlert, id: String, to devices: [String], from identity: RemoteIdentity) {
         guard let carrier, let post = RemoteAlertPost(alert, for: devices.map(identity.alertKey), id: id) else { return }
         let before = work

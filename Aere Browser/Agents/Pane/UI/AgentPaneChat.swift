@@ -724,6 +724,8 @@ final class AgentPaneChat {
     var isCoordinator = false
     /// (Project models) The model the person picked in this project thread's own box (nil: the project's for threads).
     var pickedModel: String?
+    /// Per-thread effort override (from `start_thread` or the thread's own effort chip; nil: the project's default).
+    var pickedEffort: String?
     /// The thread was started by the coordinator (shown in the threads panel and the inbox).
     var startedByCoordinator = false
     /// (PR agent commands, review) Who started this thread (a project's thread only; see `ProjectThreadOrigin`).
@@ -4658,6 +4660,9 @@ final class AgentPaneChat {
     /// options offer it. Returns nil outside projects, when unset, or when the model doesn't support that value.
     private func projectEffort(in options: [AgentChatConfigOption], forModel modelValue: String? = nil) -> (id: String, value: String)? {
         guard let projectSpaceID, model == nil, let effortOpt = options.first(where: \.isEffort) else { return nil }
+        if !isCoordinator, let pickedEffort, AgentPaneOptionsMemory.isValid(pickedEffort, for: effortOpt) {
+            return (effortOpt.id, pickedEffort)
+        }
         let targetModel = modelValue
             ?? options.first(where: \.isModel)?.currentValue
             ?? ProjectModels.effectiveModelValue(for: isCoordinator ? .coordinator : .thread, choice.kind, in: projectSpaceID)
@@ -4727,10 +4732,27 @@ final class AgentPaneChat {
         ProjectCoordinator.persist(self)
     }
 
+    /// Per-thread effort override (nil: back to the project's default effort), saved with the thread.
+    func setPickedEffort(_ value: String?) {
+        guard pickedEffort != value else { return }
+        pickedEffort = value
+        changedSinceRestored = true
+        ProjectCoordinator.persist(self)
+    }
+
     /// Changes one of the agent's settings, as the person asked. Model and thinking are remembered for this agent's next
     /// chats; the permission mode is per chat (new chats start in Settings' default). (Project models) A project chat's
     /// model is the project's setting (its coordinator's chip) or this thread's own, and never the other chats'.
     func setOption(_ id: String, value: String) {
+        if projectSpaceID != nil, !isCoordinator, model == nil,
+           let option = shownOptions.first(where: { $0.id == id }), option.isEffort,
+           AgentPaneOptionsMemory.isValid(value, for: option) {
+            let before = pickedEffort
+            setPickedEffort(value)
+            return changeOption(id, value: value, keeps: false, onRefusal: { [weak self] in
+                if self?.pickedEffort == value { self?.setPickedEffort(before) }
+            })
+        }
         guard let project = projectSpaceID, model == nil, let option = shownOptions.first(where: { $0.id == id }), option.isModel else {
             return changeOption(id, value: value, keeps: true)
         }

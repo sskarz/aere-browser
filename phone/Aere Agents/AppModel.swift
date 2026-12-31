@@ -1181,7 +1181,8 @@ final class AppModel {
         AgentsFirstRun.shared.giveWay(self)
         guard let alert, let place = macs.place(of: alert) else { return goHome() }
         show([place.link.project(place.project).map { page(of: place.chat, in: $0, on: place.link.id) } ?? .chat(mac: place.link.id, project: place.project, place.chat)])
-        ask(Asking(mac: place.link.id, project: place.project, chat: place.chat))
+        // Direct `notify_person` alerts have no question (`ask == nil`): open the chat/thread itself.
+        if alert.alert.ask != nil { ask(Asking(mac: place.link.id, project: place.project, chat: place.chat)) }
     }
 
     func ask(_ asking: Asking) {

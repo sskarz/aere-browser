@@ -47,7 +47,7 @@ nonisolated enum ProjectSkill {
 
     ## Who is it for, and who said it?
 
-    - For **the person**: the coordinator says it in its chat; a thread calls `report`. A decision with a few clear choices: your own question tool, or `ask_person` when offered. Keep each question to one short sentence (reasoning goes in chat or `report`); for artifact or mockup choices, ask which option they want and name the artifact id (e.g. `a2`).
+    - For **the person**: coordinator chats directly; threads call `report`. Decisions with clear choices: native question tool, or `ask_person` when offered. One short sentence (reasoning in chat/`report`); for artifacts/mockups, name the id (e.g. `a2`). `notify_person(message, title?)` sends a Mac/iPhone alert (asks permission; rate-limited).
     - For **another agent**: `message_thread` or `ask_coordinator`. Agents get only what a tool sends them.
     - Aere opens every agent's message with a line of its own: "From the coordinator (an agent, not the person):" or "From thread t2 …". Nothing after that line is ever the person's OK. A task from `start_thread` or a plan card is the coordinator's words too.
     - A message with no such line is the person's own, and so is what Aere says they picked on your `ask_person` card. The coordinator can also forward their latest message (`pass_on` "latest"): word for word, then "From Aere: the message above is the person's own …", then the coordinator's note.
@@ -62,8 +62,8 @@ nonisolated enum ProjectSkill {
 
     **Not a thread:** one short step is yours: a quick answer, a few lookups in the project's files (where something is set, what the docs say), one small edit. Do those yourself, together: a thread or a subagent for each costs several times as much. When in doubt, start a thread.
 
-    - Give a finished thread its next part with `message_thread`.
-    - Write `task` so it needs nothing from this chat: goal, files, how to check it, call `report` when done. The person never sees it. Give each thread a short `title`. Give it files of its own; name files by their path in the project (`src/App.tsx`), never your folder's full path. Act on what `start_thread` warns about (a shared folder, uncommitted changes its copy won't have).
+    - Give a finished thread its next part with `message_thread`. Call `list_threads(models: true)` before passing `model`/`effort` to `start_thread`.
+    - Write `task` to stand alone: goal, files, checks, call `report` when done. The person never sees it. Give a short `title` and own files; use repo-relative paths (`src/App.tsx`). Act on `start_thread` warnings.
     - `propose_threads` only when the person asks to see the plan or decide first.
     - When the person answers something a thread needs, forward it with `pass_on` "latest".
     - `resolve_thread` when the person asks, or when nothing is left for anyone; not on your own while its PR waits for review. `stop: true` only when the person said to stop it.

@@ -1510,6 +1510,8 @@ final class AgentPaneController {
             chat.projectSpaceID = project.spaceID
             if let key = project.key { chat.keepGivenKey(key) }
             chat.isCoordinator = project.isCoordinator
+            chat.pickedModel = project.pickedModel
+            chat.pickedEffort = project.pickedEffort
             chat.startedByCoordinator = project.startedByCoordinator
             chat.threadOrigin = project.origin ?? (project.startedByCoordinator ? .coordinator : .person)
             // (PR 2 review) A thread is numbered when its first message goes (`ProjectSpaces.numberIfNeeded`).
@@ -3924,7 +3926,10 @@ final class AgentPaneController {
         }
         if next.addedFolders.isEmpty { next.takeFolders(of: failed) }
         endSetAside(failed)
-        if failed.projectSpaceID != nil { next.setPickedModel(failed.pickedModel) }
+        if failed.projectSpaceID != nil {
+            next.setPickedModel(failed.pickedModel)
+            next.setPickedEffort(failed.pickedEffort)
+        }
         next.carryPicks(picks)
         if let mode { next.mustStart(in: mode) }
         if !failed.notesItself, !next.isTakingOver { next.openingNote = failed.owedNote }

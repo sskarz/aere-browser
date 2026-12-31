@@ -586,4 +586,255 @@ extension AgentPaneUnitTests {
         XCTAssertTrue(askDescription.contains("one short sentence"))
         XCTAssertTrue(askDescription.contains("name the artifact id"))
     }
+
+    // MARK: notify_person
+
+    func testNotifyPersonRequiresPermissionAndIsNeverAutoAllowed() {
+        let project = UUID()
+        defer {
+            ProjectCoordinator.revoke(ProjectCoordinator.projectToolsRule, in: project)
+            ProjectCoordinator.revoke(ProjectCoordinator.memoryRule, in: project)
+        }
+        ProjectCoordinator.allow(ProjectCoordinator.projectToolsRule, in: project)
+        ProjectCoordinator.allow(ProjectCoordinator.memoryRule, in: project)
+
+        XCTAssertFalse(ProjectCoordinator.safeProjectTools.contains(ProjectMCPTools.notifyTool))
+        XCTAssertTrue(ProjectMCPTools.handles(ProjectMCPTools.notifyTool))
+        XCTAssertTrue(ProjectMCPTools.coordinatorTools.contains(ProjectMCPTools.notifyTool))
+        XCTAssertTrue(ProjectMCPTools.threadTools.contains(ProjectMCPTools.notifyTool))
+
+        let choice = AgentPaneAgentChoice(kind: .codex, displayName: "Codex", isAvailable: true, unavailableReason: nil, models: [])
+        let folder = FileManager.default.temporaryDirectory
+        let coord = AgentPaneChat(choice: choice, workplace: .sameFolder(folder), isProjectChat: true)
+        coord.projectSpaceID = project
+        coord.isCoordinator = true
+        let thread = AgentPaneChat(choice: choice, workplace: .sameFolder(folder), isProjectChat: true)
+        thread.projectSpaceID = project
+        let standalone = AgentPaneChat(choice: choice, workplace: .sameFolder(folder), isProjectChat: false)
+
+        // Offered in ALL chats (standalone + coordinator + thread), never in memory tidy.
+        XCTAssertTrue(ProjectMCPTools.names(of: coord).contains(ProjectMCPTools.notifyTool))
+        XCTAssertTrue(ProjectMCPTools.names(of: thread).contains(ProjectMCPTools.notifyTool))
+        XCTAssertTrue(ProjectMCPTools.names(of: standalone).contains(ProjectMCPTools.notifyTool))
+        XCTAssertTrue(ProjectMCPTools.definitions(of: standalone).contains { ($0["name"] as? String) == ProjectMCPTools.notifyTool })
+        XCTAssertTrue(ProjectMCPTools.names(for: nil).isEmpty)
+        XCTAssertFalse(ProjectMemoryTidy.toolNames.contains(ProjectMCPTools.notifyTool))
+
+        let req = AgentChatPermissionRequest(
+            id: "np-1",
+            toolCall: AgentChatToolCall(id: "c-np", title: "MCP Tool notify_person", kind: "execute", status: .pending,
+                                        detail: #"{"Arguments":{"message":"Build finished","title":"CI"},"ServerName":"aere_chat","ToolName":"notify_person"}"#),
+            options: [.init(id: "allow", name: "Allow", kind: "allow_once"), .init(id: "deny", name: "Deny", kind: "reject_once")]
+        )
+        XCTAssertNil(ProjectCoordinator.rule(for: req, in: coord))
+        XCTAssertNil(ProjectCoordinator.standingAnswer(for: req, in: coord))
+        XCTAssertNil(ProjectCoordinator.standingAnswer(for: req, in: thread))
+    }
+
+    func testNotifyPersonSanitizesCapsRateLimitsAndRespectsMute() async {
+        let prevSystem = AgentAttentionSignals.system
+        let recording = RecordingAgentAttentionSystem()
+        AgentAttentionSignals.system = recording
+        ProjectMCPTools.NotifyGuard.resetForTests()
+        defer {
+            AgentAttentionSignals.system = prevSystem
+            ProjectMCPTools.NotifyGuard.resetForTests()
+        }
+
+        // Sanitization: strips bidi/format/control/private-use, collapses whitespace, enforces caps.
+        XCTAssertEqual(ProjectMCPTools.sanitizeNotificationText("he\u{202E}llo\u{200B}\n\tworld\u{0007}\u{E000}!", limit: 100), "hello world!")
+        XCTAssertEqual(ProjectMCPTools.sanitizeNotificationText("\u{202E}\u{200B}\u{0007}\n  ", limit: 100), "")
+        let longTitle = ProjectMCPTools.sanitizeNotificationText(String(repeating: "t", count: 140), limit: ProjectMCPTools.maxNotifyTitleCharacters)
+        let longMsg = ProjectMCPTools.sanitizeNotificationText(String(repeating: "m", count: 650), limit: ProjectMCPTools.maxNotifyMessageCharacters)
+        XCTAssertEqual(longTitle.count, ProjectMCPTools.maxNotifyTitleCharacters)
+        XCTAssertTrue(longTitle.hasSuffix("…"))
+        XCTAssertEqual(longMsg.count, ProjectMCPTools.maxNotifyMessageCharacters)
+        XCTAssertTrue(longMsg.hasSuffix("…"))
+
+        let choice = AgentPaneAgentChoice(kind: .claude, displayName: "Claude Code", isAvailable: true, unavailableReason: nil, models: [])
+        let folder = FileManager.default.temporaryDirectory
+        let projectID = UUID()
+        let chat = AgentPaneChat(choice: choice, workplace: .sameFolder(folder), isProjectChat: true)
+        chat.projectSpaceID = projectID
+        defer { ProjectSpaces.setMuted(projectID, false) }
+
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+
+        // Empty-after-sanitization message is refused and does NOT consume rate limit.
+        let emptyResult = await ProjectMCPTools.notifyPerson(from: chat, arguments: ["message": "\u{202E}\u{200B}\u{0007}"], now: t0)
+        XCTAssertEqual(emptyResult["isError"] as? Bool, true)
+        XCTAssertTrue(recording.notes.isEmpty)
+
+        // Valid notification posts to macOS with deep-link prefix `aere.notify.<projectKey>|...`.
+        let ok = await ProjectMCPTools.notifyPerson(from: chat, arguments: ["title": "Done\u{202E}!", "message": "PR\nready\u{200B}."], now: t0)
+        XCTAssertNil(ok["isError"])
+        XCTAssertEqual(recording.notes.count, 1)
+        XCTAssertTrue(recording.notes[0].identifier.hasPrefix("aere.notify.\(chat.projectKey.uuidString)|"))
+        XCTAssertEqual(recording.notes[0].title, "Done!")
+        XCTAssertEqual(recording.notes[0].body, "PR ready.")
+
+        // Cooldown blocks rapid repeat from same chat.
+        let tooSoon = await ProjectMCPTools.notifyPerson(from: chat, arguments: ["message": "Again"], now: t0.addingTimeInterval(5))
+        XCTAssertEqual(tooSoon["isError"] as? Bool, true)
+        XCTAssertEqual(recording.notes.count, 1)
+
+        // After cooldown, succeeds again; different chat has independent bucket.
+        let other = AgentPaneChat(choice: choice, workplace: .sameFolder(folder), isProjectChat: false)
+        let otherOk = await ProjectMCPTools.notifyPerson(from: other, arguments: ["message": "Other chat"], now: t0.addingTimeInterval(1))
+        XCTAssertNil(otherOk["isError"])
+        XCTAssertEqual(recording.notes.count, 2)
+
+        // Hourly burst limit enforced per chat.
+        var when = t0
+        for i in 1..<ProjectMCPTools.NotifyGuard.maxPerHour {
+            when = when.addingTimeInterval(ProjectMCPTools.NotifyGuard.cooldown + 1)
+            let res = await ProjectMCPTools.notifyPerson(from: chat, arguments: ["message": "Ping \(i)"], now: when)
+            XCTAssertNil(res["isError"], "ping \(i) should succeed")
+        }
+        when = when.addingTimeInterval(ProjectMCPTools.NotifyGuard.cooldown + 1)
+        let burstBlocked = await ProjectMCPTools.notifyPerson(from: chat, arguments: ["message": "Too many"], now: when)
+        XCTAssertEqual(burstBlocked["isError"] as? Bool, true)
+
+        // Muted project skips notification delivery.
+        let mutedChat = AgentPaneChat(choice: choice, workplace: .sameFolder(folder), isProjectChat: true)
+        mutedChat.projectSpaceID = projectID
+        ProjectSpaces.setMuted(projectID, true)
+        let countBeforeMute = recording.notes.count
+        let mutedRes = await ProjectMCPTools.notifyPerson(from: mutedChat, arguments: ["message": "Quiet please"], now: when)
+        XCTAssertNil(mutedRes["isError"])
+        XCTAssertEqual(recording.notes.count, countBeforeMute)
+    }
+
+    // MARK: list_threads(models:) & start_thread(model:, effort:)
+
+    func testListThreadsModelsFlagAndDefaultOmission() {
+        let prevKinds = ProjectSpaces.availableKinds
+        defer {
+            ProjectSpaces.availableKinds = prevKinds
+            AgentPaneOptionsMemory.clear()
+            ProjectModels.resetForTests()
+        }
+        let project = UUID()
+        let defaultOut = ProjectMCPTools.listThreads(in: project)
+        XCTAssertFalse(defaultOut.contains("Live models"))
+        let falseOut = ProjectMCPTools.listThreads(in: project, includeModels: false)
+        XCTAssertEqual(defaultOut, falseOut)
+
+        // Seed strictly synthetic live harness options (no hardcoded model/effort assumptions).
+        let alphaModel = AgentChatConfigOption(
+            id: "model", name: "Model", category: "model", currentValue: "alpha-1",
+            choices: [
+                .init(value: "alpha-1", name: "Alpha One",
+                      supportedEfforts: [.init(value: "low", name: "Low"), .init(value: "max", name: "Max")],
+                      defaultEffort: "low"),
+                .init(value: "alpha-lite", name: "Alpha Lite", supportedEfforts: []),
+            ]
+        )
+        AgentPaneOptionsMemory.remember([alphaModel], for: .codex)
+        ProjectSpaces.availableKinds = [.codex, .opencode]
+
+        let withModels = ProjectMCPTools.listThreads(in: project, includeModels: true)
+        XCTAssertTrue(withModels.contains("Live models"))
+        XCTAssertTrue(withModels.contains("alpha-1 (Alpha One)"))
+        XCTAssertTrue(withModels.contains("efforts: low, max (default: low)"))
+        XCTAssertTrue(withModels.contains("alpha-lite (Alpha Lite) · no efforts"))
+        XCTAssertTrue(withModels.contains("opencode (OpenCode): no live models yet"))
+    }
+
+    func testStartThreadModelAndEffortFailClosedValidation() {
+        defer {
+            AgentPaneOptionsMemory.clear()
+            ProjectModels.resetForTests()
+        }
+        let project = UUID()
+
+        // Default fallback: omitting both model and effort succeeds even with no cached live options.
+        switch ProjectMCPTools.validateThreadModelAndEffort(kind: .codex, model: nil, effort: nil, in: project) {
+        case .success(let validated):
+            XCTAssertNil(validated.model)
+            XCTAssertNil(validated.effort)
+        case .failure(let why):
+            XCTFail("Expected default fallback to succeed, got: \(why.text)")
+        }
+
+        // Unobserved harness rejects explicit model fail-closed.
+        if case .failure(let why) = ProjectMCPTools.validateThreadModelAndEffort(kind: .codex, model: "alpha-1", effort: nil, in: project) {
+            XCTAssertTrue(why.text.contains("no live model list"))
+        } else {
+            XCTFail("Expected missing live model list to fail closed")
+        }
+
+        // Non-string parameter rejected cleanly.
+        if case .success = ProjectMCPTools.parseOptionalString(123, name: "model") {
+            XCTFail("Expected non-string model to fail")
+        }
+
+        // Seed synthetic per-model options with disjoint effort sets and a no-effort model.
+        let modelOpt = AgentChatConfigOption(
+            id: "model", name: "Model", category: "model", currentValue: "m-one",
+            choices: [
+                .init(value: "m-one", name: "Model One",
+                      supportedEfforts: [.init(value: "e-a", name: "A"), .init(value: "e-b", name: "B")],
+                      defaultEffort: "e-a"),
+                .init(value: "m-two", name: "Model Two",
+                      supportedEfforts: [.init(value: "e-c", name: "C")],
+                      defaultEffort: "e-c"),
+                .init(value: "m-none", name: "Model None", supportedEfforts: []),
+            ]
+        )
+        AgentPaneOptionsMemory.remember([modelOpt], for: .codex)
+
+        // Exact valid match succeeds.
+        switch ProjectMCPTools.validateThreadModelAndEffort(kind: .codex, model: "m-two", effort: "e-c", in: project) {
+        case .success(let validated):
+            XCTAssertEqual(validated, .init(model: "m-two", effort: "e-c"))
+        case .failure(let why):
+            XCTFail("Expected exact live match to succeed, got: \(why.text)")
+        }
+
+        // Hallucinated / display-name / wrong-case model fails closed with live choices.
+        for bad in ["hallucinated", "Model One", "M-ONE"] {
+            if case .failure(let why) = ProjectMCPTools.validateThreadModelAndEffort(kind: .codex, model: bad, effort: nil, in: project) {
+                XCTAssertTrue(why.text.contains("m-one"), bad)
+                XCTAssertTrue(why.text.contains("m-two"), bad)
+                XCTAssertTrue(why.text.contains("list_threads(models: true)"), bad)
+            } else {
+                XCTFail("Expected invalid model \(bad) to fail closed")
+            }
+        }
+
+        // Disjoint effort (valid on m-one, invalid on m-two) fails closed listing m-two's live efforts.
+        if case .failure(let why) = ProjectMCPTools.validateThreadModelAndEffort(kind: .codex, model: "m-two", effort: "e-a", in: project) {
+            XCTAssertTrue(why.text.contains("e-c"))
+            XCTAssertFalse(why.text.contains("Valid live efforts: e-a"))
+        } else {
+            XCTFail("Expected disjoint effort to fail closed")
+        }
+
+        // Effort requested on a model advertising no live efforts fails closed.
+        if case .failure(let why) = ProjectMCPTools.validateThreadModelAndEffort(kind: .codex, model: "m-none", effort: "e-a", in: project) {
+            XCTAssertTrue(why.text.contains("no effort options"))
+        } else {
+            XCTFail("Expected effort on no-effort model to fail closed")
+        }
+
+        // Default model with omitted `model` validates `effort` against effective project/default model (`m-one`).
+        ProjectModels.pick("m-one", for: .thread, .codex, in: project)
+        if case .success(let validated) = ProjectMCPTools.validateThreadModelAndEffort(kind: .codex, model: nil, effort: "e-b", in: project) {
+            XCTAssertNil(validated.model)
+            XCTAssertEqual(validated.effort, "e-b")
+        } else {
+            XCTFail("Expected effort valid on project's effective model to succeed")
+        }
+        if case .failure = ProjectMCPTools.validateThreadModelAndEffort(kind: .codex, model: nil, effort: "e-c", in: project) {
+            // Expected: e-c belongs to m-two, not m-one.
+        } else {
+            XCTFail("Expected disjoint effort for effective default model to fail closed")
+        }
+
+        // ProjectSkill concisely documents both capabilities within size cap.
+        XCTAssertTrue(ProjectSkill.text.contains("notify_person"))
+        XCTAssertTrue(ProjectSkill.text.contains("list_threads(models: true)"))
+        XCTAssertLessThanOrEqual(ProjectSkill.text.count, ProjectSkill.maxCharacters)
+    }
 }
