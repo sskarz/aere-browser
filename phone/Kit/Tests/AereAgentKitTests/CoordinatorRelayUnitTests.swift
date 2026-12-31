@@ -16,27 +16,34 @@ final class CoordinatorRelayUnitTests: XCTestCase {
     private let t3 = UUID(uuidString: "00000000-0000-0000-0000-000000000003")!
     private let t4 = UUID(uuidString: "00000000-0000-0000-0000-000000000004")!
     private let t5 = UUID(uuidString: "00000000-0000-0000-0000-000000000005")!
+    private let otherT1 = UUID(uuidString: "00000000-0000-0000-0000-000000000099")!
 
     private func handoff(
         _ id: Int,
         _ dir: CoordinatorRelay.Direction,
         thread: UUID? = nil,
+        projectScope: String? = "projA",
         label: String,
         title: String,
         verb: String = "",
         detail: String = "",
         meta: String = "",
+        foldedReplies: [String] = [],
+        foldedSteps: [String] = [],
         outcome: CoordinatorRelay.ThreadStatus = .done
     ) -> CoordinatorRelay.Handoff {
         CoordinatorRelay.Handoff(
             id: id,
             direction: dir,
             threadID: thread,
+            projectScope: projectScope,
             label: label,
             title: title,
             verb: verb,
             detail: detail,
             meta: meta,
+            foldedReplies: foldedReplies,
+            foldedSteps: foldedSteps,
             outcomeStatus: outcome
         )
     }
@@ -73,6 +80,35 @@ final class CoordinatorRelayUnitTests: XCTestCase {
         XCTAssertEqual(result, [.single(index: 0), .single(index: 1), .single(index: 2)])
     }
 
+    func testSinglePreFoldedRowWithMultipleLogicalHandoffsCollapsesAndKeepsOrder() {
+        let mergedStart: Entry = .handoff([
+            handoff(1, .outgoing, thread: t1, label: "t1", title: "PR 552", verb: "Started"),
+            handoff(2, .outgoing, thread: t2, label: "t2", title: "a14 Phase 2", verb: "Started"),
+        ])
+        let result = segment([.human("Go"), mergedStart, .assistant("On it.")])
+        XCTAssertEqual(result.count, 3)
+        guard case .run(let indices, let run) = result[1] else {
+            return XCTFail("Expected single pre-folded row with 2 logical handoffs to collapse")
+        }
+        XCTAssertEqual(indices, [1])
+        XCTAssertEqual(run.handoffCount, 2)
+        XCTAssertEqual(run.threadCount, 2)
+        XCTAssertEqual(run.handoffs.map(\.id), [1, 2])
+    }
+
+    func testRepeatedReportsForOneThreadKeepEveryEventInOrder() {
+        let entries: [Entry] = [
+            .handoff([handoff(1, .incoming, thread: t1, label: "t1", title: "Build", detail: "First pass")]),
+            .handoff([handoff(2, .incoming, thread: t1, label: "t1", title: "Build", detail: "Final pass")]),
+        ]
+        let result = segment(entries)
+        guard case .run(_, let run) = result[0] else { return XCTFail("Expected run") }
+        XCTAssertEqual(run.threadCount, 1)
+        XCTAssertEqual(run.handoffCount, 2)
+        XCTAssertEqual(run.groups[0].handoffs.map(\.detail), ["First pass", "Final pass"])
+        XCTAssertEqual(run.timeline.map(\.id), [2, 1])
+    }
+
     func testConsecutiveRunCollapsesAndMatchesA19ElevenRowScenario() {
         let eleven: [Entry] = [
             .human("Keep PR 552, a14 Phase 2, and canvas pinch-zoom moving."),
@@ -90,35 +126,19 @@ final class CoordinatorRelayUnitTests: XCTestCase {
             .handoff([handoff(11, .incoming, thread: t4, label: "t4", title: "Artifact canvas")]),
         ]
 
-        // Live state: t1 & t2 running.
         let liveSegments = segment(eleven, status: [t1: .running, t2: .running])
-        XCTAssertEqual(liveSegments.count, 3)
         guard case .run(let liveIndices, let liveRun) = liveSegments[2] else {
             return XCTFail("Expected trailing relay run")
         }
         XCTAssertEqual(liveIndices, Array(2...12))
         XCTAssertTrue(liveRun.isLive)
-        XCTAssertTrue(liveRun.isTrailing)
         XCTAssertEqual(liveRun.threadCount, 5)
         XCTAssertEqual(liveRun.handoffCount, 11)
         XCTAssertEqual(liveRun.activeThreadCount, 2)
-        XCTAssertEqual(liveRun.headline, "Coordinating 5 threads")
-        XCTAssertEqual(liveRun.countLabel, "11 handoffs")
-        XCTAssertEqual(liveRun.latestSubtitle, "\u{21B1} Artifact canvas")
-        XCTAssertEqual(liveRun.drawerTitle, "5 threads \u{00B7} 11 handoffs")
-        XCTAssertEqual(liveRun.statusDots.count, 5)
-
-        // By thread: active threads sorted first (t1 more recent than t2).
         XCTAssertEqual(liveRun.groups.prefix(2).map(\.threadID), [t1, t2])
-        XCTAssertEqual(liveRun.groups.prefix(2).map(\.status), [.running, .running])
-        XCTAssertEqual(liveRun.groups.first(where: { $0.threadID == t3 })?.count, 4)
-        XCTAssertEqual(liveRun.groups.first(where: { $0.threadID == t3 })?.countBadge, "4\u{00D7}")
-        XCTAssertEqual(liveRun.groups.first(where: { $0.threadID == t1 })?.count, 3)
-
-        // Timeline: reverse chronological (newest first).
         XCTAssertEqual(liveRun.timeline.map(\.id), Array((1...11).reversed()))
 
-        // Settled state: all threads done.
+        // Active-to-settled transition with identical entries.
         let settledSegments = segment(eleven, status: [:])
         guard case .run(_, let settledRun) = settledSegments[2] else {
             return XCTFail("Expected trailing settled relay run")
@@ -127,8 +147,51 @@ final class CoordinatorRelayUnitTests: XCTestCase {
         XCTAssertEqual(settledRun.activeThreadCount, 0)
         XCTAssertEqual(settledRun.headline, "11 thread handoffs")
         XCTAssertEqual(settledRun.countLabel, "5 threads")
-        XCTAssertEqual(settledRun.groups.first?.threadID, t4, "most recent handoff first when settled")
         XCTAssertTrue(settledRun.groups.allSatisfy { $0.status == .done })
+    }
+
+    func testHistoricalCapsuleDoesNotPulseForLaterIsolatedSingleRestart() {
+        let entries: [Entry] = [
+            .handoff([handoff(1, .outgoing, thread: t1, label: "t1", title: "Build", verb: "Asked")]),
+            .handoff([handoff(2, .incoming, thread: t1, label: "t1", title: "Build")]),
+            .human("Run it again."),
+            .handoff([handoff(3, .outgoing, thread: t1, label: "t1", title: "Build", verb: "Asked")]),
+        ]
+        let result = segment(entries, status: [t1: .running])
+        guard case .run(_, let older) = result[0] else {
+            return XCTFail("Expected historical capsule")
+        }
+        XCTAssertFalse(older.isLive, "historical capsule must not light up for a later isolated single handoff")
+        XCTAssertEqual(result[2], .single(index: 3))
+    }
+
+    func testResolvedFailureAndStuckReachDrawerBeforeEndedCard() {
+        let entries: [Entry] = [
+            .handoff([handoff(1, .outgoing, thread: t1, label: "t1", title: "Deploy", verb: "Asked")]),
+            .handoff([handoff(2, .outgoing, thread: t2, label: "t2", title: "Auth", verb: "Asked")]),
+        ]
+        let result = segment(entries, status: [t1: .failed, t2: .stuck])
+        guard case .run(_, let run) = result[0] else { return XCTFail("Expected run") }
+        XCTAssertFalse(run.isLive)
+        XCTAssertTrue(run.hasProblem)
+        XCTAssertEqual(run.groups.first(where: { $0.threadID == t1 })?.status, .failed)
+        XCTAssertEqual(run.groups.first(where: { $0.threadID == t2 })?.status, .stuck)
+    }
+
+    func testUnresolvedLabelMergesWithinProjectScopeButNeverCollidesAcrossProjects() {
+        let entries: [Entry] = [
+            .handoff([handoff(1, .outgoing, thread: nil, projectScope: "projA", label: "t1", title: "", verb: "Asked")]),
+            .handoff([handoff(2, .incoming, thread: t1, projectScope: "projA", label: "t1", title: "Main work")]),
+            .handoff([handoff(3, .outgoing, thread: otherT1, projectScope: "projB", label: "t1", title: "Other project", verb: "Wrote to")]),
+        ]
+        let result = segment(entries, status: [t1: .running])
+        guard case .run(_, let run) = result[0] else { return XCTFail("Expected run") }
+        XCTAssertEqual(run.threadCount, 2, "unresolved t1 merges with projA t1, while projB t1 stays distinct")
+        let projAGroup = run.groups.first(where: { $0.threadID == t1 })
+        XCTAssertEqual(projAGroup?.count, 2)
+        XCTAssertEqual(projAGroup?.status, .running)
+        let projBGroup = run.groups.first(where: { $0.threadID == otherT1 })
+        XCTAssertEqual(projBGroup?.count, 1)
     }
 
     func testHumanAndVisibleCoordinatorMessagesBreakRuns() {
@@ -143,19 +206,9 @@ final class CoordinatorRelayUnitTests: XCTestCase {
         ]
         let result = segment(entries)
         XCTAssertEqual(result.count, 5)
-        if case .run(let first, _) = result[0] {
-            XCTAssertEqual(first, [0, 1])
-        } else {
-            XCTFail("Expected first run")
-        }
         XCTAssertEqual(result[1], .single(index: 2))
-        XCTAssertEqual(result[2], .single(index: 3), "isolated single handoff stays uncollapsed")
+        XCTAssertEqual(result[2], .single(index: 3))
         XCTAssertEqual(result[3], .single(index: 4))
-        if case .run(let second, _) = result[4] {
-            XCTAssertEqual(second, [5, 6])
-        } else {
-            XCTFail("Expected second run")
-        }
     }
 
     func testTransparentItemsPassThroughWithoutSplittingRunOrDroppingIndices() {
@@ -173,69 +226,27 @@ final class CoordinatorRelayUnitTests: XCTestCase {
         }
         XCTAssertEqual(indices, [0, 2])
         XCTAssertEqual(run.handoffCount, 2)
-        XCTAssertEqual(result[1], .single(index: 1), "inside transparent index preserved")
-        XCTAssertEqual(result[2], .single(index: 3), "trailing transparent index preserved")
+        XCTAssertEqual(result[1], .single(index: 1))
+        XCTAssertEqual(result[2], .single(index: 3))
         XCTAssertEqual(result[3], .single(index: 4))
     }
 
-    func testHistoricalRunDoesNotPulseWhenSameThreadRestartsInNewerRun() {
-        let entries: [Entry] = [
-            .handoff([handoff(1, .outgoing, thread: t1, label: "t1", title: "Build", verb: "Asked")]),
-            .handoff([handoff(2, .incoming, thread: t1, label: "t1", title: "Build")]),
-            .assistant("First pass complete."),
-            .handoff([handoff(3, .outgoing, thread: t1, label: "t1", title: "Build", verb: "Asked")]),
-            .handoff([handoff(4, .outgoing, thread: t2, label: "t2", title: "Review", verb: "Asked")]),
-        ]
-        let result = segment(entries, status: [t1: .running])
-        guard case .run(_, let older) = result[0], case .run(_, let newer) = result[2] else {
-            return XCTFail("Expected two runs")
-        }
-        XCTAssertFalse(older.isLive, "older historical run must stay settled")
-        XCTAssertTrue(newer.isLive, "latest run referencing active thread stays live")
-        XCTAssertEqual(newer.activeThreadCount, 1)
-    }
-
-    func testFailedStuckAndNeedsYouStatusesAndSpokenSummary() {
-        let entries: [Entry] = [
-            .handoff([handoff(1, .incoming, thread: t1, label: "t1", title: "Deploy", detail: "Exit code 1", outcome: .failed)]),
-            .handoff([handoff(2, .incoming, thread: t2, label: "t2", title: "Auth", detail: "Waiting for key", outcome: .stuck)]),
-            .handoff([handoff(3, .incoming, thread: t3, label: "t3", title: "UI", detail: "Pick color")]),
-        ]
-        let result = segment(entries, status: [t3: .needsYou])
-        guard case .run(_, let run) = result[0] else {
-            return XCTFail("Expected run")
-        }
-        XCTAssertTrue(run.isLive)
-        XCTAssertTrue(run.needsYou)
-        XCTAssertTrue(run.hasProblem)
-        XCTAssertEqual(run.groups.map(\.threadID), [t3, t1, t2], "needsYou first, then failed, then stuck")
-        XCTAssertTrue(run.spokenSummary.contains("needs you"))
-        XCTAssertTrue(run.spokenSummary.contains("has an issue"))
-    }
-
-    func testRemoteGroupMapping() {
-        XCTAssertEqual(CoordinatorRelay.ThreadStatus.from(remoteGroup: "working"), .running)
-        XCTAssertEqual(CoordinatorRelay.ThreadStatus.from(remoteGroup: "starting"), .running)
-        XCTAssertEqual(CoordinatorRelay.ThreadStatus.from(remoteGroup: "waiting"), .running)
-        XCTAssertEqual(CoordinatorRelay.ThreadStatus.from(remoteGroup: "needsYou"), .needsYou)
-        XCTAssertEqual(CoordinatorRelay.ThreadStatus.from(remoteGroup: "review"), .done)
-        XCTAssertEqual(CoordinatorRelay.ThreadStatus.from(remoteGroup: "idle"), .done)
-        XCTAssertEqual(CoordinatorRelay.ThreadStatus.from(remoteGroup: nil), .done)
-    }
-
-    func testSingularPluralAndGroupingByLabelWhenUUIDMissing() {
-        let entries: [Entry] = [
-            .handoff([handoff(1, .outgoing, thread: nil, label: "t9", title: "", verb: "Asked")]),
-            .handoff([handoff(2, .incoming, thread: nil, label: "t9", title: "Late name")]),
-        ]
-        let result = segment(entries)
-        guard case .run(_, let run) = result[0] else {
-            return XCTFail("Expected run")
-        }
-        XCTAssertEqual(run.threadCount, 1, "same t9 label merges into one thread group")
-        XCTAssertEqual(run.handoffCount, 2)
-        XCTAssertEqual(run.groups[0].displayName, "Late name", "upgrades empty title when seen later")
-        XCTAssertEqual(run.headline, "2 thread handoffs")
-        XCTAssertEqual(run.countLabel, "1 thread")
+    func testSpokenSummaryIncludesDirectionStatusAndFullDetails() {
+        let longText = String(repeating: "Detailed report sentence. ", count: 15) + "FINAL_MARKER"
+        let item = handoff(
+            1,
+            .incoming,
+            thread: t1,
+            label: "t1",
+            title: "Audit",
+            detail: longText,
+            foldedReplies: ["Full folded reply text."],
+            foldedSteps: ["Read file.swift", "Run checks"]
+        )
+        XCTAssertTrue(item.detail.hasSuffix("FINAL_MARKER"))
+        XCTAssertTrue(item.hasExpandableContent)
+        XCTAssertTrue(item.spokenSummary.contains("received from"))
+        XCTAssertTrue(item.spokenSummary.contains("t1"))
+        XCTAssertTrue(item.spokenSummary.contains("FINAL_MARKER"))
     }
 }

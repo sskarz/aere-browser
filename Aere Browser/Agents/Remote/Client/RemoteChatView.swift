@@ -198,6 +198,13 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
             self.focus()
         }
         transcript.onOpenThread = { [weak self] thread in self?.openQuestionThread(thread, in: self?.place?.project) }
+        transcript.threadStatus = { [weak self] threadID in
+            guard let self, let projectID = self.place?.project,
+                  let thread = self.link?.project(projectID)?.threads.first(where: { $0.id == threadID }) else {
+                return .done
+            }
+            return CoordinatorRelay.ThreadStatus.from(remoteGroup: thread.group)
+        }
         transcript.onCardAction = { [weak self] card, action in self?.pressed(card, action) }
         transcript.onCardWords = { [weak self] card, words in self?.press { id, chat in .card(id: id, chat: chat, card: card.id, action: nil, words: words) } }
         transcript.questionArtifacts = { [weak self] in self?.questionArtifactCandidates() ?? [] }
@@ -217,8 +224,21 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
             let key = note.userInfo?["chat"] as? UUID, change = note.userInfo?["change"] as? RemoteChatChange
             let sender = note.object.map { ObjectIdentifier($0 as AnyObject) }
             MainActor.assumeIsolated {
-                guard let self, let link = self.link, sender == ObjectIdentifier(link), key == self.place?.chat else { return }
-                self.follow(change)
+                guard let self, let link = self.link, sender == ObjectIdentifier(link) else { return }
+                if key == self.place?.chat {
+                    self.follow(change)
+                } else if self.shown?.state.isCoordinator == true,
+                          let projectID = self.place?.project,
+                          let key,
+                          link.project(projectID)?.threads.contains(where: { $0.id == key }) == true {
+                    self.transcript.refreshRelays()
+                }
+            }
+        })
+        observers.append(center.addObserver(forName: RemoteMachines.didChange, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.shown?.state.isCoordinator == true else { return }
+                self.transcript.refreshRelays()
             }
         })
         observers.append(center.addObserver(forName: RemoteMachineLink.optionsDidChange, object: nil, queue: .main) { [weak self] note in
@@ -477,6 +497,7 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
             reload(entries, key, staysPut: old?.id == shown.id)
         }
         loadMissingThumbnails(for: entries)
+        if shown.state.isCoordinator { transcript.refreshRelays() }
         refreshState()
     }
 

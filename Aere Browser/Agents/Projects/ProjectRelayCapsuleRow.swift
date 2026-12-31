@@ -7,8 +7,10 @@
 //  - Live: ink border + hard offset shadow, blue-tinted opposing-arrow glyph with smooth opposing motion,
 //    thread/handoff counts, status dots, and latest handoff subtitle.
 //  - Settled: quiet border, soft field fill, no shadow, concise summary.
-//  - Click: expands smoothly into the Grouped Thread Drawer (`By thread` / `Timeline`), with optional
-//    `Side drawer` dock button; clicking any row opens that thread.
+//  - Click: expands smoothly into the Grouped Thread Drawer (`By thread` / `Timeline`) where every row
+//    reuses stable AppKit controls, expands inline to show full unclipped text, folded coordinator replies,
+//    and step titles, and keeps a separate `Open` button wired to `onOpenCard` (preserving cross-project
+//    routing) with an optional `Side drawer` dock action hosted by `ProjectDeskView`.
 //
 
 import AereAgentKit
@@ -17,6 +19,7 @@ import Foundation
 
 final class ProjectRelayCapsuleRow: AgentPaneRowView {
     private(set) var run: CoordinatorRelay.Run
+    private(set) var cardsByHandoffID: [Int: AgentPaneCard] = [:]
     private(set) var foldedStepsText: String = ""
     let toggleButton = NSButton(title: "", target: nil, action: nil)
     private let capsuleView = RelayCapsuleSurfaceView(frame: .zero)
@@ -24,6 +27,7 @@ final class ProjectRelayCapsuleRow: AgentPaneRowView {
 
     weak var memory: AgentPaneExpansionMemory? {
         didSet {
+            guard memory !== oldValue else { return }
             syncFromMemory()
             apply()
         }
@@ -33,7 +37,11 @@ final class ProjectRelayCapsuleRow: AgentPaneRowView {
         didSet { inspectorView.onOpenThread = onOpenThread }
     }
 
-    var onDockDrawer: ((CoordinatorRelay.Run) -> Void)? {
+    var onOpenCard: ((AgentPaneCard) -> Void)? {
+        didSet { inspectorView.onOpenCard = onOpenCard }
+    }
+
+    var onDockDrawer: ((CoordinatorRelay.Run, [Int: AgentPaneCard]) -> Void)? {
         didSet {
             inspectorView.canDock = onDockDrawer != nil
             needsLayout = true
@@ -55,7 +63,11 @@ final class ProjectRelayCapsuleRow: AgentPaneRowView {
     var timelineButton: NSButton { inspectorView.timelineButton }
     var dockButton: NSButton { inspectorView.dockButton }
     var closeButton: NSButton { inspectorView.closeButton }
-    var rowButtons: [NSButton] { inspectorView.rowButtons }
+    /// Toggle buttons for each visible row (expand full text / folded replies / steps).
+    var rowButtons: [NSButton] { inspectorView.rowToggleButtons }
+    /// Open buttons for each visible row (route to the thread or cross-project coordinator).
+    var openButtons: [NSButton] { inspectorView.rowOpenButtons }
+    var detailLabels: [NSTextField] { inspectorView.expandedDetailLabels }
 
     override init(entry: AgentPaneEntry) {
         self.run = CoordinatorRelay.Run(id: entry.id, handoffs: [], groups: [], isLive: false, isTrailing: false, activeThreadCount: 0)
@@ -76,12 +88,15 @@ final class ProjectRelayCapsuleRow: AgentPaneRowView {
         inspectorView.onTabChange = { [weak self] tab in
             self?.setTab(tab)
         }
+        inspectorView.onRowToggle = { [weak self] in
+            self?.onHeightChange?()
+        }
         inspectorView.onClose = { [weak self] in
             self?.setExpanded(false)
         }
         inspectorView.onDock = { [weak self] in
             guard let self else { return }
-            self.onDockDrawer?(self.run)
+            self.onDockDrawer?(self.run, self.cardsByHandoffID)
         }
 
         addSubview(capsuleView)
@@ -92,9 +107,10 @@ final class ProjectRelayCapsuleRow: AgentPaneRowView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    func update(run: CoordinatorRelay.Run, foldedStepsText: String = "") {
-        let changed = self.run != run || self.foldedStepsText != foldedStepsText
+    func update(run: CoordinatorRelay.Run, cardsByHandoffID: [Int: AgentPaneCard] = [:], foldedStepsText: String = "") {
+        let changed = self.run != run || self.cardsByHandoffID != cardsByHandoffID || self.foldedStepsText != foldedStepsText
         self.run = run
+        self.cardsByHandoffID = cardsByHandoffID
         self.foldedStepsText = foldedStepsText
         guard changed else { return }
         apply()
@@ -149,7 +165,7 @@ final class ProjectRelayCapsuleRow: AgentPaneRowView {
     private func apply() {
         let open = isExpanded
         capsuleView.update(run: run, isOpen: open)
-        inspectorView.update(run: run, tab: selectedTab, foldedStepsText: foldedStepsText)
+        inspectorView.update(run: run, cardsByHandoffID: cardsByHandoffID, tab: selectedTab, foldedStepsText: foldedStepsText)
         inspectorView.isHidden = !open
         toggleButton.setAccessibilityLabel(run.spokenSummary)
         toggleButton.setAccessibilityValue(open ? "expanded" : "collapsed")
@@ -241,7 +257,7 @@ private final class RelayCapsuleSurfaceView: FlippedDrawnView {
             let fade = CABasicAnimation(keyPath: "opacity")
             fade.fromValue = 0.25
             fade.toValue = 1
-            fade.duration = 0.26
+            fade.duration = AereMotion.Timing.relaySwap
             fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
             subtitleLabel.wantsLayer = true
             subtitleLabel.layer?.add(fade, forKey: "relay.sub.swap")
@@ -310,7 +326,7 @@ private final class RelayCapsuleSurfaceView: FlippedDrawnView {
                     let pulse = CABasicAnimation(keyPath: "opacity")
                     pulse.fromValue = 1.0
                     pulse.toValue = 0.38
-                    pulse.duration = 1.0
+                    pulse.duration = AereMotion.Timing.relayPulseHalfCycle
                     pulse.autoreverses = true
                     pulse.repeatCount = .infinity
                     pulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
@@ -387,7 +403,6 @@ private final class RelayCapsuleSurfaceView: FlippedDrawnView {
         let rect = bounds.insetBy(dx: borderW / 2, dy: borderW / 2)
         let path = CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
 
-        // Hard ink offset shadow for live capsules (matches `a19` Option A).
         if run.isLive {
             let shadowRect = rect.offsetBy(dx: 3, dy: 3)
             let shadowPath = CGPath(roundedRect: shadowRect, cornerWidth: radius, cornerHeight: radius, transform: nil)
@@ -488,7 +503,7 @@ private final class RelayArrowsGlyphView: FlippedDrawnView {
         let a = CABasicAnimation(keyPath: "transform.translation.x")
         a.fromValue = -1.0
         a.toValue = 2.0
-        a.duration = 1.1
+        a.duration = AereMotion.Timing.relaySlideHalfCycle
         a.autoreverses = true
         a.repeatCount = .infinity
         a.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
@@ -497,7 +512,7 @@ private final class RelayArrowsGlyphView: FlippedDrawnView {
         let b = CABasicAnimation(keyPath: "transform.translation.x")
         b.fromValue = 1.0
         b.toValue = -2.0
-        b.duration = 1.1
+        b.duration = AereMotion.Timing.relaySlideHalfCycle
         b.autoreverses = true
         b.repeatCount = .infinity
         b.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
@@ -525,6 +540,125 @@ private final class RelayArrowsGlyphView: FlippedDrawnView {
     }
 }
 
+// MARK: - Reusable Inspector Item Row (Preserves Accessibility Focus + Full Unclipped Details)
+
+private final class ProjectRelayItemRowView: FlippedDrawnView {
+    let toggleButton = NSButton(title: "", target: nil, action: nil)
+    let openButton = NSButton(title: "Open", target: nil, action: nil)
+    let detailLabel = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 11.5), swatch: .inkSecondary, selectable: true)
+
+    let itemKey: String
+    var isExpanded = false
+    var targetCard: AgentPaneCard?
+    var targetThreadID: UUID?
+    var onToggle: (() -> Void)?
+    var onOpen: (() -> Void)?
+    private var style: AgentPaneStyle = .side
+    private var detailText: String = ""
+
+    init(itemKey: String) {
+        self.itemKey = itemKey
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = 8
+
+        toggleButton.isBordered = false
+        toggleButton.alignment = .left
+        toggleButton.refusesFirstResponder = true
+        toggleButton.target = self
+        toggleButton.action = #selector(togglePressed)
+
+        openButton.isBordered = false
+        openButton.refusesFirstResponder = true
+        openButton.target = self
+        openButton.action = #selector(openPressed)
+        openButton.wantsLayer = true
+        openButton.layer?.cornerRadius = 6
+
+        detailLabel.maximumNumberOfLines = 0
+        detailLabel.lineBreakMode = .byWordWrapping
+        detailLabel.isHidden = true
+
+        [toggleButton, openButton, detailLabel].forEach(addSubview)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    @objc private func togglePressed() { onToggle?() }
+    @objc private func openPressed() { onOpen?() }
+
+    func configure(
+        headerTitle: NSAttributedString,
+        spokenLabel: String,
+        toolTip: String,
+        fullDetail: String,
+        canOpen: Bool,
+        openLabel: String,
+        card: AgentPaneCard?,
+        threadID: UUID?,
+        isExpanded: Bool,
+        style: AgentPaneStyle,
+        identifierBase: String,
+        dark: Bool
+    ) {
+        self.style = style
+        self.isExpanded = isExpanded
+        self.targetCard = card
+        self.targetThreadID = threadID
+        self.detailText = fullDetail
+
+        if toggleButton.attributedTitle != headerTitle {
+            toggleButton.attributedTitle = headerTitle
+        }
+        toggleButton.toolTip = toolTip
+        toggleButton.setAccessibilityLabel(spokenLabel)
+        toggleButton.setAccessibilityValue(isExpanded ? "expanded" : "collapsed")
+        toggleButton.setAccessibilityHelp(fullDetail.isEmpty ? nil : (isExpanded ? "Hides full details" : "Shows full details"))
+        ScribbleLabels.identify(toggleButton, "\(identifierBase).toggle", label: spokenLabel)
+
+        openButton.isHidden = !canOpen
+        if canOpen {
+            openButton.layer?.backgroundColor = AereTheme.Swatch.field.cgColor(dark: dark)
+            openButton.attributedTitle = NSAttributedString(string: "Open \u{203A}", attributes: [
+                .font: AereTheme.nsBodyFont(size: style.sized(11), weight: .semibold),
+                .foregroundColor: AereTheme.Swatch.ink.resolved(dark: dark),
+            ])
+            ScribbleLabels.identify(openButton, "\(identifierBase).open", label: openLabel)
+        }
+
+        detailLabel.font = AereTheme.nsBodyFont(size: style.sized(11.5))
+        detailLabel.textColor = AereTheme.Swatch.inkSecondary.resolved(dark: dark)
+        if detailLabel.stringValue != fullDetail { detailLabel.stringValue = fullDetail }
+        detailLabel.isHidden = !isExpanded || fullDetail.isEmpty
+        needsLayout = true
+    }
+
+    func preferredHeight(forWidth width: CGFloat) -> CGFloat {
+        let headerH = style.room(38)
+        guard isExpanded, !detailText.isEmpty else { return headerH }
+        let innerW = max(40, width - 20)
+        let detH = AgentPaneRowView.textHeight(detailLabel, width: innerW)
+        return headerH + detH + 10
+    }
+
+    override func layout() {
+        super.layout()
+        let headerH = style.room(38)
+        let openW: CGFloat = openButton.isHidden ? 0 : ceil(openButton.attributedTitle.size().width) + 14
+        let toggleW = max(24, bounds.width - openW - (openButton.isHidden ? 8 : 14))
+        toggleButton.frame = NSRect(x: 4, y: 2, width: toggleW, height: headerH - 4)
+        if !openButton.isHidden {
+            let btnH: CGFloat = 22
+            openButton.frame = NSRect(x: bounds.width - openW - 6, y: (headerH - btnH) / 2, width: openW, height: btnH)
+        }
+        if !detailLabel.isHidden {
+            let innerW = max(40, bounds.width - 20)
+            let detH = AgentPaneRowView.textHeight(detailLabel, width: innerW)
+            detailLabel.frame = NSRect(x: 10, y: headerH + 2, width: innerW, height: detH)
+        }
+    }
+}
+
 // MARK: - Grouped Thread Inspector (Inline Accordion + Dockable Side Drawer)
 
 final class ProjectRelayInspectorView: FlippedDrawnView {
@@ -534,7 +668,9 @@ final class ProjectRelayInspectorView: FlippedDrawnView {
     var showsHeaderClose = true { didSet { closeButton.isHidden = !showsHeaderClose; needsLayout = true } }
 
     var onTabChange: ((CoordinatorRelay.Tab) -> Void)?
+    var onRowToggle: (() -> Void)?
     var onOpenThread: ((UUID) -> Void)?
+    var onOpenCard: ((AgentPaneCard) -> Void)?
     var onClose: (() -> Void)?
     var onDock: (() -> Void)?
 
@@ -547,15 +683,19 @@ final class ProjectRelayInspectorView: FlippedDrawnView {
     private let footerLabel = NSTextField(labelWithString: "")
 
     private var run = CoordinatorRelay.Run(id: 0, handoffs: [], groups: [], isLive: false, isTrailing: false, activeThreadCount: 0)
+    private var cardsByHandoffID: [Int: AgentPaneCard] = [:]
     private var selectedTab: CoordinatorRelay.Tab = .byThread
     private var foldedStepsText = ""
-    private(set) var rowButtons: [NSButton] = []
-    private var rowThreadIDs: [UUID?] = []
+    private var expandedRowKeys: Set<String> = []
+    private var rowsByKey: [String: ProjectRelayItemRowView] = [:]
+    private var orderedRows: [ProjectRelayItemRowView] = []
+
+    var rowToggleButtons: [NSButton] { orderedRows.map(\.toggleButton) }
+    var rowOpenButtons: [NSButton] { orderedRows.filter { !$0.openButton.isHidden }.map(\.openButton) }
+    var expandedDetailLabels: [NSTextField] { orderedRows.filter { !$0.detailLabel.isHidden }.map(\.detailLabel) }
 
     static let headerHeight: CGFloat = 38
-    static let maxListHeight: CGFloat = 280
-    static let groupRowHeight: CGFloat = 48
-    static let timelineRowHeight: CGFloat = 30
+    static let maxListHeight: CGFloat = 320
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -586,8 +726,14 @@ final class ProjectRelayInspectorView: FlippedDrawnView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    func update(run: CoordinatorRelay.Run, tab: CoordinatorRelay.Tab, foldedStepsText: String = "") {
+    func update(
+        run: CoordinatorRelay.Run,
+        cardsByHandoffID: [Int: AgentPaneCard] = [:],
+        tab: CoordinatorRelay.Tab,
+        foldedStepsText: String = ""
+    ) {
         self.run = run
+        self.cardsByHandoffID = cardsByHandoffID
         self.selectedTab = tab
         self.foldedStepsText = foldedStepsText
         rebuild()
@@ -604,21 +750,63 @@ final class ProjectRelayInspectorView: FlippedDrawnView {
     @objc private func dockPressed() { onDock?() }
     @objc private func closePressed() { onClose?() }
 
-    @objc private func rowPressed(_ sender: NSButton) {
-        guard rowThreadIDs.indices.contains(sender.tag), let tid = rowThreadIDs[sender.tag] else { return }
-        onOpenThread?(tid)
-    }
-
-    private func contentListHeight() -> CGFloat {
-        let count = selectedTab == .byThread ? run.groups.count : run.timeline.count
-        let each = selectedTab == .byThread ? style.room(Self.groupRowHeight) : style.room(Self.timelineRowHeight)
-        return CGFloat(count) * each + CGFloat(max(0, count - 1)) * 2 + 10
+    private func contentListHeight(forWidth width: CGFloat) -> CGFloat {
+        let rowW = max(20, width - 16)
+        let total = orderedRows.reduce(CGFloat(10)) { $0 + $1.preferredHeight(forWidth: rowW) + 2 }
+        return total
     }
 
     func preferredHeight(forWidth width: CGFloat) -> CGFloat {
-        let listH = min(Self.maxListHeight, contentListHeight())
+        let listH = min(Self.maxListHeight, contentListHeight(forWidth: width))
         let footerH: CGFloat = foldedStepsText.isEmpty ? 0 : 22
         return Self.headerHeight + listH + footerH
+    }
+
+    private func openTarget(card: AgentPaneCard?, threadID: UUID?) {
+        if let card, let onOpenCard {
+            onOpenCard(card)
+        } else if let threadID {
+            onOpenThread?(threadID)
+        }
+    }
+
+    private func reusableRow(for key: String) -> ProjectRelayItemRowView {
+        if let existing = rowsByKey[key] { return existing }
+        let created = ProjectRelayItemRowView(itemKey: key)
+        created.onToggle = { [weak self, weak created] in
+            guard let self, let created else { return }
+            if self.expandedRowKeys.contains(created.itemKey) {
+                self.expandedRowKeys.remove(created.itemKey)
+            } else {
+                self.expandedRowKeys.insert(created.itemKey)
+            }
+            self.rebuild()
+            self.onRowToggle?()
+        }
+        created.onOpen = { [weak self, weak created] in
+            guard let self, let created else { return }
+            self.openTarget(card: created.targetCard, threadID: created.targetThreadID)
+        }
+        listView.addSubview(created)
+        rowsByKey[key] = created
+        return created
+    }
+
+    private static func fullText(for handoff: CoordinatorRelay.Handoff) -> String {
+        var sections: [String] = []
+        if !handoff.detail.isEmpty { sections.append(handoff.detail) }
+        for reply in handoff.foldedReplies { sections.append("Reply: \(reply)") }
+        if !handoff.foldedSteps.isEmpty { sections.append("Steps: \(handoff.foldedSteps.joined(separator: ", "))") }
+        return sections.joined(separator: "\n")
+    }
+
+    private static func fullText(for group: CoordinatorRelay.ThreadGroup) -> String {
+        group.handoffs.compactMap { handoff -> String? in
+            let body = fullText(for: handoff)
+            if body.isEmpty, group.handoffs.count == 1 { return nil }
+            let header = "\(handoff.direction.glyph) \(handoff.lineText)"
+            return body.isEmpty ? header : "\(header)\n\(body)"
+        }.joined(separator: "\n\n")
     }
 
     private func rebuild() {
@@ -658,115 +846,121 @@ final class ProjectRelayInspectorView: FlippedDrawnView {
         footerLabel.textColor = AereTheme.Swatch.inkSecondary.resolved(dark: dark)
         footerLabel.stringValue = foldedStepsText
 
-        rowButtons.forEach { $0.removeFromSuperview() }
-        listView.subviews.forEach { $0.removeFromSuperview() }
-        rowButtons = []
-        rowThreadIDs = []
+        var activeKeys = Set<String>()
+        var nextOrdered: [ProjectRelayItemRowView] = []
 
         if selectedTab == .byThread {
-            for (index, group) in run.groups.enumerated() {
-                let button = makeGroupRowButton(group: group, index: index, dark: dark)
-                listView.addSubview(button)
-                rowButtons.append(button)
-                rowThreadIDs.append(group.threadID)
+            for group in run.groups {
+                let key = "grp:\(group.id)"
+                activeKeys.insert(key)
+                let row = reusableRow(for: key)
+                let dot: String = switch group.status {
+                case .running: "\u{25D0} "
+                case .needsYou: "\u{25CF} "
+                case .failed, .stuck: "! "
+                case .done: "\u{2713} "
+                }
+                let dotColor: NSColor = switch group.status {
+                case .running: AereTheme.Swatch.unread.resolved(dark: dark)
+                case .needsYou: AereTheme.Swatch.warningText.resolved(dark: dark)
+                case .failed, .stuck: AereTheme.Swatch.accent.resolved(dark: dark)
+                case .done: AereTheme.Swatch.review.resolved(dark: dark)
+                }
+                let attr = NSMutableAttributedString()
+                attr.append(NSAttributedString(string: dot, attributes: [
+                    .font: AereTheme.nsBodyFont(size: style.sized(12), weight: .bold),
+                    .foregroundColor: dotColor,
+                ]))
+                attr.append(NSAttributedString(string: group.fullName, attributes: [
+                    .font: AereTheme.nsBodyFont(size: style.sized(12), weight: .bold),
+                    .foregroundColor: AereTheme.Swatch.ink.resolved(dark: dark),
+                ]))
+                attr.append(NSAttributedString(string: "   \(group.countBadge)", attributes: [
+                    .font: NSFont.monospacedSystemFont(ofSize: style.sized(11), weight: .semibold),
+                    .foregroundColor: AereTheme.Swatch.inkSecondary.resolved(dark: dark),
+                ]))
+                let card = cardsByHandoffID[group.latest.id] ?? group.handoffs.reversed().compactMap { cardsByHandoffID[$0.id] }.first
+                let safeID = group.id.replacingOccurrences(of: ":", with: ".").replacingOccurrences(of: "|", with: ".")
+                row.configure(
+                    headerTitle: attr,
+                    spokenLabel: group.spokenSummary,
+                    toolTip: group.fullName,
+                    fullDetail: Self.fullText(for: group),
+                    canOpen: card != nil || group.threadID != nil,
+                    openLabel: "Open \(group.fullName)",
+                    card: card,
+                    threadID: group.threadID,
+                    isExpanded: expandedRowKeys.contains(key),
+                    style: style,
+                    identifierBase: "\(identifierPrefix).group.\(safeID)",
+                    dark: dark
+                )
+                row.isHidden = false
+                nextOrdered.append(row)
             }
         } else {
-            for (index, handoff) in run.timeline.enumerated() {
-                let button = makeTimelineRowButton(handoff: handoff, index: index, dark: dark)
-                listView.addSubview(button)
-                rowButtons.append(button)
-                rowThreadIDs.append(handoff.threadID)
+            for handoff in run.timeline {
+                let key = "tl:\(handoff.id)"
+                activeKeys.insert(key)
+                let row = reusableRow(for: key)
+                let attr = NSMutableAttributedString()
+                attr.append(NSAttributedString(string: "\(handoff.direction.glyph)  ", attributes: [
+                    .font: NSFont.monospacedSystemFont(ofSize: style.sized(11.5), weight: .semibold),
+                    .foregroundColor: handoff.direction == .outgoing
+                        ? AereTheme.Swatch.unread.resolved(dark: dark)
+                        : AereTheme.Swatch.inkSecondary.resolved(dark: dark),
+                ]))
+                if !handoff.verb.isEmpty {
+                    attr.append(NSAttributedString(string: "\(handoff.verb) ", attributes: [
+                        .font: AereTheme.nsBodyFont(size: style.sized(12), weight: .regular),
+                        .foregroundColor: AereTheme.Swatch.inkSecondary.resolved(dark: dark),
+                    ]))
+                }
+                attr.append(NSAttributedString(string: handoff.fullName, attributes: [
+                    .font: AereTheme.nsBodyFont(size: style.sized(12), weight: .semibold),
+                    .foregroundColor: AereTheme.Swatch.ink.resolved(dark: dark),
+                ]))
+                if !handoff.meta.isEmpty {
+                    attr.append(NSAttributedString(string: "  \u{00B7} \(handoff.meta)", attributes: [
+                        .font: AereTheme.nsBodyFont(size: style.sized(11), weight: .regular),
+                        .foregroundColor: AereTheme.Swatch.inkSecondary.resolved(dark: dark),
+                    ]))
+                }
+                let card = cardsByHandoffID[handoff.id]
+                row.configure(
+                    headerTitle: attr,
+                    spokenLabel: handoff.spokenSummary,
+                    toolTip: handoff.detail.isEmpty ? handoff.fullName : "\(handoff.fullName)\n\(handoff.detail)",
+                    fullDetail: Self.fullText(for: handoff),
+                    canOpen: card != nil || handoff.threadID != nil,
+                    openLabel: "Open \(handoff.fullName)",
+                    card: card,
+                    threadID: handoff.threadID,
+                    isExpanded: expandedRowKeys.contains(key),
+                    style: style,
+                    identifierBase: "\(identifierPrefix).timeline.\(handoff.id)",
+                    dark: dark
+                )
+                row.isHidden = false
+                nextOrdered.append(row)
             }
         }
 
+        // Hide inactive rows (and remove rows whose run items disappeared completely).
+        for (key, row) in rowsByKey where !activeKeys.contains(key) {
+            let belongsToRun = key.hasPrefix("grp:")
+                ? run.groups.contains { "grp:\($0.id)" == key }
+                : run.handoffs.contains { "tl:\($0.id)" == key }
+            if belongsToRun {
+                row.isHidden = true
+            } else {
+                row.removeFromSuperview()
+                rowsByKey.removeValue(forKey: key)
+            }
+        }
+        orderedRows = nextOrdered
         needsLayout = true
         needsDisplay = true
-    }
-
-    private func makeGroupRowButton(group: CoordinatorRelay.ThreadGroup, index: Int, dark: Bool) -> NSButton {
-        let button = NSButton(title: "", target: self, action: #selector(rowPressed(_:)))
-        button.tag = index
-        button.isBordered = false
-        button.alignment = .left
-        button.refusesFirstResponder = true
-        button.isEnabled = group.threadID != nil
-        button.wantsLayer = true
-        button.layer?.cornerRadius = 8
-        let dot: String = switch group.status {
-        case .running: "\u{25D0} " // ◐
-        case .needsYou: "\u{25CF} " // ●
-        case .failed, .stuck: "! "
-        case .done: "\u{2713} " // ✓
-        }
-        let dotColor: NSColor = switch group.status {
-        case .running: AereTheme.Swatch.unread.resolved(dark: dark)
-        case .needsYou: AereTheme.Swatch.warningText.resolved(dark: dark)
-        case .failed, .stuck: AereTheme.Swatch.accent.resolved(dark: dark)
-        case .done: AereTheme.Swatch.review.resolved(dark: dark)
-        }
-        let attr = NSMutableAttributedString()
-        attr.append(NSAttributedString(string: dot, attributes: [
-            .font: AereTheme.nsBodyFont(size: style.sized(12), weight: .bold),
-            .foregroundColor: dotColor,
-        ]))
-        attr.append(NSAttributedString(string: group.fullName, attributes: [
-            .font: AereTheme.nsBodyFont(size: style.sized(12), weight: .bold),
-            .foregroundColor: AereTheme.Swatch.ink.resolved(dark: dark),
-        ]))
-        attr.append(NSAttributedString(string: "   \(group.countBadge)\n", attributes: [
-            .font: NSFont.monospacedSystemFont(ofSize: style.sized(11), weight: .semibold),
-            .foregroundColor: AereTheme.Swatch.inkSecondary.resolved(dark: dark),
-        ]))
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.lineSpacing = 2
-        paragraph.lineBreakMode = .byTruncatingTail
-        attr.append(NSAttributedString(string: group.previewText, attributes: [
-            .font: AereTheme.nsBodyFont(size: style.sized(11.5), weight: .regular),
-            .foregroundColor: AereTheme.Swatch.inkSecondary.resolved(dark: dark),
-            .paragraphStyle: paragraph,
-        ]))
-        button.attributedTitle = attr
-        button.toolTip = group.fullName
-        ScribbleLabels.identify(button, "\(identifierPrefix).row.\(index)", label: "\(group.fullName), \(group.countBadge), \(group.previewText)")
-        return button
-    }
-
-    private func makeTimelineRowButton(handoff: CoordinatorRelay.Handoff, index: Int, dark: Bool) -> NSButton {
-        let button = NSButton(title: "", target: self, action: #selector(rowPressed(_:)))
-        button.tag = index
-        button.isBordered = false
-        button.alignment = .left
-        button.refusesFirstResponder = true
-        button.isEnabled = handoff.threadID != nil
-        button.wantsLayer = true
-        button.layer?.cornerRadius = 7
-        let attr = NSMutableAttributedString()
-        attr.append(NSAttributedString(string: "\(handoff.direction.glyph)  ", attributes: [
-            .font: NSFont.monospacedSystemFont(ofSize: style.sized(11.5), weight: .semibold),
-            .foregroundColor: handoff.direction == .outgoing
-                ? AereTheme.Swatch.unread.resolved(dark: dark)
-                : AereTheme.Swatch.inkSecondary.resolved(dark: dark),
-        ]))
-        if !handoff.verb.isEmpty {
-            attr.append(NSAttributedString(string: "\(handoff.verb) ", attributes: [
-                .font: AereTheme.nsBodyFont(size: style.sized(12), weight: .regular),
-                .foregroundColor: AereTheme.Swatch.inkSecondary.resolved(dark: dark),
-            ]))
-        }
-        attr.append(NSAttributedString(string: handoff.displayName, attributes: [
-            .font: AereTheme.nsBodyFont(size: style.sized(12), weight: .semibold),
-            .foregroundColor: AereTheme.Swatch.ink.resolved(dark: dark),
-        ]))
-        if !handoff.meta.isEmpty {
-            attr.append(NSAttributedString(string: "  \u{00B7} \(handoff.meta)", attributes: [
-                .font: AereTheme.nsBodyFont(size: style.sized(11), weight: .regular),
-                .foregroundColor: AereTheme.Swatch.inkSecondary.resolved(dark: dark),
-            ]))
-        }
-        button.attributedTitle = attr
-        button.toolTip = handoff.detail.isEmpty ? handoff.fullName : "\(handoff.fullName)\n\(handoff.detail)"
-        ScribbleLabels.identify(button, "\(identifierPrefix).row.\(index)", label: handoff.lineText)
-        return button
     }
 
     override func layout() {
@@ -794,14 +988,15 @@ final class ProjectRelayInspectorView: FlippedDrawnView {
         let listH = max(0, bounds.height - Self.headerHeight - footerH)
         scrollView.frame = NSRect(x: 0, y: Self.headerHeight, width: bounds.width, height: listH)
 
-        let totalContentH = contentListHeight()
+        let rowW = max(20, bounds.width - 16)
+        let totalContentH = contentListHeight(forWidth: bounds.width)
         listView.frame = NSRect(x: 0, y: 0, width: bounds.width, height: max(listH, totalContentH))
 
-        let each = selectedTab == .byThread ? style.room(Self.groupRowHeight) : style.room(Self.timelineRowHeight)
         var y: CGFloat = 5
-        for button in rowButtons {
-            button.frame = NSRect(x: 8, y: y, width: max(20, bounds.width - 16), height: each)
-            y += each + 2
+        for row in orderedRows {
+            let h = row.preferredHeight(forWidth: rowW)
+            row.frame = NSRect(x: 8, y: y, width: rowW, height: h)
+            y += h + 2
         }
 
         if !footerLabel.isHidden {
@@ -838,21 +1033,32 @@ final class ProjectRelayInspectorView: FlippedDrawnView {
     }
 }
 
-/// Dockable right-side drawer wrapper (`a19` `.desk-drawer`) for inspecting a relay run beside the transcript.
+/// Dockable right-side drawer wrapper (`a19` `.desk-drawer`) hosted by `ProjectDeskView`.
 final class ProjectRelayDrawerView: FlippedDrawnView {
+    static let width: CGFloat = 344
     private let titleLabel = NSTextField(labelWithString: "")
     private let closeButton = NSButton(title: "\u{00D7}", target: nil, action: nil)
     private let inspectorView = ProjectRelayInspectorView(frame: .zero)
     private var tab: CoordinatorRelay.Tab = .byThread
-    private var run: CoordinatorRelay.Run?
+    private(set) var run: CoordinatorRelay.Run?
+    private var cardsByHandoffID: [Int: AgentPaneCard] = [:]
 
     var onOpenThread: ((UUID) -> Void)? {
         didSet { inspectorView.onOpenThread = onOpenThread }
     }
+    var onOpenCard: ((AgentPaneCard) -> Void)? {
+        didSet { inspectorView.onOpenCard = onOpenCard }
+    }
     var onClose: (() -> Void)?
+
+    var byThreadButton: NSButton { inspectorView.byThreadButton }
+    var timelineButton: NSButton { inspectorView.timelineButton }
+    var rowButtons: [NSButton] { inspectorView.rowToggleButtons }
+    var openButtons: [NSButton] { inspectorView.rowOpenButtons }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
+        ScribbleLabels.identify(self, "aere.relay.drawer", label: "Handoff details")
         titleLabel.font = AereTheme.nsTitleFont(size: 18)
         titleLabel.textColor = AereTheme.Swatch.ink.nsColor
         titleLabel.lineBreakMode = .byTruncatingTail
@@ -869,17 +1075,18 @@ final class ProjectRelayDrawerView: FlippedDrawnView {
         inspectorView.onTabChange = { [weak self] tab in
             guard let self, let run = self.run else { return }
             self.tab = tab
-            self.inspectorView.update(run: run, tab: tab)
+            self.inspectorView.update(run: run, cardsByHandoffID: self.cardsByHandoffID, tab: tab)
         }
         addSubview(inspectorView)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    func show(_ run: CoordinatorRelay.Run) {
+    func show(_ run: CoordinatorRelay.Run, cardsByHandoffID: [Int: AgentPaneCard] = [:]) {
         self.run = run
+        self.cardsByHandoffID = cardsByHandoffID
         titleLabel.stringValue = run.drawerTitle
-        inspectorView.update(run: run, tab: tab)
+        inspectorView.update(run: run, cardsByHandoffID: cardsByHandoffID, tab: tab)
         needsLayout = true
     }
 

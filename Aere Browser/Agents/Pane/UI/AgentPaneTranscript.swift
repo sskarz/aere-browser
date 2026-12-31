@@ -2044,9 +2044,22 @@ final class AgentPaneTranscriptView: NSScrollView {
     /// (a19 Option A) Resolves live status for a thread referenced inside a coordinator Ink Relay Capsule.
     var threadStatus: ((UUID) -> CoordinatorRelay.ThreadStatus)?
     /// (a19 Option A) Optional handler to dock a coordinator Ink Relay Capsule into a side drawer.
-    var onDockRelayDrawer: ((CoordinatorRelay.Run) -> Void)?
+    var onDockRelayDrawer: ((CoordinatorRelay.Run, [Int: AgentPaneCard]) -> Void)?
+    /// (a19 Option A) Fired whenever an active relay capsule updates so a docked side drawer stays in sync.
+    var onRelayRunUpdated: ((CoordinatorRelay.Run, [Int: AgentPaneCard]) -> Void)?
     /// (a19 Option A) Whether consecutive coordinator note rows collapse into an Ink Relay Capsule.
     var collapsesRelays = true
+
+    /// Recomputes relay capsules without rebuilding transcript rows (e.g. when a thread's status changes).
+    func refreshRelays() {
+        guard !hidesRelays, collapsesRelays, !rows.isEmpty else { return }
+        let width = rowWidth
+        let beforeHeights = heights
+        arranging {
+            syncRelayCapsules(width: width)
+            if heights != beforeHeights { place() }
+        }
+    }
     /// (2026-12-16) Where the shown chat works: its answers draw threads and pull requests as live links. Set it with
     /// `setLinkContext` (before a reload, the rows about to go aren't drawn again).
     private(set) var linkContext: AgentPaneLinkContext?
@@ -2647,8 +2660,10 @@ final class AgentPaneTranscriptView: NSScrollView {
         }
 
         let visualOrder = order.count == rows.count ? order : Array(rows.indices)
+        let projectScope = linkContext?.projectID?.uuidString
         var nextHandoffID = 1
         var extracted: [Int: [CoordinatorRelay.Handoff]] = [:]
+        var cardsByHandoffID: [Int: AgentPaneCard] = [:]
 
         for index in visualOrder {
             guard let note = rows[index] as? ProjectNoteLineRow, let line = note.line else { continue }
@@ -2659,6 +2674,16 @@ final class AgentPaneTranscriptView: NSScrollView {
                 replyCount > 0 ? (replyCount == 1 ? "reply" : "\(replyCount) replies") : nil,
             ].compactMap { $0 }
             let meta = metaParts.joined(separator: ", ")
+            let foldedReplies = note.answers.compactMap { row -> String? in
+                guard case .agent(let text) = row.entry.kind else { return nil }
+                return text
+            }
+            let foldedSteps = note.steps.compactMap { stepRow -> String? in
+                guard let activity = stepRow.activity else { return nil }
+                let titles = activity.tools.map(\.title).filter { !$0.isEmpty }
+                if !titles.isEmpty { return titles.joined(separator: ", ") }
+                return activity.summary
+            }
             let direction: CoordinatorRelay.Direction = line.isOutgoing ? .outgoing : .incoming
             let verb: String
             let outcome: CoordinatorRelay.ThreadStatus
@@ -2683,21 +2708,26 @@ final class AgentPaneTranscriptView: NSScrollView {
                     entryID: note.entry.id,
                     direction: direction,
                     threadID: nil,
+                    projectScope: projectScope,
                     label: "",
                     title: line.kind == .caughtUp ? "its threads" : "Thread",
                     verb: verb,
                     detail: "",
                     meta: meta,
+                    foldedReplies: foldedReplies,
+                    foldedSteps: foldedSteps,
                     outcomeStatus: outcome
                 )]
             } else {
                 extracted[index] = line.threads.enumerated().map { offset, thread in
                     let id = nextHandoffID
                     nextHandoffID += 1
+                    if let card = thread.card { cardsByHandoffID[id] = card }
+                    // Preserve full unclipped text so the expanded drawer never drops content.
                     let detail: String
                     let trimmed = thread.words.trimmingCharacters(in: .whitespacesAndNewlines)
                     if !trimmed.isEmpty {
-                        detail = AgentAttentionCaption.singleLine(trimmed, limit: 220)
+                        detail = trimmed
                     } else if case .ended(let how) = line.kind {
                         detail = how
                     } else {
@@ -2708,11 +2738,14 @@ final class AgentPaneTranscriptView: NSScrollView {
                         entryID: note.entry.id,
                         direction: direction,
                         threadID: thread.card?.noteThread,
+                        projectScope: projectScope,
                         label: thread.label,
                         title: thread.plainName,
                         verb: verb,
                         detail: detail,
                         meta: offset == 0 ? meta : "",
+                        foldedReplies: offset == 0 ? foldedReplies : [],
+                        foldedSteps: offset == 0 ? foldedSteps : [],
                         outcomeStatus: outcome
                     )
                 }
@@ -2763,13 +2796,15 @@ final class AgentPaneTranscriptView: NSScrollView {
             ].compactMap { $0 }
             let foldedText = footerParts.isEmpty ? "" : "Folded: " + footerParts.joined(separator: ", ")
 
+            let runCards = run.handoffs.reduce(into: [Int: AgentPaneCard]()) { acc, handoff in
+                if let card = cardsByHandoffID[handoff.id] { acc[handoff.id] = card }
+            }
+
             let capsule: ProjectRelayCapsuleRow
             if let existing = relayCapsules[leadEntryID] {
                 capsule = existing
             } else {
                 capsule = ProjectRelayCapsuleRow(entry: leadRow.entry)
-                capsule.onOpenThread = { [weak self] tid in self?.onOpenThread?(tid) }
-                capsule.onDockDrawer = onDockRelayDrawer.map { handler in { run in handler(run) } }
                 capsule.onHeightChange = { [weak self, weak capsule] in
                     guard let self, let capsule,
                           let index = self.rows.firstIndex(where: { $0.entry.id == leadEntryID }) else { return }
@@ -2787,10 +2822,13 @@ final class AgentPaneTranscriptView: NSScrollView {
                 relayCapsules[leadEntryID] = capsule
             }
             capsule.style = style
-            capsule.memory = expansion
+            if capsule.memory !== expansion { capsule.memory = expansion }
             capsule.onOpenThread = { [weak self] tid in self?.onOpenThread?(tid) }
-            capsule.onDockDrawer = onDockRelayDrawer.map { handler in { run in handler(run) } }
-            capsule.update(run: run, foldedStepsText: foldedText)
+            capsule.onOpenCard = { [weak self] card in self?.onCardAction?(card, "open") }
+            capsule.onDockDrawer = onDockRelayDrawer.map { handler in { run, cards in handler(run, cards) } }
+            let runChanged = capsule.run != run || capsule.cardsByHandoffID != runCards || capsule.foldedStepsText != foldedText
+            capsule.update(run: run, cardsByHandoffID: runCards, foldedStepsText: foldedText)
+            if runChanged { onRelayRunUpdated?(run, runCards) }
             heights[leadIndex] = capsule.height(forWidth: width)
         }
 

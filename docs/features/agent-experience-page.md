@@ -206,6 +206,14 @@ A thread's own chat says "Reported back to the coordinator · 2:31 PM" where it 
 - **Reading**: while the coordinator reads the updates and hasn't written yet, the working mark says "Reading what t2
   found".
 - Needs-you questions, plans and artifacts stay cards.
+- **Ink Relay Capsule (`a19` Option A, 2026-12-31):** consecutive runs of 2+ coordinator↔thread handoffs (including a
+  single pre-folded merged note row) collapse into one calm capsule (`CoordinatorRelay`, `ProjectRelayCapsuleRow` on
+  Mac, `RelayCapsuleView` on iPhone/Duo). Live capsules show active/total counts, status dots, opposing-arrow motion
+  (`AereMotion.Timing`, respecting Reduce Motion), and the latest handoff; settled capsules drop the shadow and motion.
+  Opening the capsule reveals the Grouped Thread Drawer (`By thread` and `Timeline`), where each row expands inline to
+  read full unclipped messages, folded replies, and steps, with a separate `Open` button that preserves cross-project
+  routing. Mac also hosts a dockable `ProjectRelayDrawerView` on `ProjectDeskView`. Single isolated handoffs remain
+  compact lines.
 
 ### Context tab (`ProjectContextView.swift`)
 

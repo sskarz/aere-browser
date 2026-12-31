@@ -4,11 +4,12 @@
 //
 //  (a19 Option A) Ink Relay Capsule + Grouped Thread Drawer sheet for Standard iPhone and iPhone Duo.
 //  Consecutive coordinator↔thread handoffs collapse into one calm capsule:
-//  - Live: blue-tinted opposing-arrow glyph with gentle motion, thread/handoff counts, status dots on wider
-//    layouts (Duo Opened / Landscape), and latest live handoff subtitle.
+//  - Live: blue-tinted opposing-arrow glyph with smoothly interpolated motion, thread/handoff counts,
+//    status dots on wider layouts (Duo Opened / Landscape), and latest live handoff subtitle.
 //  - Settled: quiet subtle card surface without shadow showing total handoffs and threads.
-//  - Tap: opens the Grouped Thread Drawer sheet with `By thread` and `Timeline` views; tapping any row
-//    jumps straight to that thread.
+//  - Tap: opens the Grouped Thread Drawer sheet with `By thread` and `Timeline` views. Each row
+//    expands inline to show full unclipped handoff text, folded replies, and attached steps; a
+//    separate `Open` button jumps directly to that thread.
 //
 
 import AereAgentKit
@@ -18,13 +19,14 @@ import SwiftUI
 struct RelayCapsuleView: View {
     let run: CoordinatorRelay.Run
     let steps: [RemoteEntry]
+    let stepsByEntry: [Int: [RemoteEntry]]
     let link: PhoneLink
     let project: UUID
     let media: ChatMedia
 
     @State private var isSheetOpen = false
     @State private var selectedTab: CoordinatorRelay.Tab = .byThread
-    @State private var pulse = false
+    @State private var pulsePhase: CGFloat = 0
     @State private var bump = false
     @Environment(\.colorScheme) private var scheme
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -61,7 +63,7 @@ struct RelayCapsuleView: View {
                         Text(verbatim: subtitle)
                             .font(.system(.caption, design: .rounded, weight: .semibold))
                             .foregroundStyle(Color.inkSoft)
-                            .lineLimit(textSize.isAccessibilitySize ? 2 : 1)
+                            .lineLimit(textSize.isAccessibilitySize ? 3 : 1)
                             .id(subtitle)
                             .transition(isCalm ? .opacity : .asymmetric(
                                 insertion: .opacity.combined(with: .offset(y: 6)),
@@ -118,6 +120,7 @@ struct RelayCapsuleView: View {
             RelayDrawerSheet(
                 run: run,
                 steps: steps,
+                stepsByEntry: stepsByEntry,
                 selectedTab: $selectedTab,
                 link: link,
                 project: project,
@@ -130,34 +133,48 @@ struct RelayCapsuleView: View {
         }
     }
 
-    private var headerLine: some View {
-        HStack(spacing: 5) {
-            Text(verbatim: run.headline)
-                .font(.system(.subheadline, design: .rounded, weight: run.isLive ? .heavy : .bold))
-                .foregroundStyle(run.isLive ? Color.ink : Color.ink.opacity(0.84))
-                .lineLimit(1)
-            Text(verbatim: "\u{00B7}")
-                .foregroundStyle(Color.inkSoft.opacity(0.6))
-                .fixedSize()
-            Text(verbatim: run.countLabel)
-                .font(.system(.subheadline, design: .rounded, weight: run.isLive ? .heavy : .semibold))
-                .monospacedDigit()
-                .foregroundStyle(run.isLive ? Color.ink : Color.inkSoft)
-                .contentTransition(.numericText())
-                .lineLimit(1)
-                .fixedSize()
-            if showDots {
-                HStack(spacing: 3) {
-                    ForEach(Array(run.statusDots.enumerated()), id: \.offset) { _, status in
-                        Circle()
-                            .fill(dotColor(for: status))
-                            .frame(width: 6, height: 6)
-                            .opacity(status == .running && !isCalm && pulse ? 0.42 : (status == .done ? 0.8 : 1))
-                            .scaleEffect(status == .running && !isCalm && pulse ? 0.84 : 1)
+    @ViewBuilder private var headerLine: some View {
+        if textSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: run.headline)
+                    .font(.system(.subheadline, design: .rounded, weight: run.isLive ? .heavy : .bold))
+                    .foregroundStyle(run.isLive ? Color.ink : Color.ink.opacity(0.84))
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(verbatim: run.countLabel)
+                    .font(.system(.subheadline, design: .rounded, weight: run.isLive ? .heavy : .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(run.isLive ? Color.ink : Color.inkSoft)
+                    .contentTransition(.numericText())
+            }
+        } else {
+            HStack(spacing: 5) {
+                Text(verbatim: run.headline)
+                    .font(.system(.subheadline, design: .rounded, weight: run.isLive ? .heavy : .bold))
+                    .foregroundStyle(run.isLive ? Color.ink : Color.ink.opacity(0.84))
+                    .lineLimit(1)
+                Text(verbatim: "\u{00B7}")
+                    .foregroundStyle(Color.inkSoft.opacity(0.6))
+                    .fixedSize()
+                Text(verbatim: run.countLabel)
+                    .font(.system(.subheadline, design: .rounded, weight: run.isLive ? .heavy : .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(run.isLive ? Color.ink : Color.inkSoft)
+                    .contentTransition(.numericText())
+                    .lineLimit(1)
+                    .fixedSize()
+                if showDots {
+                    HStack(spacing: 3) {
+                        ForEach(Array(run.statusDots.enumerated()), id: \.offset) { _, status in
+                            Circle()
+                                .fill(dotColor(for: status))
+                                .frame(width: 6, height: 6)
+                                .opacity(status == .running && !isCalm ? Double(1.0 - 0.58 * pulsePhase) : (status == .done ? 0.8 : 1))
+                                .scaleEffect(status == .running && !isCalm ? (1.0 - 0.16 * pulsePhase) : 1)
+                        }
                     }
+                    .padding(.leading, 2)
+                    .fixedSize()
                 }
-                .padding(.leading, 2)
-                .fixedSize()
             }
         }
     }
@@ -171,7 +188,7 @@ struct RelayCapsuleView: View {
                 .fill(bg)
             RoundedRectangle(cornerRadius: 9, style: .continuous)
                 .strokeBorder(stroke, lineWidth: 1.3)
-            RelayOpposingArrows(isLive: run.isLive && !isCalm, phase: pulse)
+            RelayOpposingArrows(phase: run.isLive && !isCalm ? pulsePhase : 0)
                 .stroke(tint, style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
                 .frame(width: 15, height: 15)
         }
@@ -184,11 +201,11 @@ struct RelayCapsuleView: View {
 
     private func syncPulse() {
         guard run.isLive, !isCalm else {
-            pulse = false
+            pulsePhase = 0
             return
         }
-        withAnimation(.easeInOut(duration: 1.4).repeatForever(autoreverses: true)) {
-            pulse = true
+        withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: true)) {
+            pulsePhase = 1
         }
     }
 
@@ -212,15 +229,19 @@ struct RelayCapsuleView: View {
     }
 }
 
-/// Opposing arrows matching `a19` `relaySVG`, gently sliding in opposite directions while live.
+/// Opposing arrows matching `a19` `relaySVG` with animatable continuous glide phase (`0...1`).
 nonisolated private struct RelayOpposingArrows: Shape {
-    let isLive: Bool
-    let phase: Bool
+    var phase: CGFloat
+
+    var animatableData: CGFloat {
+        get { phase }
+        set { phase = newValue }
+    }
 
     func path(in rect: CGRect) -> Path {
         let sx = rect.width / 18.0
         let sy = rect.height / 18.0
-        let shift: CGFloat = isLive ? (phase ? 1.8 * sx : -1.0 * sx) : 0
+        let shift: CGFloat = (-1.0 + 2.8 * phase) * sx
         return Path { p in
             // Top outgoing arrow (→)
             p.move(to: CGPoint(x: 2.5 * sx + shift, y: 6 * sy))
@@ -243,6 +264,7 @@ nonisolated private struct RelayOpposingArrows: Shape {
 private struct RelayDrawerSheet: View {
     let run: CoordinatorRelay.Run
     let steps: [RemoteEntry]
+    let stepsByEntry: [Int: [RemoteEntry]]
     @Binding var selectedTab: CoordinatorRelay.Tab
     let link: PhoneLink
     let project: UUID
@@ -250,6 +272,8 @@ private struct RelayDrawerSheet: View {
     let onOpenThread: (UUID) -> Void
     let onClose: () -> Void
 
+    @State private var expandedGroups: Set<String> = []
+    @State private var expandedHandoffs: Set<Int> = []
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var isCalm
 
@@ -303,7 +327,7 @@ private struct RelayDrawerSheet: View {
                             timelineRow(handoff)
                         }
                     }
-                    if !steps.isEmpty {
+                    if !steps.isEmpty, expandedGroups.isEmpty, expandedHandoffs.isEmpty {
                         StepsView(steps: steps, media: media)
                             .padding(.top, 8)
                             .padding(.horizontal, 6)
@@ -336,84 +360,193 @@ private struct RelayDrawerSheet: View {
 
     @ViewBuilder private func groupRow(_ group: CoordinatorRelay.ThreadGroup) -> some View {
         let openable = group.threadID.flatMap(reachableThread)
-        let content = HStack(alignment: .center, spacing: 10) {
-            VStack(alignment: .leading, spacing: 4) {
-                threadPill(name: group.fullName, status: group.status)
-                Text(verbatim: group.previewText)
-                    .font(.system(.caption, design: .rounded, weight: .semibold))
-                    .foregroundStyle(Color.inkSoft)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.leading)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-
-            HStack(spacing: 5) {
-                Text(verbatim: group.countBadge)
-                    .font(.system(.caption2, design: .monospaced, weight: .semibold))
-                    .foregroundStyle(Color.inkSoft)
-                if openable != nil {
-                    PenMark(.next, side: 12, weight: 2.4)
-                        .foregroundStyle(Color.inkSoft.opacity(0.75))
+        let isOpen = expandedGroups.contains(group.id)
+        let safeID = group.id.replacingOccurrences(of: ":", with: ".").replacingOccurrences(of: "|", with: ".")
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .center, spacing: 8) {
+                Button {
+                    withAnimation(Feel.quiet.moving(isCalm) ?? .fade) {
+                        expandedGroups.formSymmetricDifference([group.id])
+                    }
+                } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        threadPill(name: group.fullName, status: group.status)
+                        Text(verbatim: group.previewText)
+                            .font(.system(.caption, design: .rounded, weight: .semibold))
+                            .foregroundStyle(Color.inkSoft)
+                            .lineLimit(isOpen ? nil : 2)
+                            .multilineTextAlignment(.leading)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(.rect)
                 }
+                .buttonStyle(.pressRow)
+                .accessibilityIdentifier("aere.relay.drawer.group.\(safeID).toggle")
+                .accessibilityLabel(group.spokenSummary)
+                .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
+                .accessibilityHint(isOpen ? "Hides handoff details" : "Shows full handoff details")
+
+                VStack(alignment: .trailing, spacing: 6) {
+                    Text(verbatim: group.countBadge)
+                        .font(.system(.caption2, design: .monospaced, weight: .semibold))
+                        .foregroundStyle(Color.inkSoft)
+                    if let openable {
+                        Button {
+                            onOpenThread(openable)
+                        } label: {
+                            HStack(spacing: 3) {
+                                Text("Open")
+                                    .font(.caption2.weight(.bold))
+                                PenMark(.next, side: 10, weight: 2.4)
+                            }
+                            .foregroundStyle(Color.ink)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 4)
+                            .background(Color.paper, in: .capsule)
+                            .overlay { Capsule().strokeBorder(Color.line, lineWidth: 1.2) }
+                        }
+                        .buttonStyle(.press)
+                        .accessibilityIdentifier("aere.relay.drawer.group.\(safeID).open")
+                        .accessibilityLabel("Open \(group.fullName)")
+                    }
+                }
+            }
+            if isOpen {
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(group.handoffs) { handoff in
+                        handoffDetailCard(handoff)
+                    }
+                }
+                .padding(.leading, 10)
+                .overlay(alignment: .leading) {
+                    Capsule().fill(Color.line).frame(width: 1.5)
+                }
+                .transition(.opacity)
             }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 9)
-        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-        .contentShape(.rect(cornerRadius: 10, style: .continuous))
-
-        if let openable {
-            Button { onOpenThread(openable) } label: { content }
-                .buttonStyle(.pressRow)
-                .accessibilityHint("Opens thread")
-        } else {
-            content.accessibilityElement(children: .combine)
-        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     @ViewBuilder private func timelineRow(_ handoff: CoordinatorRelay.Handoff) -> some View {
         let openable = handoff.threadID.flatMap(reachableThread)
-        let content = HStack(alignment: .center, spacing: 8) {
-            Text(verbatim: handoff.direction.glyph)
-                .font(.system(.subheadline, design: .monospaced, weight: .semibold))
-                .foregroundStyle(handoff.direction == .outgoing ? Color.stampBlue : Color.inkSoft)
-                .frame(width: 18, alignment: .center)
-            VStack(alignment: .leading, spacing: 2) {
-                timelineText(handoff)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.leading)
-                if !handoff.detail.isEmpty {
-                    Text(verbatim: handoff.detail)
-                        .font(.caption2)
-                        .foregroundStyle(Color.inkSoft)
-                        .lineLimit(1)
+        let isOpen = expandedHandoffs.contains(handoff.id)
+        let entrySteps = stepsByEntry[handoff.entryID] ?? []
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .center, spacing: 8) {
+                Button {
+                    withAnimation(Feel.quiet.moving(isCalm) ?? .fade) {
+                        expandedHandoffs.formSymmetricDifference([handoff.id])
+                    }
+                } label: {
+                    HStack(alignment: .top, spacing: 8) {
+                        Text(verbatim: handoff.direction.glyph)
+                            .font(.system(.subheadline, design: .monospaced, weight: .semibold))
+                            .foregroundStyle(handoff.direction == .outgoing ? Color.stampBlue : Color.inkSoft)
+                            .frame(width: 18, alignment: .center)
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 2) {
+                            timelineText(handoff)
+                                .lineLimit(isOpen ? nil : 2)
+                                .multilineTextAlignment(.leading)
+                            if !handoff.detail.isEmpty, !isOpen {
+                                Text(verbatim: handoff.detail)
+                                    .font(.caption2)
+                                    .foregroundStyle(Color.inkSoft)
+                                    .lineLimit(1)
+                            }
+                            if !handoff.meta.isEmpty {
+                                Text(verbatim: handoff.meta)
+                                    .font(.caption2)
+                                    .foregroundStyle(Color.inkSoft)
+                                    .lineLimit(1)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.pressRow)
+                .accessibilityIdentifier("aere.relay.drawer.timeline.\(handoff.id).toggle")
+                .accessibilityLabel(handoff.spokenSummary)
+                .accessibilityValue(isOpen ? "Expanded" : "Collapsed")
+                .accessibilityHint(isOpen ? "Hides full message" : "Shows full message and steps")
+
+                if let openable {
+                    Button {
+                        onOpenThread(openable)
+                    } label: {
+                        HStack(spacing: 3) {
+                            Text("Open")
+                                .font(.caption2.weight(.bold))
+                            PenMark(.next, side: 10, weight: 2.4)
+                        }
+                        .foregroundStyle(Color.ink)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(Color.paper, in: .capsule)
+                        .overlay { Capsule().strokeBorder(Color.line, lineWidth: 1.2) }
+                    }
+                    .buttonStyle(.press)
+                    .accessibilityIdentifier("aere.relay.drawer.timeline.\(handoff.id).open")
+                    .accessibilityLabel("Open \(handoff.fullName)")
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            if !handoff.meta.isEmpty {
-                Text(verbatim: handoff.meta)
-                    .font(.caption2)
-                    .foregroundStyle(Color.inkSoft)
-                    .lineLimit(1)
-                    .fixedSize()
-            }
-            if openable != nil {
-                PenMark(.next, side: 11, weight: 2.4)
-                    .foregroundStyle(Color.inkSoft.opacity(0.7))
+            if isOpen {
+                VStack(alignment: .leading, spacing: 6) {
+                    if !handoff.detail.isEmpty {
+                        Text(verbatim: handoff.detail)
+                            .font(.subheadline)
+                            .foregroundStyle(Color.ink)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    ForEach(Array(handoff.foldedReplies.enumerated()), id: \.offset) { _, reply in
+                        Text(verbatim: reply)
+                            .font(.footnote)
+                            .foregroundStyle(Color.inkSoft)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if !entrySteps.isEmpty {
+                        StepsView(steps: entrySteps, media: media)
+                    }
+                }
+                .padding(.leading, 26)
+                .transition(.opacity)
             }
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 7)
-        .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
-        .contentShape(.rect(cornerRadius: 8, style: .continuous))
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
 
-        if let openable {
-            Button { onOpenThread(openable) } label: { content }
-                .buttonStyle(.pressRow)
-                .accessibilityHint("Opens thread")
-        } else {
-            content.accessibilityElement(children: .combine)
+    private func handoffDetailCard(_ handoff: CoordinatorRelay.Handoff) -> some View {
+        let entrySteps = stepsByEntry[handoff.entryID] ?? []
+        return VStack(alignment: .leading, spacing: 4) {
+            Text(verbatim: "\(handoff.direction.glyph) \(handoff.lineText)")
+                .font(.caption.weight(.bold))
+                .foregroundStyle(Color.ink)
+            if !handoff.detail.isEmpty {
+                Text(verbatim: handoff.detail)
+                    .font(.footnote)
+                    .foregroundStyle(Color.inkSoft)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            ForEach(Array(handoff.foldedReplies.enumerated()), id: \.offset) { _, reply in
+                Text(verbatim: reply)
+                    .font(.footnote)
+                    .foregroundStyle(Color.inkSoft)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if !entrySteps.isEmpty {
+                StepsView(steps: entrySteps, media: media)
+            }
         }
+        .padding(.vertical, 3)
     }
 
     private func timelineText(_ handoff: CoordinatorRelay.Handoff) -> Text {

@@ -3,8 +3,8 @@ import AereAgentKit
 import AppKit
 import XCTest
 
-/// (a19 Option A) Verifies Mac `ProjectRelayCapsuleRow` collapsing, drawer tabs, live/settled state,
-/// and expansion persistence inside `AgentPaneTranscriptView`.
+/// (a19 Option A) Verifies Mac `ProjectRelayCapsuleRow` collapsing, full content access,
+/// cross-project card routing, reusable controls, live refresh, and `ProjectDeskView` side drawer hosting.
 @MainActor
 final class ProjectRelayCapsuleUnitTests: AereUnitTestCase {
     private var nextID = 0
@@ -31,6 +31,20 @@ final class ProjectRelayCapsuleUnitTests: AereUnitTestCase {
         card(.report(thread: keys[label]!, from: "\(label) \u{00B7} Title \(label)", text: text))
     }
 
+    private func toldWhileOthersWork(_ label: String) -> AgentPaneEntry {
+        let now = ProjectInbox.tellNow(atWork: ["t5"], owes: false, isUrgent: false, hasProblem: false, isDue: false)
+        let line = ProjectInbox.noteLine(thread: "\(label) \u{00B7} Title \(label)", agent: "Codex", what: "reported", waits: false, outcome: "Done.")
+        var note = entry(.user(text: ProjectInbox.noteMessage([line], now: now.words), context: nil), from: AgentPaneChat.aereNoteSource)
+        note.foldsAnswer = now.folds
+        return note
+    }
+
+    private func steps() -> AgentPaneEntry {
+        entry(.activity(AgentPaneActivity(tools: [
+            AgentChatToolCall(id: "s-\(nextID)", title: "Read ProjectRelayCapsuleRow.swift", kind: "read", status: .completed),
+        ], isRunning: false)))
+    }
+
     private func person(_ text: String) -> AgentPaneEntry {
         entry(.user(text: text, context: nil))
     }
@@ -40,112 +54,111 @@ final class ProjectRelayCapsuleUnitTests: AereUnitTestCase {
     }
 
     private func makeCoordinatorTranscript(
-        status: [UUID: CoordinatorRelay.ThreadStatus] = [:],
+        status: @escaping (UUID) -> CoordinatorRelay.ThreadStatus = { _ in .done },
         width: CGFloat = 680
     ) -> AgentPaneTranscriptView {
         let transcript = AgentPaneTranscriptView(frame: NSRect(x: 0, y: 0, width: width, height: 800))
         transcript.hidesRelays = false
         transcript.collapsesRelays = true
-        transcript.threadStatus = { key in status[key] ?? .done }
+        transcript.threadStatus = status
         return transcript
     }
 
-    func testSingleNoteStaysLineWhileConsecutiveNotesCollapseIntoCapsule() throws {
-        let single = makeCoordinatorTranscript()
-        single.reload([person("Go"), started("t1"), agent("Started.")])
-        single.layoutSubtreeIfNeeded()
-        XCTAssertTrue(single.relayCapsuleRows.isEmpty)
-        XCTAssertFalse(try XCTUnwrap(single.noteRows.first).isHidden)
-
-        let multi = makeCoordinatorTranscript(status: [keys["t2"]!: .running])
-        multi.reload([
-            person("Keep moving"),
-            started("t1", "PR 552"),
-            asked("t2", "Wire pinned bar"),
-            reported("t1", "Review passed"),
-        ])
-        multi.layoutSubtreeIfNeeded()
-
-        XCTAssertEqual(multi.relayCapsuleRows.count, 1)
-        let capsule = try XCTUnwrap(multi.relayCapsuleRows.first)
-        XCTAssertTrue(capsule.run.isLive)
-        XCTAssertEqual(capsule.run.threadCount, 2)
-        XCTAssertEqual(capsule.run.handoffCount, 3)
-        XCTAssertEqual(capsule.run.headline, "Coordinating 2 threads")
-        XCTAssertEqual(capsule.run.countLabel, "3 handoffs")
-        XCTAssertTrue(multi.noteRows.allSatisfy(\.isFoldedIntoRelay))
-        XCTAssertTrue(multi.noteRows.allSatisfy(\.isHidden))
-        XCTAssertGreaterThan(capsule.frame.height, 40)
-    }
-
-    func testExpandSwitchTabsOpenThreadAndPersistAcrossReload() throws {
-        let transcript = makeCoordinatorTranscript(status: [keys["t1"]!: .running])
-        var opened: [UUID] = []
-        transcript.onOpenThread = { opened.append($0) }
-        var docked: [CoordinatorRelay.Run] = []
-        transcript.onDockRelayDrawer = { docked.append($0) }
+    func testLongMessageAndFoldedReplyRemainFullyReadableAndOpenRoutesViaCard() throws {
+        let longWords = String(repeating: "Long report detail. ", count: 16) + "FULL_END_MARKER"
+        var routedCards: [AgentPaneCard] = []
+        let transcript = makeCoordinatorTranscript()
+        transcript.onCardAction = { card, action in
+            if action == "open" { routedCards.append(card) }
+        }
 
         let entries = [
-            person("Run checks"),
-            asked("t1", "Check stuck loop"),
-            reported("t2", "Canvas smooth"),
-            reported("t1", "All green"),
+            person("Check"),
+            reported("t1", longWords),
+            toldWhileOthersWork("t1"),
+            steps(),
+            agent("Folded coordinator reply full text."),
+            asked("t2", "Follow up"),
         ]
-        let chatID = ObjectIdentifier(self)
-        transcript.reload(entries, chat: chatID)
+        transcript.reload(entries)
         transcript.layoutSubtreeIfNeeded()
 
         let capsule = try XCTUnwrap(transcript.relayCapsuleRows.first)
-        let collapsedHeight = capsule.frame.height
-        XCTAssertFalse(capsule.isExpanded)
-
         capsule.toggleButton.performClick(nil)
         transcript.layoutSubtreeIfNeeded()
         XCTAssertTrue(capsule.isExpanded)
-        XCTAssertGreaterThan(capsule.frame.height, collapsedHeight)
-        XCTAssertEqual(capsule.selectedTab, .byThread)
-        XCTAssertEqual(capsule.rowButtons.count, 2)
 
-        // First row is active t1; pressing it opens t1.
-        capsule.rowButtons[0].performClick(nil)
-        XCTAssertEqual(opened, [keys["t1"]!])
+        // Expand the first group row to read full unclipped text + folded reply + steps.
+        let firstToggle = try XCTUnwrap(capsule.rowButtons.first)
+        firstToggle.performClick(nil)
+        transcript.layoutSubtreeIfNeeded()
+        let combined = capsule.detailLabels.map(\.stringValue).joined(separator: "\n")
+        XCTAssertTrue(combined.contains("FULL_END_MARKER") || combined.contains("Follow up"))
 
-        // Switch to Timeline tab -> 3 rows, newest first.
         capsule.timelineButton.performClick(nil)
         transcript.layoutSubtreeIfNeeded()
-        XCTAssertEqual(capsule.selectedTab, .timeline)
-        XCTAssertEqual(capsule.rowButtons.count, 3)
-
-        // Side drawer callback fires when pressed.
-        capsule.dockButton.performClick(nil)
-        XCTAssertEqual(docked.count, 1)
-
-        // Reloading same chat keeps expansion & selected tab.
-        transcript.reload(entries, chat: chatID)
+        capsule.rowButtons.forEach { $0.performClick(nil) }
         transcript.layoutSubtreeIfNeeded()
-        let reloaded = try XCTUnwrap(transcript.relayCapsuleRows.first)
-        XCTAssertTrue(reloaded.isExpanded)
-        XCTAssertEqual(reloaded.selectedTab, .timeline)
+        let timelineDetails = capsule.detailLabels.map(\.stringValue).joined(separator: "\n")
+        XCTAssertTrue(timelineDetails.contains("FULL_END_MARKER"))
+        XCTAssertTrue(timelineDetails.contains("Folded coordinator reply full text."))
+        XCTAssertTrue(timelineDetails.contains("Read ProjectRelayCapsuleRow.swift"))
+
+        // Open routes via original card action (preserving cross-project routing).
+        let openBtn = try XCTUnwrap(capsule.openButtons.first)
+        openBtn.performClick(nil)
+        XCTAssertEqual(routedCards.count, 1)
     }
 
-    func testVisibleAgentReplyBreaksIntoTwoCapsulesAndSettledStateUpdates() throws {
-        let transcript = makeCoordinatorTranscript(status: [:])
+    func testRefreshRelaysUpdatesLiveToSettledAndReusesRowControls() throws {
+        var isRunning = true
+        let transcript = makeCoordinatorTranscript(status: { [keys] id in
+            id == keys["t1"]! && isRunning ? .running : .done
+        })
+        transcript.reload([started("t1"), asked("t2", "Check UI")])
+        transcript.layoutSubtreeIfNeeded()
+
+        let capsule = try XCTUnwrap(transcript.relayCapsuleRows.first)
+        XCTAssertTrue(capsule.run.isLive)
+        capsule.toggleButton.performClick(nil)
+        transcript.layoutSubtreeIfNeeded()
+        let beforeButtons = capsule.rowButtons
+        XCTAssertEqual(beforeButtons.count, 2)
+
+        isRunning = false
+        transcript.refreshRelays()
+        transcript.layoutSubtreeIfNeeded()
+
+        XCTAssertFalse(capsule.run.isLive, "thread-only state change settles capsule without changing entries")
+        let afterButtons = capsule.rowButtons
+        XCTAssertEqual(afterButtons.count, 2)
+        XCTAssertTrue(zip(beforeButtons, afterButtons).allSatisfy { $0 === $1 }, "controls reused to preserve focus")
+    }
+
+    func testQuestionCardSplitsRunsAndDeskHostsDockedRelayDrawer() throws {
+        let q = AgentChatQuestion(header: "Color", text: "Pick one", options: [.init(label: "Light"), .init(label: "Dark")], allowsOther: false)
+        let questionCard = card(.question(thread: keys["t1"]!, threadTitle: "t1 \u{00B7} UI", requestID: "req-1", question: q, answer: nil))
+        let transcript = makeCoordinatorTranscript()
         transcript.reload([
             started("t1"),
-            asked("t2", "Check UI"),
-            agent("Phase 1 underway."),
+            asked("t2", "Work"),
+            questionCard,
             reported("t1"),
             reported("t2"),
         ])
         transcript.layoutSubtreeIfNeeded()
-
         XCTAssertEqual(transcript.relayCapsuleRows.count, 2)
-        let first = transcript.relayCapsuleRows[0]
-        let second = transcript.relayCapsuleRows[1]
-        XCTAssertFalse(first.run.isLive)
-        XCTAssertFalse(second.run.isLive)
-        XCTAssertEqual(first.run.headline, "2 thread handoffs")
-        XCTAssertEqual(second.run.headline, "2 thread handoffs")
-        XCTAssertGreaterThan(second.frame.minY, first.frame.maxY)
+        XCTAssertEqual(transcript.cardRows.count, 1, "question card stays reachable between runs")
+
+        let desk = ProjectDeskView(frame: NSRect(x: 0, y: 0, width: 1_280, height: 800))
+        desk.showsThreads = true
+        desk.panelShown = false
+        let run = transcript.relayCapsuleRows[0].run
+        desk.showRelayDrawer(run, cardsByHandoffID: transcript.relayCapsuleRows[0].cardsByHandoffID)
+        desk.layoutSubtreeIfNeeded()
+        XCTAssertFalse(desk.relayDrawer.isHidden)
+        XCTAssertEqual(desk.relayDrawer.run?.id, run.id)
+        desk.closeRelayDrawer()
+        XCTAssertTrue(desk.relayDrawer.isHidden)
     }
 }

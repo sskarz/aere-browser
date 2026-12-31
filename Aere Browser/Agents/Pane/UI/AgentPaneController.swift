@@ -1049,6 +1049,14 @@ final class AgentPaneController {
             if thread.lastTurnFailed { return .failed }
             return .done
         }
+        if !isThreadPane {
+            pane.transcript.onDockRelayDrawer = { [weak self] run, cards in
+                self?.browser?.openRelayDrawer(run, cardsByHandoffID: cards)
+            }
+            pane.transcript.onRelayRunUpdated = { [weak self] run, cards in
+                self?.browser?.refreshRelayDrawer(run: run, cardsByHandoffID: cards)
+            }
+        }
         // (PR 4) The coordinator chat's header and cards.
         pane.transcript.onCardAction = { [weak self] card, action in self?.cardAction(card, action) }
         pane.transcript.onCardWords = { [weak self] card, words in self?.cardWords(card, words) }
@@ -1115,6 +1123,12 @@ final class AgentPaneController {
         // (Project Spaces, step 1) Memory got tight or eased, or a turn ended: what the waiting chats say changes.
         observers.append(center.addObserver(forName: AgentRunSlots.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.refreshPhase() }
+        })
+        observers.append(center.addObserver(forName: ProjectSpaces.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.chat?.isCoordinator == true else { return }
+                self.view?.transcript.refreshRelays()
+            }
         })
         observers.append(center.addObserver(forName: AgentSession.currentTabDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.refreshSessions() }

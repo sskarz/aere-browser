@@ -49,7 +49,7 @@ struct ChatView: View {
         /// Nil: its Mac doesn't say that line yet.
         let row: PhoneChatRow?
         /// Collapsed coordinator↔thread relay capsule (`a19` Option A).
-        var relay: (run: CoordinatorRelay.Run, steps: [RemoteEntry], gap: Double)?
+        var relay: (run: CoordinatorRelay.Run, steps: [RemoteEntry], stepsByEntry: [Int: [RemoteEntry]], gap: Double)?
         var gap: Double { relay?.gap ?? row?.gap ?? 22 }
         var entry: RemoteEntry? { if case .entry(let entry, _)? = row?.kind { entry } else { nil } }
     }
@@ -59,6 +59,7 @@ struct ChatView: View {
         let display = PhoneChatRow.displayItems(
             from: rows,
             inCoordinator: there.state.isCoordinator,
+            projectScope: project.uuidString,
             threadStatus: { id in
                 let group = link.thread(id)?.group
                 return CoordinatorRelay.ThreadStatus.from(remoteGroup: group)
@@ -69,8 +70,8 @@ struct ChatView: View {
             switch item {
             case .row(let row):
                 return Row(id: .entry(row.id), row: row)
-            case .relay(let id, let run, _, let gap, let steps):
-                return Row(id: .relay(id), row: nil, relay: (run, steps, gap))
+            case .relay(let id, let run, _, let gap, let steps, let stepsByEntry):
+                return Row(id: .relay(id), row: nil, relay: (run, steps, stepsByEntry, gap))
             }
         }
         var one = isBefore ? app.wentOn[chat] : chat
@@ -485,7 +486,7 @@ struct ChatView: View {
                 Group {
                     if case .pickUp(let next) = row.id { pickUp(row.entry, in: next, of: there) }
                     else if let relay = row.relay {
-                        RelayCapsuleView(run: relay.run, steps: relay.steps, link: link, project: project, media: ChatMedia(link: link, chat: there.id))
+                        RelayCapsuleView(run: relay.run, steps: relay.steps, stepsByEntry: relay.stepsByEntry, link: link, project: project, media: ChatMedia(link: link, chat: there.id))
                     } else if let row = row.row { self.row(row, in: there) }
                 }
                 .padding(.top, row.gap)

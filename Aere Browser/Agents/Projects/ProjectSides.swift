@@ -348,6 +348,10 @@ final class ProjectDeskView: FlippedDrawnView {
     let threadsPanel = ProjectThreadsPanel(frame: .zero)
     /// (Screen and terminal) The chat's or project's terminals, under the chat.
     let terminal = TerminalDrawer(frame: .zero)
+    /// (a19 Option A) Dockable side drawer for inspecting a coordinator Ink Relay Capsule.
+    let relayDrawer = ProjectRelayDrawerView(frame: .zero)
+    private(set) var relayDrawerRunID: Int?
+    var showsRelayDrawer: Bool { relayDrawerRunID != nil }
     /// "Archived · Unarchive" under the header of an archived project.
     let archivedStrip = ProjectArchivedStrip(frame: .zero)
     /// The page is a project's (header and panel); false: a plain chat filling the window.
@@ -425,13 +429,31 @@ final class ProjectDeskView: FlippedDrawnView {
         column.addSubview(heading)
         column.addSubview(collapseButton)
         pagesToggle.onPress = { [weak self] in self?.setColumnExpanded(true, animated: true) }
-        [header, archivedStrip, terminal, column, pagesToggle, threadsPanel].forEach(addSubview)
+        [header, archivedStrip, terminal, column, pagesToggle, relayDrawer, threadsPanel].forEach(addSubview)
+        relayDrawer.isHidden = true
         terminal.onHeight = { [weak self] in self?.needsLayout = true }
         updatePagesToggle()
         refreshVisibility()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    func showRelayDrawer(_ run: CoordinatorRelay.Run, cardsByHandoffID: [Int: AgentPaneCard] = [:]) {
+        relayDrawerRunID = run.id
+        relayDrawer.show(run, cardsByHandoffID: cardsByHandoffID)
+        refreshVisibility()
+    }
+
+    func refreshRelayDrawer(run: CoordinatorRelay.Run, cardsByHandoffID: [Int: AgentPaneCard] = [:]) {
+        guard relayDrawerRunID == run.id else { return }
+        relayDrawer.show(run, cardsByHandoffID: cardsByHandoffID)
+    }
+
+    func closeRelayDrawer() {
+        guard relayDrawerRunID != nil else { return }
+        relayDrawerRunID = nil
+        refreshVisibility()
+    }
 
     /// Expands or collapses the "Pages it opened" column. Collapsing leaves the compact toggle chip while tabs remain.
     func setColumnExpanded(_ expanded: Bool, animated: Bool = false) {
@@ -589,6 +611,7 @@ final class ProjectDeskView: FlippedDrawnView {
         viewer?.isHidden = showsOnlyPanel
         column.isHidden = !showsColumn || viewer != nil || showsOnlyPanel
         pagesToggle.isHidden = !showsPagesChip || viewer != nil || showsOnlyPanel
+        relayDrawer.isHidden = !showsRelayDrawer || !showsThreads || viewer != nil || showsOnlyPanel
         needsLayout = true
         needsDisplay = true
     }
@@ -641,7 +664,13 @@ final class ProjectDeskView: FlippedDrawnView {
         terminal.frame = NSRect(x: 0, y: bottom, width: room, height: below)
         let overlayOpen = threadsPanel.isOverlay
         let visibleRoom = overlayOpen ? max(0, min(room, threadsPanel.frame.minX)) : room
-        let columnWidth = showsColumn && viewer == nil && !overlayOpen ? min(Self.columnWidth, room * 0.35) : 0
+        let relayWidth = (!relayDrawer.isHidden && room >= 620) ? ProjectRelayDrawerView.width : 0
+        let contentRoom = max(0, room - relayWidth)
+        if !relayDrawer.isHidden {
+            let drawW = relayWidth > 0 ? relayWidth : min(ProjectRelayDrawerView.width, room)
+            relayDrawer.frame = NSRect(x: room - drawW, y: top, width: drawW, height: max(0, bottom - top))
+        }
+        let columnWidth = showsColumn && viewer == nil && !overlayOpen ? min(Self.columnWidth, contentRoom * 0.35) : 0
         let responder = window?.firstResponder as? NSView
         let hideColumn = columnWidth == 0 || showsOnlyPanel
         let chipSize = pagesToggle.preferredSize
@@ -652,7 +681,7 @@ final class ProjectDeskView: FlippedDrawnView {
         column.isHidden = hideColumn
         pagesToggle.isHidden = !showChip
         if let chatView, chatView.superview === self {
-            chatView.frame = NSRect(x: 0, y: top, width: room - columnWidth, height: max(0, bottom - top))
+            chatView.frame = NSRect(x: 0, y: top, width: contentRoom - columnWidth, height: max(0, bottom - top))
             (chatView as? AgentPaneView)?.coveredTrailing = overlayOpen ? max(0, chatView.frame.maxX - threadsPanel.frame.minX) : 0
         }
         if showChip {
