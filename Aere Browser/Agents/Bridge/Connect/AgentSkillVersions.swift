@@ -54,6 +54,8 @@ nonisolated enum AgentSkillVersions {
             "bb5bab1eacb1f0e44eca4f04da3ae2e26d8a07e5cb3a9f87f536312cbf62fb6b",  // Threads and other chats write to projects too
             "73b2ce36c6f30a1ff780017512f40412bcc7e30cafada73e0a8728c6c61f7a2c",  // No limit on how many threads
             "85bc3e98fb043b55b9997650b8fc6ca5e96b54a4daf2abb10c57cd8de49e6ae1",  // Says nothing of a limit, there is none
+            "92216c79d6f2ee8b8f23782ce74feb3f94c66d95166af799d93781a3a2e76c54",  // PR 534: notify_person, list_threads(models: true)
+            "2b2e688fa548dfbc892a47b04ef1c7667215735c49a948032f066c999a7f55d8",  // PR 534 + restored thread-safety wording
         ],
         "aere-artifacts": [
             "2019799b6f84f69cdc51ccd4f207dcf46ad62050b971b97dbf12bf44bdb8146e",
@@ -62,11 +64,13 @@ nonisolated enum AgentSkillVersions {
             "a8af1558c892b6cbd2eb798db4d5b7e39a5cdd0962e13feb33ad1e2e367ce663",  // Slides
             "39eee49a415a75ec1044171bf48398d754a99d44682a841cf89d1bee71b281f7",  // A new one can be built on an earlier one, no house style
             "49740c0f1bd8f91b0ebf0018cd1dc5da39ce840692652512e9e625d866b30f52",  // The same, without how much of a file comes at once
+            "8d160f456f647bf496ce976f4f7af3183863290785b3c7f73bdda2c62e94a6cb",  // PR 527: unified interactive canvas, design.json page tabs
         ],
         "aere-artifacts/designs.md": [
             "367ed9dd0365515467dca2a64f1766b689eee74f200f1df3f7cfc416ddd7b5cf",
             "529d177abe5e2fa95b1144ad495013f6750bae5d27a39586e92b01e92df3288e",  // Slides
             "29ee66ed5d225a0bcc6345592cdb0a1aa78eba20eda34c3a1bc6c8775dbb3293",  // No house style
+            "7fe518c5b1fdfedc7004df0d89fb0090aaa5b5ed8b6b59c8ceed8aa8873f1006",  // PR 527: unified interactive canvas, design.json page tabs
         ],
         "aere-memory": [
             "643323f1c21ea60876d7209e5c2e1481c0491e4577eabc44a024fc61b14f176b",
