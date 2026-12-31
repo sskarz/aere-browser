@@ -798,7 +798,12 @@ enum ProjectMCPTools {
         }
         // "project_folder": right in the folders only when the project doesn't require own copy;
         // "own_copy": a copy of each git folder; otherwise each folder's own mode.
-        let (place, notice) = await ProjectSpaces.workplaceSaying(for: project, ownCopy: ownCopy, allowFolderOverride: false)
+        let place: AgentChatWorkplace
+        let notice: String?
+        switch await ProjectSpaces.resolveWorkplace(for: project, ownCopy: ownCopy, allowFolderOverride: false) {
+        case .failure(let refusal): return .failure(Refusal(text: refusal.message))
+        case .success(let resolved): (place, notice) = resolved
+        }
         // (2026-12-18, thread safety) Uncommitted changes in the real folder that the thread's copy won't have.
         let stale = await ProjectThreadSafety.staleStart(for: place)
         // (Review) The call may have been cancelled, the coordinator ended or the project changed while Aere looked.

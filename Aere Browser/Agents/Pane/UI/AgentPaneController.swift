@@ -1492,17 +1492,27 @@ final class AgentPaneController {
             let space = browser?.currentSpace.id
             pendingStarts += 1
             Task { [weak self] in
-                var (place, notice) = await ProjectSpaces.workplaceSaying(
+                let resolved = await ProjectSpaces.resolveWorkplace(
                     for: current,
                     ownCopy: picked.map { $0.mode != .sameFolder },
                     allowFolderOverride: picked?.mode == .sameFolder
                 )
+                self?.pendingStarts -= 1
+                guard let self else { return }
+                var place: AgentChatWorkplace
+                var notice: String?
+                switch resolved {
+                case .failure(let refusal):
+                    if isNewChatBox { self.putCarriedAttachmentsBy() }
+                    self.browser?.rootView.pageNotice.show(refusal.message, kind: .problem)
+                    return
+                case .success(let value):
+                    (place, notice) = value
+                }
                 if let picked, picked.mode == .sameFolder, let pickedFolder = picked.folder {
                     place = .sameFolder(pickedFolder)
                     notice = nil
                 }
-                self?.pendingStarts -= 1
-                guard let self else { return }
                 // (2026-12-16, review) The person closed the project, or went to another Space, meanwhile: an empty box
                 // isn't started any more, and a thread with a message starts out of sight. Neither opens the project again.
                 let isStillHere = self.currentProjectSpaceID == current.id && self.browser?.currentSpace.id == space
@@ -2292,6 +2302,27 @@ final class AgentPaneController {
     /// How the agent is to work in the folder that is still being looked at.
     private var nextMode = AgentChatWorkplace.Mode.ownCopy
 
+    /// When the window's active profile changes, decides whether an established active plain chat
+    /// must give way to the active profile's last used plain chat (or `nil` for a fresh box).
+    static func switchedSpaceReplacement(
+        for activeChat: AgentPaneChat?,
+        in chats: [AgentPaneChat],
+        activeProfile: UUID?
+    ) -> (shouldReplace: Bool, replacement: AgentPaneChat?) {
+        guard let activeChat, activeChat.projectSpaceID == nil,
+              !belongsToProfile(activeChat, activeProfile: activeProfile) else {
+            return (false, nil)
+        }
+        return (true, lastUsedChat(in: chats, activeProfile: activeProfile) { $0.projectSpaceID == nil })
+    }
+
+    static func historyActiveProfile(chat: AgentPaneChat?, currentSpaceProfile: UUID?) -> UUID? {
+        if let projectID = chat?.projectSpaceID {
+            return chat?.profileID ?? AereProjects.project(projectID)?.profileID ?? currentSpaceProfile
+        }
+        return currentSpaceProfile ?? chat?.profileID
+    }
+
     /// (Play-test) The window switched Space, or a Space became / stopped being / changed its project: a picker on
     /// screen follows at once (it used to keep showing the last Space's folder until the pane was reopened).
     func projectContextChanged() {
@@ -2313,6 +2344,11 @@ final class AgentPaneController {
         } else if let chat, Self.shouldRestartEmptyBox(chat, forProfile: profile) {
             // (2026-12-25) For another profile's too, as it was set: it would go on with that one's sign-ins and memory.
             restartNewChatAsSet()
+        } else {
+            let swap = Self.switchedSpaceReplacement(for: chat, in: chats, activeProfile: profile)
+            if swap.shouldReplace {
+                select(swap.replacement)
+            }
         }
     }
 
@@ -4866,7 +4902,7 @@ final class AgentPaneController {
         // listing it; a name the person gave a chat wins over the agent's title for it.
         // Filter out sessions known to belong to another profile (sessions created outside Aere stay visible).
         let kind = chat?.choice.kind
-        let activeProfile = chat?.profileID ?? browser?.currentSpace.profileID
+        let activeProfile = Self.historyActiveProfile(chat: chat, currentSpaceProfile: browser?.currentSpace.profileID)
         // (Looked up once: the list can be long, and the menu is made again with every change.)
         let savedRecords = kind.map { AgentPaneChat.savedRecords(of: $0) } ?? []
         let saved = kind == nil ? nil : Dictionary(savedRecords.map { ($0.sessionID, $0) }, uniquingKeysWith: { first, _ in first })

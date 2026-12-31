@@ -313,6 +313,74 @@ final class ProjectThreadSafetyUnitTests: AereUnitTestCase {
         XCTAssertEqual(receivedPlace?.mode, .ownCopy)
         let reply = ((response["content"] as? [[String: Any]])?.first?["text"] as? String) ?? ""
         XCTAssertTrue(reply.contains("own copy"), reply)
+
+        // Freshly initialized git repo with NO commits: locked `.ownCopy` refuses instead of falling back to the real checkout.
+        let emptyRepo = root.appendingPathComponent("empty-repo", isDirectory: true)
+        try manager.createDirectory(at: emptyRepo, withIntermediateDirectories: true)
+        let initEmpty = Process()
+        initEmpty.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+        initEmpty.currentDirectoryURL = emptyRepo
+        initEmpty.arguments = ["init"]
+        try initEmpty.run()
+        initEmpty.waitUntilExit()
+        XCTAssertEqual(initEmpty.terminationStatus, 0)
+
+        let emptyProject = AereProjects.create(
+            name: "NoCommits",
+            icon: .stamp(.star, .ink),
+            folders: [.init(path: emptyRepo.path, mode: .ownCopy, isGit: true)],
+            coordinator: .codex,
+            profileID: project.profileID
+        )
+        defer { if AereProjects.project(emptyProject.id) != nil { AereProjects.delete(emptyProject.id) } }
+        let emptyResolved = await ProjectSpaces.resolveWorkplace(for: emptyProject, ownCopy: false)
+        if case .success(let value) = emptyResolved {
+            XCTFail("expected refusal for locked no-commit repo, got \(value)")
+        }
+        let emptySaying = await ProjectSpaces.workplaceSaying(for: emptyProject, ownCopy: false)
+        XCTAssertEqual(emptySaying.place.mode, .none, "never fall back to real checkout")
+        receivedPlace = nil
+        let emptyMCP = await ProjectMCPTools.startThreadTool(
+            from: coordinator, in: emptyProject.id,
+            ["agent": "codex", "task": "Inspect files", "pass_on": "none", "workplace": "project_folder"]
+        )
+        XCTAssertEqual(emptyMCP["isError"] as? Bool, true)
+        XCTAssertNil(receivedPlace, "thread must not start in the real checkout")
+
+        // Reduced workbench (1 missing + 1 locked no-commit repo) also refuses; explicit override keeps BOTH notices.
+        let missing = root.appendingPathComponent("gone", isDirectory: true)
+        let reducedLocked = AereProject(
+            id: UUID(), profileID: project.profileID, name: "ReducedLocked", icon: .stamp(.star, .ink),
+            folders: [
+                .init(path: missing.path, mode: .ownCopy, isGit: true),
+                .init(path: emptyRepo.path, mode: .ownCopy, isGit: true),
+            ],
+            coordinator: .codex
+        )
+        if case .success(let value) = await ProjectSpaces.resolveWorkplace(for: reducedLocked, ownCopy: false) {
+            XCTFail("expected refusal for reduced locked workbench, got \(value)")
+        }
+        let reducedAllowed = await ProjectSpaces.resolveWorkplace(for: reducedLocked, ownCopy: false, allowFolderOverride: true)
+        if case .success(let resolved) = reducedAllowed {
+            XCTAssertEqual(resolved.place.mode, .sameFolder)
+            XCTAssertTrue(resolved.notice?.contains("isn't there any more") == true, resolved.notice ?? "")
+            XCTAssertTrue(resolved.notice?.contains("no saved versions yet") == true, resolved.notice ?? "")
+        } else {
+            XCTFail("expected success when override is explicitly allowed")
+        }
+
+        // Workbench with locked `.ownCopy` folder whose stored `isGit` is false refuses instead of linking it.
+        let badMetaMulti = AereProject(
+            id: UUID(), profileID: project.profileID, name: "BadMeta", icon: .stamp(.star, .ink),
+            folders: [
+                .init(path: repo.path, mode: .ownCopy, isGit: false),
+                .init(path: plain.path, mode: .inPlace, isGit: false),
+            ],
+            coordinator: .codex
+        )
+        if case .success(let value) = await ProjectSpaces.resolveWorkplace(for: badMetaMulti, ownCopy: false) {
+            XCTFail("expected refusal for locked folder with isGit == false, got \(value)")
+        }
     }
 }
 

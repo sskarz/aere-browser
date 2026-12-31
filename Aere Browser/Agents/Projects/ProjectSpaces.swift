@@ -224,38 +224,87 @@ enum ProjectSpaces {
         return (.ownCopy(of: root), nil)
     }
 
-    /// (Agents redesign PR 3) Where a new thread of `project` works: its scratch folder (no folders), its one folder's
-    /// own copy or the folder itself (`ownCopy` nil: the folder's mode), or a workbench holding all its folders.
-    /// `allowFolderOverride`: false by default so callers such as `start_thread` cannot downgrade a folder configured
-    /// as `.ownCopy` to `.inPlace`; only an explicit choice by the person in the UI sets it to true.
-    static func workplaceSaying(for project: AereProject, ownCopy: Bool? = nil,
-                                allowFolderOverride: Bool = false) async -> (place: AgentChatWorkplace, notice: String?) {
-        func wantsOwnCopy(for folder: AereProject.Folder) -> Bool {
-            if folder.mode == .ownCopy && !allowFolderOverride { return true }
-            return ownCopy ?? (folder.mode == .ownCopy)
+    struct WorkplaceRefusal: Error, Equatable {
+        var message: String
+    }
+
+    /// Strict workplace resolver for a project. When a folder configured as `.ownCopy` cannot be supplied as an
+    /// isolated copy (missing git repo, git check failed, no commits yet, or stored `isGit == false`) and
+    /// `allowFolderOverride` is false, this returns `.failure` instead of falling back to the real checkout.
+    static func resolveWorkplace(for project: AereProject, ownCopy: Bool? = nil,
+                                 allowFolderOverride: Bool = false) async -> Result<(place: AgentChatWorkplace, notice: String?), WorkplaceRefusal> {
+        func combine(_ first: String?, _ second: String?) -> String? {
+            let parts = [first, second].compactMap { $0 }
+            return parts.isEmpty ? nil : parts.joined(separator: " ")
         }
+        func resolveFolder(_ folder: AereProject.Folder, prefixNotice: String? = nil) async -> Result<(place: AgentChatWorkplace, notice: String?), WorkplaceRefusal> {
+            let locked = folder.mode == .ownCopy && !allowFolderOverride
+            let wantsCopy = locked ? true : (ownCopy ?? (folder.mode == .ownCopy))
+            if locked {
+                guard case .project(let root) = await kind(of: folder.url) else {
+                    return .failure(.init(message: "\(folder.name) is set to its own copy, but git couldn't open it. Fix the folder or switch it to \"In this folder\" explicitly."))
+                }
+                if await AgentWorktrees.hasNoCommitsYet(root) {
+                    return .failure(.init(message: "\(folder.name) is set to its own copy, but it has no commits yet, so Aere can't make a copy. Commit first or switch it to \"In this folder\" explicitly."))
+                }
+                return .success((.ownCopy(of: root), prefixNotice))
+            }
+            let found = await workplaceSaying(for: folder.url, ownCopy: wantsCopy)
+            return .success((found.place, combine(prefixNotice, found.notice)))
+        }
+
         switch project.folders.count {
         case 0:
             // (2026-12-18, thread safety) Each thread its own scratch folder, inside the project's (the coordinator's).
-            guard let scratch = AereProjects.threadScratch(for: project, create: false) ?? AereProjects.scratchFolder(for: project) else { return (.none, nil) }
-            return (.sameFolder(scratch), nil)
+            guard let scratch = AereProjects.threadScratch(for: project, create: false) ?? AereProjects.scratchFolder(for: project) else {
+                return .success((.none, nil))
+            }
+            return .success((.sameFolder(scratch), nil))
         case 1:
             let folder = project.folders[0]
             guard AgentWorkplaceMemory.isFolder(folder.path) else {
-                return (.none, "\(folder.name) isn't there any more, so this thread has no folder. Change it in the project's Folders….")
+                return .success((.none, "\(folder.name) isn't there any more, so this thread has no folder. Change it in the project's Folders…."))
             }
-            return await workplaceSaying(for: folder.url, ownCopy: wantsOwnCopy(for: folder))
+            return await resolveFolder(folder)
         default:
             let present = project.folders.filter { AgentWorkplaceMemory.isFolder($0.path) }
             let missing = project.folders.count - present.count
             let notice = missing == 0 ? nil : missing == 1 ? "One of the project's folders isn't there any more, so this thread works without it."
                 : "\(missing) of the project's folders aren't there any more, so this thread works without them."
             if present.count == 1 {
-                return (await workplaceSaying(for: present[0].url, ownCopy: wantsOwnCopy(for: present[0])).place, notice)
+                return await resolveFolder(present[0], prefixNotice: notice)
             }
-            if present.isEmpty { return (.none, notice) }
-            let parts = present.map { AgentChatWorkplace.Part(folder: $0.url.standardizedFileURL, ownCopy: wantsOwnCopy(for: $0) && $0.isGit) }
-            return (.workbench(parts, project: project.name), notice)
+            if present.isEmpty { return .success((.none, notice)) }
+            var parts: [AgentChatWorkplace.Part] = []
+            for folder in present {
+                let locked = folder.mode == .ownCopy && !allowFolderOverride
+                let wantsCopy = locked ? true : (ownCopy ?? (folder.mode == .ownCopy))
+                if locked {
+                    guard folder.isGit, case .project(let root) = await kind(of: folder.url) else {
+                        return .failure(.init(message: "\(folder.name) is set to its own copy, but git couldn't open it. Fix the folder or switch it to \"In this folder\" explicitly."))
+                    }
+                    if await AgentWorktrees.hasNoCommitsYet(root) {
+                        return .failure(.init(message: "\(folder.name) is set to its own copy, but it has no commits yet, so Aere can't make a copy. Commit first or switch it to \"In this folder\" explicitly."))
+                    }
+                    parts.append(AgentChatWorkplace.Part(folder: folder.url.standardizedFileURL, ownCopy: true))
+                } else {
+                    parts.append(AgentChatWorkplace.Part(folder: folder.url.standardizedFileURL, ownCopy: wantsCopy && folder.isGit))
+                }
+            }
+            return .success((.workbench(parts, project: project.name), notice))
+        }
+    }
+
+    /// (Agents redesign PR 3) Where a new thread of `project` works: its scratch folder (no folders), its one folder's
+    /// own copy or the folder itself (`ownCopy` nil: the folder's mode), or a workbench holding all its folders.
+    /// `allowFolderOverride`: false by default so callers such as `start_thread` cannot downgrade a folder configured
+    /// as `.ownCopy` to `.inPlace`; only an explicit choice by the person in the UI sets it to true.
+    /// When a locked `.ownCopy` folder cannot be supplied as a copy, returns `(.none, refusal.message)`.
+    static func workplaceSaying(for project: AereProject, ownCopy: Bool? = nil,
+                                allowFolderOverride: Bool = false) async -> (place: AgentChatWorkplace, notice: String?) {
+        switch await resolveWorkplace(for: project, ownCopy: ownCopy, allowFolderOverride: allowFolderOverride) {
+        case .success(let resolved): return resolved
+        case .failure(let refusal): return (.none, refusal.message)
         }
     }
 

@@ -259,5 +259,28 @@ extension AgentPaneUnitTests {
         XCTAssertFalse(AgentPaneController.shouldRestartEmptyBox(emptyB, forProfile: profileB))
         XCTAssertFalse(AgentPaneController.shouldRestartEmptyBox(plainA, forProfile: profileB))
         XCTAssertFalse(AgentPaneController.shouldRestartEmptyBox(makeChat(profile: profileA, project: projectA.id), forProfile: profileB))
+
+        // switchedSpaceReplacement & historyActiveProfile (switching Spaces with an established plain chat active)
+        let swapToExisting = AgentPaneController.switchedSpaceReplacement(for: plainA, in: [plainA, plainBNewer], activeProfile: profileB)
+        XCTAssertTrue(swapToExisting.shouldReplace)
+        XCTAssertTrue(swapToExisting.replacement === plainBNewer)
+
+        let swapToFreshBox = AgentPaneController.switchedSpaceReplacement(for: plainA, in: [plainA], activeProfile: profileB)
+        XCTAssertTrue(swapToFreshBox.shouldReplace)
+        XCTAssertNil(swapToFreshBox.replacement)
+
+        let keepSameProfile = AgentPaneController.switchedSpaceReplacement(for: plainBNewer, in: [plainA, plainBNewer], activeProfile: profileB)
+        XCTAssertFalse(keepSameProfile.shouldReplace)
+
+        let keepProjectChat = AgentPaneController.switchedSpaceReplacement(for: projAChat, in: [projAChat, plainBNewer], activeProfile: profileB)
+        XCTAssertFalse(keepProjectChat.shouldReplace)
+
+        XCTAssertEqual(AgentPaneController.historyActiveProfile(chat: plainA, currentSpaceProfile: profileB), profileB,
+                       "plain chat history follows the active Space's profile")
+        XCTAssertEqual(AgentPaneController.historyActiveProfile(chat: plainA, currentSpaceProfile: nil), profileA)
+        XCTAssertEqual(AgentPaneController.historyActiveProfile(chat: projAChat, currentSpaceProfile: profileB), profileA,
+                       "project chat history follows its project's profile even when chat.profileID is nil")
+        let projAWithProfile = makeChat(profile: profileA, project: projectA.id, resumeID: "pja2")
+        XCTAssertEqual(AgentPaneController.historyActiveProfile(chat: projAWithProfile, currentSpaceProfile: profileB), profileA)
     }
 }
