@@ -247,6 +247,19 @@ final class ArtifactPhase2UnitTests: AereUnitTestCase {
         XCTAssertEqual(ArtifactSpecStore.load(for: project).source, .none)
     }
 
+    func testRepoConfigRejectsSymlinkedProjectRoot() throws {
+        let outside = scratch.appendingPathComponent("outside-root", isDirectory: true)
+        let outsideAere = outside.appendingPathComponent(".aere", isDirectory: true)
+        try FileManager.default.createDirectory(at: outsideAere, withIntermediateDirectories: true)
+        try Data(#"{"design":{"surfaces":["Escaped"]}}"#.utf8).write(to: outsideAere.appendingPathComponent("artifacts.json"))
+
+        let symlinkRoot = scratch.appendingPathComponent("repo-root-link")
+        try FileManager.default.createSymbolicLink(at: symlinkRoot, withDestinationURL: outside)
+        let project = makeProject(folder: symlinkRoot)
+
+        XCTAssertEqual(ArtifactSpecStore.load(for: project).source, .none)
+    }
+
     // MARK: Coverage evaluation
 
     func testCoverageMatchesCoversDialsFrameNamesHTMLMarkersAndMarkdownHeadings() {
@@ -325,6 +338,25 @@ final class ArtifactPhase2UnitTests: AereUnitTestCase {
         let malformed = String(repeating: "<div role=\"tab\" ", count: 2_000)
         let malformedCoverage = ArtifactSpecEvaluator.evaluate(ArtifactKindSpec(surfaces: ["Settings"]), kind: .design, files: ["bad.html": Data(malformed.utf8)])
         XCTAssertEqual(malformedCoverage.matched, 0)
+
+        // Truncated opening tag without '>' must not satisfy requirements.
+        let truncated = #"<div data-surface="Truncated""#
+        let truncatedCoverage = ArtifactSpecEvaluator.evaluate(ArtifactKindSpec(surfaces: ["Truncated"]), kind: .design, files: ["trunc.html": Data(truncated.utf8)])
+        XCTAssertEqual(truncatedCoverage.matched, 0)
+
+        // Commented or scripted prefers-color-scheme must not satisfy dark mode; CSS comments must not either.
+        let fakeScheme = """
+        <html><head><style>/* @media (prefers-color-scheme: dark) {} */</style></head>
+        <body><!-- prefers-color-scheme: dark --><script>const m = "prefers-color-scheme: dark";</script></body></html>
+        """
+        let schemeCoverage = ArtifactSpecEvaluator.evaluate(ArtifactKindSpec(modes: ["dark"]), kind: .design, files: ["scheme.html": Data(fakeScheme.utf8)])
+        XCTAssertEqual(schemeCoverage.matched, 0)
+
+        // Deeply nested distinct custom elements with role="tab" stay strictly O(n) via bounded capture stack.
+        let nestedOpen = (0..<500).map { "<x-\($0) role=\"tab\">" }.joined()
+        let nestedClose = (0..<500).reversed().map { "</x-\($0)>" }.joined()
+        let nestedCoverage = ArtifactSpecEvaluator.evaluate(ArtifactKindSpec(surfaces: ["NestedLabel"]), kind: .design, files: ["nested.html": Data((nestedOpen + "NestedLabel" + nestedClose).utf8)])
+        XCTAssertLessThanOrEqual(nestedCoverage.matched, 1)
     }
 
     // MARK: Factual vs require_override mode
@@ -382,13 +414,13 @@ final class ArtifactPhase2UnitTests: AereUnitTestCase {
 
         let allowedEdit = await run("edit_artifact", chat, [
             "artifact": "a2",
-            "note": String(repeating: "very long ordinary note ", count: 8),
+            "note": String(repeating: "very long ordinary note ", count: 8) + " (skipped spec: still drafting)",
             "skip_spec_reason": "still drafting",
             "edits": [["old_text": "Sketch.", "new_text": "Updated."]],
         ])
         XCTAssertFalse(allowedEdit.isError, allowedEdit.text)
         let v2 = try XCTUnwrap(AereArtifacts.version(2, of: saved.id))
-        XCTAssertTrue(v2.note.contains("(skipped spec: still drafting)"), v2.note)
+        XCTAssertTrue(v2.note.hasSuffix("(skipped spec: still drafting)"), v2.note)
 
         // Unchanged save must NOT claim Override recorded.
         let unchangedEdit = await run("update_artifact", chat, [
@@ -474,6 +506,13 @@ final class ArtifactPhase2UnitTests: AereUnitTestCase {
         XCTAssertTrue(store.artifactModel(artID)?.pinned == true)
         let unpinErr = await store.setPinned(artID, false, in: project)
         XCTAssertNil(unpinErr)
+        XCTAssertFalse(store.artifactModel(artID)?.pinned == true)
+
+        // Failed pin edit clears pending state back to authoritative list rather than resurrecting an older pending value.
+        currentPinned = false
+        store.editOverride = { _, _, _ in "network error" }
+        let failErr = await store.setPinned(artID, true, in: project)
+        XCTAssertEqual(failErr, "network error")
         XCTAssertFalse(store.artifactModel(artID)?.pinned == true)
     }
 

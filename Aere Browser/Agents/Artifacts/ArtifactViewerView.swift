@@ -460,6 +460,8 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
             return
         }
         coverageTask?.cancel()
+        coveragePill.show(nil)
+        relayout()
         let (id, number, entry, kind, storage, stamp) = (artifact.id, shown.version, shown.entry, artifact.kind, AereArtifacts.storage, shown.sha256)
         coverageTask = Task { @MainActor [weak self] in
             let evaluated = await Task.detached(priority: .utility) { () -> RemoteArtifactCoverage? in

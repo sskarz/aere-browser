@@ -419,17 +419,16 @@ nonisolated enum ArtifactSpecEvaluator {
                 let low = path.lowercased()
                 let isHTML = low.hasSuffix(".html") || low.hasSuffix(".htm")
                 let isCSS = low.hasSuffix(".css")
-                let isJS = low.hasSuffix(".js")
                 let isMarkdown = low.hasSuffix(".md") || low.hasSuffix(".markdown") || (kind == .doc && low.hasSuffix(".txt"))
-                guard isHTML || isCSS || isJS || isMarkdown else { continue }
+                guard isHTML || isCSS || isMarkdown else { continue }
                 let take = min(data.count, min(maxScanBytesPerFile, maxTotalScanBytes - scannedBytes))
                 scannedBytes += take
                 let text = String(decoding: data.prefix(take), as: UTF8.self)
                 if isMarkdown {
                     extractMarkdown(text, into: &signals)
                 }
-                if isHTML || isCSS || isJS {
-                    extractColorSchemes(text.lowercased(), into: &signals)
+                if isCSS {
+                    extractColorSchemes(strippingCSSComments(text).lowercased(), into: &signals)
                 }
                 if isHTML {
                     extractHTMLSignals(text, into: &signals)
@@ -514,21 +513,51 @@ nonisolated enum ArtifactSpecEvaluator {
             }
         }
 
+        /// Removes CSS `/* ... */` comments in one forward pass so commented schemes are ignored.
+        private static func strippingCSSComments(_ css: String) -> String {
+            let bytes = Array(css.utf8)
+            var out: [UInt8] = []
+            out.reserveCapacity(bytes.count)
+            var i = 0
+            while i < bytes.count {
+                if bytes[i] == 0x2F, i + 1 < bytes.count, bytes[i + 1] == 0x2A { // '/*'
+                    i += 2
+                    while i < bytes.count {
+                        if bytes[i] == 0x2A, i + 1 < bytes.count, bytes[i + 1] == 0x2F { // '*/'
+                            i += 2
+                            break
+                        }
+                        i += 1
+                    }
+                    continue
+                }
+                out.append(bytes[i])
+                i += 1
+            }
+            return String(decoding: out, as: UTF8.self)
+        }
+
         /// Strictly forward-only O(n) HTML tokenizer over UTF-8 bytes.
-        /// Skips HTML comments (`<!-- ... -->`), `<script>...</script>`, and `<style>...</style>` bodies.
+        /// - Skips HTML comments (`<!-- ... -->`) and `<script>` bodies completely.
+        /// - Extracts `prefers-color-scheme` / `color-scheme:` strictly from `<style>` bodies (with CSS comments stripped)
+        ///   and inline `style` attributes.
+        /// - Commits opening-tag attributes only after the closing `>` is observed.
+        /// - Bounds active control-label captures (`maxActiveCaptures`) so deeply nested tags stay strictly O(n).
         private static func extractHTMLSignals(_ html: String, into signals: inout Signals) {
             let bytes = Array(html.utf8)
             let count = bytes.count
             var i = 0
             var skippingRawTag: [UInt8]? = nil // "script" or "style"
+            var currentStyleBytes: [UInt8] = []
 
-            // Stack tracking active <button> / role="tab" plain text captures.
             struct TextCapture {
                 let tag: [UInt8]
                 var depth: Int
                 var text: [UInt8]
             }
             var captures: [TextCapture] = []
+            var captureCountByTag: [[UInt8]: Int] = [:]
+            let maxActiveCaptures = 8
             let maxCaptureBytes = 160
 
             func isASCIIAlpha(_ b: UInt8) -> Bool { (0x41...0x5A).contains(b) || (0x61...0x7A).contains(b) }
@@ -555,24 +584,32 @@ nonisolated enum ArtifactSpecEvaluator {
             }
 
             while i < count {
-                if bytes[i] != 0x3C { // '<'
-                    if skippingRawTag == nil, !captures.isEmpty {
-                        appendCaptureText(bytes[i])
+                // Inside <script> or <style>: ignore everything except closing tag (buffer <style> for scheme scan).
+                if let rawTag = skippingRawTag {
+                    if bytes[i] == 0x3C, i + 2 + rawTag.count < count, bytes[i + 1] == 0x2F, matchesBytes(i + 2, rawTag) {
+                        var j = i + 2 + rawTag.count
+                        if j < count, bytes[j] == 0x3E || isSpace(bytes[j]) {
+                            while j < count, bytes[j] != 0x3E { j += 1 }
+                            i = j < count ? j + 1 : count
+                            if rawTag == styleTag, !currentStyleBytes.isEmpty {
+                                let styleText = String(decoding: currentStyleBytes, as: UTF8.self)
+                                extractColorSchemes(strippingCSSComments(styleText).lowercased(), into: &signals)
+                                currentStyleBytes.removeAll(keepingCapacity: true)
+                            }
+                            skippingRawTag = nil
+                            continue
+                        }
+                    }
+                    if rawTag == styleTag, currentStyleBytes.count < maxScanBytesPerFile {
+                        currentStyleBytes.append(bytes[i])
                     }
                     i += 1
                     continue
                 }
 
-                // Inside <script> or <style>: ignore everything until the matching closing tag.
-                if let rawTag = skippingRawTag {
-                    if i + 2 + rawTag.count < count, bytes[i + 1] == 0x2F, matchesBytes(i + 2, rawTag) {
-                        var j = i + 2 + rawTag.count
-                        if j < count, bytes[j] == 0x3E || isSpace(bytes[j]) {
-                            while j < count, bytes[j] != 0x3E { j += 1 }
-                            i = j < count ? j + 1 : count
-                            skippingRawTag = nil
-                            continue
-                        }
+                if bytes[i] != 0x3C { // '<'
+                    if !captures.isEmpty {
+                        appendCaptureText(bytes[i])
                     }
                     i += 1
                     continue
@@ -610,15 +647,17 @@ nonisolated enum ArtifactSpecEvaluator {
                     while j < count, bytes[j] != 0x3E { j += 1 }
                     i = j < count ? j + 1 : count
                     if !captures.isEmpty {
-                        // Pop matching capture(s) from the top.
-                        for idx in captures.indices.reversed() where captures[idx].tag == tagName {
-                            captures[idx].depth -= 1
-                            if captures[idx].depth <= 0 {
-                                let finished = captures.remove(at: idx)
-                                let text = String(decoding: finished.text, as: UTF8.self)
-                                signals.controls.add(text)
+                        if let active = captureCountByTag[tagName], active > 0 {
+                            for idx in captures.indices.reversed() where captures[idx].tag == tagName {
+                                captures[idx].depth -= 1
+                                if captures[idx].depth <= 0 {
+                                    let finished = captures.remove(at: idx)
+                                    let next = active - 1
+                                    captureCountByTag[tagName] = next > 0 ? next : nil
+                                    signals.controls.add(String(decoding: finished.text, as: UTF8.self))
+                                }
+                                break
                             }
-                            break
                         }
                         appendCaptureText(0x20)
                     }
@@ -640,8 +679,12 @@ nonisolated enum ArtifactSpecEvaluator {
                 var isTabRole = false
                 var isSelfClosing = false
                 var sawTagEnd = false
+                var pendingSurfaces: [String] = []
+                var pendingStates: [String] = []
+                var pendingModes: [String] = []
+                var pendingInlineStyles: [String] = []
 
-                // Parse attributes forward strictly once.
+                // Parse attributes forward strictly once; commit only if `sawTagEnd` is true.
                 while j < count {
                     while j < count, isSpace(bytes[j]) { j += 1 }
                     guard j < count else { break }
@@ -667,7 +710,6 @@ nonisolated enum ArtifactSpecEvaluator {
                         j += 1
                     }
                     if attrName.isEmpty {
-                        // Malformed character inside tag: advance one byte forward.
                         j += 1
                         continue
                     }
@@ -696,10 +738,12 @@ nonisolated enum ArtifactSpecEvaluator {
                     if !attrVal.isEmpty {
                         let value = String(decoding: attrVal, as: UTF8.self)
                         switch key {
-                        case "data-surface": signals.dataSurfaces.add(value)
-                        case "data-state": signals.dataStates.add(value)
+                        case "data-surface": pendingSurfaces.append(value)
+                        case "data-state": pendingStates.append(value)
                         case "data-mode", "data-theme", "data-appearance", "data-scheme", "data-color-scheme":
-                            signals.dataModes.add(value)
+                            pendingModes.append(value)
+                        case "style":
+                            pendingInlineStyles.append(value)
                         case "role":
                             if value.trimmingCharacters(in: .whitespaces).lowercased() == "tab" {
                                 isTabRole = true
@@ -712,16 +756,24 @@ nonisolated enum ArtifactSpecEvaluator {
                 i = j
                 guard sawTagEnd else { break }
 
+                for v in pendingSurfaces { signals.dataSurfaces.add(v) }
+                for v in pendingStates { signals.dataStates.add(v) }
+                for v in pendingModes { signals.dataModes.add(v) }
+                for v in pendingInlineStyles { extractColorSchemes(strippingCSSComments(v).lowercased(), into: &signals) }
+
                 if !isSelfClosing {
                     if tagName == scriptTag || tagName == styleTag {
                         skippingRawTag = tagName
+                        currentStyleBytes.removeAll(keepingCapacity: true)
                         continue
                     }
                     if tagName == buttonTag || isTabRole {
-                        if let existing = captures.lastIndex(where: { $0.tag == tagName }) {
+                        if let active = captureCountByTag[tagName], active > 0,
+                           let existing = captures.lastIndex(where: { $0.tag == tagName }) {
                             captures[existing].depth += 1
-                        } else {
+                        } else if captures.count < maxActiveCaptures {
                             captures.append(TextCapture(tag: tagName, depth: 1, text: []))
+                            captureCountByTag[tagName, default: 0] += 1
                         }
                     } else if !captures.isEmpty {
                         appendCaptureText(0x20)
@@ -832,11 +884,11 @@ enum ArtifactSpecStore {
         return lines.isEmpty ? nil : lines.joined(separator: "\n")
     }
 
-    /// Directory-descriptor anchored, bounded read that rejects symlinks on EVERY path component
-    /// (both intermediate directories like `.aere` and the target file) and rejects hard links or oversized files.
+    /// Directory-descriptor anchored, bounded read that rejects symlinks at the configured root
+    /// directory and every relative path component (`.aere`, `artifacts.json`), plus hard links or oversized files.
     nonisolated static func readRelativeBoundedFile(base: URL, components: [String], limit: Int = maxFileBytes) -> Data? {
         guard !components.isEmpty else { return nil }
-        var currentFD = open(base.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        var currentFD = open(base.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard currentFD >= 0 else { return nil }
         var baseStat = stat()
         guard fstat(currentFD, &baseStat) == 0, baseStat.st_mode & S_IFMT == S_IFDIR else {

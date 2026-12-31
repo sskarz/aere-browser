@@ -86,7 +86,8 @@ final class RemoteArtifactStore {
     /// Own design change IDs so an echo from the host does not reload the active canvas.
     private var ownChanges: Set<UUID> = []
     /// Optimistic pin state while a remote `.pin` request is in flight or awaiting inventory echo.
-    private var pendingPins: [UUID: Bool] = [:]
+    private var pendingPins: [UUID: (token: Int, value: Bool)] = [:]
+    private var nextPinToken = 0
     /// Per-artifact state generation; bumped on authoritative invalidation (`evict`, removal, stamp change) so stale info and thumb replies are ignored.
     private var stateGenerations: [UUID: Int] = [:]
     /// Separate request sequences so a lazy thumbnail fetch never cancels a valid same-stamp metadata refresh.
@@ -256,7 +257,7 @@ final class RemoteArtifactStore {
                 madeBy: entry.by,
                 maker: entry.by.isEmpty ? "on \(machineName)" : "by \(entry.by)",
                 thumbnail: entry.picture,
-                isPinned: pendingPins[entry.id] ?? entry.isPinned
+                isPinned: pendingPins[entry.id]?.value ?? entry.isPinned
             )
         })
     }
@@ -387,7 +388,7 @@ final class RemoteArtifactStore {
         model.latestVersion = latest
         model.thumbnail = thumbCache.object(forKey: id as NSUUID)?.data
         model.updatedAt = listItem?.changed ?? info?.versions?.first?.made ?? model.updatedAt
-        model.pinned = pendingPins[id] ?? listItem?.isPinned ?? (info?.pinned == true)
+        model.pinned = pendingPins[id]?.value ?? listItem?.isPinned ?? (info?.pinned == true)
         return model
     }
 
@@ -664,12 +665,14 @@ final class RemoteArtifactStore {
 
     func setPinned(_ id: UUID, _ pinned: Bool, in place: UUID) async -> String? {
         guard canPinArtifacts else { return "Update Aere on \(machineName) to pin artifacts." }
-        let previousPending = pendingPins[id]
-        pendingPins[id] = pinned
+        nextPinToken += 1
+        let token = nextPinToken
+        pendingPins[id] = (token, pinned)
         NotificationCenter.default.post(name: Self.changed, object: self, userInfo: ["artifact": id, "project": place])
         let problem = await performEdit(.pin(pinned), artifact: id, in: place)
+        guard pendingPins[id]?.token == token else { return problem }
         if let problem {
-            pendingPins[id] = previousPending
+            pendingPins[id] = nil
             NotificationCenter.default.post(name: Self.changed, object: self, userInfo: ["artifact": id, "project": place])
             return problem
         }
@@ -728,7 +731,7 @@ final class RemoteArtifactStore {
         var invalidated: [UUID] = []
         var toRefetch: [RemoteArtifactItem] = []
         for entry in entries {
-            if pendingPins[entry.id] == entry.isPinned { pendingPins[entry.id] = nil }
+            if pendingPins[entry.id]?.value == entry.isPinned { pendingPins[entry.id] = nil }
             if let failed = failedThumbStamps[entry.id], failed != entry.picture {
                 failedThumbStamps[entry.id] = nil
             }

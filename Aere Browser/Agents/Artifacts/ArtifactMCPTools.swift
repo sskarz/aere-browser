@@ -370,9 +370,11 @@ enum ArtifactMCPTools {
     private static func noteWithSkip(_ note: String, reason: String) -> String {
         let clippedReason = AereArtifacts.clip(reason, maxSkipReasonInNote)
         let suffix = " (skipped spec: \(clippedReason))"
-        if note.contains(suffix) { return AereArtifacts.clip(note, ArtifactLimits.noteCharacters) }
         let room = max(0, ArtifactLimits.noteCharacters - suffix.count)
-        let base = AereArtifacts.clip(note, room)
+        var base = AereArtifacts.clip(note, room)
+        while base.hasSuffix(suffix) {
+            base = AereArtifacts.clip(String(base.dropLast(suffix.count)), room)
+        }
         return base + suffix
     }
 
