@@ -360,7 +360,7 @@ final class RemoteArtifactStoreUnitTests: AereUnitTestCase {
         XCTAssertTrue(html.contains("base-uri 'self' \(origin)"), html)
         XCTAssertFalse(html.contains("base-uri 'none'"), html)
         XCTAssertFalse(html.contains("cdn.jsdelivr.net"), html)
-        XCTAssertTrue(html.contains("screens/main.html"), html)
+        XCTAssertTrue(html.contains("screens/main.html") || html.contains(#"screens\/main.html"#), html)
 
         // Fallback path (no typed design state available) still upgrades the legacy wrapper meta CSP.
         store.fetchOverride = { ask, _ in

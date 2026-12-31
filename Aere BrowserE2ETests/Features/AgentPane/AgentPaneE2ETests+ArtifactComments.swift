@@ -152,7 +152,7 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(viewer.canvasMode, .interact)
         XCTAssertEqual(AereArtifacts.artifact(rig.artifact.id)?.latestVersion, 1)
         let storedHTML = String(decoding: ArtifactFiles.data(rig.artifact.id, version: 1, file: "index.html", storage: AereArtifacts.storage) ?? Data(), as: UTF8.self)
-        XCTAssertFalse(storedHTML.contains("PWNED"))
+        XCTAssertEqual(storedHTML, Self.hostilePage, "subframe bridge message must not modify stored artifact content")
 
         // Edit mode pauses scripts cleanly (allow-same-origin ONLY, no allow-scripts).
         viewer.setCanvasMode(.edit)
