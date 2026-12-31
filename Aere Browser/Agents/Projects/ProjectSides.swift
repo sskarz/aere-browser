@@ -340,6 +340,7 @@ final class ProjectDeskView: FlippedDrawnView {
     var lastCancelCount: Int?
     /// Whether the "Pages it opened" column is currently expanded. Defaults to false (compact chip only).
     private(set) var isColumnExpanded = false
+    private var inLayoutFocusHandoff = false
     private(set) var tabRows: [ProjectTabRowView] = []
     /// (Agent experience PR A) A project's page: the 56 pt header across the chat, and the right panel (Threads,
     /// Context) whose tab row shares the header's band (design.md "The project page").
@@ -459,6 +460,14 @@ final class ProjectDeskView: FlippedDrawnView {
         guard let window else { return }
         if !pagesToggle.isHidden {
             window.makeFirstResponder(pagesToggle)
+        } else if threadsPanel.isOverlay, !threadsPanel.isHidden {
+            if !threadsPanel.panelButton.isHiddenOrHasHiddenAncestor, window.makeFirstResponder(threadsPanel.panelButton) {
+                return
+            }
+            if !threadsPanel.search.isHiddenOrHasHiddenAncestor, window.makeFirstResponder(threadsPanel.search) {
+                return
+            }
+            window.makeFirstResponder(threadsPanel)
         } else if let composer = (chatView as? AgentPaneView)?.composer, !composer.isHiddenOrHasHiddenAncestor {
             window.makeFirstResponder(composer)
         } else if let chatView, !chatView.isHidden {
@@ -633,10 +642,14 @@ final class ProjectDeskView: FlippedDrawnView {
         let overlayOpen = threadsPanel.isOverlay
         let visibleRoom = overlayOpen ? max(0, min(room, threadsPanel.frame.minX)) : room
         let columnWidth = showsColumn && viewer == nil && !overlayOpen ? min(Self.columnWidth, room * 0.35) : 0
-        column.isHidden = columnWidth == 0 || showsOnlyPanel
+        let responder = window?.firstResponder as? NSView
+        let hideColumn = columnWidth == 0 || showsOnlyPanel
         let chipSize = pagesToggle.preferredSize
         let chipFits = !overlayOpen || visibleRoom >= chipSize.width + 28
         let showChip = showsPagesChip && viewer == nil && !showsOnlyPanel && chipFits
+        let focusWasHidden = (responder === pagesToggle && !showChip)
+            || (responder?.isDescendant(of: column) == true && hideColumn)
+        column.isHidden = hideColumn
         pagesToggle.isHidden = !showChip
         if let chatView, chatView.superview === self {
             chatView.frame = NSRect(x: 0, y: top, width: room - columnWidth, height: max(0, bottom - top))
@@ -646,6 +659,11 @@ final class ProjectDeskView: FlippedDrawnView {
             let chipTop = top + (showsThreads ? 10 : AgentPaneView.tabHeaderHeight + 10)
             let chipX = max(12, visibleRoom - chipSize.width - 14)
             pagesToggle.frame = NSRect(x: chipX, y: chipTop, width: chipSize.width, height: chipSize.height)
+        }
+        if focusWasHidden, !inLayoutFocusHandoff {
+            inLayoutFocusHandoff = true
+            defer { inLayoutFocusHandoff = false }
+            transferFocusOutOfPagesControls()
         }
         guard columnWidth > 0 else { return }
         column.frame = NSRect(x: room - columnWidth, y: top, width: columnWidth, height: max(0, bottom - top))

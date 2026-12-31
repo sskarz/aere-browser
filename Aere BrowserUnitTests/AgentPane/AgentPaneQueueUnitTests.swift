@@ -1385,6 +1385,37 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
         XCTAssertTrue(settled, "client completion clears background/goal state")
     }
 
+    /// (PR 548 re-review #1) While Stop is pending on an unsolicited goal turn, synthetic inactivity timeout must not
+    /// settle Stop or clear `worksInBackground`; only client completion does.
+    func testStopPendingIgnoresSyntheticInactivityUntilClientCompletion() async {
+        let oldStale = AgentPaneChat.agentTurnStaleAfter
+        AgentPaneChat.agentTurnStaleAfter = .milliseconds(80)
+        defer { AgentPaneChat.agentTurnStaleAfter = oldStale }
+
+        let agent = FakeAgent()
+        let chat = await runningChat(.claude, steering: .none, agent: agent)
+        agent.end(.success(.endTurn))
+        let ready = await until { chat.phase == .ready }
+        XCTAssertTrue(ready)
+
+        agent.say(.background(tasks: 0, inTurn: true))
+        let inGoal = await until { chat.worksInBackground }
+        XCTAssertTrue(inGoal)
+
+        chat.cancel()
+        let forwarded = await until { agent.cancels >= 1 }
+        XCTAssertTrue(forwarded)
+
+        // Wait well past agentTurnStaleAfter: synthetic inactivity must NOT settle pending Stop.
+        try? await Task.sleep(for: .milliseconds(250))
+        XCTAssertTrue(chat.worksInBackground, "inactivity timeout must not settle Stop without client completion")
+
+        // Real client completion settles it cleanly.
+        agent.say(.background(tasks: 0, inTurn: false))
+        let settled = await until { !chat.worksInBackground }
+        XCTAssertTrue(settled, "real client completion settles pending Stop")
+    }
+
     /// (Finding 2) Stop must never cancel or clear another session matched only by the display-only latest-caller PID heuristic.
     func testStopDoesNotTouchUnownedSessionMatchedByLatestCallerPID() async {
         let agent = FakeAgent()

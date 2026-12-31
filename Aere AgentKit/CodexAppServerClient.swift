@@ -1587,6 +1587,7 @@ public actor CodexAppServerClient: AgentChatClient {
                 }
                 if active.id == root { return }
             }
+            guard isThisThread(params) else { return }
             ownTurnID = id
             continuation.yield(.background(tasks: 0, inTurn: true))
         case "skills/changed":
@@ -1682,7 +1683,7 @@ public actor CodexAppServerClient: AgentChatClient {
                 if earlyCompletions.count >= 16 { earlyCompletions.removeAll() }
                 earlyCompletions[completed] = done
             }
-            if let own = ownTurnID, completed == own {
+            if isThisThread(params), let own = ownTurnID, completed == own {
                 ownTurnID = nil
                 if activeTurn == nil { forgetCommands() }
                 continuation.yield(.background(tasks: 0, inTurn: false))

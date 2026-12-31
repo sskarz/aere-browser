@@ -4726,8 +4726,12 @@ final class AgentPaneChat {
         endsQuietCommandTurn = false
     }
 
-    /// The agent said what it still does outside a prompt.
-    private func backgroundChanged(tasks: Int, inTurn: Bool) {
+    /// The agent said what it still does outside a prompt (`fromClient: false` for the inactivity watchdog).
+    private func backgroundChanged(tasks: Int, inTurn: Bool, fromClient: Bool = true) {
+        if !fromClient && backgroundStopPending {
+            // Inactivity timeout must not settle a pending Stop without client completion.
+            return
+        }
         // (PR 2) A turn the agent starts on its own (Codex working toward a /goal) answers in a reply of its own. Not
         // while our own turn runs: Claude Code says it's in a turn for every prompt too, and its reply stays one row.
         // (Review) Also once this turn's end marker came, though its answer isn't handled yet: the goal's turn follows.
@@ -4737,7 +4741,7 @@ final class AgentPaneChat {
         if agentInTurn, !inTurn { lastWordsAt = nil }
         agentInTurn = inTurn
         if phase == .ready { scheduleRest() }
-        if backgroundStopPending, tasks == 0, !inTurn, backgroundHold == .none, phase == .ready || phase == .resting {
+        if fromClient, backgroundStopPending, tasks == 0, !inTurn, backgroundHold == .none, phase == .ready || phase == .resting {
             backgroundStopPending = false
             finishActivity()
             settleTurnTools(failed: true)
@@ -4812,7 +4816,7 @@ final class AgentPaneChat {
                 let limit = self.hasOpenStep ? Self.maxBackgroundWait : Self.agentTurnStaleAfter
                 let left = limit - (ContinuousClock.now - self.lastEventAt)
                 if left <= .zero {
-                    self.backgroundChanged(tasks: self.backgroundTasks, inTurn: false)
+                    self.backgroundChanged(tasks: self.backgroundTasks, inTurn: false, fromClient: false)
                     return
                 }
                 // Short sleeps: a step can end in between, and the shorter limit counts then.

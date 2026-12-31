@@ -461,6 +461,54 @@ extension AgentPaneUnitTests {
         XCTAssertFalse(desk.column.isHidden)
     }
 
+    /// (PR 548 re-review #5) Opening or narrowing the Threads overlay while a pages control has focus hands focus
+    /// to a visible overlay control instead of leaving it on a hidden view or a covered composer.
+    func testDeskPagesOverlayHandoffsFocusToVisibleOverlayControl() {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+        let desk = ProjectDeskView(frame: NSRect(x: 0, y: 0, width: 900, height: 600))
+        let chat = AgentPaneView(frame: .zero)
+        desk.host(chat)
+        desk.showsThreads = true
+        desk.panelShown = false
+        window.contentView = desk
+        window.makeKeyAndOrderFront(nil)
+
+        let tab = ProjectSectionModel.Tab(id: UUID(), title: "x.com", isSelected: false)
+        desk.apply(tabs: [tab])
+        desk.layoutSubtreeIfNeeded()
+
+        // Narrow window with overlay hiding the chip: focus on chip transfers to the overlay's visible panelButton.
+        desk.setFrameSize(NSSize(width: 460, height: 600))
+        desk.windowWidthOverride = 900
+        desk.layoutSubtreeIfNeeded()
+        XCTAssertFalse(desk.pagesToggle.isHidden)
+        XCTAssertTrue(window.makeFirstResponder(desk.pagesToggle))
+        desk.panelShown = true
+        desk.layoutSubtreeIfNeeded()
+        XCTAssertTrue(desk.threadsPanel.isOverlay)
+        XCTAssertTrue(desk.pagesToggle.isHidden)
+        XCTAssertTrue(window.firstResponder === desk.threadsPanel.panelButton,
+                      "opening narrow overlay must transfer focus from hidden chip to a visible overlay control")
+        XCTAssertFalse(window.firstResponder === chat.composer, "must not focus a composer covered by the overlay")
+
+        // Expanding in a wide window, focusing collapseButton, then narrowing into overlay hands focus to overlay control.
+        desk.panelShown = false
+        desk.setFrameSize(NSSize(width: 1200, height: 600))
+        desk.windowWidthOverride = 1200
+        desk.layoutSubtreeIfNeeded()
+        desk.setColumnExpanded(true, animated: false)
+        desk.layoutSubtreeIfNeeded()
+        XCTAssertTrue(window.makeFirstResponder(desk.collapseButton))
+        desk.panelShown = true
+        desk.setFrameSize(NSSize(width: 460, height: 600))
+        desk.windowWidthOverride = 900
+        desk.layoutSubtreeIfNeeded()
+        XCTAssertTrue(desk.column.isHidden)
+        XCTAssertTrue(window.firstResponder === desk.threadsPanel.panelButton,
+                      "narrowing into overlay must transfer focus from hidden column to a visible overlay control")
+        window.orderOut(nil)
+    }
+
     func testTabRowCustomAccessibilityActionClosesTab() {
         let tab = ProjectSectionModel.Tab(id: UUID(), title: "docs.example", isSelected: false)
         let row = ProjectTabRowView(tab: tab, closes: true, showsCloseAlways: false)
