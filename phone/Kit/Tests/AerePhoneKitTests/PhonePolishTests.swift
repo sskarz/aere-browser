@@ -259,11 +259,6 @@ final class PhonePolishTests: XCTestCase {
         mac[\.chats] = [chat: makeChat(with: makeContextFreeAsk())]
         let macs = try makeMacs(mac)
 
-        // Default requires owner confirmation and fails closed with zero answers sent.
-        let defaultOutcome = await macs.allowOnce(makeAlert(mac), within: 5)
-        guard case .needsReview = defaultOutcome else { return XCTFail("Expected needsReview, got \(defaultOutcome)") }
-        XCTAssertTrue(sentAnswers(in: mac).isEmpty)
-
         // Enabled confirmation in background refuses without waking the Mac or sending anything.
         let bgOutcome = await macs.allowOnce(
             makeAlert(mac),
@@ -274,6 +269,11 @@ final class PhonePolishTests: XCTestCase {
         )
         guard case .needsReview = bgOutcome else { return XCTFail("Expected needsReview, got \(bgOutcome)") }
         XCTAssertEqual(mac.connections, 0)
+        XCTAssertTrue(sentAnswers(in: mac).isEmpty)
+
+        // Default requires owner confirmation and fails closed with zero answers sent.
+        let defaultOutcome = await macs.allowOnce(makeAlert(mac), within: 5)
+        guard case .needsReview = defaultOutcome else { return XCTFail("Expected needsReview, got \(defaultOutcome)") }
         XCTAssertTrue(sentAnswers(in: mac).isEmpty)
 
         // Cancelled confirmation (.no) -> zero answers sent.
