@@ -98,14 +98,13 @@ final class Beta60UXKitTests: XCTestCase {
 
     func testReplyDecodedSanitizesMultilineBidiControlsAndOversizedClusters() throws {
         let combiningFlood = "e" + String(repeating: "\u{0301}", count: 250)
-        let rawJSON = """
-        {
-          "messageID": 4,
-          "speaker": "Claude\n\u{202E}Code\u{0007}\u{2066}",
-          "excerpt": "line 1\u{2028}line 2\u{200F}\u{202E} \(combiningFlood) tail"
-        }
-        """
-        let decoded = try JSONDecoder().decode(AgentMessageReply.self, from: Data(rawJSON.utf8))
+        let payload: [String: Any] = [
+            "messageID": 4,
+            "speaker": "Claude\n\u{202E}Code\u{0007}\u{2066}",
+            "excerpt": "line 1\u{2028}line 2\u{200F}\u{202E} \(combiningFlood) tail",
+        ]
+        let rawData = try JSONSerialization.data(withJSONObject: payload)
+        let decoded = try JSONDecoder().decode(AgentMessageReply.self, from: rawData)
         XCTAssertFalse(decoded.speaker.contains("\n"))
         XCTAssertFalse(decoded.speaker.contains("\u{202E}"))
         XCTAssertFalse(decoded.speaker.contains("\u{2066}"))

@@ -74,10 +74,14 @@ final class Beta60UXUnitTests: AereUnitTestCase {
         let roundTripped = RemoteIn.entry(decodedWire)
         XCTAssertEqual(roundTripped.replyTo, reply)
 
-        let stored = ProjectChatStore.stored([localEntry])
-        XCTAssertEqual(stored.first?.replyTo, reply)
+        let targetEntry = AgentPaneEntry(id: 42, kind: .agent(text: "First line\n\nSecond line with   spaces"))
+        let stored = ProjectChatStore.stored([targetEntry, localEntry])
+        let expectedStoredReply = AgentMessageReply(messageID: 0, speaker: reply.speaker, excerpt: reply.excerpt)
+        XCTAssertEqual(stored.count, 2)
+        XCTAssertEqual(stored[1].replyTo, expectedStoredReply)
         let restored = ProjectChatStore.kinds(stored)
-        XCTAssertEqual(restored.first?.replyTo, reply)
+        XCTAssertEqual(restored[1].replyTo, expectedStoredReply)
+        XCTAssertEqual(ProjectChatStore.stored([localEntry]).first?.replyTo?.messageID, AgentMessageReply.discardedMessageID)
     }
 
     func testReplyFormattedMessageIsIdempotentAndStripsForDisplay() {
@@ -165,7 +169,7 @@ final class Beta60UXUnitTests: AereUnitTestCase {
             originChat: chatA,
             sameLink: true,
             currentPlace: RemoteChatView.Place(machine: macA, project: project, chat: chatB, isCoordinator: false),
-            currentDraft: "Typing in B",
+            currentText: "Typing in B",
             drafts: &drafts
         )
         XCTAssertNil(awayResult.updatedCurrentText, "must not overwrite visible chat B's composer")
@@ -179,7 +183,7 @@ final class Beta60UXUnitTests: AereUnitTestCase {
             originChat: chatA,
             sameLink: false,
             currentPlace: RemoteChatView.Place(machine: macB, project: project, chat: chatA, isCoordinator: false),
-            currentDraft: "Mac B draft",
+            currentText: "Mac B draft",
             drafts: &drafts
         )
         XCTAssertNil(otherMacResult.updatedCurrentText)
@@ -193,7 +197,7 @@ final class Beta60UXUnitTests: AereUnitTestCase {
             originChat: chatA,
             sameLink: true,
             currentPlace: RemoteChatView.Place(machine: macA, project: project, chat: chatA, isCoordinator: false),
-            currentDraft: "Newer draft",
+            currentText: "Newer draft",
             drafts: &drafts
         )
         XCTAssertEqual(sameResult.updatedCurrentText, "Queued line\nNewer draft")
@@ -213,6 +217,7 @@ final class Beta60UXUnitTests: AereUnitTestCase {
     }
 
     func testStoredAndRestoredRepliesRemapAfterTrimAndDisableDiscardedTargets() {
+        let eOld = AgentPaneEntry(id: 99, kind: .user(text: "Oldest message", context: nil))
         let e0 = AgentPaneEntry(id: 100, kind: .user(text: "Very old message", context: nil))
         let e1 = AgentPaneEntry(id: 101, kind: .agent(text: "Surviving target"))
         var e2 = AgentPaneEntry(id: 102, kind: .user(text: "Replies to surviving", context: nil))
@@ -220,8 +225,8 @@ final class Beta60UXUnitTests: AereUnitTestCase {
         var e3 = AgentPaneEntry(id: 103, kind: .user(text: "Replies to trimmed away", context: nil))
         e3.replyTo = AgentMessageReply(messageID: 100, speaker: "You", excerpt: "Very old message")
 
-        // Limit 4 with trimmed notice at index 0 drops e0 (id 100) and shifts e1 -> 1, e2 -> 2, e3 -> 3.
-        let stored = ProjectChatStore.stored([e0, e1, e2, e3], limit: 4)
+        // Limit 4 with 5 entries puts the trimmed notice at index 0, drops eOld/e0, and shifts e1 -> 1, e2 -> 2, e3 -> 3.
+        let stored = ProjectChatStore.stored([eOld, e0, e1, e2, e3], limit: 4)
         XCTAssertEqual(stored.count, 4)
         XCTAssertEqual(stored[0].type, "notice")
         XCTAssertEqual(stored[2].replyTo?.messageID, 1, "surviving target must remap to new stored index")
