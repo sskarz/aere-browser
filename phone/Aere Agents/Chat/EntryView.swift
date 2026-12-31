@@ -22,11 +22,13 @@ struct EntryView: View {
     var isLive = false
     private let app = AppModel.shared
     @Environment(\.onReply) private var onReply
-    @Environment(\.highlightedEntryID) private var highlightedEntryID
+    @Environment(\.highlightedEntry) private var highlightedEntry
+    @Environment(\.renderedEntryIDs) private var renderedEntryIDs
+    @Environment(\.onJumpToMessage) private var onJumpToMessage
     @Environment(\.accessibilityReduceMotion) private var isCalm
 
     private var media: ChatMedia { ChatMedia(link: link, chat: chat) }
-    private var isHighlighted: Bool { highlightedEntryID == entry.id }
+    private var activePulseToken: Int? { highlightedEntry?.id == entry.id ? highlightedEntry?.token : nil }
 
     private func makeReply(speaker: String, text: String) -> AgentMessageReply? {
         let excerpt = AgentMessageReply.clean(text)
@@ -44,7 +46,7 @@ struct EntryView: View {
 
     var body: some View {
         entryBody
-            .modifier(InkWashPulse(isActive: isHighlighted, isCalm: isCalm))
+            .modifier(InkWashPulse(pulseToken: activePulseToken, isCalm: isCalm))
     }
 
     @ViewBuilder private var entryBody: some View {
@@ -56,19 +58,33 @@ struct EntryView: View {
                            told: PhoneText.pickUp(entry)?.rows() ?? [], earlier: shown?.state.earlier.map { .chat(mac: link.id, project: RemoteWire.noProject, $0) })
             } else if let from = entry.from, from != PhoneChatRow.forwarded {
                 let speaker = RemoteEntry.senderName(from)
+                let resolved = AgentMessageReply.resolveForDisplay(text: entry.text, replyTo: entry.replyTo)
+                let isTargetAvailable = resolved.reply.map { reply in
+                    reply.isNavigable && renderedEntryIDs.contains(reply.messageID)
+                } ?? false
                 VStack(alignment: .leading, spacing: 4) {
                     Text("From \(speaker)").font(.small).soft()
-                    BlocksView(text: entry.text) { replyActs(speaker: speaker, text: entry.text) }
+                    if let reply = resolved.reply, !reply.excerpt.isEmpty {
+                        InkTetherView(
+                            reply: reply,
+                            isTargetAvailable: isTargetAvailable,
+                            alignsLeft: true,
+                            onJump: onJumpToMessage.map { jump in { jump(reply.messageID) } }
+                        )
+                    }
+                    if !resolved.body.isEmpty {
+                        BlocksView(text: resolved.body) { replyActs(speaker: speaker, text: resolved.body) }
+                    }
                 }
-                .swipeToReply(enabled: onReply != nil) {
-                    if let reply = makeReply(speaker: speaker, text: entry.text) { onReply?(reply) }
+                .swipeToReply(enabled: onReply != nil && !resolved.body.isEmpty) {
+                    if let reply = makeReply(speaker: speaker, text: resolved.body) { onReply?(reply) }
                 }
             } else {
                 let sent = media.isShown ? entry.media ?? [] : []
                 let note = ([entry.context].compactMap { $0 } + PhoneText.files(of: entry, showsMedia: media.isShown)).joined(separator: ", ")
                 let resolved = AgentMessageReply.resolveForDisplay(text: entry.text, replyTo: entry.replyTo)
                 let isTargetAvailable = resolved.reply.map { reply in
-                    reply.isNavigable && (link.chats[chat]?.entries.contains { $0.id == reply.messageID } ?? false)
+                    reply.isNavigable && renderedEntryIDs.contains(reply.messageID)
                 } ?? false
                 VStack(alignment: .trailing, spacing: 8) {
                     if !sent.isEmpty { MediaView(names: sent.map(PhoneMediaName.init), from: media, isTrailing: true).padding(.leading, 50) }
@@ -107,6 +123,12 @@ struct EntryView: View {
     }
 }
 
+/// Repeatable highlight identity so tapping the same tether twice restarts the ink-wash pulse.
+struct HighlightedEntry: Equatable {
+    let id: Int
+    let token: Int
+}
+
 extension EnvironmentValues {
     /// The entries whose steps are open in this chat.
     @Entry var openSteps: Binding<Set<Int>> = .constant([])
@@ -116,8 +138,10 @@ extension EnvironmentValues {
     @Entry var onReply: ((AgentMessageReply) -> Void)?
     /// (Beta 60, a6 Option A) Triggered when tapping a quote chip to scroll & highlight the referenced message.
     @Entry var onJumpToMessage: ((Int) -> Void)?
-    /// (Beta 60, a6 Option A) Entry ID briefly highlighted after jumping from a quote chip.
-    @Entry var highlightedEntryID: Int?
+    /// (a9 Option A) Entry ID and pulse token briefly highlighted after jumping from an ink tether.
+    @Entry var highlightedEntry: HighlightedEntry?
+    /// (a9 Option A) Rendered scroll-target entry IDs currently visible in `ChatView`.
+    @Entry var renderedEntryIDs: Set<Int> = []
 }
 
 extension View {
@@ -188,10 +212,11 @@ nonisolated private struct InkTetherTip: Shape {
     }
 }
 
-/// Option A · Ink Tether (`a9`): quiet 1-line plain-text excerpt with a delicate curved ink connector above the user bubble.
+/// Option A · Ink Tether (`a9`): quiet 1-line plain-text excerpt with a delicate curved ink connector above the bubble.
 private struct InkTetherView: View {
     let reply: AgentMessageReply
     let isTargetAvailable: Bool
+    var alignsLeft = false
     var onJump: (() -> Void)?
     @Environment(\.colorScheme) private var scheme
 
@@ -206,40 +231,53 @@ private struct InkTetherView: View {
             : "Replying to \(speakerName): \(reply.excerpt), trimmed"
     }
 
+    private var arrowGlyph: some View {
+        ZStack {
+            if isTargetAvailable {
+                InkTetherCurve()
+                    .stroke(Color.inkSoft.opacity(0.62), style: StrokeStyle(lineWidth: 1.65, lineCap: .round))
+                InkTetherTip()
+                    .stroke(Color.inkSoft.opacity(0.65), style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
+            } else {
+                InkTetherCurve()
+                    .stroke(faintColor, style: StrokeStyle(lineWidth: 1.65, lineCap: .round, dash: [2.5, 3.5]))
+            }
+        }
+        .frame(width: 24, height: 25)
+        .scaleEffect(x: alignsLeft ? -1 : 1, y: 1)
+        .fixedSize()
+        .accessibilityHidden(true)
+    }
+
+    private var pillContent: some View {
+        HStack(spacing: 5.5) {
+            if hasBrandMark {
+                AgentMark(kind: reply.speaker, side: 13)
+                    .saturation(isTargetAvailable ? 1 : 0)
+                    .opacity(isTargetAvailable ? 0.9 : 0.45)
+                    .fixedSize()
+            }
+            excerptText
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .layoutPriority(-1)
+        }
+        .padding(.top, 2)
+        .padding(.bottom, alignsLeft ? 2 : 9)
+        .padding(alignsLeft ? .leading : .trailing, 3)
+    }
+
     var body: some View {
         let label = HStack(alignment: .bottom, spacing: 3) {
-            HStack(spacing: 5.5) {
-                if hasBrandMark {
-                    AgentMark(kind: reply.speaker, side: 13)
-                        .saturation(isTargetAvailable ? 1 : 0)
-                        .opacity(isTargetAvailable ? 0.9 : 0.45)
-                        .fixedSize()
-                }
-                excerptText
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .layoutPriority(-1)
+            if alignsLeft {
+                arrowGlyph
+                pillContent
+            } else {
+                pillContent
+                arrowGlyph
             }
-            .padding(.top, 2)
-            .padding(.bottom, 9)
-            .padding(.trailing, 3)
-
-            ZStack {
-                if isTargetAvailable {
-                    InkTetherCurve()
-                        .stroke(Color.inkSoft.opacity(0.62), style: StrokeStyle(lineWidth: 1.65, lineCap: .round))
-                    InkTetherTip()
-                        .stroke(Color.inkSoft.opacity(0.65), style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
-                } else {
-                    InkTetherCurve()
-                        .stroke(faintColor, style: StrokeStyle(lineWidth: 1.65, lineCap: .round, dash: [2.5, 3.5]))
-                }
-            }
-            .frame(width: 24, height: 25)
-            .fixedSize()
-            .accessibilityHidden(true)
         }
-        .padding(.trailing, 16)
+        .padding(alignsLeft ? .leading : .trailing, alignsLeft ? 2 : 16)
         .contentShape(.rect)
 
         if isInteractive, let onJump {
@@ -267,8 +305,9 @@ private struct InkTetherView: View {
 }
 
 /// `a9` ink-wash highlight pulse (background wash + 3pt left edge bar, ~1.9s ease-in/hold/ease-out).
+/// Keyed by `pulseToken` so tapping the same tether twice restarts the pulse cleanly.
 private struct InkWashPulse: ViewModifier {
-    let isActive: Bool
+    let pulseToken: Int?
     let isCalm: Bool
     @Environment(\.colorScheme) private var scheme
     @State private var strength: CGFloat = 0
@@ -296,8 +335,8 @@ private struct InkWashPulse: ViewModifier {
                         .accessibilityHidden(true)
                 }
             }
-            .task(id: isActive) {
-                guard isActive else {
+            .task(id: pulseToken) {
+                guard pulseToken != nil else {
                     strength = 0
                     edgeScale = 0.3
                     return

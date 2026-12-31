@@ -525,9 +525,18 @@ final class Beta60UXUnitTests: AereUnitTestCase {
 
     // MARK: - a9 Option A · Ink Tether (Mac local + remote rendering & layout)
 
-    func testUserRowStripsRawPrefixWithoutMetadataAndShowsTrimmedTether() throws {
+    func testUserRowPreservesMetadataFreeTextAndStripsWithTrustedReplyMetadata() throws {
+        // Without trusted replyTo provenance: NEVER strip or fabricate a trimmed tether.
+        let ambiguous = "Replying to your question:\n> What changed?\n\nHere is my answer."
+        let plainRow = AgentPaneUserRow(entry: AgentPaneEntry(id: 10, kind: .user(text: ambiguous, context: nil)))
+        XCTAssertEqual(plainRow.shownBubbleText, ambiguous)
+        XCTAssertNil(plainRow.quoteChip)
+
+        // With trusted replyTo metadata (even with legacy Markdown drift): strips prefix cleanly and renders tether.
         let raw = "Replying to Antigravity:\n> ### Already shipped **Beta 60**\n\nYes to your follow ups!"
-        let row = AgentPaneUserRow(entry: AgentPaneEntry(id: 10, kind: .user(text: raw, context: nil)))
+        var replied = AgentPaneEntry(id: 11, kind: .user(text: raw, context: nil))
+        replied.replyTo = AgentMessageReply(messageID: AgentMessageReply.discardedMessageID, speaker: "Antigravity", excerpt: "Already shipped Beta 60")
+        let row = AgentPaneUserRow(entry: replied)
         XCTAssertEqual(row.shownBubbleText, "Yes to your follow ups!")
         let tether = try XCTUnwrap(row.quoteChip)
         XCTAssertEqual(tether.reply.speaker, "Antigravity")
@@ -537,11 +546,15 @@ final class Beta60UXUnitTests: AereUnitTestCase {
         XCTAssertFalse(tether.accessibilityPerformPress())
         XCTAssertTrue(tether.accessibilityLabel()?.contains("trimmed") == true)
 
-        // Ordinary text stays untouched with no tether.
-        let ordinary = "Replying to your note from Tuesday — sounds good!"
-        let plainRow = AgentPaneUserRow(entry: AgentPaneEntry(id: 11, kind: .user(text: ordinary, context: nil)))
-        XCTAssertEqual(plainRow.shownBubbleText, ordinary)
-        XCTAssertNil(plainRow.quoteChip)
+        // Sender-attributed row: trusted leading reply prefix strips BEFORE prepending the "From …" banner.
+        var attributed = AgentPaneEntry(id: 12, kind: .user(text: "Replying to Codex:\n> ---\n\nThanks", context: nil))
+        attributed.from = "thread t2"
+        attributed.replyTo = AgentMessageReply(messageID: AgentMessageReply.discardedMessageID, speaker: "Codex", excerpt: "")
+        let attributedRow = AgentPaneUserRow(entry: attributed)
+        XCTAssertTrue(attributedRow.shownBubbleText.hasPrefix("From thread t2 (an agent, not the person):"))
+        XCTAssertTrue(attributedRow.shownBubbleText.hasSuffix("\nThanks"))
+        XCTAssertFalse(attributedRow.shownBubbleText.contains("Replying to Codex:"))
+        XCTAssertEqual(attributedRow.quoteChip?.reply.excerpt, "---")
     }
 
     func testTranscriptMarksMissingReplyTargetAsTrimmedAndKeepsLiveTargetNavigable() throws {
@@ -568,16 +581,17 @@ final class Beta60UXUnitTests: AereUnitTestCase {
         XCTAssertTrue(trimmedTether.accessibilityLabel()?.contains("trimmed") == true)
     }
 
-    func testRemoteUserEntryWithNilReplyToStripsWirePrefixAndFitsNarrowWidth() throws {
-        let wire = RemoteEntry(
+    func testRemoteUserEntryWithTrustedReplyStripsWirePrefixAndClampsVeryNarrowWidth() throws {
+        var wire = RemoteEntry(
             id: 42,
             kind: "user",
             text: "Replying to Codex:\n> **Refactor** the `parser` helper first\n\nSounds good, go ahead."
         )
+        wire.replyTo = AgentMessageReply(messageID: 7, speaker: "Codex", excerpt: "Refactor the parser helper first")
         let mapped = RemoteIn.entry(wire)
-        XCTAssertNil(mapped.replyTo)
+        XCTAssertEqual(mapped.replyTo, wire.replyTo)
 
-        let narrowWidth: CGFloat = 260
+        let narrowWidth: CGFloat = 60
         let row = AgentPaneUserRow(entry: mapped)
         let h = row.height(forWidth: narrowWidth)
         row.frame = NSRect(x: 0, y: 0, width: narrowWidth, height: h)
@@ -587,7 +601,7 @@ final class Beta60UXUnitTests: AereUnitTestCase {
         let tether = try XCTUnwrap(row.quoteChip)
         XCTAssertEqual(tether.reply.excerpt, "Refactor the parser helper first")
         XCTAssertGreaterThan(tether.frame.width, 0)
-        XCTAssertLessThanOrEqual(tether.frame.maxX, narrowWidth)
+        XCTAssertLessThanOrEqual(tether.frame.maxX, narrowWidth, "tether must not overflow even below 80pt")
         XCTAssertGreaterThanOrEqual(tether.frame.minX, 0)
         XCTAssertLessThanOrEqual(tether.frame.maxY, h)
     }

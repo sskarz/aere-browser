@@ -543,9 +543,8 @@ final class AgentPaneUserRow: AgentPaneRowView {
         // (Play-test 2026-12-29) Of one from another project the words alone, and who wrote under them: Aere's line above it is long, and
         // is there for the agent.
         let outsider = entry.from.flatMap(ProjectOutsider.init)
-        let rawFull = outsider == nil ? AgentPaneChat.sentText(message, from: entry.from) : message
-        let resolved = AgentMessageReply.resolveForDisplay(text: rawFull, replyTo: entry.replyTo)
-        let full = resolved.body
+        let resolved = AgentMessageReply.resolveForDisplay(text: message, replyTo: entry.replyTo)
+        let full = outsider == nil ? AgentPaneChat.sentText(resolved.body, from: entry.from) : resolved.body
         let sanitizedReply = resolved.reply
         if quoteChip?.reply != sanitizedReply {
             quoteChip?.removeFromSuperview()
@@ -674,7 +673,8 @@ final class AgentPaneUserRow: AgentPaneRowView {
         }
         let hasBubble = !text.stringValue.isEmpty
         if let quoteChip {
-            let qw = quoteChip.preferredWidth(maxWidth: max(80, width - (isFromAgent ? 0 : 28)))
+            let maxTetherWidth = max(0, width - (isFromAgent ? 0 : min(28, width * 0.15)))
+            let qw = min(width, quoteChip.preferredWidth(maxWidth: maxTetherWidth))
             let qh = quoteChip.preferredHeight
             quoteChip.frame = NSRect(x: isFromAgent ? 0 : max(0, width - qw), y: y, width: qw, height: qh)
             y += qh + (hasBubble ? -tetherOverlap : 4)
