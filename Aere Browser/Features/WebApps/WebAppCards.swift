@@ -140,6 +140,7 @@ final class WebAppCard: OverlayCardView {
 
     @objc private func siteIconClicked() {
         guard let site = draft.siteIconPNG else { return }
+        chooseGeneration += 1
         draft.iconPNG = site
         draft.iconSource = draft.siteIconSource ?? .page
         iconEdited = true
@@ -147,6 +148,7 @@ final class WebAppCard: OverlayCardView {
     }
 
     @objc private func initialClicked() {
+        chooseGeneration += 1
         let name = WebAppManifestParser.cleanName(nameBox.field.stringValue) ?? draft.name
         draft.iconPNG = WebAppCenter.initialPNG(for: name)
         draft.iconSource = .initial

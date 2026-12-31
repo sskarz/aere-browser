@@ -80,10 +80,10 @@ enum RemoteHostActions {
             return await RemoteHostOptions.pick(value, for: option, isSure: isSure == true, in: chat)
         case .chatFolder(_, let key, let path, let change): return await RemoteHostProjects.change(change, of: path, inChat: key, isPhone: isPhone)
         case .edit(_, let chat, let edit): return await RemoteHostEdits.make(edit, in: chat)
-        case .artifactEdit(_, let project, let artifact, let edit): return isPhone ? await RemoteHostArtifacts.make(edit, of: artifact, in: project) : RemotePhoneLimits.onlyOnTheMac
+        case .artifactEdit(_, let project, let artifact, let edit): return await RemoteHostArtifacts.make(edit, of: artifact, in: project)
         case .queue(_, let chat, let item, let text, let edit): return RemoteHostEdits.make(edit, of: item, saying: text, in: chat)
         case .alerts(_, let on, let account): return isPhone ? await RemoteHostAlerts.shared.set(on, for: device, account: account) : RemoteHostAlerts.notPossible
-        case .changeNote(_, let change): return isPhone ? RemoteHostNotes.change(change) : RemotePhoneLimits.onlyOnTheMac
+        case .changeNote(_, let change): return RemoteHostNotes.change(change, isPhone: isPhone)
         case .changePlugin(_, let agent, let item, let change): return isPhone ? await RemoteHostPlugins.change(change, of: item, agent: agent) : RemotePhoneLimits.onlyOnTheMac
         case .changeSetting(_, let change): return isPhone ? RemoteHostSettings.change(change) : RemotePhoneLimits.onlyOnTheMac
         case .update(_, let ask): return isPhone ? await RemoteHostUpdates.shared.take(ask, from: device) : RemotePhoneLimits.onlyOnTheMac
@@ -122,7 +122,7 @@ enum RemoteHostActions {
             }
         }
         guard let project = AereProjects.project(projectID), !project.isArchived else { return noProject }
-        guard let key else { return next == nil ? await writeToCoordinator(message, of: project) : gone }
+        guard let key else { return await writeToCoordinator(message, of: project, next: next) }
         if let next { return await handOn(message, to: next, in: key, of: projectID) }
         switch RemoteHostChats.find(key) {
         case .live(let chat):
@@ -263,21 +263,49 @@ enum RemoteHostActions {
         return nil
     }
 
-    private static func writeToCoordinator(_ message: AgentPaneAfar, of project: AereProject) async -> String? {
-        if let chat = ProjectSpaces.coordinator(in: project.id) { return write(message, to: chat) }
-        if let record = ProjectChatStore.coordinatorRecord(in: project.id) { return await wake(record, for: message) }
+    private static func writeToCoordinator(_ message: AgentPaneAfar, of project: AereProject, next: RemoteNextAgent? = nil) async -> String? {
+        if let chat = ProjectSpaces.coordinator(in: project.id) {
+            if let next { return await handOn(message, to: next, in: chat.projectKey, of: project.id) }
+            return write(message, to: chat)
+        }
+        if let record = ProjectChatStore.coordinatorRecord(in: project.id) {
+            if let next { return await handOn(message, to: next, in: record.key, of: project.id) }
+            return await wake(record, for: message)
+        }
         guard let pane = pane(for: project.id) else { return noWindow }
         guard await pane.findAgents(within: 15) else { return "That Mac is still looking for its agents. Try again in a moment." }
-        if let chat = ProjectSpaces.coordinator(in: project.id) { return write(message, to: chat) }
+        if let chat = ProjectSpaces.coordinator(in: project.id) {
+            if let next { return await handOn(message, to: next, in: chat.projectKey, of: project.id) }
+            return write(message, to: chat)
+        }
         let ready = pane.readyChoices
-        let picked = project.coordinator.flatMap { kind in ready.first { $0.kind == kind } }
-            ?? AgentPaneAgentPicking.defaultChoice(ready, last: AgentPaneLastAgent.load())
+        let picked: AgentPaneAgentChoice?
+        if let next {
+            guard let choice = ready.first(where: { $0.kind.rawValue == next.agent }) else { return RemoteHostProjects.missing(AgentPaneAgentKind(rawValue: next.agent)) }
+            picked = choice
+        } else {
+            picked = project.coordinator.flatMap { kind in ready.first { $0.kind == kind } }
+                ?? AgentPaneAgentPicking.defaultChoice(ready, last: AgentPaneLastAgent.load())
+        }
         guard let picked else { return "No agent is ready on that Mac. Set one up there first." }
+        if let next {
+            if let problem = RemoteHostCommands.problem(with: message, for: picked.kind) { return problem }
+            let offered = RemoteHostOptions.wire(AgentPaneOptionsMemory.predicted(for: picked.kind, mustAsk: true), of: picked.kind)
+            if let problem = RemoteHostOptions.problem(with: next.picks, isSure: next.isSure == true, in: offered, agent: picked.displayName) { return problem }
+        }
         guard let place = ProjectCoordinator.workplace(for: project) else { return "This project's folder can't be found on that Mac." }
         let start = AgentProjectStart(spaceID: project.id, isCoordinator: true)
         guard let chat = pane.startChat(picked, workplace: place, project: start, shows: false) else { return couldNotStart }
         chat.isBegunElsewhere = true
-        return chat.takeFromAfar(message) ? nil : cantTake
+        guard chat.takeFromAfar(message) else {
+            pane.closeChat(chat, ask: false, reselect: false)
+            return cantTake
+        }
+        if let next {
+            let offered = RemoteHostOptions.wire(AgentPaneOptionsMemory.predicted(for: picked.kind, mustAsk: true), of: picked.kind)
+            RemoteHostOptions.setUp(chat, with: next.picks, from: offered)
+        }
+        return nil
     }
 
     static let noWindow = "Aere has no window open on that Mac."

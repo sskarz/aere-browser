@@ -1,6 +1,7 @@
 @testable import Aere_Browser
 import CryptoKit
 import Foundation
+import os
 import XCTest
 
 /// (Unit tier) The strong-password generator's shape, alphabet and site rules. From `PasswordsE2ETests+StrongPassword`,
@@ -323,10 +324,72 @@ final class PasswordsUnitTests: AereUnitTestCase {
         let newID = PasswordPolicy.key(origin: "https://new.example", username: "user")
         let legacyOld = PasswordManager.legacyHealthMark(ofID: oldID)
         AereSettings.shared.setPasswordCompromisedMarks([legacyOld: 42.0], profileID: profile)
-        manager.moveHealthMark(from: oldID, to: newID, profileID: profile)
+        await manager.moveHealthMark(from: oldID, to: newID, profileID: profile)
         let moved = AereSettings.shared.passwordCompromisedMarks(profileID: profile)
         XCTAssertNil(moved[legacyOld])
         let expectedNewMark = try XCTUnwrap(PasswordManager.healthMark(ofID: newID, profileID: profile, key: key))
         XCTAssertEqual(moved[expectedNewMark], 42.0)
+    }
+
+    func testCheckPasswordsFailsClosedWhenHMACKeyUnavailable() async throws {
+        defer {
+            PasswordHealthKey.resetForTests()
+            AereSettings.shared.setPasswordCompromisedMarks([:], profileID: profile)
+            AereSettings.shared.setPasswordLastCheck(nil, profileID: profile)
+        }
+        let existing = ["v2.deadbeef": 1_700_000_000.0]
+        AereSettings.shared.setPasswordCompromisedMarks(existing, profileID: profile)
+        AereSettings.shared.setPasswordLastCheck(nil, profileID: profile)
+
+        let (manager, backend) = makeManager()
+        _ = await backend.save(profileID: profile, origin: "https://a.example", username: "alice", password: "Unique!Password#991")
+        PasswordHealthKey.setUnavailableForTests(true)
+
+        let ok = await manager.checkPasswords(profileID: profile)
+        XCTAssertFalse(ok, "checkPasswords must fail closed when the HMAC key is unavailable")
+        XCTAssertEqual(manager.health.profiles[profile]?.isChecking, false)
+        XCTAssertNil(manager.health.profiles[profile]?.lastCheck)
+        XCTAssertNil(AereSettings.shared.passwordLastCheck(profileID: profile))
+        XCTAssertNotNil(manager.health.profiles[profile]?.lastError)
+        XCTAssertEqual(AereSettings.shared.passwordCompromisedMarks(profileID: profile), existing,
+                       "Must not wipe existing marks when the key cannot be read")
+    }
+
+    func testHealthKeyEnsureLoadedRetriesOffMainThreadAndCurrentKeyNeverBlocks() async throws {
+        defer { PasswordHealthKey.resetForTests() }
+        let attempts = OSAllocatedUnfairLock(initialState: 0)
+        let onMain = OSAllocatedUnfairLock(initialState: false)
+        let expectedKey = SymmetricKey(size: .bits256)
+
+        PasswordHealthKey.setLoaderForTests {
+            if Thread.isMainThread { onMain.withLock { $0 = true } }
+            let n = attempts.withLock { $0 += 1; return $0 }
+            return n == 1 ? nil : expectedKey
+        }
+
+        // currentKey() never invokes the loader or blocks when uncached.
+        XCTAssertNil(PasswordHealthKey.currentKey())
+        XCTAssertEqual(attempts.withLock { $0 }, 0)
+
+        // First load fails and records loadAttempted.
+        await PasswordHealthKey.ensureLoaded()
+        XCTAssertEqual(attempts.withLock { $0 }, 1)
+        XCTAssertNil(PasswordHealthKey.currentKey())
+
+        // Without retryIfFailed, a subsequent ensureLoaded() does not re-attempt.
+        await PasswordHealthKey.ensureLoaded()
+        XCTAssertEqual(attempts.withLock { $0 }, 1)
+        XCTAssertNil(PasswordHealthKey.currentKey())
+
+        // Explicit retry runs off the main thread, succeeds, and caches the key.
+        await PasswordHealthKey.ensureLoaded(retryIfFailed: true)
+        XCTAssertEqual(attempts.withLock { $0 }, 2)
+        XCTAssertFalse(onMain.withLock { $0 }, "Key loading must never run on the main thread")
+        let cached = try XCTUnwrap(PasswordHealthKey.currentKey())
+        let loginID = PasswordPolicy.key(origin: "https://a.example", username: "alice")
+        XCTAssertEqual(
+            PasswordManager.healthMark(ofID: loginID, profileID: profile, key: cached),
+            PasswordManager.healthMark(ofID: loginID, profileID: profile, key: expectedKey)
+        )
     }
 }

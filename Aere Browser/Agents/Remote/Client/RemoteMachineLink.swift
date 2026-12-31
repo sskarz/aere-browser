@@ -11,6 +11,7 @@
 //
 
 import AereAgentKit
+import AppKit
 import Foundation
 import Network
 
@@ -41,8 +42,71 @@ final class RemoteMachineLink {
     private(set) var hasAnswered = false
     /// The projects as that Mac last said. Nil: not since Aere started here.
     private(set) var projects: [RemoteProject]?
+    /// What the remote host advertised in its latest `RemoteProjects`.
+    struct Capabilities: Equatable, Sendable {
+        var macSharesAll = false
+        var takesPicks = false
+        var takesEdits = false
+        var takesFiles = false
+        var startsThreads = false
+        var makesProjects = false
+        var changesProjects = false
+        var setsUpProjects = false
+        var showsMedia = false
+        var showsArtifacts = false
+        var listsArtifacts = false
+        var saysUsage = false
+        var keepsNotes = false
+        var switchesAgents = false
+        var switchesProjectAgents = false
+        var makesFolders = false
+        var takesFreeModes = false
+        var takesFolders = false
+        var changesDesigns = false
+
+        init() {}
+        init(_ projects: RemoteProjects) {
+            macSharesAll = projects.macSharesAll ?? false
+            takesPicks = projects.takesPicks ?? false
+            takesEdits = projects.takesEdits ?? false
+            takesFiles = projects.takesFiles ?? false
+            startsThreads = projects.startsThreads ?? false
+            makesProjects = projects.makesProjects ?? false
+            changesProjects = projects.changesProjects ?? false
+            setsUpProjects = projects.setsUpProjects ?? false
+            showsMedia = projects.showsMedia ?? false
+            showsArtifacts = projects.showsArtifacts ?? false
+            listsArtifacts = projects.listsArtifacts ?? false
+            saysUsage = projects.saysUsage ?? false
+            keepsNotes = projects.keepsNotes ?? false
+            switchesAgents = projects.switchesAgents ?? false
+            switchesProjectAgents = projects.switchesProjectAgents ?? false
+            makesFolders = projects.makesFolders ?? false
+            takesFreeModes = projects.takesFreeModes ?? false
+            takesFolders = projects.takesFolders ?? false
+            changesDesigns = projects.changesDesigns ?? false
+        }
+    }
+
     /// Its Aere can open the sites that run there on this Mac (`RemotePages`).
     private(set) var opensPorts = false
+    /// Capabilities advertised by the host; `macSharesAll` distinguishes hosts that answer desktop Macs for options/settings/notes/artifacts.
+    private(set) var capabilities = Capabilities()
+    /// Model, mode and thinking options keyed by `chat.uuidString` (or `agent` kind for new chats).
+    private(set) var options: [String: RemoteOptions] = [:]
+    /// `/` commands and skills keyed by `chat.uuidString` (or `agent` kind for new chats).
+    private(set) var commands: [String: RemoteAgentCommands] = [:]
+    /// Context usage (by `chat.uuidString`) and plan limits (by `agent` kind).
+    private(set) var usage: [String: RemoteUsage] = [:]
+    /// Memory notes from the host while subscribed (`followNotes`).
+    private(set) var notes: RemoteNotes?
+    /// Artifacts listed by the host, keyed by project UUID (or `RemoteWire.noProject`).
+    private(set) var artifacts: [UUID: [RemoteArtifactItem]] = [:]
+    /// Latest known settings for each project.
+    private(set) var projectSettings: [UUID: RemoteProjectSettings] = [:]
+    /// Small PNG icons sent by the host for plugins/tools.
+    private(set) var kitPictures: [String: (image: NSImage, isWhole: Bool)] = [:]
+    private var followsNotesCount = 0
     /// (Linux host) Projects there are made from here, with one of these agents. Nil: a Mac.
     private(set) var agents: [RemoteAgent]?
     /// It just started and doesn't know its agents yet: `agents` is empty for now.
@@ -67,6 +131,12 @@ final class RemoteMachineLink {
     var onChange: (() -> Void)?
     /// A chat on screen changed; nil: which part isn't known, or it is gone.
     static let chatDidChange = Notification.Name("aere.remoteMachineLink.chatDidChange")
+    static let optionsDidChange = Notification.Name("aere.remoteMachineLink.optionsDidChange")
+    static let usageDidChange = Notification.Name("aere.remoteMachineLink.usageDidChange")
+    static let notesDidChange = Notification.Name("aere.remoteMachineLink.notesDidChange")
+    static let artifactsDidChange = Notification.Name("aere.remoteMachineLink.artifactsDidChange")
+    static let settingsDidChange = Notification.Name("aere.remoteMachineLink.settingsDidChange")
+    static let mediaDidChange = Notification.Name("aere.remoteMachineLink.mediaDidChange")
 
     private var watching: [UUID: Int] = [:]
     private var pipe: (any RemotePipe)?
@@ -272,6 +342,7 @@ final class RemoteMachineLink {
             if pairing == nil { saysItIsMutual() }
             // Only what was missed, if that Mac still knows it.
             for key in watching.keys { pipe?.send(RemoteWire.line(RemoteRequest.watch(chat: key, have: chats[key]?.mark))) }
+            if followsNotesCount > 0, capabilities.macSharesAll { ask(.notes(true)) }
             RemoteGuests.shared.lineIsBack(id)
             sendWaitingPresses()
             beat(current)
@@ -406,11 +477,27 @@ final class RemoteMachineLink {
         stall = nil
         let asked = lookings
         lookings = [:]
+        let askedSettings = settingsLookings
+        settingsLookings = [:]
+        settingsProjects = [:]
+        let askedNotes = noteLookings
+        noteLookings = [:]
+        let askedArtifacts = artifactLookings
+        artifactLookings = [:]
+        let askedMedia = mediaLookings
+        mediaLookings = [:]
+        let askedFiles = fileLookings
+        fileLookings = [:]
         // After whatever ended it was said: that is the better reason.
         let checks = checks
         self.checks = []
         if !checks.isEmpty { DispatchQueue.main.async { checks.forEach { $0(false) } } }
         asked.values.forEach { $0(.failure(.lost)) }
+        askedSettings.values.forEach { $0(nil) }
+        askedNotes.values.forEach { $0(nil) }
+        askedArtifacts.values.forEach { $0(RemoteArtifact(.later)) }
+        askedMedia.values.forEach { $0(RemoteMedia(.offline)) }
+        askedFiles.values.forEach { $0(RemoteFileState(have: 0, problem: "The connection dropped.")) }
         let old = pipe
         pipe = nil
         handshake = nil
@@ -531,9 +618,12 @@ final class RemoteMachineLink {
         case .projects(let new):
             projects = new.projects
             opensPorts = new.opensPorts ?? false
+            let wasSharingAll = capabilities.macSharesAll
+            capabilities = Capabilities(new)
             agents = new.agents
             looksForAgents = new.looksForAgents ?? false
             chatList = new.chats
+            if !wasSharingAll, capabilities.macSharesAll, followsNotesCount > 0 { ask(.notes(true)) }
             if let about = new.about {
                 let kind = RemoteMachineKind(said: about.kind).rawValue, route = about.route?.cleaned
                 machine.kind = kind
@@ -562,6 +652,50 @@ final class RemoteMachineLink {
             noteChat(key, change: nil)
         case .done(let id, let problem): finish(id, problem)
         case .folders(let id, let folders): lookings.removeValue(forKey: id)?(.success(folders))
+        case .options(let new):
+            let key = new.chat?.uuidString ?? new.agent
+            options[key] = new
+            NotificationCenter.default.post(name: Self.optionsDidChange, object: self, userInfo: ["key": key, "chat": new.chat as Any, "agent": new.agent])
+        case .commands(let new):
+            let key = new.chat?.uuidString ?? new.agent
+            commands[key] = new
+            NotificationCenter.default.post(name: Self.optionsDidChange, object: self, userInfo: ["key": key, "chat": new.chat as Any, "agent": new.agent])
+        case .usage(let new):
+            let key = new.chat?.uuidString ?? new.agent
+            usage[key] = new
+            NotificationCenter.default.post(name: Self.usageDidChange, object: self, userInfo: ["key": key, "chat": new.chat as Any, "agent": new.agent])
+        case .notes(let new):
+            notes = new
+            NotificationCenter.default.post(name: Self.notesDidChange, object: self)
+        case .note(let id, let text):
+            noteLookings.removeValue(forKey: id)?(text)
+        case .projectSettings(let id, let settings):
+            if let project = settingsProjects.removeValue(forKey: id) {
+                if let settings { projectSettings[project] = settings } else { projectSettings.removeValue(forKey: project) }
+                NotificationCenter.default.post(name: Self.settingsDidChange, object: self, userInfo: ["project": project])
+            }
+            settingsLookings.removeValue(forKey: id)?(settings)
+        case .projectSetup(let project, let settings):
+            projectSettings[project] = settings
+            NotificationCenter.default.post(name: Self.settingsDidChange, object: self, userInfo: ["project": project])
+        case .artifacts(let project, let items):
+            artifacts[project] = items
+            NotificationCenter.default.post(name: Self.artifactsDidChange, object: self, userInfo: ["project": project])
+        case .artifact(let id, let artifact):
+            artifactLookings.removeValue(forKey: id)?(artifact)
+        case .artifactChanged(let artifact):
+            NotificationCenter.default.post(name: Self.artifactsDidChange, object: self, userInfo: ["artifact": artifact])
+        case .media(let id, let media):
+            mediaLookings.removeValue(forKey: id)?(media)
+        case .mediaChanged(let chat):
+            NotificationCenter.default.post(name: Self.mediaDidChange, object: self, userInfo: ["chat": chat])
+        case .file(let id, let state):
+            fileLookings.removeValue(forKey: id)?(state)
+        case .kitPicture(let key, let data, let isWhole):
+            if let image = NSImage(data: data) {
+                kitPictures[key] = (image, isWhole)
+                NotificationCenter.default.post(name: Self.settingsDidChange, object: self, userInfo: ["kitPicture": key])
+            }
         case .stream(let stream, let message): bytes.hear(message, on: stream)
         case .grants(let state):
             // One that asked and got its yes goes on by itself.
@@ -578,7 +712,7 @@ final class RemoteMachineLink {
         case .browsingDone(let chat): RemoteGuests.shared.chatEnded(chat, on: id)
         case .browsingOpen(let chats): RemoteGuests.shared.keep(only: chats, on: id)
         // To a phone only.
-        case .signIn, .options, .commands, .usage, .notes, .note, .plugins, .kitPicture, .alerts, .update, .media, .file, .mediaChanged, .artifact, .artifactChanged, .artifacts, .projectSettings, .projectSetup, .settings, .keyChanged, .pong: break
+        case .signIn, .plugins, .alerts, .update, .settings, .keyChanged, .pong: break
         case .ended(let why):
             if whenForgotten != nil { return isForgotten() }
             stop(.init(why))
@@ -619,8 +753,118 @@ final class RemoteMachineLink {
         if count > 1 { watching[chat] = count - 1; return }
         watching[chat] = nil
         chats[chat] = nil
+        options[chat.uuidString] = nil
+        commands[chat.uuidString] = nil
+        usage[chat.uuidString] = nil
         gone.remove(chat)
         ask(.unwatch(chat: chat))
+    }
+
+    // MARK: Options, commands, usage, settings, notes, artifacts, media & files
+
+    func options(for chat: UUID?, agent: String?) -> RemoteOptions? {
+        if let chat, let live = options[chat.uuidString] { return live }
+        if let agent { return options[agent] }
+        return nil
+    }
+
+    func commands(for chat: UUID?, agent: String?) -> [RemoteAgentCommand] {
+        if let chat, let live = commands[chat.uuidString]?.commands { return live }
+        if let agent { return commands[agent]?.commands ?? [] }
+        return []
+    }
+
+    func chatUsage(for chat: UUID) -> RemoteUsage? { usage[chat.uuidString] }
+    func limits(for agent: String) -> RemoteUsage? { usage[agent] }
+
+    func requestUsage() {
+        guard isOn, capabilities.macSharesAll else { return }
+        ask(.usage)
+    }
+
+    func followNotes() {
+        followsNotesCount += 1
+        if followsNotesCount == 1, isOn, capabilities.macSharesAll { ask(.notes(true)) }
+    }
+
+    func unfollowNotes() {
+        guard followsNotesCount > 0 else { return }
+        followsNotesCount -= 1
+        if followsNotesCount == 0, isOn, capabilities.macSharesAll { ask(.notes(false)) }
+    }
+
+    func fetchNote(owner: UUID, file: String, done: @escaping (String?) -> Void) {
+        guard isOn, capabilities.macSharesAll else { return done(nil) }
+        let id = UUID().uuidString
+        noteLookings[id] = done
+        ask(.note(id: id, owner: owner, file: file))
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in
+            MainActor.assumeIsolated { self?.noteLookings.removeValue(forKey: id)?(nil) }
+        }
+    }
+
+    func fetchProjectSettings(_ project: UUID, done: @escaping (RemoteProjectSettings?) -> Void) {
+        guard isOn, capabilities.macSharesAll else { return done(nil) }
+        let id = UUID().uuidString
+        settingsLookings[id] = done
+        settingsProjects[id] = project
+        ask(.projectSettings(id: id, project: project))
+        DispatchQueue.main.asyncAfter(deadline: .now() + 20) { [weak self] in
+            MainActor.assumeIsolated {
+                self?.settingsProjects.removeValue(forKey: id)
+                self?.settingsLookings.removeValue(forKey: id)?(nil)
+            }
+        }
+    }
+
+    func fetchArtifact(_ askRequest: RemoteArtifactAsk, in place: UUID, done: @escaping (RemoteArtifact) -> Void) {
+        guard isOn, capabilities.macSharesAll else { return done(RemoteArtifact(.later)) }
+        let id = UUID().uuidString
+        artifactLookings[id] = done
+        ask(.artifact(id: id, chat: place, askRequest))
+        DispatchQueue.main.asyncAfter(deadline: .now() + 25) { [weak self] in
+            MainActor.assumeIsolated { self?.artifactLookings.removeValue(forKey: id)?(RemoteArtifact(.later)) }
+        }
+    }
+
+    func fetchMedia(_ askRequest: RemoteMediaAsk, in chat: UUID, done: @escaping (RemoteMedia) -> Void) {
+        guard isOn, capabilities.macSharesAll else { return done(RemoteMedia(.offline)) }
+        let id = UUID().uuidString
+        mediaLookings[id] = done
+        ask(.media(id: id, chat: chat, askRequest))
+        DispatchQueue.main.asyncAfter(deadline: .now() + 25) { [weak self] in
+            MainActor.assumeIsolated { self?.mediaLookings.removeValue(forKey: id)?(RemoteMedia(.offline)) }
+        }
+    }
+
+    /// Uploads a file's bytes in `RemoteWire.maxPartBytes` chunks before naming `fileID` in `.send` / `.newChat`.
+    func uploadFile(_ data: Data, name: String, fileID: UUID, progress: ((Double) -> Void)? = nil, done: @escaping (String?) -> Void) {
+        guard isOn, capabilities.macSharesAll else { return done("\(self.name) doesn\u{2019}t accept files from another Mac yet.") }
+        guard data.count <= RemoteWire.maxSentFileBytes else { return done("\(name) is too big to send.") }
+        let total = data.count
+        func sendPart(from offset: Int) {
+            guard isOn else { return done("The connection dropped.") }
+            let end = min(total, offset + RemoteWire.maxPartBytes)
+            let chunk = offset < end ? data.subdata(in: offset..<end) : Data()
+            let id = UUID().uuidString
+            fileLookings[id] = { [weak self] state in
+                if let problem = state.problem { return done(problem) }
+                progress?(total == 0 ? 1 : Double(state.have) / Double(total))
+                if state.have >= total { return done(nil) }
+                // Avoid infinite loop if host rejects progress.
+                guard state.have > offset || (offset == 0 && state.have == 0 && chunk.isEmpty) else {
+                    return done("\(self?.name ?? "That Mac") couldn\u{2019}t take \(name).")
+                }
+                sendPart(from: state.have)
+            }
+            ask(.file(id: id, RemoteFilePart(file: fileID, name: name, total: total, from: offset, data: chunk)))
+            DispatchQueue.main.asyncAfter(deadline: .now() + 30) { [weak self] in
+                MainActor.assumeIsolated {
+                    self?.fileLookings.removeValue(forKey: id)?(RemoteFileState(have: 0, problem: "Timed out sending \(name)."))
+                }
+            }
+        }
+        sendPart(from: 0)
     }
 
     /// The person looked at `chat` after its turn ended. Lost with the connection: then they look again.
@@ -649,6 +893,12 @@ final class RemoteMachineLink {
         }
     }
     private var lookings: [String: (Result<RemoteFolders, RemoteTrouble>) -> Void] = [:]
+    private var settingsLookings: [String: (RemoteProjectSettings?) -> Void] = [:]
+    private var settingsProjects: [String: UUID] = [:]
+    private var noteLookings: [String: (String?) -> Void] = [:]
+    private var artifactLookings: [String: (RemoteArtifact) -> Void] = [:]
+    private var mediaLookings: [String: (RemoteMedia) -> Void] = [:]
+    private var fileLookings: [String: (RemoteFileState) -> Void] = [:]
 
     private func finish(_ press: String, _ problem: String?) {
         pressOrder.removeAll { $0 == press }

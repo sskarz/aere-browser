@@ -109,7 +109,15 @@ final class WebAppCenter: NSObject, AerePageFeature, WKScriptMessageHandler {
     override private init() {
         super.init()
         iconCache.countLimit = 64
+        iconCache.totalCostLimit = 64 * 1024 * 1024
         AerePageFeatures.register(self)
+    }
+
+    private static func imageCost(_ image: NSImage) -> Int {
+        if let cg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+            return max(1, cg.bytesPerRow * cg.height)
+        }
+        return max(1, Int(image.size.width * image.size.height) * 4)
     }
 
     private var options: AereLaunchOptions { AereAppController.shared.launchOptions }
@@ -239,7 +247,7 @@ final class WebAppCenter: NSObject, AerePageFeature, WKScriptMessageHandler {
         }
         let image = await load.value
         guard let image, iconGenerations[app.id, default: 0] == generation, apps[app.id] != nil else { return nil }
-        iconCache.setObject(image, forKey: app.id as NSUUID)
+        iconCache.setObject(image, forKey: app.id as NSUUID, cost: Self.imageCost(image))
         return image
     }
 
@@ -520,7 +528,7 @@ final class WebAppCenter: NSObject, AerePageFeature, WKScriptMessageHandler {
         apps[id] = record
         iconGenerations[id, default: 0] += 1
         if let image {
-            iconCache.setObject(image, forKey: id as NSUUID)
+            iconCache.setObject(image, forKey: id as NSUUID, cost: Self.imageCost(image))
         } else {
             iconCache.removeObject(forKey: id as NSUUID)
         }

@@ -318,6 +318,8 @@ nonisolated enum PasswordHealthKey {
         var testKeys: [String: SymmetricKey] = [:]
         var testKeyOverride: SymmetricKey?
         var testUnavailable = false
+        /// Test-only: exercises `ensureLoaded(retryIfFailed:)` and non-blocking `currentKey()` off the main actor.
+        var testLoader: (@Sendable () -> SymmetricKey?)?
     }
 
     private static let state = OSAllocatedUnfairLock(initialState: State())
@@ -333,25 +335,47 @@ nonisolated enum PasswordHealthKey {
         ]
     }
 
-    /// Loads the Keychain key off the main actor (once per launch). No-op under tests.
-    static func ensureLoaded() async {
-        guard KeychainPasswordStore.isAllowed else { return }
-        if state.withLock({ $0.cachedKey != nil || $0.loadAttempted }) { return }
+    /// Loads the Keychain key off the main actor (once per launch unless `retryIfFailed` is true after an earlier
+    /// failure). Never runs on the main actor. Under tests, returns immediately unless `setLoaderForTests(_:)` is set.
+    static func ensureLoaded(retryIfFailed: Bool = false) async {
+        let testLoader = isTestHost ? state.withLock({ $0.testLoader }) : nil
+        guard KeychainPasswordStore.isAllowed || testLoader != nil else { return }
+        let shouldLoad = state.withLock { s in
+            if s.cachedKey != nil { return false }
+            return !s.loadAttempted || retryIfFailed
+        }
+        guard shouldLoad else { return }
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             queue.async {
-                _ = loadOrCreateFromKeychain()
-                continuation.resume()
+                defer { continuation.resume() }
+                let stillNeedsLoad = state.withLock { s in
+                    if s.cachedKey != nil { return false }
+                    return !s.loadAttempted || retryIfFailed
+                }
+                guard stillNeedsLoad else { return }
+                if let testLoader {
+                    let loaded = testLoader()
+                    state.withLock {
+                        $0.loadAttempted = true
+                        if let loaded { $0.cachedKey = loaded }
+                    }
+                } else {
+                    _ = loadOrCreateFromKeychain()
+                }
             }
         }
     }
 
-    /// Returns the active HMAC key, or nil if the Keychain cannot be accessed (fail closed: callers never fall back to
-    /// an unsalted hash). Under tests returns an in-memory random key scoped to `AereLaunchOptions.current.storageID`.
+    /// Returns the cached HMAC key without blocking (never calls `queue.sync` or hits the Keychain directly).
+    /// Call `await ensureLoaded()` first off the main actor. Returns nil when unavailable (fail closed: callers never
+    /// fall back to an unsalted hash). Under tests without a custom loader, returns an in-memory random key scoped to
+    /// `AereLaunchOptions.current.storageID`.
     static func currentKey() -> SymmetricKey? {
         if !KeychainPasswordStore.isAllowed {
             let storageID = AereLaunchOptions.current.storageID
             return state.withLock { s in
                 if s.testUnavailable { return nil }
+                if s.testLoader != nil { return s.cachedKey }
                 if let override = s.testKeyOverride { return override }
                 if let existing = s.testKeys[storageID] { return existing }
                 let generated = SymmetricKey(size: .bits256)
@@ -359,8 +383,7 @@ nonisolated enum PasswordHealthKey {
                 return generated
             }
         }
-        if let cached = state.withLock({ $0.cachedKey }) { return cached }
-        return queue.sync { loadOrCreateFromKeychain() }
+        return state.withLock { $0.cachedKey }
     }
 
     private static func loadOrCreateFromKeychain() -> SymmetricKey? {
@@ -437,6 +460,15 @@ nonisolated enum PasswordHealthKey {
         state.withLock { $0.testUnavailable = unavailable }
     }
 
+    static func setLoaderForTests(_ loader: (@Sendable () -> SymmetricKey?)?) {
+        guard isTestHost else { return }
+        state.withLock {
+            $0.testLoader = loader
+            $0.cachedKey = nil
+            $0.loadAttempted = false
+        }
+    }
+
     static func discard(storageID: String) {
         guard isTestHost else { return }
         _ = state.withLock { $0.testKeys.removeValue(forKey: storageID) }
@@ -447,6 +479,9 @@ nonisolated enum PasswordHealthKey {
         state.withLock {
             $0.testKeyOverride = nil
             $0.testUnavailable = false
+            $0.testLoader = nil
+            $0.cachedKey = nil
+            $0.loadAttempted = false
         }
     }
 }
@@ -560,8 +595,9 @@ extension PasswordManager {
     }
 
     /// (Managing things) A login got another site or user name and kept its password: what is known about the password goes along.
-    func moveHealthMark(from old: String, to new: String, profileID: UUID) {
+    func moveHealthMark(from old: String, to new: String, profileID: UUID) async {
         guard old != new else { return }
+        await PasswordHealthKey.ensureLoaded()
         var marks = AereSettings.shared.passwordCompromisedMarks(profileID: profileID)
         var changed = false
         let key = PasswordHealthKey.currentKey()
@@ -709,6 +745,14 @@ extension PasswordManager {
         health.profiles[profileID, default: .init()].isChecking = true
         health.profiles[profileID]?.lastError = nil
         postHealthChange(profileID)
+        await PasswordHealthKey.ensureLoaded(retryIfFailed: !quiet)
+        guard let key = PasswordHealthKey.currentKey() else {
+            health.profiles[profileID]?.isChecking = false
+            health.profiles[profileID]?.lastError = "couldn't access the Keychain key"
+            record("health failed: no key")
+            postHealthChange(profileID)
+            return false
+        }
         let logins = await backend.logins(profileID: profileID)
         let found = logins.isEmpty ? [] : await compromised(in: logins, profileID: profileID)
         // The profile was deleted mid-check (`forgetHealth` dropped its state): write nothing back (#1288).
@@ -725,19 +769,13 @@ extension PasswordManager {
             postHealthChange(profileID)
             return false
         }
-        await PasswordHealthKey.ensureLoaded()
-        let key = PasswordHealthKey.currentKey()
-        if let key {
-            var marks: [String: Double] = [:]
-            for login in logins where found.contains(login.id) {
-                if let mark = Self.healthMark(of: login, profileID: profileID, key: key) {
-                    marks[mark] = login.modified.timeIntervalSince1970
-                }
+        var marks: [String: Double] = [:]
+        for login in logins where found.contains(login.id) {
+            if let mark = Self.healthMark(of: login, profileID: profileID, key: key) {
+                marks[mark] = login.modified.timeIntervalSince1970
             }
-            AereSettings.shared.setPasswordCompromisedMarks(marks, profileID: profileID)
-        } else {
-            record("health marks not stored: no key")
         }
+        AereSettings.shared.setPasswordCompromisedMarks(marks, profileID: profileID)
         let now = Date()
         health.profiles[profileID]?.lastCheck = now
         health.profiles[profileID]?.rechecked = [:]
