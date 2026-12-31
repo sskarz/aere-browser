@@ -921,13 +921,12 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(rig.launcher.clients.count, before + 2)
     }
 
-    /// A runaway burst of new threads reporting rapidly inside the burst window trips the flood fuse,
-    /// posts a plain-English notice in the coordinator chat, and resumes cleanly once the person writes.
+    /// A coordinator that keeps starting a fresh autonomous thread for every note trips the fresh-thread loop fuse
+    /// even below the burst rate, posts a plain-English notice, and resumes cleanly once the person writes.
     func testAThreadForEveryNoteDoesNotGoOnForEver() async throws {
         _ = paneRig()
         let (controller, _, space, _) = try coordinatorProject("loop-site")
         let coordinator = try await paneCoordinator(controller, space.id, message: "Go")
-        ProjectLoopFuse.maxDeliveriesInBurst = 6
         let mcp = try projectMCP(coordinator)
         func startOne(_ number: Int) async throws {
             let started = await projectCall(mcp, "start_thread", ["pass_on": "none", "agent": "claude", "title": "Try \(number)", "task": "Try \(number)"])
@@ -936,22 +935,22 @@ extension AgentPaneE2ETests {
         }
         var rounds = 0
         try await startOne(1)
-        func floodNotices() -> Int {
+        func loopNotices() -> Int {
             coordinator.entries.count {
-                if case .notice(let text, _) = $0.kind { text.contains("rapid flood") } else { false }
+                if case .notice(let text, _) = $0.kind { text.contains("new threads reported back") } else { false }
             }
         }
-        while rounds < 12, ProjectInbox.deliverNotes(space.id) {
+        while rounds < 15, ProjectInbox.deliverNotes(space.id) {
             rounds += 1
             _ = await waitUntil(timeout: 10) { coordinator.phase == .ready }
             try await startOne(rounds + 1)
         }
-        XCTAssertEqual(rounds, 5, "5 deliveries go through; the 6th inside the burst window trips")
+        XCTAssertEqual(rounds, 10, "1 user-started thread + 9 autonomous thread deliveries go through; the 10th autonomous trips")
         XCTAssertFalse(ProjectInbox.deliverNotes(space.id))
-        if case .burstFlood? = ProjectInbox.trippedFuse(in: space.id) {} else {
-            XCTFail("Expected burstFlood, got \(String(describing: ProjectInbox.trippedFuse(in: space.id)))")
+        if case .freshThreadLoop? = ProjectInbox.trippedFuse(in: space.id) {} else {
+            XCTFail("Expected freshThreadLoop, got \(String(describing: ProjectInbox.trippedFuse(in: space.id)))")
         }
-        XCTAssertEqual(floodNotices(), 1)
+        XCTAssertEqual(loopNotices(), 1)
         // The person writes: fuse resets and queued updates go.
         XCTAssertTrue(coordinator.send("Keep going", context: [], contextNames: nil))
         _ = await waitUntil(timeout: 10) { coordinator.phase == .ready }

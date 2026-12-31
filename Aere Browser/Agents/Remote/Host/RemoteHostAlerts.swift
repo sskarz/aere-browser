@@ -60,6 +60,8 @@ final class RemoteHostAlerts {
 
     private var phones: [String] { RemoteHost.shared.devices.filter { $0.isPhone && $0.alerts == true }.map(\.id) }
     private var isWanted: Bool { carrier != nil && AereSettings.shared.agentsEnabled && RemoteHost.shared.isSharing && !phones.isEmpty }
+    /// Whether this Mac currently has alert forwarding enabled for at least one opted-in iPhone.
+    var canForwardAlerts: Bool { isWanted }
 
     /// Starts or stops with the switches and the list of devices.
     func follow() {
@@ -136,11 +138,13 @@ final class RemoteHostAlerts {
     /// queue immediately before constructing and sending the post.
     @discardableResult
     func sendPersonNotification(for chat: AgentPaneChat, title: String, message: String,
-                                isChatVisible: (@MainActor () -> Bool)? = nil) async -> Bool {
+                                isChatVisible: (@MainActor () -> Bool)? = nil,
+                                stillValid: (@MainActor () -> Bool)? = nil) async -> Bool {
         func isEligible() -> Bool {
             guard isWanted,
                   chat.phase != .closed,
-                  chat.projectSpaceID.map(ProjectSpaces.isMuted) != true else { return false }
+                  chat.projectSpaceID.map(ProjectSpaces.isMuted) != true,
+                  stillValid?() ?? true else { return false }
             if let isChatVisible { return isChatVisible() }
             guard case .live(let shown) = RemoteHostChats.find(chat.projectKey), shown === chat else { return false }
             return true

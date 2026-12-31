@@ -275,4 +275,265 @@ final class ProjectLoopFuseUnitTests: AereUnitTestCase {
         ProjectInbox.noteMessageFuseTripped(.repeatedMessages(count: 6), in: project.id)
         XCTAssertTrue(recording.notes.isEmpty)
     }
+
+    // MARK: Review-finding regression tests (PR 552)
+
+    /// Finding 1: A held batch that can trip in isolation (6 repeated outcomes or 10 updates from one thread)
+    /// must NOT immediately re-trip after the person writes; new updates after the reply are still guarded.
+    func testAcknowledgedBacklogAfterPersonReplyDoesNotReTrip() {
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+        let thread = makeChat(number: 1, title: "Looping")
+
+        // Queue 6 identical outcomes directly (a batch that trips in isolation).
+        for i in 0..<6 {
+            ProjectInbox.tellCoordinator(about: thread, what: "failed", text: "Crash: Exit 1", isProblem: true,
+                                         now: start.addingTimeInterval(Double(i) * 5))
+        }
+        let queued = ProjectInbox.waitingNoteEntries(in: project.id)
+        XCTAssertEqual(queued.count, 6)
+        guard case .repeatedOutcome? = ProjectInbox.checkAndRecordDelivery(queued, in: project.id, now: start.addingTimeInterval(30)) else {
+            return XCTFail("Expected queued batch to trip repeatedOutcome before person reply")
+        }
+
+        // Person replies: marks the held backlog as acknowledged and clears the fuse.
+        ProjectInbox.personWrote(in: project.id)
+        XCTAssertNil(ProjectInbox.trippedFuse(in: project.id))
+        let acknowledged = ProjectInbox.waitingNoteEntries(in: project.id)
+        XCTAssertEqual(acknowledged.count, 6)
+        XCTAssertTrue(acknowledged.allSatisfy { $0.acknowledgedByPerson == true })
+
+        // Even hours later, delivering that exact acknowledged backlog succeeds without re-tripping.
+        let later = start.addingTimeInterval(7_200)
+        XCTAssertNil(ProjectInbox.checkAndRecordDelivery(acknowledged, in: project.id, now: later))
+        XCTAssertNil(ProjectInbox.trippedFuse(in: project.id))
+
+        // Fresh updates appended after the reply are guarded normally.
+        for i in 0..<6 {
+            let fresh = entry(thread: thread.projectKey, label: "t1 · Looping", outcome: "New crash: Exit 2",
+                              at: later.addingTimeInterval(Double(i) * 10))
+            let result = ProjectInbox.checkAndRecordDelivery([fresh], in: project.id, now: later.addingTimeInterval(Double(i) * 10))
+            if i < 5 { XCTAssertNil(result) } else {
+                guard case .repeatedOutcome? = result else { return XCTFail("Expected fresh loop to trip, got \(String(describing: result))") }
+            }
+        }
+    }
+
+    /// Finding 2: Fresh autonomous threads reporting one every 30s (below burst rate) trip the fresh-thread loop fuse,
+    /// identical outcomes across fresh autonomous/failing threads trip repeatedOutcome, and parallel batches pass.
+    func testFreshAutonomousThreadLoopTripsBelowBurstRateAndBatchesPass() {
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+
+        // Serial fresh autonomous threads every 30s with distinct outcomes (only 6/3min, below burst rate of 20/3min).
+        var lastResult: ProjectLoopFuse.Reason?
+        for i in 1...10 {
+            let key = UUID()
+            ProjectInbox.noteAutonomousThreadStarted(key, in: project.id)
+            let at = start.addingTimeInterval(Double(i) * 30)
+            let item = entry(thread: key, label: "t\(i) · Try \(i)", outcome: "Attempt \(i) distinct", at: at)
+            lastResult = ProjectInbox.checkAndRecordDelivery([item], in: project.id, now: at)
+            if i < 10 { XCTAssertNil(lastResult, "attempt \(i) should pass") }
+        }
+        guard case .freshThreadLoop(let count, let windowSeconds)? = lastResult else {
+            return XCTFail("Expected freshThreadLoop, got \(String(describing: lastResult))")
+        }
+        XCTAssertEqual(count, 10)
+        XCTAssertEqual(windowSeconds, 900)
+
+        // Reset, then verify 6 fresh autonomous threads with identical outcomes trip repeatedOutcome.
+        ProjectInbox.personWrote(in: project.id)
+        var repeatResult: ProjectLoopFuse.Reason?
+        for i in 1...6 {
+            let key = UUID()
+            ProjectInbox.noteAutonomousThreadStarted(key, in: project.id)
+            let at = start.addingTimeInterval(600 + Double(i) * 30)
+            let item = entry(thread: key, label: "t\(i) · Same", outcome: "Identical failure", at: at)
+            repeatResult = ProjectInbox.checkAndRecordDelivery([item], in: project.id, now: at)
+            if i < 6 { XCTAssertNil(repeatResult) }
+        }
+        guard case .repeatedOutcome(let label, let repeatCount)? = repeatResult else {
+            return XCTFail("Expected cross-thread repeatedOutcome, got \(String(describing: repeatResult))")
+        }
+        XCTAssertEqual(label, "Threads in this project")
+        XCTAssertEqual(repeatCount, 6)
+
+        // Reset, then verify 20 parallel autonomous threads finishing in one batch count as 1 delivery.
+        ProjectInbox.personWrote(in: project.id)
+        let batchTime = start.addingTimeInterval(1_200)
+        let batch = (1...20).map { i -> ProjectInbox.NoteEntry in
+            let key = UUID()
+            ProjectInbox.noteAutonomousThreadStarted(key, in: project.id)
+            return entry(thread: key, label: "t\(i) · Parallel \(i)", outcome: "Done task \(i)", at: batchTime)
+        }
+        XCTAssertNil(ProjectInbox.checkAndRecordDelivery(batch, in: project.id, now: batchTime))
+    }
+
+    /// Finding 3: Rapid pair trips latch until the person writes (never expiring past 5 min),
+    /// and a second pair tripping the same rule is not silenced by project-wide deduplication.
+    func testPairTripLatchesPastWindowExpiryAndNotifiesPerPair() {
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+        let t1 = makeChat(number: 1, title: "A")
+        let t2 = makeChat(number: 2, title: "B")
+        let t3 = makeChat(number: 3, title: "C")
+        let t4 = makeChat(number: 4, title: "D")
+        ProjectMessageGuard.perMinute = 100
+
+        func trip(_ a: AgentPaneChat, _ b: AgentPaneChat) -> ProjectLoopFuse.Reason? {
+            for i in 1...9 {
+                let at = start.addingTimeInterval(Double(i) * 15)
+                let from = i.isMultiple(of: 2) ? b : a
+                let to = i.isMultiple(of: 2) ? a : b
+                XCTAssertEqual(ProjectMessageGuard.check(from: from, to: to.projectKey, text: "msg \(i)", project: project.id, now: at), .ok)
+                ProjectMessageGuard.record(from: from, to: to.projectKey, text: "msg \(i)", project: project.id, now: at)
+            }
+            let verdict = ProjectMessageGuard.check(from: b, to: a.projectKey, text: "msg 10", project: project.id,
+                                                    now: start.addingTimeInterval(150))
+            if case .tripped(let reason) = verdict { return reason }
+            return nil
+        }
+
+        let reason1 = trip(t1, t2)
+        XCTAssertNotNil(reason1)
+        // Hours later, with the 5-minute window fully expired, the pair remains latched until person writes.
+        let hoursLater = start.addingTimeInterval(7_200)
+        XCTAssertEqual(ProjectMessageGuard.check(from: t1, to: t2.projectKey, text: "retry after 2h", project: project.id, now: hoursLater),
+                       .tripped(reason1!))
+        XCTAssertNotNil(ProjectMessageGuard.trippedPairReason(between: t1.projectKey, and: t2.projectKey, in: project.id))
+
+        // Notifications are deduplicated per pair, not across the entire project.
+        let reason2 = trip(t3, t4)
+        XCTAssertNotNil(reason2)
+        ProjectInbox.noteMessageFuseTripped(reason1!, pair: [t1.projectKey, t2.projectKey], in: project.id)
+        ProjectInbox.noteMessageFuseTripped(reason1!, pair: [t1.projectKey, t2.projectKey], in: project.id) // duplicate same pair
+        ProjectInbox.noteMessageFuseTripped(reason2!, pair: [t3.projectKey, t4.projectKey], in: project.id) // distinct pair
+        XCTAssertEqual(recording.notes.count, 2, "each tripped pair must notify once")
+
+        // Person writing unlatches both pairs and clears both notifications.
+        ProjectMessageGuard.personWrote(in: project.id)
+        XCTAssertNil(ProjectMessageGuard.trippedPairReason(between: t1.projectKey, and: t2.projectKey, in: project.id))
+        XCTAssertNil(ProjectMessageGuard.trippedPairReason(between: t3.projectKey, and: t4.projectKey, in: project.id))
+        XCTAssertEqual(ProjectMessageGuard.check(from: t1, to: t2.projectKey, text: "after reply", project: project.id, now: hoursLater), .ok)
+        XCTAssertTrue(recording.currentNotes.isEmpty)
+    }
+
+    /// Finding 4: Queued iPhone alert forwarding respects `stillValid` and cancels when the person replies before dispatch.
+    func testQueuedPhoneAlertRevalidatesTripAndTracksFailure() async {
+        let prevCarrier = RemoteHostAlerts.shared.carrier
+        let prevSharing = RemoteHost.shared.isSharing
+        let prevDevices = RemoteHost.shared.devices
+        let prevAgents = AereSettings.shared.agentsEnabled
+        @MainActor final class StubCarrier: RemoteAlertCarrier {
+            var sendResults: [Bool] = []
+            var sentCount = 0
+            func account() async -> Result<String, RemoteAlertProblem> { .success("acct") }
+            func send(_ post: RemoteAlertPost, id: String) async -> Bool {
+                sentCount += 1
+                return sendResults.isEmpty ? false : sendResults.removeFirst()
+            }
+            func withdraw(_ ids: [String]) async -> Bool { true }
+            func withdrawAll(startingWith prefix: String) async {}
+        }
+        let stub = StubCarrier()
+        stub.sendResults = [false, true]
+        RemoteHostAlerts.shared.carrier = stub
+        RemoteHost.shared.setSharing(true)
+        AereSettings.shared.setAgentsEnabled(true)
+        RemoteHostAlerts.shared.setIdentityForTests(RemoteIdentity())
+        RemoteHost.shared.setDevices([RemoteAllowedDevice(id: "phone-1", name: "iPhone", allowedAt: Date(),
+                                                          kind: RemoteDeviceKind.phone.rawValue, alerts: true)])
+        let thread = makeChat(number: 1, title: "Target")
+        ProjectInbox.phoneRetryDelay = .milliseconds(10)
+        defer {
+            RemoteHostAlerts.shared.carrier = prevCarrier
+            RemoteHostAlerts.shared.setIdentityForTests(nil)
+            RemoteHost.shared.setSharing(prevSharing)
+            RemoteHost.shared.setDevices(prevDevices)
+            AereSettings.shared.setAgentsEnabled(prevAgents)
+            RemoteHostAlerts.shared.resetForTests()
+        }
+
+        // Calling sendPersonNotification with stillValid returning false skips sending even after queue wait.
+        let gate = Task { try? await Task.sleep(for: .milliseconds(30)) }
+        RemoteHostAlerts.shared.enqueueWorkForTests(gate)
+        var valid = true
+        let sendTask = Task { @MainActor in
+            await RemoteHostAlerts.shared.sendPersonNotification(
+                for: thread,
+                title: "Loop paused",
+                message: "Paused.",
+                isChatVisible: { true },
+                stillValid: { valid }
+            )
+        }
+        valid = false
+        let sent = await sendTask.value
+        XCTAssertFalse(sent)
+        XCTAssertEqual(stub.sentCount, 0, "stale alert must be skipped when trip was cleared while queued")
+    }
+
+    /// Finding 5: Inactive history entries are bounded and permanent thread/project deletion clears all fuse & guard state.
+    func testBoundedHistoryAndDeletionCleanup() {
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+        ProjectInbox.maxTrackedThreads = 10
+        ProjectMessageGuard.maxTrackedPairs = 10
+        ProjectMessageGuard.perMinute = 100
+
+        // Overflow inactive threads past maxTrackedThreads.
+        for i in 0..<25 {
+            let key = UUID()
+            ProjectInbox.noteAutonomousThreadStarted(key, in: project.id)
+            let item = entry(thread: key, label: "t\(i)", outcome: "Result \(i)", at: start.addingTimeInterval(Double(i) * 100))
+            _ = ProjectInbox.checkAndRecordDelivery([item], in: project.id, now: start.addingTimeInterval(Double(i) * 100))
+            let a = makeChat(number: i * 2 + 1, title: "A\(i)")
+            let b = makeChat(number: i * 2 + 2, title: "B\(i)")
+            ProjectMessageGuard.record(from: a, to: b.projectKey, text: "hi \(i)", project: project.id, now: start.addingTimeInterval(Double(i) * 100))
+        }
+        let counts = ProjectInbox.trackedFuseCountsForTests(in: project.id)
+        XCTAssertLessThanOrEqual(counts.threadLastSeen, 10)
+        XCTAssertLessThanOrEqual(counts.threadStreaks, 10)
+        let guardCounts = ProjectMessageGuard.trackedCountsForTests(in: project.id)
+        XCTAssertLessThanOrEqual(guardCounts.directed, 10)
+
+        // Permanent thread deletion clears thread entries in both inbox and message guard.
+        let victim = makeChat(number: 99, title: "Victim")
+        let peer = makeChat(number: 100, title: "Peer")
+        ProjectInbox.noteAutonomousThreadStarted(victim.projectKey, in: project.id)
+        ProjectMessageGuard.record(from: victim, to: peer.projectKey, text: "ping", project: project.id, now: start.addingTimeInterval(5_000))
+        ProjectInbox.forget(thread: victim.projectKey, label: "t99", in: project.id)
+        XCTAssertEqual(ProjectMessageGuard.pairBounceCount(between: victim.projectKey, and: peer.projectKey, in: project.id, now: start.addingTimeInterval(5_000)), 0)
+
+        // Project deletion clears all guard maps for that project.
+        ProjectInbox.forget(project.id)
+        let afterProjectDelete = ProjectMessageGuard.trackedCountsForTests(in: project.id)
+        XCTAssertEqual(afterProjectDelete.pairBounces, 0)
+        XCTAssertEqual(afterProjectDelete.messageStreaks, 0)
+        XCTAssertEqual(afterProjectDelete.trippedPairs, 0)
+        XCTAssertEqual(afterProjectDelete.directed, 0)
+    }
+
+    /// Finding 6: Staged `evaluateDelivery` does not commit history when the caller does not finish sending.
+    func testStagedEvaluationDoesNotAdvanceOnFailedDelivery() {
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+        let thread = makeChat(number: 7, title: "Retry")
+        let item = entry(thread: thread.projectKey, label: "t7 · Retry", outcome: "Same update", at: start)
+
+        // Evaluate 10 times without committing: must never advance the streak or trip.
+        for _ in 0..<10 {
+            guard case .allow = ProjectInbox.evaluateDelivery([item], in: project.id, now: start) else {
+                return XCTFail("Uncommitted evaluation must not advance fuse state")
+            }
+        }
+        XCTAssertNil(ProjectInbox.trippedFuse(in: project.id))
+        let afterUncommitted = ProjectInbox.trackedFuseCountsForTests(in: project.id)
+        XCTAssertEqual(afterUncommitted.threadUpdates, 0)
+        XCTAssertEqual(afterUncommitted.threadStreaks, 0)
+
+        // Actual threshold trips still commit immediately.
+        for i in 0..<5 {
+            XCTAssertNil(ProjectInbox.checkAndRecordDelivery([item], in: project.id, now: start.addingTimeInterval(Double(i))))
+        }
+        guard case .tripped(.repeatedOutcome) = ProjectInbox.evaluateDelivery([item], in: project.id, now: start.addingTimeInterval(5)) else {
+            return XCTFail("Expected threshold trip to commit immediately")
+        }
+        XCTAssertNotNil(ProjectInbox.trippedFuse(in: project.id))
+    }
 }

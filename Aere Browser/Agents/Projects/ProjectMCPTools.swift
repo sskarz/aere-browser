@@ -884,6 +884,10 @@ enum ProjectMCPTools {
         }
         // Before its chip is made (that waits for this turn of the main actor); no title: its first message names it.
         if let title { thread.rename(title) }
+        if let coordinator, let from = coordinator.newestMessage?.from,
+           from == AgentPaneChat.aereNoteSource || from.hasPrefix("thread ") {
+            ProjectInbox.noteAutonomousThreadStarted(thread.projectKey, in: space)
+        }
         AgentPaneLog.notice("thread \(id) started (\(kind.rawValue), by \(coordinator == nil ? "the person" : "the coordinator"))")
         let where_ = place.mode == .ownCopy ? "its own copy of the project"
             : place.mode == .workbench ? "its own workbench, with an entry for each of the project's folders"
@@ -1076,7 +1080,7 @@ enum ProjectMCPTools {
         switch ProjectMessageGuard.check(from: sender, to: found.key, text: counted, project: space) {
         case .duplicate: return text("Dropped: you just sent \(label) the same message.")
         case .tripped(let reason):
-            ProjectInbox.noteMessageFuseTripped(reason, in: space)
+            ProjectInbox.noteMessageFuseTripped(reason, pair: [sender.projectKey, found.key], in: space)
             return error(reason.messageRefusal)
         case .stopped:
             return error("Messages between these agents are paused until the person writes. Use report to tell them where things stand.")
@@ -1148,7 +1152,7 @@ enum ProjectMCPTools {
         switch ProjectMessageGuard.check(from: thread, to: coordinator.projectKey, text: question, project: space) {
         case .duplicate: return text("Dropped: you just asked the coordinator that.")
         case .tripped(let reason):
-            ProjectInbox.noteMessageFuseTripped(reason, in: space)
+            ProjectInbox.noteMessageFuseTripped(reason, pair: [thread.projectKey, coordinator.projectKey], in: space)
             return error(reason.messageRefusal)
         case .stopped:
             return error("Messages between these agents are paused until the person writes. Use report to ask the person.")
