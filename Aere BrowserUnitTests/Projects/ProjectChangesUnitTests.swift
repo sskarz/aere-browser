@@ -520,4 +520,40 @@ final class ProjectChangesUnitTests: AereUnitTestCase {
         saved = await keys.keys(of: tool.id, project: project, part: .keys)
         XCTAssertEqual(saved, ["X-Parcels-Key": "s3cret-value"])
     }
+
+    func testPutBackWithFailingKeyWriteRetainsKeysAndRecoversOnRetry() async throws {
+        let project = makeProject()
+        let record = try await make(parcels(["X-Parcels-Key"]), ["X-Parcels-Key": "s3cret-value"], in: project)
+        let tool = try XCTUnwrap(ProjectKit.tools(in: project).first)
+
+        // Failed Undo compensation leaves retained key in memory and tool restored without its key.
+        ProjectChanges.failHistoryWriteForTests = true
+        ProjectChanges.onHistoryWriteFailureForTests = { [keys] in
+            keys?.fails.withLock { $0 = true }
+        }
+        let bothFailed = await ProjectChanges.setUndone(true, record.id, in: project)
+        ProjectChanges.onHistoryWriteFailureForTests = nil
+        XCTAssertEqual(bothFailed, "\(ProjectKit.saveFailure) Undo couldn’t restore everything either.")
+
+        // History writes recover while Keychain writes STAY failing across Undo retry -> Put Back.
+        ProjectChanges.failHistoryWriteForTests = false
+        let undoOK = await ProjectChanges.setUndone(true, record.id, in: project)
+        XCTAssertNil(undoOK)
+        XCTAssertEqual(ProjectKit.tools(in: project), [])
+        XCTAssertEqual(ProjectChanges.record(record.id, in: project)?.isUndone, true)
+
+        let putBackFailed = await ProjectChanges.setUndone(false, record.id, in: project)
+        XCTAssertEqual(putBackFailed, ProjectKit.keyFailure)
+        XCTAssertEqual(ProjectChanges.record(record.id, in: project)?.isUndone, true, "history record stays undone on key restore failure")
+        XCTAssertEqual(ProjectKit.tools(in: project), [], "tool is rolled back instead of left active without keys")
+
+        // Once the Keychain recovers, retrying Put Back restores both the tool and its retained key.
+        keys.fails.withLock { $0 = false }
+        let putBackOK = await ProjectChanges.setUndone(false, record.id, in: project)
+        XCTAssertNil(putBackOK)
+        XCTAssertEqual(ProjectKit.tools(in: project).map(\.id), [tool.id])
+        XCTAssertEqual(ProjectChanges.record(record.id, in: project)?.isUndone, false)
+        let saved = await keys.keys(of: tool.id, project: project, part: .keys)
+        XCTAssertEqual(saved, ["X-Parcels-Key": "s3cret-value"])
+    }
 }

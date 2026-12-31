@@ -134,8 +134,8 @@ final class CapturePreviewFitUnitTests: AereUnitTestCase {
 
         // Target becomes valid before the deferred recheck runs.
         rect = NSRect(x: 0, y: 0, width: 400, height: 300)
-        await Task.yield()
-        try? await Task.sleep(for: .milliseconds(20))
+        let rechecked = await waitUntil(timeout: 2) { overlay.targetRecheckCount == 1 }
+        XCTAssertTrue(rechecked, "deferred nil-target recheck must complete")
         XCTAssertTrue(cancelled.isEmpty, "transient nil target during initial mount must survive")
     }
 

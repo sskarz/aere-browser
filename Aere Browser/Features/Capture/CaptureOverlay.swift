@@ -59,6 +59,8 @@ final class CaptureOverlayView: ScribbleDrawnView {
     var scrollTarget: (NSPoint) -> NSView? = { _ in nil }
     var onCancel: ((CaptureCancelReason) -> Void)?
     private var hasScheduledTargetRecheck = false
+    /// Deferred nil-target rechecks that have completed (tests).
+    private(set) var targetRecheckCount = 0
 
     /// The selection in web view points (relative to the page's top-left); nil before a drag.
     private(set) var selection: CGRect?
@@ -631,7 +633,9 @@ final class CaptureOverlayView: ScribbleDrawnView {
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.hasScheduledTargetRecheck = false
-                if !self.isFinished, self.target() == nil {
+                guard !self.isFinished else { return }
+                self.targetRecheckCount += 1
+                if self.target() == nil {
                     self.cancel(.overlayNilTarget)
                 }
             }

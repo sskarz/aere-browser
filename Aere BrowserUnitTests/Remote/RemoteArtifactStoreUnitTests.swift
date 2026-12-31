@@ -397,7 +397,7 @@ final class RemoteArtifactStoreUnitTests: AereUnitTestCase {
     func testLateHereResponseDoesNotOverwriteNewerDeletionOrClearNewerInFlight() async throws {
         let store = RemoteArtifactStore(machine: machine, machineName: "Mac mini")
         let png = makePNG()
-        var pending: [CheckedContinuation<RemoteArtifact, Never>] = []
+        var pending: [CheckedContinuation<RemoteArtifact, Never>?] = []
         var requestCount = 0
 
         store.fetchOverride = { _, _ in
@@ -407,9 +407,21 @@ final class RemoteArtifactStoreUnitTests: AereUnitTestCase {
             }
         }
 
+        func resume(_ index: Int, with reply: RemoteArtifact) {
+            guard pending.indices.contains(index), let continuation = pending[index] else {
+                return XCTFail("Continuation \(index) missing or already resumed")
+            }
+            pending[index] = nil
+            continuation.resume(returning: reply)
+        }
+
         func resumeAllPending() {
-            for continuation in pending { continuation.resume(returning: RemoteArtifact(.later)) }
-            pending.removeAll()
+            for index in pending.indices {
+                if let continuation = pending[index] {
+                    pending[index] = nil
+                    continuation.resume(returning: RemoteArtifact(.later))
+                }
+            }
         }
 
         // Start refresh #1 (will return stale .here later) and refresh #2 (will report .gone first).
@@ -430,7 +442,7 @@ final class RemoteArtifactStoreUnitTests: AereUnitTestCase {
         XCTAssertTrue(store.isInfoInFlight(artifactID))
 
         // Deliver newer deletion (#2) first.
-        pending[1].resume(returning: RemoteArtifact(.gone))
+        resume(1, with: RemoteArtifact(.gone))
         let secondReply = await second.value
         XCTAssertNil(secondReply)
         XCTAssertTrue(store.isGone(artifactID))
@@ -454,7 +466,7 @@ final class RemoteArtifactStoreUnitTests: AereUnitTestCase {
         stale.kind = "page"
         stale.version = 1
         stale.picture = png
-        pending[0].resume(returning: stale)
+        resume(0, with: stale)
         let firstReply = await first.value
         XCTAssertNil(firstReply)
         XCTAssertTrue(store.isGone(artifactID))
@@ -468,7 +480,7 @@ final class RemoteArtifactStoreUnitTests: AereUnitTestCase {
         v2.title = "Newer v2"
         v2.kind = "page"
         v2.version = 2
-        pending[2].resume(returning: v2)
+        resume(2, with: v2)
         let thirdReply = await third.value
         XCTAssertEqual(thirdReply?.title, "Newer v2")
         XCTAssertEqual(store.metadata[artifactID]?.version, 2)
@@ -492,9 +504,9 @@ final class RemoteArtifactStoreUnitTests: AereUnitTestCase {
         v3.title = "Newest v3"
         v3.kind = "page"
         v3.version = 3
-        pending[4].resume(returning: v3)
+        resume(4, with: v3)
         _ = await newer.value
-        pending[3].resume(returning: stale)
+        resume(3, with: stale)
         _ = await older.value
         XCTAssertEqual(store.metadata[artifactID]?.title, "Newest v3")
         XCTAssertEqual(store.metadata[artifactID]?.version, 3)

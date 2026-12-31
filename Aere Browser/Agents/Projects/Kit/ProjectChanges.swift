@@ -433,7 +433,15 @@ enum ProjectChanges {
                 return "This project already has a tool called \(wanted.name)."
             }
             if let removed = had?.tool, ProjectKit.putBack(removed, in: project) {
-                if let keys = had?.keys { await ProjectKit.giveBackKeys(keys, of: removed.tool.id, in: project) }
+                if let keys = had?.keys {
+                    let unrestored = await ProjectKit.giveBackKeys(keys, of: removed.tool.id, in: project)
+                    if !unrestored.keys.isEmpty || !unrestored.signIn.isEmpty {
+                        let rolledBack = ProjectKit.remove(removed.tool.id, in: project) != nil
+                        if rolledBack { await ProjectKit.keys.remove(tool: removed.tool.id, project: project) }
+                        kept[record.id] = (rolledBack ? removed : nil, rolledBack ? keys : unrestored, had?.skill)
+                        return ProjectKit.keyFailure
+                    }
+                }
             } else {
                 // Aere was started again since: its keys are gone for good.
                 var tool = ProjectTool(id: UUID(), name: wanted.name, target: wanted.target, keyNames: [])
