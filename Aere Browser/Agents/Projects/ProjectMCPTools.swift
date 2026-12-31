@@ -1026,8 +1026,12 @@ enum ProjectMCPTools {
             switch scalar.properties.generalCategory {
             case .format, .privateUse, .unassigned, .surrogate:
                 continue
-            case .control, .lineSeparator, .paragraphSeparator:
+            case .lineSeparator, .paragraphSeparator:
                 out.append(" ")
+            case .control:
+                if scalar == "\n" || scalar == "\r" || scalar == "\t" {
+                    out.append(" ")
+                }
             default:
                 out.unicodeScalars.append(scalar)
             }
