@@ -28,6 +28,12 @@ extension ArtifactViewerView {
     func versionMenu() -> NSMenu? {
         guard let artifact, let version else { return nil }
         let menu = newMenu()
+        if !isRemote, let lineage = AereArtifacts.lineage(of: artifact) {
+            let from = NSMenuItem(title: lineage.prefix(1).uppercased() + lineage.dropFirst(), action: nil, keyEquivalent: "")
+            from.isEnabled = false
+            menu.addItem(from)
+            menu.addItem(.separator())
+        }
         for entry in allVersions.reversed() {
             let number = entry.version
             var parts = ["v\(number)", entry.madeBy]

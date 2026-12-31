@@ -25,6 +25,8 @@ nonisolated struct ArtifactRecord: Sendable, Equatable {
     var thumbnail: Data?
     var createdAt: Date
     var updatedAt: Date
+    var basedOnArtifactID: UUID? = nil
+    var basedOnVersion: Int? = nil
 }
 
 nonisolated struct ArtifactVersionRecord: Sendable, Equatable {
@@ -103,6 +105,20 @@ extension AereStore {
         """)
     }
 
+    /// v35 (Artifact standards Phase 1): optional `based_on` lineage columns on `artifacts`.
+    nonisolated static func addArtifactLineageColumns(_ db: SQLiteConnection) throws {
+        var existing = Set<String>()
+        try db.query("SELECT name FROM pragma_table_info('artifacts')") { row in
+            if let name = row.string(0) { existing.insert(name) }
+        }
+        if !existing.contains("based_on_artifact_id") {
+            try db.execute("ALTER TABLE artifacts ADD COLUMN based_on_artifact_id TEXT;")
+        }
+        if !existing.contains("based_on_version") {
+            try db.execute("ALTER TABLE artifacts ADD COLUMN based_on_version INTEGER;")
+        }
+    }
+
     // MARK: Artifacts
 
     /// Writes the artifact's row, with `versions` (new ones) in the same step: never one without the other.
@@ -118,14 +134,16 @@ extension AereStore {
     private static func upsert(_ record: ArtifactRecord, in db: SQLiteConnection) throws {
         try db.run("""
         INSERT INTO artifacts (id, profile_id, project_id, chat_key, number, title, kind, summary, made_by,
-                               made_by_agent, latest_version, thumbnail, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                               made_by_agent, latest_version, thumbnail, created_at, updated_at,
+                               based_on_artifact_id, based_on_version)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET title = excluded.title, summary = excluded.summary,
             latest_version = excluded.latest_version, thumbnail = excluded.thumbnail, updated_at = excluded.updated_at
         """, [.uuid(record.id), .uuid(record.profileID), record.projectID.map { .uuid($0) } ?? .null, .uuid(record.chatKey),
               .int(record.number), .text(record.title), .text(record.kind), .text(record.summary), .text(record.madeBy),
               .text(record.madeByAgent), .int(record.latestVersion), .optionalBlob(record.thumbnail),
-              .date(record.createdAt), .date(record.updatedAt)])
+              .date(record.createdAt), .date(record.updatedAt),
+              .optionalUUID(record.basedOnArtifactID), record.basedOnVersion.map { .int($0) } ?? .null])
     }
 
     func setArtifactThumbnail(id: UUID, png: Data?) {
@@ -151,7 +169,7 @@ extension AereStore {
             var result: [ArtifactRecord] = []
             try db.query("""
             SELECT id, profile_id, project_id, chat_key, number, title, kind, summary, made_by, made_by_agent, latest_version,
-                   thumbnail, created_at, updated_at
+                   thumbnail, created_at, updated_at, based_on_artifact_id, based_on_version
             FROM artifacts ORDER BY updated_at DESC
             """) { row in
                 guard let id = row.uuid(0), let profile = row.uuid(1), let chat = row.uuid(3) else { return }
@@ -159,7 +177,9 @@ extension AereStore {
                                              title: row.string(5) ?? "Artifact", kind: row.string(6) ?? "page",
                                              summary: row.string(7) ?? "", madeBy: row.string(8) ?? "chat",
                                              madeByAgent: row.string(9) ?? "", latestVersion: row.int(10),
-                                             thumbnail: row.data(11), createdAt: row.date(12), updatedAt: row.date(13)))
+                                             thumbnail: row.data(11), createdAt: row.date(12), updatedAt: row.date(13),
+                                             basedOnArtifactID: row.uuid(14),
+                                             basedOnVersion: row.isNull(15) ? nil : row.int(15)))
             }
             return result
         }

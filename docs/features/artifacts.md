@@ -26,7 +26,7 @@ Aere adds tools, a skill file and UI. It changes nothing about how a harness run
 | `Features/Library/` | Library ▸ Artifacts |
 | `Features/CommandBar/ArtifactCommandRows.swift` | "Open artifact" rows |
 
-Metadata is in AereStore (schema v32). Files are in `<storage>/Artifacts/<artifact-id>/v<version>/` (folders 0700, files 0600), written to a temporary folder and renamed into place, so a version is whole or absent.
+Metadata is in AereStore (schema v32, with optional `based_on_artifact_id` and `based_on_version` lineage columns added in v35). Files are in `<storage>/Artifacts/<artifact-id>/v<version>/` (folders 0700, files 0600), written to a temporary folder and renamed into place, so a version is whole or absent.
 
 Files that must go (a deleted artifact's, a deleted profile's, or those of a new one that has no row yet) are noted in the `aere.artifacts.toRemove` default until they are gone, and the next launch finishes what a quit cut off. Nothing else on disk is swept, so a lost or restored database never costs the person a file.
 
@@ -61,6 +61,11 @@ An artifact whose title has every typed word (two letters or more), or whose id 
 ## Tools
 
 Offered to every Agent pane chat: `create_artifact`, `update_artifact`, `edit_artifact`, `list_artifacts`, `read_artifact`. In a project, any of its agents may change any of its artifacts. A chat outside projects sees only its own and those of the chat it carries on from ([earlier-chat-and-memory.md](earlier-chat-and-memory.md)). Threads also get `update_status`, the line under the thread in the panel. There is no delete tool.
+
+- **Save-time diagnostics (`ArtifactDiagnostics`):** `create_artifact`, `update_artifact` (including unchanged saves where normalization stripped keys) and `edit_artifact` append factual static checks wrapped in an untrusted fence: widthless frames, dropped unrecognized `design.json` keys, estimated same-page overlapping frames (auto-height frames assumed 800 tall), broken intra-design `href`/`data-goes-to` links via an attribute-aware scanner (`ArtifactDrawing.brokenLinkTargets`), HTML files unused as frames, and a heuristic scan for missing `prefers-color-scheme`, `color-scheme: light dark`, theme/mode dial, or theme attribute across scanned files alongside hardcoded colors.
+- **Pagination (`read_artifact`):** Optional 0-based integer `offset` and `limit` (clamped to `1...ArtifactLimits.readCharacters`, default `60_000`) return continuation metadata (`chars X..Y of Z; pass offset: Y for more`). `ArtifactDesignEdits` tracks merged character ranges per version/revision so both short complete reads with an explicit `limit` and multi-page reads of files over 60,000 characters count as seen once every character is covered.
+- **Layering and lineage (`create_artifact` `based_on`):** Optional `based_on` (`"a13"` or `"a13@v2"`, resolved strictly within the same project/scope and revalidated before publication) copies the base version into v1 server-side. Exact copies preserve existing drafts (including frames awaiting HTML). Passing `path` (folder for multi-file kinds, single file for `image`/`diagram`) or `content` alongside `based_on` overlays those files while preserving untouched base files. Lineage persists in `artifacts` (`based_on_artifact_id`, `based_on_version`, added in migration v35) and appears in `list_artifacts`, the viewer caption, and the version menu.
+- **Design metadata:** `ArtifactDesign.Frame` accepts an optional `covers: [String]?` array on designs (omitted on slides, matching `page` and layout fields; mirrored in `canvas-design.js` and `design-cases.json`).
 
 ## Unified interactive canvas
 

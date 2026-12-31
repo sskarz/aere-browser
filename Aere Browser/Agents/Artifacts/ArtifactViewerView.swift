@@ -673,7 +673,8 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
         guard let shown = shownVersion else { return "" }
         let by = shown.madeBy == artifact.madeBy ? (isRemote ? "by \(artifact.madeBy)" : ArtifactLook.maker(artifact)) : "by \(shown.madeBy)"
         let whereText = isRemote ? " · \(remote?.machineName ?? "other Mac")" : ""
-        return "\(by) · \(AgentsSideRowView.ago(shown.createdAt))\(whereText)"
+        let lineageText = isRemote ? "" : (AereArtifacts.lineage(of: artifact).map { " · \($0)" } ?? "")
+        return "\(by) · \(AgentsSideRowView.ago(shown.createdAt))\(whereText)\(lineageText)"
     }
 
     private func swap(_ old: NSView?, _ new: NSView?) {

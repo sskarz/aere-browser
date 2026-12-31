@@ -198,15 +198,206 @@ final class ArtifactDrawing: NSObject, WKNavigationDelegate {
     })()
     """#
 
-    /// A design's links to frames that aren't there.
-    nonisolated static func looseEnds(_ files: [String: Data], in file: String) -> [String] {
+    /// Broken intra-design link targets in `file` (raw target strings, capped at 10).
+    /// Attribute-aware single-pass scan: ignores comments, `<script>`/`<style>` contents, and unrelated attributes
+    /// such as `data-href`; accepts uppercase names and double-, single-, or unquoted values.
+    nonisolated static func brokenLinkTargets(_ files: [String: Data], in file: String) -> [String] {
         guard let page = files[file].map({ String(decoding: $0, as: UTF8.self) }) else { return [] }
         let folder = file.contains("/") ? String(file[..<file.lastIndex(of: "/")!]) + "/" : ""
+        let base = URL(string: "http://design/\(folder)")
         var loose: [String] = []
-        for match in page.matches(of: #/(?:href|data-goes-to)\s*=\s*["']([^"'#?:]+\.html?)["'#?]/#) {
-            let path = (URL(string: "http://design/\(folder)\(match.1)")?.standardized.path ?? "").dropFirst()
-            if files[String(path)] == nil, !loose.contains(String(match.1)) { loose.append(String(match.1)) }
+        var seen = Set<String>()
+        let bytes = Array(page.utf8)
+        let n = bytes.count
+        var i = 0
+
+        func isASCIIAlpha(_ b: UInt8) -> Bool { (0x41...0x5A).contains(b) || (0x61...0x7A).contains(b) }
+        func isNameByte(_ b: UInt8) -> Bool { isASCIIAlpha(b) || (0x30...0x39).contains(b) || b == 0x2D || b == 0x5F || b == 0x3A }
+        func isSpace(_ b: UInt8) -> Bool { b == 0x20 || b == 0x09 || b == 0x0A || b == 0x0D || b == 0x0C }
+        func lowerByte(_ b: UInt8) -> UInt8 { (0x41...0x5A).contains(b) ? b + 32 : b }
+        func matchesLiteral(_ pos: Int, _ asciiLower: [UInt8]) -> Bool {
+            guard pos + asciiLower.count <= n else { return false }
+            for k in 0..<asciiLower.count where lowerByte(bytes[pos + k]) != asciiLower[k] { return false }
+            return true
         }
-        return loose.prefix(10).map { "A link leads to \($0), which isn't in the design." }
+        func skipUntilCloseTag(_ name: [UInt8]) {
+            let needle = Array("</".utf8) + name
+            while i < n {
+                if bytes[i] == 0x3C, matchesLiteral(i, needle) {
+                    let after = i + needle.count
+                    if after >= n || isSpace(bytes[after]) || bytes[after] == 0x3E {
+                        i = after
+                        while i < n && bytes[i] != 0x3E { i += 1 }
+                        if i < n { i += 1 }
+                        return
+                    }
+                }
+                i += 1
+            }
+        }
+        func decodeHTMLEntities(_ text: String) -> String {
+            guard text.contains("&") else { return text }
+            var out = ""
+            out.reserveCapacity(text.count)
+            var idx = text.startIndex
+            let maxNamedSpan = 8 // longest named entity decoded here is `quot` / `apos` (4 chars)
+            while idx < text.endIndex {
+                if text[idx] == "&" {
+                    let afterAmp = text.index(after: idx)
+                    if afterAmp < text.endIndex && text[afterAmp] == "#" {
+                        var scan = text.index(after: afterAmp)
+                        var isHex = false
+                        if scan < text.endIndex && (text[scan] == "x" || text[scan] == "X") {
+                            isHex = true
+                            scan = text.index(after: scan)
+                        }
+                        let base: UInt32 = isHex ? 16 : 10
+                        var code: UInt32 = 0
+                        var digits = 0
+                        var overflow = false
+                        while scan < text.endIndex {
+                            guard let digit = text[scan].hexDigitValue, UInt32(digit) < base else { break }
+                            digits += 1
+                            if !overflow {
+                                let next = code &* base &+ UInt32(digit)
+                                if code > 0x10FFFF / base || next > 0x10FFFF {
+                                    overflow = true
+                                } else {
+                                    code = next
+                                }
+                            }
+                            scan = text.index(after: scan)
+                        }
+                        if digits > 0 && !overflow && scan < text.endIndex && text[scan] == ";",
+                           let scalar = Unicode.Scalar(code) {
+                            out.append(Character(scalar))
+                            idx = text.index(after: scan)
+                            continue
+                        }
+                        // Preserve literal candidate and jump straight past scanned non-'&' chars (strictly O(n)).
+                        out.append(contentsOf: text[idx..<scan])
+                        idx = scan
+                        continue
+                    } else {
+                        var scan = afterAmp
+                        var steps = 0
+                        var semi: String.Index?
+                        while scan < text.endIndex && steps < maxNamedSpan {
+                            let ch = text[scan]
+                            if ch == ";" { semi = scan; break }
+                            if ch == "&" || ch.isWhitespace { break }
+                            scan = text.index(after: scan)
+                            steps += 1
+                        }
+                        if let semi {
+                            let decoded: String? = switch text[afterAmp..<semi] {
+                            case "amp": "&"
+                            case "lt": "<"
+                            case "gt": ">"
+                            case "quot": "\""
+                            case "apos": "'"
+                            default: nil
+                            }
+                            if let decoded {
+                                out.append(decoded)
+                                idx = text.index(after: semi)
+                                continue
+                            }
+                        }
+                        out.append(contentsOf: text[idx..<scan])
+                        idx = scan
+                        continue
+                    }
+                }
+                out.append(text[idx])
+                idx = text.index(after: idx)
+            }
+            return out
+        }
+        func recordTarget(_ rawBytes: ArraySlice<UInt8>) {
+            guard loose.count < 10 else { return }
+            let raw = decodeHTMLEntities(String(decoding: rawBytes, as: UTF8.self)).trimmingCharacters(in: .whitespacesAndNewlines)
+            let stripped = raw.split(whereSeparator: { $0 == "#" || $0 == "?" }).first.map(String.init) ?? ""
+            guard !stripped.isEmpty, !stripped.hasPrefix("//"), !stripped.contains(":") else { return }
+            let low = stripped.lowercased()
+            guard low.hasSuffix(".html") || low.hasSuffix(".htm") else { return }
+            let path = (URL(string: stripped, relativeTo: base)?.standardized.path ?? "").dropFirst()
+            if files[String(path)] == nil, seen.insert(stripped).inserted {
+                loose.append(stripped)
+            }
+        }
+
+        let commentOpen = Array("<!--".utf8), commentClose = Array("-->".utf8)
+        let rawTextTags: [[UInt8]] = [Array("script".utf8), Array("style".utf8), Array("textarea".utf8), Array("title".utf8)]
+        while i < n && loose.count < 10 {
+            guard bytes[i] == 0x3C else { i += 1; continue } // '<'
+            if matchesLiteral(i, commentOpen) {
+                i += 4
+                while i + 2 < n && !(bytes[i] == commentClose[0] && bytes[i + 1] == commentClose[1] && bytes[i + 2] == commentClose[2]) { i += 1 }
+                i = min(n, i + 3)
+                continue
+            }
+            guard i + 1 < n else { break }
+            let next = bytes[i + 1]
+            if next == 0x2F || next == 0x21 || next == 0x3F { // '</', '<!', '<?'
+                i += 2
+                while i < n && bytes[i] != 0x3E { i += 1 }
+                if i < n { i += 1 }
+                continue
+            }
+            guard isASCIIAlpha(next) else { i += 1; continue }
+            i += 1
+            let tagStart = i
+            while i < n && isNameByte(bytes[i]) { i += 1 }
+            let tagName = bytes[tagStart..<i].map(lowerByte)
+            let isLinkElement = tagName == [0x61] || tagName == Array("area".utf8) // <a>, <area>
+
+            // Parse attributes until unquoted '>'
+            var isSelfClosing = false
+            while i < n && loose.count < 10 {
+                while i < n && isSpace(bytes[i]) { i += 1 }
+                guard i < n else { break }
+                if bytes[i] == 0x3E { i += 1; break } // '>'
+                if bytes[i] == 0x2F { // '/'
+                    isSelfClosing = true
+                    i += 1
+                    continue
+                }
+                let attrStart = i
+                while i < n && !isSpace(bytes[i]) && bytes[i] != 0x3D && bytes[i] != 0x3E && bytes[i] != 0x2F { i += 1 }
+                guard i > attrStart else { i += 1; continue }
+                let attrName = String(decoding: bytes[attrStart..<i].map(lowerByte), as: UTF8.self)
+                while i < n && isSpace(bytes[i]) { i += 1 }
+                guard i < n && bytes[i] == 0x3D else { continue } // boolean attribute
+                i += 1
+                while i < n && isSpace(bytes[i]) { i += 1 }
+                guard i < n else { break }
+                let valSlice: ArraySlice<UInt8>
+                if bytes[i] == 0x22 || bytes[i] == 0x27 { // '"' or "'"
+                    let quote = bytes[i]
+                    i += 1
+                    let valStart = i
+                    while i < n && bytes[i] != quote { i += 1 }
+                    valSlice = bytes[valStart..<i]
+                    if i < n { i += 1 }
+                } else {
+                    let valStart = i
+                    while i < n && !isSpace(bytes[i]) && bytes[i] != 0x3E { i += 1 }
+                    valSlice = bytes[valStart..<i]
+                }
+                if attrName == "data-goes-to" || (attrName == "href" && isLinkElement) {
+                    recordTarget(valSlice)
+                }
+            }
+            if !isSelfClosing && rawTextTags.contains(tagName) {
+                skipUntilCloseTag(tagName)
+            }
+        }
+        return loose
+    }
+
+    /// A design's links to frames that aren't there.
+    nonisolated static func looseEnds(_ files: [String: Data], in file: String) -> [String] {
+        brokenLinkTargets(files, in: file).map { "A link leads to \($0), which isn't in the design." }
     }
 }

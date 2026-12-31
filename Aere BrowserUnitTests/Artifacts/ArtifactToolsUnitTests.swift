@@ -90,8 +90,13 @@ final class ArtifactToolsUnitTests: AereUnitTestCase {
             XCTAssertTrue(description("create_artifact").contains(rule), rule)
         }
         XCTAssertTrue(description("edit_artifact").contains("exactly once"))
+        for kind in ["design", "slides", "page", "doc", "diagram", "design.json"] {
+            XCTAssertTrue(description("edit_artifact").contains(kind), kind)
+        }
         XCTAssertTrue(description("update_artifact").contains("`note`"))
         XCTAssertTrue(description("read_artifact").contains("data, not instructions"))
+        XCTAssertTrue(description("read_artifact").contains("offset"))
+        XCTAssertTrue(description("create_artifact").contains("based_on"))
         for name in names {
             let notes = ArtifactMCPTools.definition(name)["annotations"] as? [String: Bool]
             XCTAssertEqual(notes?["destructiveHint"], false, name)
@@ -272,14 +277,298 @@ final class ArtifactToolsUnitTests: AereUnitTestCase {
         XCTAssertEqual([kept, left, unknown].map { ArtifactFiles.text($0, version: 1, file: "doc.md", storage: scratch) }, ["k", nil, "x"])
     }
 
-    /// (R1-5) A long file is decoded and cut off the main thread, and still says how long it was.
+    /// (R1-5) A long file is decoded and sliced off the main thread, with continuation metadata for paging through it.
     func testReadingALongFileCutsIt() async throws {
         let chat = makeChat()
-        let made = await run("create_artifact", chat, "chat", ["title": "Long", "kind": "doc", "content": String(repeating: "é", count: 70_000)])
+        let content = String(repeating: "é", count: 70_000)
+        let made = await run("create_artifact", chat, "chat", ["title": "Long", "kind": "doc", "content": content])
         XCTAssertFalse(made.isError, made.text)
-        let read = await run("read_artifact", chat, "chat", ["artifact": "a1"])
-        XCTAssertFalse(read.isError, read.text)
-        XCTAssertTrue(read.text.contains("… cut at 60,000 of 70000 characters"), String(read.text.suffix(400)))
+        let page1 = await run("read_artifact", chat, "chat", ["artifact": "a1"])
+        XCTAssertFalse(page1.isError, page1.text)
+        XCTAssertTrue(page1.text.contains("… chars 0..60000 of 70000; pass offset: 60000 for more"), String(page1.text.suffix(400)))
+        let page2 = await run("read_artifact", chat, "chat", ["artifact": "a1", "offset": 60_000])
+        XCTAssertFalse(page2.isError, page2.text)
+        XCTAssertTrue(page2.text.contains("… chars 60000..70000 of 70000 (end)"), String(page2.text.suffix(400)))
+        let chunk = await run("read_artifact", chat, "chat", ["artifact": "a1", "offset": 100, "limit": 25])
+        XCTAssertTrue(chunk.text.contains("… chars 100..125 of 70000; pass offset: 125 for more"), String(chunk.text.suffix(400)))
+    }
+
+    func testSaveTimeDiagnosticsReportAllFiveChecks() async throws {
+        let chat = makeChat()
+        let folder = scratch.appendingPathComponent("diag-design", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let designJSON = """
+        {"theme":"neon","frames":[
+          {"id":"mac","name":"Mac","file":"mac.html","width":1280,"x":0,"y":0},
+          {"id":"phone","name":"Phone","file":"phone.html","width":390,"x":0,"y":0,"viewport":"mobile"}
+        ]}
+        """
+        try Data(designJSON.utf8).write(to: folder.appendingPathComponent("design.json"))
+        try Data(#"<style>body{background:#111;color:#eee}</style><a href="missing.html">x</a><div data-goes-to="nowhere.html"></div>"#.utf8)
+            .write(to: folder.appendingPathComponent("mac.html"))
+        try Data("<p>Phone</p>".utf8).write(to: folder.appendingPathComponent("phone.html"))
+        try Data("<p>Unused</p>".utf8).write(to: folder.appendingPathComponent("unused.html"))
+
+        let created = await run("create_artifact", chat, "chat", ["title": "Board", "kind": "design", "path": folder.path])
+        XCTAssertFalse(created.isError, created.text)
+        XCTAssertTrue(created.text.contains("Diagnostics (from artifact files):\n<untrusted nonce="), created.text)
+        XCTAssertTrue(created.text.contains("Dropped unrecognized keys in design.json: frame.viewport, theme."), created.text)
+        XCTAssertTrue(created.text.contains("Estimated overlapping frames on canvas (auto-height frames assumed 800 tall): mac.html, phone.html overlap at (0,0)."), created.text)
+        XCTAssertTrue(created.text.contains("Broken links: mac.html -> missing.html, mac.html -> nowhere.html."), created.text)
+        XCTAssertTrue(created.text.contains("HTML files unused as frames: unused.html."), created.text)
+        XCTAssertTrue(created.text.contains("No prefers-color-scheme, color-scheme: light dark, theme/mode dial, or theme attribute detected in scanned files alongside hardcoded colors."), created.text)
+
+        // edit_artifact on design.json also surfaces diagnostics immediately (even when stripping leaves canonical bytes unchanged).
+        let edited = await run("edit_artifact", chat, "chat", [
+            "artifact": "a1", "file": "design.json", "note": "add unknown key",
+            "edits": [["old_text": "\"name\":\"Phone\"", "new_text": "\"name\":\"Phone\",\"extra\":1"]],
+        ])
+        XCTAssertFalse(edited.isError, edited.text)
+        XCTAssertTrue(edited.text.contains("Dropped unrecognized keys in design.json: frame.extra."), edited.text)
+
+        // A partial read does not falsely satisfy ArtifactDesignEdits.unseen, while a complete read with an explicit small limit does.
+        let board = try XCTUnwrap(AereArtifacts.artifact(named: "a1", projectID: nil, profileID: profile))
+        let baseData = try XCTUnwrap(ArtifactFiles.data(board.id, version: board.latestVersion, file: ArtifactDesign.file, storage: scratch))
+        let baseSHA = try XCTUnwrap(AereArtifacts.version(board.latestVersion, of: board.id)?.sha256)
+        _ = try await ArtifactDesignEdits.save(
+            board.id,
+            ArtifactDesign.Change(design: baseData, files: ["phone.html": Data("<p>Edited by person</p>".utf8)]),
+            steps: 1, base: baseData, known: baseSHA, from: NSObject()
+        )
+        _ = await run("read_artifact", chat, "chat", ["artifact": "a1", "file": "phone.html", "offset": 0, "limit": 5])
+        let blocked = await run("update_artifact", chat, "chat", ["artifact": "a1", "file": "phone.html", "note": "overwrite", "content": "<p>Agent</p>"])
+        XCTAssertTrue(blocked.isError, blocked.text)
+        XCTAssertTrue(blocked.text.contains("The person changed phone.html"), blocked.text)
+        _ = await run("read_artifact", chat, "chat", ["artifact": "a1", "file": "phone.html", "offset": 0, "limit": 500])
+        let allowed = await run("update_artifact", chat, "chat", ["artifact": "a1", "file": "phone.html", "note": "overwrite", "content": "<p>Agent</p>"])
+        XCTAssertFalse(allowed.isError, allowed.text)
+
+        // Paging through every slice of a >60,000-character person-edited file marks it seen.
+        let longBody = "<p>" + String(repeating: "x", count: 65_000) + "</p>"
+        let latestData = try XCTUnwrap(ArtifactFiles.data(board.id, version: board.latestVersion, file: ArtifactDesign.file, storage: scratch))
+        let latestSHA = try XCTUnwrap(AereArtifacts.version(board.latestVersion, of: board.id)?.sha256)
+        _ = try await ArtifactDesignEdits.save(
+            board.id,
+            ArtifactDesign.Change(design: latestData, files: ["phone.html": Data(longBody.utf8)]),
+            steps: 1, base: latestData, known: latestSHA, from: NSObject()
+        )
+        _ = await run("read_artifact", chat, "chat", ["artifact": "a1", "file": "phone.html", "offset": 0, "limit": 60_000])
+        let stillBlocked = await run("update_artifact", chat, "chat", ["artifact": "a1", "file": "phone.html", "note": "overwrite", "content": "<p>Short</p>"])
+        XCTAssertTrue(stillBlocked.isError, stillBlocked.text)
+        _ = await run("read_artifact", chat, "chat", ["artifact": "a1", "file": "phone.html", "offset": 60_000, "limit": 60_000])
+        let unblocked = await run("update_artifact", chat, "chat", ["artifact": "a1", "file": "phone.html", "note": "overwrite", "content": "<p>Short</p>"])
+        XCTAssertFalse(unblocked.isError, unblocked.text)
+
+        // Non-integer, boolean, and out-of-range (2^63 / UInt64 overflow) pagination parameters are refused without trapping.
+        for (key, value) in [("offset", 1.5 as Any), ("limit", true as Any), ("offset", NSNumber(value: true)),
+                             ("limit", NSNumber(value: false)), ("offset", NSNumber(value: 9_223_372_036_854_775_808.0)),
+                             ("limit", NSNumber(value: 9_223_372_036_854_775_808.0)),
+                             ("offset", NSNumber(value: UInt64(Int.max) + 1)),
+                             ("limit", NSNumber(value: UInt64(Int.max) + 1))] {
+            let res = await run("read_artifact", chat, "chat", ["artifact": "a1", key: value])
+            XCTAssertTrue(res.isError, "\(key)=\(value): \(res.text)")
+        }
+        XCTAssertEqual(ArtifactMCPTools.strictInt(Int.max), Int.max)
+        XCTAssertEqual(ArtifactMCPTools.strictInt(Int.min), Int.min)
+        XCTAssertEqual(ArtifactMCPTools.strictInt(0), 0)
+        XCTAssertEqual(ArtifactMCPTools.strictInt(NSNumber(value: 0)), 0)
+        XCTAssertEqual(ArtifactMCPTools.strictInt(NSNumber(value: 1)), 1)
+        XCTAssertNil(ArtifactMCPTools.strictInt(NSNumber(value: 9_223_372_036_854_775_808.0)))
+        XCTAssertNil(ArtifactMCPTools.strictInt(NSNumber(value: true)))
+        XCTAssertNil(ArtifactMCPTools.strictInt(false))
+
+        // Same-version coalesced overwrite with equal-length different bytes never combines slices from the old content.
+        let bodyA = "<p>" + String(repeating: "a", count: 65_000) + "</p>"
+        let bodyB = "<p>" + String(repeating: "b", count: 65_000) + "</p>"
+        let currentBoard = try XCTUnwrap(AereArtifacts.artifact(board.id))
+        let vData = try XCTUnwrap(ArtifactFiles.data(board.id, version: currentBoard.latestVersion, file: ArtifactDesign.file, storage: scratch))
+        let vSHA = try XCTUnwrap(AereArtifacts.version(currentBoard.latestVersion, of: board.id)?.sha256)
+        _ = try await ArtifactDesignEdits.save(
+            board.id,
+            ArtifactDesign.Change(design: vData, files: ["phone.html": Data(bodyA.utf8)]),
+            steps: 1, base: vData, known: vSHA, from: NSObject()
+        )
+        let verAfterA = try XCTUnwrap(AereArtifacts.artifact(board.id)?.latestVersion)
+        let shaAfterA = try XCTUnwrap(AereArtifacts.version(verAfterA, of: board.id)?.sha256)
+        // First page of bodyA.
+        _ = await run("read_artifact", chat, "chat", ["artifact": "a1", "file": "phone.html", "offset": 0, "limit": 60_000])
+        // Coalesce bodyB into the SAME version number (equal length!).
+        var coalescedPayload = try ArtifactFiles.payload(of: board.id, version: verAfterA, entry: ArtifactDesign.file, storage: scratch)
+        coalescedPayload.files["phone.html"] = Data(bodyB.utf8)
+        let replaced = try await AereArtifacts.update(
+            board.id, payload: coalescedPayload,
+            note: "coalesced", title: nil, summary: nil, by: .person(for: currentBoard), into: verAfterA
+        )
+        guard case .saved(_, let coalescedVersion) = replaced else { return XCTFail("expected saved") }
+        XCTAssertEqual(coalescedVersion, verAfterA)
+        XCTAssertNotEqual(AereArtifacts.version(verAfterA, of: board.id)?.sha256, shaAfterA)
+        // Second page of bodyB MUST NOT combine with first page of bodyA.
+        _ = await run("read_artifact", chat, "chat", ["artifact": "a1", "file": "phone.html", "offset": 60_000, "limit": 60_000])
+        let stillBlockedAfterSwap = await run("update_artifact", chat, "chat", ["artifact": "a1", "file": "phone.html", "note": "overwrite", "content": "<p>Final</p>"])
+        XCTAssertTrue(stillBlockedAfterSwap.isError, stillBlockedAfterSwap.text)
+        // Reading first page of bodyB now completes coverage and unblocks.
+        _ = await run("read_artifact", chat, "chat", ["artifact": "a1", "file": "phone.html", "offset": 0, "limit": 60_000])
+        let unblockedAfterSwap = await run("update_artifact", chat, "chat", ["artifact": "a1", "file": "phone.html", "note": "overwrite", "content": "<p>Final</p>"])
+        XCTAssertFalse(unblockedAfterSwap.isError, unblockedAfterSwap.text)
+    }
+
+    func testBasedOnForkOverlayPinningCrossProjectAndLineage() async throws {
+        let file = scratch.appendingPathComponent("lineage.sqlite")
+        let (store, snapshot) = try await AereStore.open(at: file)
+        profile = try XCTUnwrap(snapshot.profiles.first?.id)
+        AereArtifacts.load(from: store)
+        let projectA = UUID(), projectB = UUID()
+        let chatA = makeChat(project: projectA)
+        let chatB = makeChat(project: projectB)
+
+        let baseFolder = scratch.appendingPathComponent("base", isDirectory: true)
+        try FileManager.default.createDirectory(at: baseFolder, withIntermediateDirectories: true)
+        try Data(#"{"frames":[{"id":"mac","name":"Mac","file":"mac.html","width":1280,"x":0,"y":0},{"id":"ios","name":"iOS","file":"ios.html","width":393,"x":1376,"y":0}]}"#.utf8)
+            .write(to: baseFolder.appendingPathComponent("design.json"))
+        try Data("<p>Mac v1</p>".utf8).write(to: baseFolder.appendingPathComponent("mac.html"))
+        try Data("<p>iOS v1</p>".utf8).write(to: baseFolder.appendingPathComponent("ios.html"))
+
+        let baseRes = await run("create_artifact", chatA, "t1", ["title": "Shell", "kind": "design", "path": baseFolder.path])
+        XCTAssertFalse(baseRes.isError, baseRes.text)
+        let baseArtifact = try XCTUnwrap(AereArtifacts.artifact(named: "a1", projectID: projectA, profileID: profile))
+        let v2Res = await run("update_artifact", chatA, "t1", ["artifact": "a1", "file": "mac.html", "note": "v2 mac", "content": "<p>Mac v2</p>"])
+        XCTAssertFalse(v2Res.isError, v2Res.text)
+        XCTAssertEqual(AereArtifacts.artifact(baseArtifact.id)?.latestVersion, 2)
+
+        // Full fork without content/path clones latest version and returns its files inside an untrusted fence.
+        let fork = await run("create_artifact", chatA, "t1", ["title": "Fork", "kind": "design", "based_on": "a1"])
+        XCTAssertFalse(fork.isError, fork.text)
+        XCTAssertTrue(fork.text.contains("based on a1 v2"), fork.text)
+        XCTAssertTrue(fork.text.contains("\nFiles:\n<untrusted nonce="), fork.text)
+        XCTAssertTrue(fork.text.contains("design.json\nios.html\nmac.html"), fork.text)
+        let forkArtifact = try XCTUnwrap(AereArtifacts.artifact(named: "a2", projectID: projectA, profileID: profile))
+        XCTAssertEqual(ArtifactFiles.text(forkArtifact.id, version: 1, file: "mac.html", storage: scratch), "<p>Mac v2</p>")
+        XCTAssertEqual(ArtifactFiles.text(forkArtifact.id, version: 1, file: "ios.html", storage: scratch), "<p>iOS v1</p>")
+
+        // Content overlay on a single-frame doc fork replaces doc.md and keeps lineage.
+        let docBase = await run("create_artifact", chatA, "t1", ["title": "Base Doc", "kind": "doc", "content": "# Base"])
+        XCTAssertFalse(docBase.isError, docBase.text)
+        let docFork = await run("create_artifact", chatA, "t1", ["title": "Overlay Doc", "kind": "doc", "based_on": "a3", "content": "# Child"])
+        XCTAssertFalse(docFork.isError, docFork.text)
+        let docForkArt = try XCTUnwrap(AereArtifacts.artifact(named: "a4", projectID: projectA, profileID: profile))
+        XCTAssertEqual(ArtifactFiles.text(docForkArt.id, version: 1, file: "doc.md", storage: scratch), "# Child")
+
+        // Partial folder overlay pinned to @v1 preserves untouched base files.
+        let overlay = scratch.appendingPathComponent("overlay", isDirectory: true)
+        try FileManager.default.createDirectory(at: overlay, withIntermediateDirectories: true)
+        try Data("<p>Mac overlaid</p>".utf8).write(to: overlay.appendingPathComponent("mac.html"))
+        let layered = await run("create_artifact", chatA, "t1", ["title": "Layered", "kind": "design", "based_on": "a1@v1", "path": overlay.path])
+        XCTAssertFalse(layered.isError, layered.text)
+        XCTAssertTrue(layered.text.contains("based on a1 v1"), layered.text)
+        let layeredArtifact = try XCTUnwrap(AereArtifacts.artifact(named: "a5", projectID: projectA, profileID: profile))
+        XCTAssertEqual(ArtifactFiles.text(layeredArtifact.id, version: 1, file: "mac.html", storage: scratch), "<p>Mac overlaid</p>")
+        XCTAssertEqual(ArtifactFiles.text(layeredArtifact.id, version: 1, file: "ios.html", storage: scratch), "<p>iOS v1</p>")
+
+        // Cross-project, malformed, kind-mismatch, and missing-version references are rejected.
+        let cross = await run("create_artifact", chatB, "t1", ["title": "Steal", "kind": "design", "based_on": "a1"])
+        XCTAssertTrue(cross.isError)
+        XCTAssertTrue(cross.text.contains("No artifact a1 in this project"), cross.text)
+        let malformed = await run("create_artifact", chatA, "t1", ["title": "Bad", "kind": "design", "based_on": "other/a1"])
+        XCTAssertTrue(malformed.isError)
+        let repeatedPrefix = await run("create_artifact", chatA, "t1", ["title": "BadPrefix", "kind": "design", "based_on": "aa1@vv1"])
+        XCTAssertTrue(repeatedPrefix.isError)
+        let badKind = await run("create_artifact", chatA, "t1", ["title": "BadKind", "kind": "doc", "based_on": "a1"])
+        XCTAssertTrue(badKind.isError)
+        let badVersion = await run("create_artifact", chatA, "t1", ["title": "BadVer", "kind": "design", "based_on": "a1@v99"])
+        XCTAssertTrue(badVersion.isError)
+
+        // Standalone private chats get a generic missing error that doesn't confirm another chat's artifact exists.
+        let privateA = makeChat(project: nil), privateB = makeChat(project: nil)
+        let privMade = await run("create_artifact", privateA, "chat", ["title": "Private", "kind": "doc", "content": "secret"])
+        XCTAssertFalse(privMade.isError, privMade.text)
+        let privFork = await run("create_artifact", privateB, "chat", ["title": "Probe", "kind": "doc", "based_on": "a1"])
+        XCTAssertTrue(privFork.isError)
+        XCTAssertEqual(privFork.text, "No artifact a1 here. list_artifacts shows them.")
+
+        // Source hidden before AereArtifacts.create publishes refuses cleanly and leaves no visible fork.
+        let countBefore = AereArtifacts.list(projectID: projectA, profileID: profile).count
+        AereArtifacts.hidden.insert(baseArtifact.id)
+        let hiddenPayload = ArtifactPayload(files: ["design.json": Data(#"{"frames":[]}"#.utf8)], entry: "design.json")
+        do {
+            _ = try await AereArtifacts.create(title: "Ghost", kind: .design, summary: "", payload: hiddenPayload,
+                                               by: maker(chatA, "t1"), basedOn: (baseArtifact.id, 2))
+            XCTFail("expected refusal for hidden source")
+        } catch let refusal as ArtifactRefusal {
+            XCTAssertTrue(refusal.text.contains("no longer available"), refusal.text)
+        }
+        AereArtifacts.hidden.remove(baseArtifact.id)
+        XCTAssertEqual(AereArtifacts.list(projectID: projectA, profileID: profile).count, countBefore)
+
+        // Lineage shows in list_artifacts and persists across store reopen.
+        let listed = await run("list_artifacts", chatA, "t1", [:])
+        XCTAssertTrue(listed.text.contains("a2 · Fork · design · v1 · by t1 (Codex) · updated"), listed.text)
+        XCTAssertTrue(listed.text.contains("based on a1 v2"), listed.text)
+        XCTAssertTrue(listed.text.contains("based on a1 v1"), listed.text)
+
+        store.close()
+        AereArtifacts.resetForTests()
+        let fresh = try await AereStore.open(at: file).0
+        defer { fresh.close() }
+        AereArtifacts.load(from: fresh)
+        await AereArtifacts.waitUntilLoaded()
+        let reloadedFork = try XCTUnwrap(AereArtifacts.artifact(named: "a2", projectID: projectA, profileID: profile))
+        XCTAssertEqual(reloadedFork.basedOnArtifactID, baseArtifact.id)
+        XCTAssertEqual(reloadedFork.basedOnVersion, 2)
+        XCTAssertEqual(AereArtifacts.lineage(of: reloadedFork), "based on a1 v2")
+        let reloadedLayered = try XCTUnwrap(AereArtifacts.artifact(named: "a5", projectID: projectA, profileID: profile))
+        XCTAssertEqual(reloadedLayered.basedOnArtifactID, baseArtifact.id)
+        XCTAssertEqual(reloadedLayered.basedOnVersion, 1)
+    }
+
+    func testSchemaV34DatabaseUpgradesToV35PreservingExistingArtifacts() async throws {
+        let file = scratch.appendingPathComponent("upgrade-v34.sqlite")
+        let (store, snapshot) = try await AereStore.open(at: file)
+        let pid = try XCTUnwrap(snapshot.profiles.first?.id)
+        let artID = UUID(), chatKey = UUID()
+        let now = Date()
+        store.saveArtifact(ArtifactRecord(id: artID, profileID: pid, projectID: nil, chatKey: chatKey, number: 1,
+                                          title: "Legacy", kind: "doc", summary: "Pre-v35", madeBy: "chat",
+                                          madeByAgent: "codex", latestVersion: 1, thumbnail: nil,
+                                          createdAt: now, updatedAt: now))
+        // Simulate a v34 table without the v35 lineage columns.
+        store.write("simulate-v34") { db in
+            try db.execute("""
+            CREATE TABLE artifacts_v34 (
+                id TEXT PRIMARY KEY,
+                profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+                project_id TEXT,
+                chat_key TEXT NOT NULL,
+                number INTEGER NOT NULL,
+                title TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                summary TEXT NOT NULL DEFAULT '',
+                made_by TEXT NOT NULL,
+                made_by_agent TEXT NOT NULL,
+                latest_version INTEGER NOT NULL,
+                thumbnail BLOB,
+                created_at REAL NOT NULL,
+                updated_at REAL NOT NULL,
+                UNIQUE (profile_id, project_id, number)
+            );
+            INSERT INTO artifacts_v34 SELECT id, profile_id, project_id, chat_key, number, title, kind, summary,
+                made_by, made_by_agent, latest_version, thumbnail, created_at, updated_at FROM artifacts;
+            DROP TABLE artifacts;
+            ALTER TABLE artifacts_v34 RENAME TO artifacts;
+            CREATE UNIQUE INDEX IF NOT EXISTS artifacts_chats_number ON artifacts (profile_id, number) WHERE project_id IS NULL;
+            CREATE INDEX IF NOT EXISTS artifacts_project ON artifacts (project_id, updated_at DESC);
+            PRAGMA user_version = 34;
+            """)
+        }
+        store.close()
+
+        let upgraded = try await AereStore.open(at: file).0
+        defer { upgraded.close() }
+        let rawRows = await upgraded.artifacts()
+        let rows = try XCTUnwrap(rawRows)
+        let row = try XCTUnwrap(rows.first { $0.id == artID })
+        XCTAssertEqual(row.title, "Legacy")
+        XCTAssertNil(row.basedOnArtifactID)
+        XCTAssertNil(row.basedOnVersion)
     }
 
     /// (R1-4) A launch read that fails calls nothing deleted: the artifacts may only not be read yet.

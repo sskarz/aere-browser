@@ -261,4 +261,134 @@ final class ArtifactFilesUnitTests: AereUnitTestCase {
             XCTAssertTrue(ArtifactSkill.text.contains(tool), tool)
         }
     }
+
+    func testTextSlicePaginatesAndClampsBounds() {
+        let exact = String(repeating: "a", count: ArtifactLimits.readCharacters)
+        let whole = ArtifactFiles.slice(exact)
+        XCTAssertTrue(whole.isComplete)
+        XCTAssertFalse(whole.isTruncated)
+        XCTAssertEqual(whole.text, exact)
+
+        let text = String(repeating: "x", count: 60_000) + String(repeating: "y", count: 15_000)
+        let page1 = ArtifactFiles.slice(text, offset: 0, limit: 100_000)
+        XCTAssertEqual([page1.offset, page1.end, page1.total], [0, 60_000, 75_000])
+        XCTAssertTrue(page1.isTruncated)
+        XCTAssertTrue(page1.text.hasSuffix("\n… chars 0..60000 of 75000; pass offset: 60000 for more"))
+        let page2 = ArtifactFiles.slice(text, offset: page1.end, limit: nil)
+        XCTAssertEqual([page2.offset, page2.end, page2.total], [60_000, 75_000, 75_000])
+        XCTAssertFalse(page2.isTruncated)
+        XCTAssertTrue(page2.text.hasSuffix("\n… chars 60000..75000 of 75000 (end)"))
+        XCTAssertEqual(String(page1.text.prefix(60_000)) + String(page2.text.prefix(15_000)), text)
+
+        let small = ArtifactFiles.slice("0123456789", offset: -5, limit: 0)
+        XCTAssertEqual([small.offset, small.end], [0, 1])
+        XCTAssertTrue(small.text.hasPrefix("0\n"))
+        let pastEnd = ArtifactFiles.slice("abc", offset: 99, limit: 10)
+        XCTAssertEqual([pastEnd.offset, pastEnd.end, pastEnd.total], [3, 3, 3])
+        XCTAssertTrue(pastEnd.text.contains("chars 3..3 of 3 (end)"))
+    }
+
+    func testStaticHTMLDiagnosticsDetectBrokenLinksAndColorSchemeParity() {
+        let files: [String: Data] = [
+            "index.html": Data("""
+            <!-- <a href="commented.html">ignored</a> -->
+            <script>const html = '<a href="in-script.html">ignored</a>';</script>
+            <style>.x::after { content: 'href="in-style.html"'; }</style>
+            <textarea><a href="in-textarea.html">ignored</a></textarea>
+            <title><a href="in-title.html">ignored</a></title>
+            <div data-href="attr-substring.html">ignored</div>
+            <a title="a > b" href="ok.html">ok</a>
+            <a href="a&amp;b.html">encoded-ok</a>
+            <a href="a&#000000000000038;b.html">zero-pad-dec-ok</a>
+            <a href="a&#x00000000000026;b.html">zero-pad-hex-ok</a>
+            <A HREF="missing.html">bad</A>
+            <a href='single.html?q=1#top'>bad2</a>
+            <a href=unquoted.html>bad3</a>
+            <button data-goes-to="gone.html">g</button>
+            <a href="https://example.com/a.html">ext</a>
+            <a href="//example.com/b.html">proto</a>
+            """.utf8),
+            "ok.html": Data("<p>ok</p>".utf8),
+            "a&b.html": Data("<p>amp</p>".utf8),
+        ]
+        XCTAssertEqual(ArtifactFiles.brokenLinks(in: files), [
+            "index.html -> missing.html",
+            "index.html -> single.html",
+            "index.html -> unquoted.html",
+            "index.html -> gone.html",
+        ])
+        // Cap of 10 distinct targets per file is enforced during scanning.
+        let many = (1...15).map { "<a href=\"m\($0).html\">\($0)</a>" }.joined()
+        XCTAssertEqual(ArtifactDrawing.brokenLinkTargets(["p.html": Data(many.utf8)], in: "p.html").count, 10)
+        // Long attributes with many ampersands, non-terminated numeric entities, and invalid terminators stay linear-time.
+        let amps = String(repeating: "&", count: 50_000)
+        let zeros = "&#" + String(repeating: "0", count: 50_000)
+        let ampPage = Data("<a href=\"\(amps)x.html\">bad</a><a href=\"&notarealentity;\(amps).html\">bad2</a><a href=\"\(zeros)x.html\">bad3</a>".utf8)
+        let started = Date()
+        let ampTargets = ArtifactDrawing.brokenLinkTargets(["p.html": ampPage], in: "p.html")
+        // bad3's unterminated literal `&#000…` stops at `#` as a URL fragment before `.html`, so 2 broken targets remain.
+        XCTAssertEqual(ampTargets.count, 2)
+        XCTAssertLessThan(Date().timeIntervalSince(started), 2)
+        // Multi-scalar graphemes slice cleanly on grapheme boundaries.
+        let emoji = "👨‍👩‍👧‍👦abc"
+        let emojiSlice = ArtifactFiles.slice(emoji, offset: 0, limit: 2)
+        XCTAssertEqual(emojiSlice.end, 2)
+        XCTAssertTrue(emojiSlice.text.hasPrefix("👨‍👩‍👧‍👦a\n"))
+        XCTAssertFalse(ArtifactFiles.missingColorScheme(in: ["a.html": Data("<h1>Plain</h1>".utf8)]))
+        XCTAssertTrue(ArtifactFiles.missingColorScheme(in: ["a.html": Data("<style>body{background:#fff}</style>".utf8)]))
+        XCTAssertTrue(ArtifactFiles.missingColorScheme(in: ["a.html": Data(#"<div style="color:rgb(10,20,30)"></div>"#.utf8)]))
+        XCTAssertFalse(ArtifactFiles.missingColorScheme(in: ["a.html": Data("<style>body{background:#fff}@media (prefers-color-scheme:dark){body{background:#000}}</style>".utf8)]))
+        XCTAssertFalse(ArtifactFiles.missingColorScheme(in: ["a.html": Data("<style>:root{color-scheme:light dark}body{background:#fff}</style>".utf8)]))
+        XCTAssertFalse(ArtifactFiles.missingColorScheme(in: ["a.html": Data(#"<html data-theme="dark"><style>body{color:#fff}</style></html>"#.utf8)]))
+        XCTAssertFalse(ArtifactFiles.missingColorScheme(in: ["a.html": Data(#"<link rel="stylesheet" href="aere-artifact://kit/notebook.css"><style>body{color:#fff}</style>"#.utf8)]))
+    }
+
+    func testOverlayRejectsFoldersForSingleFileKindsAndPreservesDraftForks() throws {
+        // Image & diagram reject folder overlays so invalid bytes cannot bypass validation.
+        let imageID = UUID(), diagramID = UUID(), draftID = UUID()
+        try ArtifactFiles.write(ArtifactPayload(files: ["image.png": Data([0x89, 0x50, 0x4E, 0x47])], entry: "image.png"),
+                                artifactID: imageID, version: 1, storage: scratch)
+        try ArtifactFiles.write(ArtifactPayload(files: ["diagram.mmd": Data("flowchart LR\nA-->B".utf8)], entry: "diagram.mmd"),
+                                artifactID: diagramID, version: 1, storage: scratch)
+        let folder = scratch.appendingPathComponent("overlay", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data("not-an-image".utf8).write(to: folder.appendingPathComponent("image.png"))
+        XCTAssertThrowsError(try ArtifactFiles.overlayPayload(baseID: imageID, baseVersion: 1, baseEntry: "image.png",
+                                                              kind: .image, content: nil, path: folder.path,
+                                                              workingBase: scratch, roots: [scratch], storage: scratch)) { error in
+            XCTAssertTrue((error as? ArtifactRefusal)?.text.contains("one file") == true)
+        }
+        XCTAssertThrowsError(try ArtifactFiles.overlayPayload(baseID: diagramID, baseVersion: 1, baseEntry: "diagram.mmd",
+                                                              kind: .diagram, content: nil, path: folder.path,
+                                                              workingBase: scratch, roots: [scratch], storage: scratch)) { error in
+            XCTAssertTrue((error as? ArtifactRefusal)?.text.contains("one file") == true)
+        }
+        // Exact fork of a saved draft design whose frame awaits HTML succeeds without strict settling.
+        let draftManifest = Data(#"{"frames":[{"id":"pending","name":"Pending","file":"pending.html","width":390,"x":0,"y":0}]}"#.utf8)
+        try ArtifactFiles.write(ArtifactPayload(files: ["design.json": draftManifest], entry: "design.json"),
+                                artifactID: draftID, version: 1, storage: scratch)
+        let forked = try ArtifactFiles.overlayPayload(baseID: draftID, baseVersion: 1, baseEntry: "design.json",
+                                                      kind: .design, content: nil, path: nil,
+                                                      workingBase: scratch, roots: [scratch], storage: scratch)
+        XCTAssertEqual(forked.files["design.json"], draftManifest)
+    }
+
+    func testUnreadableOverlaySubdirectorySurfacesError() throws {
+        let baseID = UUID()
+        try ArtifactFiles.write(ArtifactPayload(files: ["doc.md": Data("base".utf8)], entry: "doc.md"),
+                                artifactID: baseID, version: 1, storage: scratch)
+        let overlay = scratch.appendingPathComponent("bad-overlay", isDirectory: true)
+        let locked = overlay.appendingPathComponent("locked", isDirectory: true)
+        try FileManager.default.createDirectory(at: locked, withIntermediateDirectories: true)
+        try Data("secret".utf8).write(to: locked.appendingPathComponent("doc.md"))
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: locked.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: locked.path) }
+        // Running as root bypasses chmod 000; skip assertion only when unreadable check isn't enforced.
+        if (try? FileManager.default.contentsOfDirectory(atPath: locked.path)) != nil { return }
+        XCTAssertThrowsError(try ArtifactFiles.overlayPayload(baseID: baseID, baseVersion: 1, baseEntry: "doc.md",
+                                                              kind: .doc, content: nil, path: overlay.path,
+                                                              workingBase: scratch, roots: [scratch], storage: scratch)) { error in
+            XCTAssertTrue((error as? ArtifactRefusal)?.text.contains("Couldn't read inside that folder") == true, "\(error)")
+        }
+    }
 }
