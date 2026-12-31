@@ -29,13 +29,60 @@ nonisolated public struct RemoteAgentSettings: Codable, Equatable, Sendable {
             self.keys = keys
         }
     }
+    /// Global default Coordinator / Threads pairing and per-harness role models (`a2` Option A).
+    /// Nil: an older Mac from before global project defaults were mirrored.
+    public struct ProjectDefaults: Codable, Equatable, Sendable {
+        /// `RemoteAgent.kind`. Nil: follows the Mac's default.
+        public var coordinatorAgent: String?
+        public var threadAgent: String?
+        /// Host-resolved automatic Coordinator (`AgentPaneLastAgent` when ready, else first ready agent).
+        /// Nil on older Macs that predate this field.
+        public var resolvedCoordinatorAgent: String?
+        /// Keys are `"<role>.<kind>"` (e.g. `"coordinator.claude"`, `"thread.opencode"`). Absent = Automatic / agent's own.
+        public var models: [String: String]
+        /// Per-role, per-harness, per-model effort defaults: `["coordinator.codex": ["gpt-6": "high"]]`.
+        /// Nil on older Macs that predate per-model effort defaults.
+        public var efforts: [String: [String: String]]?
+
+        public init(coordinatorAgent: String? = nil, threadAgent: String? = nil, resolvedCoordinatorAgent: String? = nil,
+                    models: [String: String] = [:], efforts: [String: [String: String]]? = nil) {
+            self.coordinatorAgent = coordinatorAgent
+            self.threadAgent = threadAgent
+            self.resolvedCoordinatorAgent = resolvedCoordinatorAgent
+            self.models = models
+            self.efforts = efforts
+        }
+
+        public func agent(for role: String) -> String? {
+            role == "coordinator" ? coordinatorAgent : role == "thread" ? threadAgent : nil
+        }
+
+        /// Resolves the effective harness for `role`, inheriting the Coordinator's resolved harness when
+        /// Threads is set to "Same as Coordinator" (using the host's resolved automatic Coordinator when available).
+        public func resolvedAgent(for role: String, fallback: String?) -> String? {
+            let coordinator = coordinatorAgent ?? resolvedCoordinatorAgent ?? fallback
+            return role == "thread" ? (threadAgent ?? coordinator) : coordinator
+        }
+
+        public func model(for role: String, agent kind: String) -> String? {
+            models["\(role).\(kind)"]
+        }
+
+        public func effort(for role: String, agent kind: String, model: String) -> String? {
+            efforts?["\(role).\(kind)"]?[model]
+        }
+    }
+
     public var agents: [Agent]
     /// Projects may answer each other without asking the person.
     public var answersProjects: Bool
+    /// Global Coordinator/Threads pairing and per-harness model defaults.
+    public var projectDefaults: ProjectDefaults?
 
-    public init(agents: [Agent], answersProjects: Bool) {
+    public init(agents: [Agent], answersProjects: Bool, projectDefaults: ProjectDefaults? = nil) {
         self.agents = agents
         self.answersProjects = answersProjects
+        self.projectDefaults = projectDefaults
     }
 
     public func agent(_ kind: String) -> Agent? { agents.first { $0.kind == kind } }
@@ -49,6 +96,23 @@ nonisolated public struct RemoteAgentSettings: Codable, Equatable, Sendable {
             guard let at = new.agents.firstIndex(where: { $0.kind == agent }), let index = new.agents[at].options.firstIndex(where: { $0.id == id }) else { break }
             if new.agents[at].options[index].kind == "mode" { new.agents[at].keepsOwnMode = value == nil ? true : nil }
             if let value, new.agents[at].options[index].takes(value) { new.agents[at].options[index].value = value }
+        case .defaultAgent(let role, let agent):
+            var defaults = new.projectDefaults ?? ProjectDefaults()
+            if role == "coordinator" { defaults.coordinatorAgent = agent }
+            else if role == "thread" { defaults.threadAgent = agent }
+            new.projectDefaults = defaults
+        case .defaultModel(let role, let agent, let value):
+            var defaults = new.projectDefaults ?? ProjectDefaults()
+            defaults.models["\(role).\(agent)"] = value
+            new.projectDefaults = defaults
+        case .defaultEffort(let role, let agent, let model, let value):
+            var defaults = new.projectDefaults ?? ProjectDefaults()
+            var all = defaults.efforts ?? [:]
+            var byModel = all["\(role).\(agent)"] ?? [:]
+            byModel[model] = value
+            all["\(role).\(agent)"] = byModel.isEmpty ? nil : byModel
+            defaults.efforts = all
+            new.projectDefaults = defaults
         }
         return new
     }
@@ -59,12 +123,22 @@ nonisolated public enum RemoteSettingChange: Codable, Equatable, Sendable {
     /// say. `isSure`: as `RemoteChatSetup.isSure`.
     case usual(agent: String, option: String, value: String?, isSure: Bool? = nil)
     case answersProjects(Bool)
+    /// Global default harness for projects (`role`: "coordinator" | "thread"). Nil resets to the Mac's default.
+    case defaultAgent(role: String, agent: String?)
+    /// Global default model for a harness role (`role`: "coordinator" | "thread", `value`: nil resets to Automatic).
+    case defaultModel(role: String, agent: String, value: String?)
+    /// Global default effort for a specific `(role, harness, model)`. `value` nil resets to the model's default.
+    case defaultEffort(role: String, agent: String, model: String, value: String?)
 
     /// Both are about the same thing: the later one counts.
     public func isAbout(_ other: RemoteSettingChange) -> Bool {
         switch (self, other) {
         case (.usual(let agent, let option, _, _), .usual(let otherAgent, let otherOption, _, _)): agent == otherAgent && option == otherOption
         case (.answersProjects, .answersProjects): true
+        case (.defaultAgent(let role, _), .defaultAgent(let otherRole, _)): role == otherRole
+        case (.defaultModel(let role, let agent, _), .defaultModel(let otherRole, let otherAgent, _)): role == otherRole && agent == otherAgent
+        case (.defaultEffort(let role, let agent, let model, _), .defaultEffort(let otherRole, let otherAgent, let otherModel, _)):
+            role == otherRole && agent == otherAgent && model == otherModel
         default: false
         }
     }

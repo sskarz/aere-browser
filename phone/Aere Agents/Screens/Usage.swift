@@ -21,30 +21,55 @@ extension RemoteUsageText.Tone {
     }
 }
 
-/// It fills as what it stands for does.
+/// It fills as what it stands for does. Supports both single ring (single-window plans, context fallback, step progress)
+/// and Concentric Twin Rings (a3 Option A: outer = 5-hour window, inner = weekly window).
 struct UsageRing: View {
-    /// 0 to 1. Nil: not known, so it is empty.
-    let full: Double?
-    let tone: RemoteUsageText.Tone
+    let outer: RemoteUsageIndicator.Ring?
+    let inner: RemoteUsageIndicator.Ring?
     @ScaledMetric private var side: CGFloat
     @Environment(\.accessibilityReduceMotion) private var isCalm
 
     init(full: Double?, tone: RemoteUsageText.Tone, side: CGFloat = 17) {
-        self.full = full
-        self.tone = tone
+        self.outer = full.map { RemoteUsageIndicator.Ring(fraction: $0, tone: tone) }
+        self.inner = nil
+        _side = ScaledMetric(wrappedValue: side, relativeTo: .footnote)
+    }
+
+    init(indicator: RemoteUsageIndicator, side: CGFloat = 17) {
+        self.outer = indicator.outerRing
+        self.inner = indicator.innerRing
         _side = ScaledMetric(wrappedValue: side, relativeTo: .footnote)
     }
 
     var body: some View {
         ZStack {
-            Circle().stroke(Color.line, lineWidth: side * 0.17)
-            Circle().trim(from: 0, to: full ?? 0).stroke(tone.ink, style: .init(lineWidth: side * 0.17, lineCap: .round)).rotationEffect(.degrees(-90)).opacity((full ?? 0) > 0 ? 1 : 0)
+            if let outer, let inner {
+                // Dual-window Concentric Twin Rings (a3 proportions at 16pt): outer = 5-hour, inner = weekly.
+                ring(fraction: outer.fraction, tone: outer.tone, diameter: side * 0.775, lineWidth: side * 0.128, trackOpacity: 0.18, activeOpacity: 1)
+                ring(fraction: inner.fraction, tone: inner.tone, diameter: side * 0.406, lineWidth: side * 0.1125, trackOpacity: 0.13, activeOpacity: inner.tone == .calm ? 0.56 : 1)
+            } else {
+                // Single-window plan, context fallback, or empty track (no dead inner ring).
+                ring(fraction: outer?.fraction ?? 0, tone: outer?.tone ?? .calm, diameter: side * 0.76, lineWidth: side * 0.132, trackOpacity: 0.18, activeOpacity: 1)
+            }
         }
-        .padding(side * 0.085)
         .frame(width: side, height: side)
-        .animation(Feel.soft.moving(isCalm), value: full)
-        .animation(.fade, value: tone)
+        .animation(Feel.soft.moving(isCalm), value: outer)
+        .animation(Feel.soft.moving(isCalm), value: inner)
         .accessibilityHidden(true)
+    }
+
+    @ViewBuilder
+    private func ring(fraction: Double, tone: RemoteUsageText.Tone, diameter: CGFloat, lineWidth: CGFloat, trackOpacity: Double, activeOpacity: Double) -> some View {
+        let shown = fraction > 0 ? min(1, max(0.03, fraction)) : 0
+        ZStack {
+            Circle().stroke(Color.ink.opacity(trackOpacity), lineWidth: lineWidth)
+            Circle()
+                .trim(from: 0, to: shown)
+                .stroke(tone.ink.opacity(activeOpacity), style: .init(lineWidth: lineWidth, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+                .opacity(fraction > 0 ? 1 : 0)
+        }
+        .frame(width: diameter, height: diameter)
     }
 }
 
@@ -145,7 +170,7 @@ struct AgentLimits: View {
 
 // MARK: - From a chat
 
-/// At the end of the line below its box.
+/// At the end of the line below its box. On narrow widths (Duo cover screen, tight split) `hasWords` is false so only the ring + urgency color show.
 struct UsageButton: View {
     let link: PhoneLink
     let chat: UUID
@@ -153,40 +178,86 @@ struct UsageButton: View {
     @Binding var setup: Setup?
 
     var body: some View {
-        let full = link.fullness(of: chat)
-        Button { setup = setup == .usage ? nil : .usage } label: {
-            HStack(spacing: 6) {
-                UsageRing(full: full, tone: RemoteUsageText.tone(full ?? 0))
-                if hasWords, let full { Text(RemoteUsageText.percent(full)).monospacedDigit().contentTransition(.numericText()).fixedSize() }
+        let agent = link.agent(of: chat) ?? link.thread(chat)?.agent ?? ""
+        TimelineView(.everyMinute) { time in
+            let indicator = RemoteUsageIndicator.make(limits: link.usage(of: agent)?.limits ?? [], contextFraction: link.fullness(of: chat), now: time.date)
+            Button { setup = setup == .usage ? nil : .usage } label: {
+                HStack(spacing: 5) {
+                    UsageRing(indicator: indicator)
+                    if hasWords, indicator.primaryFraction != nil {
+                        Text(indicator.labelText)
+                            .foregroundStyle(indicator.primaryTone.ink)
+                            .monospacedDigit()
+                            .contentTransition(.numericText())
+                            .fixedSize()
+                    }
+                }
+                .font(.system(.footnote, design: .rounded, weight: .heavy))
+                .foregroundStyle(Color.ink)
+                .padding(.leading, hasWords && indicator.primaryFraction != nil ? 7 : 3)
+                .padding(.trailing, hasWords && indicator.primaryFraction != nil ? 8 : 3)
+                .frame(minHeight: 30)
+                .contentShape(Rectangle().inset(by: -7))
+                .animation(.fade, value: indicator)
             }
-            .font(.system(.footnote, design: .rounded, weight: .heavy))
-            .foregroundStyle(Color.ink)
-            .padding(.leading, hasWords ? 8 : 2)
-            .padding(.trailing, 8)
-            .frame(minHeight: 30)
-            .contentShape(Rectangle().inset(by: -7))
-            .animation(.fade, value: full)
+            .buttonStyle(.press)
+            .accessibilityLabel("Usage")
+            .accessibilityValue(indicator.accessibilityValue)
         }
-        .buttonStyle(.press)
-        .accessibilityLabel("Usage")
-        .accessibilityValue(full.map { "\(RemoteUsageText.percent($0)) full" } ?? "")
     }
 }
 
-/// In the card: this chat, its agent's plan, and the way to all of them.
+/// In the card: plan limits first (5-hour + weekly), Context window cleanly below; falls back to Context at top when no plan limit applies.
+/// In compact landscape (`verticalSizeClass == .compact`), places up to 3 meters side by side with zero scroll.
 struct UsageOfChat: View {
     let link: PhoneLink
     let chat: UUID
     private let app = AppModel.shared
+    @Environment(\.verticalSizeClass) private var height
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
         let state = link.chats[chat]?.state, thread = link.thread(chat), agent = state?.agent ?? thread?.agent ?? "", full = link.fullness(of: chat), usage = link.usage(ofChat: chat)
-        VStack(alignment: .leading, spacing: 15) {
-            if let full { MeterLine(name: "This chat", line: "\(RemoteUsageText.percent(full)) full", used: full, tone: RemoteUsageText.tone(full)) }
-            if let spent = usage?.spent { MeterLine(name: "Spent", line: spent, used: nil, tone: .calm) }
-            VStack(alignment: .leading, spacing: 12) {
-                AgentHeading(kind: agent, name: state?.agentName ?? thread?.agentName ?? agent, plan: link.usage(of: agent)?.title)
-                AgentLimits(link: link, agent: agent)
+        let agentUsage = link.usage(of: agent), rows = agentUsage?.rows ?? []
+        let hasLimits = !rows.isEmpty && !link.needsSignIn(agent) && link.signIn(of: agent) == nil
+        let isHorizontalCompact = height == .compact && !textSize.isAccessibilitySize && hasLimits && rows.count <= 2
+        VStack(alignment: .leading, spacing: 14) {
+            if hasLimits {
+                AgentHeading(kind: agent, name: state?.agentName ?? thread?.agentName ?? agent, plan: agentUsage?.title)
+                if isHorizontalCompact {
+                    TimelineView(.everyMinute) { time in
+                        HStack(alignment: .top, spacing: 0) {
+                            ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                                if index > 0 { Rectangle().fill(Color.line).frame(width: 1).padding(.horizontal, 10) }
+                                MeterLine(name: row.qualifiedName, line: row.meter.line(time.date), note: row.meter.resets(time.date),
+                                          used: row.meter.used.map { row.meter.isOver(time.date) ? 0 : $0 }, tone: row.meter.tone(time.date))
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            if let full {
+                                Rectangle().fill(Color.line).frame(width: 1).padding(.horizontal, 10)
+                                MeterLine(name: "Context window", line: "\(RemoteUsageText.percent(full)) full", used: full, tone: RemoteUsageText.tone(full))
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        }
+                        .opacity(link.isFresh ? 1 : 0.6)
+                        .animation(.fade, value: link.isFresh)
+                    }
+                } else {
+                    AgentLimits(link: link, agent: agent)
+                    if let full {
+                        Rectangle().fill(Color.line).frame(height: 1.5)
+                        Text("Context").font(.small).soft().accessibilityAddTraits(.isHeader)
+                        MeterLine(name: "Context window", line: "\(RemoteUsageText.percent(full)) full", used: full, tone: RemoteUsageText.tone(full))
+                    }
+                }
+                if let spent = usage?.spent { MeterLine(name: "Spent", line: spent, used: nil, tone: .calm) }
+            } else {
+                if let full { MeterLine(name: "This chat", line: "\(RemoteUsageText.percent(full)) full", used: full, tone: RemoteUsageText.tone(full)) }
+                if let spent = usage?.spent { MeterLine(name: "Spent", line: spent, used: nil, tone: .calm) }
+                VStack(alignment: .leading, spacing: 12) {
+                    AgentHeading(kind: agent, name: state?.agentName ?? thread?.agentName ?? agent, plan: agentUsage?.title)
+                    AgentLimits(link: link, agent: agent)
+                }
             }
         }
         .padding(.horizontal, 9)

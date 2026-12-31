@@ -134,10 +134,18 @@ nonisolated public struct RemoteProjectSettings: Codable, Equatable, Sendable {
     public var changes: [AgentChange]?
     /// Nil: an Aere from before it said them.
     public var agentItems: [AgentItem]?
+    /// True when this project has custom per-project model overrides; false when inheriting AI Agents defaults.
+    /// Nil: an older Mac from before global project defaults were mirrored.
+    public var usesCustomModels: Bool?
+    /// Live effort options for the currently selected model of each `models` entry (`["coordinator.codex": RemoteOption]`).
+    /// Omitted for any model whose harness does not advertise effort choices.
+    public var modelEfforts: [String: RemoteOption]?
     /// Some of its agents are still being asked, so there may be more.
     public var isReadingAgentItems: Bool?
-    public init(instructions: String = "", most: Int, models: [RemoteOption] = [], folders: [Folder]? = nil, parts: [Part]? = nil, allowed: [Allowed]? = nil, agentItems: [AgentItem]? = nil) {
+    public init(instructions: String = "", most: Int, models: [RemoteOption] = [], folders: [Folder]? = nil, parts: [Part]? = nil, allowed: [Allowed]? = nil, agentItems: [AgentItem]? = nil, usesCustomModels: Bool? = nil, modelEfforts: [String: RemoteOption]? = nil) {
         self.agentItems = agentItems
+        self.usesCustomModels = usesCustomModels
+        self.modelEfforts = modelEfforts
         self.instructions = instructions
         self.most = most
         self.models = models

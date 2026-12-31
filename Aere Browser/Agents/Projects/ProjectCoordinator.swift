@@ -423,7 +423,7 @@ enum ProjectCoordinator {
 
     /// A deleted project's settings: its "without asking" rules and its models.
     static func forget(_ projectID: UUID) {
-        for key in [allowedKey, ProjectModels.key] {
+        for key in [allowedKey, ProjectModels.key, ProjectModels.effortsKey] {
             guard var all = AereSettings.shared.defaults.dictionary(forKey: key), all[projectID.uuidString] != nil else { continue }
             all[projectID.uuidString] = nil
             AereSettings.shared.defaults.set(all, forKey: key)

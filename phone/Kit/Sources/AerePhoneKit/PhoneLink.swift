@@ -1577,6 +1577,14 @@ public final class PhoneLink: Identifiable {
 
     public func disallow(_ rule: String, in project: UUID) async -> String? { await press { .project(id: $0, .disallow(project: project, rule: rule)) } }
 
+    /// Clears custom per-project model overrides so the project uses global AI Agents defaults again.
+    public func resetModels(of project: UUID) async -> String? { await press { .project(id: $0, .resetModels(project: project)) } }
+
+    /// Picks a per-project effort level for `option` (`<role>.<agent>`) on `model`. Empty `effort` clears to default.
+    public func pick(effort: String, for option: String, model: String, in project: UUID) async -> String? {
+        await press { .project(id: $0, .modelEffort(project: project, option: option, model: model, value: effort)) }
+    }
+
     /// (Only where its settings say what is so now, and so for the next.) Whether its agents may change it.
     public func change(agentsMay rule: RemoteProjectSettings.AgentsMay, of project: UUID) async -> String? { await press { .project(id: $0, .agentsMay(project: project, rule.rawValue)) } }
 

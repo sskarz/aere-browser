@@ -7,7 +7,7 @@
 //
 
 const Design = (() => {
-  const most = { frames: 40, notes: 100, lines: 400, points: 4000, dials: 24, options: 12, side: 20000, place: 200000, name: 60, words: 2000 };
+  const most = { frames: 40, pages: 24, notes: 100, lines: 400, points: 4000, dials: 24, options: 12, side: 20000, place: 200000, name: 60, words: 2000 };
   const gap = 96;
   /// How large a slide is. (PowerPoint's own shape.)
   const slide = { width: 1280, height: 720 };
@@ -74,12 +74,23 @@ const Design = (() => {
     if (typeof source === 'string') { try { raw = JSON.parse(source); } catch { raw = null; } }
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) raw = {};
     const taken = new Set(), files = new Set();
-    const design = { isSlides: raw.slides === true, frames: [], notes: [], lines: [], dials: [] };
+    const design = { isSlides: raw.slides === true, pages: [], frames: [], notes: [], lines: [], dials: [] };
+    if (Array.isArray(raw.pages)) {
+      for (const item of raw.pages.slice(0, most.pages)) {
+        const name = line(item, most.name);
+        if (name && !design.pages.includes(name)) design.pages.push(name);
+      }
+    }
     let right = 0;
     for (const item of list(raw.frames, most.frames)) {
       if (!isFile(item.file) || files.has(item.file)) continue;
       files.add(item.file);
       const plain = item.file.split('/').pop().replace(/\.html?$/i, '');
+      let framePage = line(item.page, most.name) || null;
+      if (framePage && !design.pages.includes(framePage)) {
+        if (design.pages.length < most.pages) design.pages.push(framePage);
+        else framePage = design.pages[0] || null;
+      }
       const frame = {
         id: free(isID(item.id) ? item.id : (plain.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^[^a-z]+|-+$/g, '').slice(0, 30) || 'frame'), taken),
         name: line(item.name, most.name) || plain,
@@ -87,13 +98,20 @@ const Design = (() => {
         width: Math.round(number(item.width, 40, most.side, 1280)),
         // Without one, the frame is as tall as its page.
         height: item.height === undefined || item.height === null ? null : Math.round(number(item.height, 40, most.side, 800)),
+        ...(framePage ? { page: framePage } : {}),
       };
       frame.x = Math.round(number(item.x, -most.place, most.place, right));
       frame.y = Math.round(number(item.y, -most.place, most.place, 0));
       right = Math.max(right, frame.x + frame.width + gap);
       design.frames.push(frame);
     }
-    if (design.isSlides) lineUp(design);
+    if (design.isSlides) { design.pages = []; lineUp(design); }
+    else if (design.pages.length >= 2) {
+      const fallback = design.pages[0];
+      for (const frame of design.frames) {
+        if (!frame.page || !design.pages.includes(frame.page)) frame.page = fallback;
+      }
+    }
     for (const item of design.isSlides ? [] : list(raw.notes, most.notes)) {
       design.notes.push({
         id: free(isID(item.id) ? item.id : 'note', taken),
@@ -118,8 +136,9 @@ const Design = (() => {
   /// One thing to a line: short to read for an agent, and a change is a line.
   const write = (design) => {
     const part = (name, items) => `  "${name}": ${items.length ? `[\n${items.map((item) => `    ${JSON.stringify(item)}`).join(',\n')}\n  ]` : '[]'}`;
-    const frames = design.frames.map(({ height, ...frame }) => design.isSlides ? { id: frame.id, name: frame.name, file: frame.file } : height === null ? frame : { ...frame, height });
-    return `{\n${[...(design.isSlides ? ['  "slides": true'] : []), part('frames', frames), ...['notes', 'lines', 'dials'].filter((name) => design[name].length).map((name) => part(name, design[name]))].join(',\n')}\n}\n`;
+    const frames = design.frames.map(({ height, page, ...frame }) => design.isSlides ? { id: frame.id, name: frame.name, file: frame.file } : { ...frame, ...(height === null ? {} : { height }), ...(page ? { page } : {}) });
+    const head = [...(design.isSlides ? ['  "slides": true'] : []), ...(design.pages?.length ? [`  "pages": ${JSON.stringify(design.pages)}`] : [])];
+    return `{\n${[...head, part('frames', frames), ...['notes', 'lines', 'dials'].filter((name) => design[name].length).map((name) => part(name, design[name]))].join(',\n')}\n}\n`;
   };
 
   /// What the dials do to a page: custom properties (`var(--round)`), and for switches and choices an attribute on <html>

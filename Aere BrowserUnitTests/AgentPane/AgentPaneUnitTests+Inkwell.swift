@@ -888,4 +888,136 @@ extension AgentPaneUnitTests {
         XCTAssertTrue(AgentLeftCommands.areRunning(under: getpid(), since: start))
         XCTAssertFalse(AgentLeftCommands.areRunning(under: getpid(), since: Date(timeIntervalSinceNow: 60)))
     }
+
+    // MARK: Concentric Twin Rings (a3 Option A)
+
+    func testInkwellTwinRingsIndicatorAndPopoverOrdering() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+        // Dual-window normal: outer = 5h (28%), inner = weekly (64%). Primary readout stays on 5h.
+        var dual = AgentChatUsage()
+        dual.contextUsed = 30_000
+        dual.contextSize = 200_000
+        dual.pools = [AgentChatUsage.Pool(id: "plan", label: "Plan limits", meters: [
+            AgentChatUsage.Meter(id: "five_hour", label: "5-hour limit", usedPercent: 28, resetsAt: now.addingTimeInterval(2 * 3600 + 900)),
+            AgentChatUsage.Meter(id: "seven_day", label: "Weekly limit", usedPercent: 64, resetsAt: now.addingTimeInterval(3 * 86_400)),
+        ])]
+        let normal = AgentInkwell.indicator(dual, now: now)
+        XCTAssertTrue(normal.isDual)
+        XCTAssertEqual(normal.outerRing, .init(fraction: 0.28, tone: .calm))
+        XCTAssertEqual(normal.innerRing, .init(fraction: 0.64, tone: .calm))
+        XCTAssertEqual(normal.labelText, "28%")
+        XCTAssertEqual(normal.primaryTone, .calm)
+        XCTAssertEqual(normal.accessibilityValue, "5-hour 28%, weekly 64%")
+        XCTAssertEqual(normal.tooltip(contextFraction: dual.contextFraction), "5-hour 28%, weekly 64% \u{B7} Context 15%")
+
+        // Local popover orders plan limits above Context with a separator.
+        let localItems = AgentInkwell.items(dual, agent: "Claude Code", details: false, offersContextCommand: false, now: now)
+        let fiveIndex = localItems.firstIndex { $0.id == "aere.agentPane.usage.plan.five_hour" }
+        let weekIndex = localItems.firstIndex { $0.id == "aere.agentPane.usage.plan.seven_day" }
+        let sepIndex = localItems.firstIndex { $0.kind == .separator }
+        let ctxIndex = localItems.firstIndex { $0.id == "aere.agentPane.usage.context" }
+        XCTAssertNotNil(fiveIndex)
+        XCTAssertNotNil(weekIndex)
+        XCTAssertNotNil(sepIndex)
+        XCTAssertNotNil(ctxIndex)
+        XCTAssertTrue(fiveIndex! < weekIndex! && weekIndex! < sepIndex! && sepIndex! < ctxIndex!)
+
+        // Remote popover uses the same plan-limits-first ordering.
+        let remoteChat = RemoteUsage(agent: "claude", chat: UUID(), full: 0.15)
+        let remoteLimits = RemoteUsage(agent: "claude", plan: "Claude Max", limits: AgentInkwell.remoteLimits(dual))
+        let remoteItems = AgentInkwell.items(remote: remoteChat, limits: remoteLimits, agent: "Claude Code", details: false, now: now)
+        let rFive = remoteItems.firstIndex { $0.id == "aere.agentPane.usage.plan.five_hour" }
+        let rSep = remoteItems.firstIndex { $0.kind == .separator }
+        let rCtx = remoteItems.firstIndex { $0.id == "aere.agentPane.usage.context" }
+        XCTAssertTrue(rFive != nil && rSep != nil && rCtx != nil && rFive! < rSep! && rSep! < rCtx!)
+
+        // Button mirrors the shared indicator on both local and remote updates.
+        let button = AgentInkwellButton(identifier: "test.usage")
+        button.show(dual, now: now)
+        XCTAssertTrue(button.hasUsage)
+        XCTAssertFalse(button.isHidden)
+        XCTAssertEqual(button.text, "28%")
+        XCTAssertEqual(button.accessibilityValue() as? String, "5-hour 28%, weekly 64%")
+        XCTAssertEqual(button.toolTip, "5-hour 28%, weekly 64% \u{B7} Context 15%")
+
+        // Weekly >= 80% and tighter than 5-hour switches primary readout to weekly amber.
+        dual.pools[0].meters[0].usedPercent = 18
+        dual.pools[0].meters[1].usedPercent = 91
+        let weeklyWarn = AgentInkwell.indicator(dual, now: now)
+        XCTAssertEqual(weeklyWarn.labelText, "91%")
+        XCTAssertEqual(weeklyWarn.primaryTone, .low)
+        XCTAssertEqual(weeklyWarn.outerRing?.tone, .calm)
+        XCTAssertEqual(weeklyWarn.innerRing?.tone, .low)
+        XCTAssertEqual(weeklyWarn.accessibilityValue, "5-hour 18%, weekly 91%")
+
+        // Weekly >= 95% overrides 5-hour amber.
+        dual.pools[0].meters[0].usedPercent = 82
+        dual.pools[0].meters[1].usedPercent = 96
+        let weeklyOut = AgentInkwell.indicator(dual, now: now)
+        XCTAssertEqual(weeklyOut.labelText, "96%")
+        XCTAssertEqual(weeklyOut.primaryTone, .out)
+
+        // Single-window weekly-only collapses to one full ring (no dead inner ring).
+        var weeklyOnly = AgentChatUsage()
+        weeklyOnly.pools = [AgentChatUsage.Pool(id: "plan", label: "Plan", meters: [
+            AgentChatUsage.Meter(id: "week", label: "Weekly limit", usedPercent: 48),
+        ])]
+        let singleWeek = AgentInkwell.indicator(weeklyOnly, now: now)
+        XCTAssertFalse(singleWeek.isDual)
+        XCTAssertNil(singleWeek.innerRing)
+        XCTAssertEqual(singleWeek.outerRing, .init(fraction: 0.48, tone: .calm))
+        XCTAssertEqual(singleWeek.labelText, "48%")
+        XCTAssertEqual(singleWeek.accessibilityValue, "Weekly 48%")
+
+        // Remote button with no plan limits falls back cleanly to context window.
+        button.show(remote: remoteChat, limits: RemoteUsage(agent: "opencode"), now: now)
+        XCTAssertTrue(button.hasUsage)
+        XCTAssertNil(button.indicator.innerRing)
+        XCTAssertEqual(button.text, "15%")
+        XCTAssertEqual(button.accessibilityValue() as? String, "15% full")
+
+        // Empty usage hides the button and clears any scheduled reset refresh.
+        button.show(nil)
+        XCTAssertFalse(button.hasUsage)
+        XCTAssertTrue(button.isHidden)
+        XCTAssertNil(button.scheduledResetDate)
+
+        // Idle local header schedules a refresh for the earliest future reset and clears an expired red limit.
+        let fiveReset = now.addingTimeInterval(120)
+        let weekReset = now.addingTimeInterval(3 * 86_400)
+        var expiringLocal = AgentChatUsage()
+        expiringLocal.pools = [AgentChatUsage.Pool(id: "plan", label: "Plan", meters: [
+            AgentChatUsage.Meter(id: "five_hour", label: "5-hour limit", usedPercent: 97, resetsAt: fiveReset, status: "exceeded"),
+            AgentChatUsage.Meter(id: "seven_day", label: "Weekly limit", usedPercent: 40, resetsAt: weekReset),
+        ])]
+        button.show(expiringLocal, now: now)
+        XCTAssertEqual(button.indicator.primaryTone, .out)
+        XCTAssertEqual(button.scheduledResetDate, fiveReset)
+        button.refreshForReset(now: fiveReset.addingTimeInterval(1))
+        XCTAssertEqual(button.indicator.outerRing, .init(fraction: 0, tone: .calm))
+        XCTAssertEqual(button.indicator.innerRing, .init(fraction: 0.40, tone: .calm))
+        XCTAssertEqual(button.indicator.primaryTone, .calm)
+        XCTAssertEqual(button.scheduledResetDate, weekReset)
+        button.refreshForReset(now: weekReset.addingTimeInterval(1))
+        XCTAssertEqual(button.indicator.innerRing, .init(fraction: 0, tone: .calm))
+        XCTAssertNil(button.scheduledResetDate)
+
+        // Idle remote header follows the same reset scheduling and clears expired limits.
+        let remoteExpiring = RemoteUsage(agent: "codex", limits: [
+            .init(id: "codex", name: "Plan", meters: [
+                .init(id: "primary", name: "5-hour limit", used: 0.96, resetsAt: fiveReset, isReached: true),
+                .init(id: "secondary", name: "Weekly limit", used: 0.35, resetsAt: weekReset),
+            ]),
+        ])
+        button.show(remote: remoteChat, limits: remoteExpiring, now: now)
+        XCTAssertEqual(button.indicator.primaryTone, .out)
+        XCTAssertEqual(button.scheduledResetDate, fiveReset)
+        button.refreshForReset(now: fiveReset.addingTimeInterval(1))
+        XCTAssertEqual(button.indicator.outerRing, .init(fraction: 0, tone: .calm))
+        XCTAssertEqual(button.indicator.primaryTone, .calm)
+        XCTAssertEqual(button.scheduledResetDate, weekReset)
+        button.show(nil)
+        XCTAssertNil(button.scheduledResetDate)
+    }
 }

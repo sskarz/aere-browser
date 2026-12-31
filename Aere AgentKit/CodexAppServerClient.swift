@@ -828,7 +828,13 @@ public actor CodexAppServerClient: AgentChatClient {
         guard !models.isEmpty else { configOptions = [permissionOption()]; return }
         let current = models.first { $0.id == chosenModel } ?? models[0]
         var list = [AgentChatConfigOption(id: Self.modelOptionID, name: "Model", category: "model", currentValue: current.id,
-                                          choices: models.map { .init(value: $0.id, name: $0.name, description: $0.description, pay: pay) })]
+                                          choices: models.map { entry in
+                                              .init(value: entry.id, name: entry.name, description: entry.description, pay: pay,
+                                                    supportedEfforts: entry.efforts.map {
+                                                        AgentModelEffort(value: $0.0, name: $0.0.capitalized, description: $0.1.isEmpty ? nil : $0.1)
+                                                    },
+                                                    defaultEffort: entry.defaultEffort)
+                                          })]
         if !current.efforts.isEmpty {
             if chosenEffort == nil || !current.efforts.contains(where: { $0.0 == chosenEffort }) {
                 chosenEffort = current.defaultEffort ?? current.efforts[0].0

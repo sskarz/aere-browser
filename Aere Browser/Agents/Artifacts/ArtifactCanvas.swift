@@ -18,6 +18,12 @@ final class ArtifactCanvas {
     let view: WKWebView
     /// The version its address names: the design's pictures come from there.
     let served: Int
+    /// The artifact's entry file (needed when synthesizing a legacy `.page` onto the canvas).
+    let entry: String
+    /// Set when backing a remote Mac's artifact instead of local `AereArtifacts`.
+    let remote: RemoteArtifactStore?
+    let remotePlace: UUID?
+    let remoteKind: ArtifactKind?
     /// Whether the canvas began and hears calls.
     private(set) var isReady = false
     /// Everything it says but changes, which are saved here.
@@ -47,9 +53,13 @@ final class ArtifactCanvas {
     private var waiting: Waiting?
     private var isSaving = false
 
-    init(_ row: AereArtifactVersion, view: WKWebView) {
+    init(_ row: AereArtifactVersion, view: WKWebView, remote: RemoteArtifactStore? = nil, remotePlace: UUID? = nil, remoteKind: ArtifactKind? = nil) {
         artifactID = row.artifactID
         served = row.version
+        entry = row.entry
+        self.remote = remote
+        self.remotePlace = remotePlace
+        self.remoteKind = remoteKind
         known = row.sha256
         self.view = view
         Self.all.add(self)
@@ -74,7 +84,8 @@ final class ArtifactCanvas {
     // MARK: From the canvas
 
     func hear(_ told: [String: Any]) {
-        let message = AereArtifacts.artifact(artifactID)?.kind.isDesign == true ? told : RemoteDocMessages.only(told)
+        let kind = remoteKind ?? AereArtifacts.artifact(artifactID)?.kind
+        let message = kind?.usesCanvas == true ? told : RemoteDocMessages.only(told)
         if let changed = message["changed"] as? [String: Any] { return take(changed) }
         if message["free"] != nil {
             if let then = onFree {
@@ -120,14 +131,24 @@ final class ArtifactCanvas {
         isSaving = true
         Task { @MainActor in
             var goesOn = true
-            do {
-                let isShown = next.load == loads
-                let (row, isAlone) = try await ArtifactDesignEdits.save(artifactID, next.change, steps: next.steps, base: next.base, known: isShown ? known : "", from: self)
-                if isAlone, next.load == loads { known = row.sha256 }
-            } catch {
-                goesOn = waiting != nil
-                waiting = waiting.map { Self.join(next, $0) } ?? next
-                onProblem?((error as? ArtifactRefusal)?.text ?? error.localizedDescription)
+            let isShown = next.load == loads
+            if let remote, let remotePlace {
+                if let problem = await remote.saveDesignChange(artifactID, next.change, steps: next.steps, base: next.base, known: isShown ? known : "", in: remotePlace) {
+                    goesOn = waiting != nil
+                    waiting = waiting.map { Self.join(next, $0) } ?? next
+                    onProblem?(problem)
+                } else if next.load == loads, let latest = remote.versionModels(of: artifactID).last {
+                    known = latest.sha256
+                }
+            } else {
+                do {
+                    let (row, isAlone) = try await ArtifactDesignEdits.save(artifactID, next.change, steps: next.steps, base: next.base, known: isShown ? known : "", from: self)
+                    if isAlone, next.load == loads { known = row.sha256 }
+                } catch {
+                    goesOn = waiting != nil
+                    waiting = waiting.map { Self.join(next, $0) } ?? next
+                    onProblem?((error as? ArtifactRefusal)?.text ?? error.localizedDescription)
+                }
             }
             isSaving = false
             if goesOn { save() }
@@ -170,16 +191,29 @@ final class ArtifactCanvas {
         let mine = shows
         let (id, storage) = (artifactID, AereArtifacts.storage)
         Task { @MainActor in
-            let isDoc = AereArtifacts.artifact(id)?.kind == .doc
-            let (files, doc) = await Task.detached(priority: .userInitiated) { () -> ([String: Data], String) in
-                guard isDoc else { return (ArtifactFiles.design(of: id, version: row.version, storage: storage), "") }
-                let text = ArtifactFiles.data(id, version: row.version, file: row.entry, storage: storage)
-                return (text.map { [ArtifactDesign.file: $0] } ?? [:], text.map { ArtifactRender.docHTML(String(decoding: $0, as: UTF8.self)) } ?? "")
-            }.value
-            guard mine == shows, !files.isEmpty else { return }
-            let state = ArtifactRender.CanvasState(files)
-            // (A change that wasn't told yet is told first, and saved on top of this.)
-            let told: [String: Any] = isDoc ? ["html": doc, "design": state.design] : ["files": state.files, "design": state.design]
+            let kind = remoteKind ?? AereArtifacts.artifact(id)?.kind ?? .design
+            let isDoc = kind == .doc
+            let told: [String: Any]
+            let newBase: Data?
+            if let remote, let remotePlace {
+                guard let loaded = await remote.fetchDesignState(id, version: row.version, kind: kind, entry: row.entry, in: remotePlace) else { return }
+                guard mine == shows else { return }
+                told = isDoc ? ["html": loaded.state.html ?? "", "design": loaded.state.design] : ["files": loaded.state.files, "design": loaded.state.design]
+                newBase = Data(loaded.state.design.utf8)
+            } else {
+                let (files, doc) = await Task.detached(priority: .userInitiated) { () -> ([String: Data], String) in
+                    guard isDoc else {
+                        let raw = ArtifactFiles.design(of: id, version: row.version, storage: storage)
+                        return (kind == .page ? ArtifactDesign.files(forPage: raw, entry: row.entry) : raw, "")
+                    }
+                    let text = ArtifactFiles.data(id, version: row.version, file: row.entry, storage: storage)
+                    return (text.map { [ArtifactDesign.file: $0] } ?? [:], text.map { ArtifactRender.docHTML(String(decoding: $0, as: UTF8.self)) } ?? "")
+                }.value
+                guard mine == shows, !files.isEmpty else { return }
+                let state = ArtifactRender.CanvasState(files)
+                told = isDoc ? ["html": doc, "design": state.design] : ["files": state.files, "design": state.design]
+                newBase = files[ArtifactDesign.file]
+            }
             call("return aereCanvas.load(state)", ["state": told], limit: .seconds(5)) { [self] isShown in
                 guard isShown as? Bool == true else {
                     isBehind = true
@@ -192,7 +226,7 @@ final class ArtifactCanvas {
                 }
                 misses = 0
                 loads += 1
-                base = files[ArtifactDesign.file]
+                base = newBase
                 known = row.sha256
             }
         }
@@ -200,7 +234,13 @@ final class ArtifactCanvas {
 
     /// What is stored now under its number, once all that was changed here is.
     private func catchUp() {
-        guard isBehind, !isSaving, waiting == nil, let artifact = AereArtifacts.artifact(artifactID), artifact.latestVersion == served,
+        guard isBehind, !isSaving, waiting == nil else { return }
+        if let remote {
+            guard remote.artifactModel(artifactID)?.latestVersion == served, let row = remote.versionModel(served, of: artifactID) else { return }
+            isBehind = false
+            return show(row)
+        }
+        guard let artifact = AereArtifacts.artifact(artifactID), artifact.latestVersion == served,
               let row = AereArtifacts.version(served, of: artifactID) else { return }
         isBehind = false
         show(row)

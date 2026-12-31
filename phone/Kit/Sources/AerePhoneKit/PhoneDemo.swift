@@ -51,7 +51,7 @@ public final class PhoneDemo: @unchecked Sendable {
         "opencode": RemoteKeys(services: [.init(id: "openrouterKey", name: "OpenRouter", shown: "sk-or-\u{2026}9c1e"), .init(id: "anthropic", name: "Anthropic"), .init(id: "openai", name: "OpenAI"), .init(id: "gemini", name: "Google Gemini"), .init(id: "local", name: "Your own server", isAddress: true)]),
     ]
     /// Its Settings: what isn't in `usual`, and the modes in which an agent never asks that new chats there start in.
-    private var settings = RemoteAgentSettings(agents: [], answersProjects: false)
+    private var settings = RemoteAgentSettings(agents: [], answersProjects: false, projectDefaults: .init(coordinatorAgent: "claude", threadAgent: "codex"))
     private var freeModes: [String: String] = [:]
     private var followsSettings = false
     private var picked: [UUID: [RemoteOption]] = [:]
@@ -445,6 +445,7 @@ public final class PhoneDemo: @unchecked Sendable {
             .init(id: "skill.release-notes", kind: "skill", name: "release-notes", line: "Writes what is new for the people who use it", isOn: false),
         ], allowed: project != Self.project ? [] : [.init(id: "edit", name: "Edit files"), .init(id: "execute npm test", name: "Run npm test")])
         setup.agentsMay = RemoteProjectSettings.AgentsMay.ask.rawValue
+        setup.usesCustomModels = false
         if project == Self.project {
             setup.changes = [.init(id: photosTool.id, title: "Photo library, a tool", by: "Claude Code", date: photosTool.date, isUndone: false)]
         }
@@ -697,7 +698,32 @@ public final class PhoneDemo: @unchecked Sendable {
             setUp(id) { setup in if let index = setup.changes?.firstIndex(where: { $0.id == change }) { setup.changes?[index].isUndone = isUndone } }
             done(press)
         case .project(let press, .model(let id, let option, let value)):
-            setUp(id) { setup in if let index = setup.models.firstIndex(where: { $0.id == option && $0.takes(value) }) { setup.models[index].value = value } }
+            setUp(id) { setup in
+                if let index = setup.models.firstIndex(where: { $0.id == option && $0.takes(value) }) {
+                    setup.models[index].value = value
+                    setup.usesCustomModels = setup.models.contains { !$0.value.isEmpty }
+                }
+            }
+            done(press)
+        case .project(let press, .modelEffort(let id, let option, _, let value)):
+            setUp(id) { setup in
+                if var effort = setup.modelEfforts?[option], effort.takes(value) {
+                    effort.value = value
+                    setup.modelEfforts?[option] = effort
+                    setup.usesCustomModels = setup.models.contains { !$0.value.isEmpty }
+                        || (setup.modelEfforts?.values.contains { !$0.value.isEmpty } ?? false)
+                }
+            }
+            done(press)
+        case .project(let press, .resetModels(let id)):
+            setUp(id) { setup in
+                for index in setup.models.indices { setup.models[index].value = "" }
+                if var efforts = setup.modelEfforts {
+                    for key in efforts.keys { efforts[key]?.value = "" }
+                    setup.modelEfforts = efforts
+                }
+                setup.usesCustomModels = false
+            }
             done(press)
         case .projectSettings(let id, let project): line?.send(.projectSettings(id: id, look(at: project)))
         case .newChat(let press, let chat, let folder, let agent, let text, let setup, let files, let project):

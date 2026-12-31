@@ -51,6 +51,8 @@ final class ProjectContextView: FlippedDrawnView, NSTextFieldDelegate {
         var folderDates: [String: Date] = [:]
         /// (Project models) The coordinator's and the threads' models (none: no agent known yet).
         var models: [ProjectModelsView.Row] = []
+        /// (`a2` Option A) Summary shown in the collapsed 1-row state of Project ▸ General.
+        var modelSummary: ProjectModelsView.Summary?
         /// The "without asking" rules: (rule key, its words).
         var allowed: [Allowed] = []
         /// (Agents set up their project) Whether agents may change it, and what they changed, the newest first.

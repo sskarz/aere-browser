@@ -128,9 +128,9 @@ private final class ArtifactThumbnailJob: NSObject, WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         Task { @MainActor [weak self] in
-            // A page gets a moment for its scripts; Aere's own views say when their diagrams are drawn.
+            // Aere's own views (including the unified canvas for designs, slides and pages) say when they are drawn.
             try? await Task.sleep(for: .milliseconds(300))
-            while let self, self.done != nil, self.handler.kind != .page {
+            while let self, self.done != nil {
                 let ready = try? await self.view.evaluateJavaScript("document.documentElement.dataset.aereReady ?? ''", in: nil, contentWorld: ArtifactPageWatcher.world)
                 if ready as? String == "1" { break }
                 try? await Task.sleep(for: .milliseconds(100))

@@ -301,7 +301,7 @@
       if (key === '0') return act(() => it.fit());
       if (key === '=' || key === '+') return act(() => it.zoomAt(1.25));
       if (key === '-') return act(() => it.zoomAt(0.8));
-      if (!it.canEdit) return;
+      if (!it.canEdit || it.mode === 'interact') return;
       if (key === 'y' && !isMac) return act(() => it.redo());
       if (key === 'd' && pick) return act(() => it.duplicate());
       if ((key === 'c' || key === 'x') && pick?.kind === 'thing') return act(() => { kept = pick.el.cloneNode(true); if (key === 'x') it.remove(); });
@@ -323,7 +323,7 @@
       const by = { ArrowUp: -1, ArrowLeft: -1, PageUp: -1, ArrowDown: 1, ArrowRight: 1, PageDown: 1 }[key];
       if (by) return act(() => it.turn(by));
     }
-    if (!it.canEdit) return;
+    if (!it.canEdit || it.mode === 'interact') return;
     if (tools[key] && !event.altKey && !it.isPhone) return act(() => it.setTool(tools[key]));
     if (!pick) return;
     if (key === 'Backspace' || key === 'Delete') return act(() => it.remove());

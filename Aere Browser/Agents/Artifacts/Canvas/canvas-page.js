@@ -23,6 +23,10 @@ const Page = (() => {
   const pictures = new Set(['IMG', 'PICTURE', 'VIDEO', 'CANVAS', 'svg']);
   const own = 'data-aere-own';
 
+  const docAll = (doc, sel) => Document.prototype.querySelectorAll.call(doc, sel);
+  const docOne = (doc, sel) => Document.prototype.querySelector.call(doc, sel);
+  const elAll = (el, sel) => Element.prototype.querySelectorAll.call(el, sel);
+  const elOne = (el, sel) => Element.prototype.querySelector.call(el, sel);
   const hasWords = (el) => [...el.childNodes].some((node) => node.nodeType === 3 && node.data.trim());
   const isControl = (el) => el.tagName === 'BUTTON' || el.tagName === 'A' || el.getAttribute('role') === 'button';
 
@@ -32,7 +36,7 @@ const Page = (() => {
     if (el.tagName === 'SOURCE' || el.parentElement?.tagName === 'PICTURE') el = el.closest('picture') ?? el;
     while (inline.has(el.tagName) && el.parentElement && el.parentElement.tagName !== 'BODY' && hasWords(el.parentElement)) el = el.parentElement;
     const control = el.parentElement?.closest('button, a, [role="button"]');
-    if (control && control.querySelectorAll('*').length <= 6) el = control;
+    if (control && elAll(control, '*').length <= 6) el = control;
     return el;
   };
 
@@ -102,7 +106,7 @@ const Page = (() => {
   const selector = (el) => {
     const doc = el.ownerDocument, steps = [];
     for (let at = el; at && at !== doc.body && at !== doc.documentElement; at = at.parentElement) {
-      if (at.id && at.id.length <= 40 && doc.querySelectorAll('#' + escape(at.id)).length === 1) { steps.unshift('#' + escape(at.id)); return steps.join(' > '); }
+      if (at.id && at.id.length <= 40 && docAll(doc, '#' + escape(at.id)).length === 1) { steps.unshift('#' + escape(at.id)); return steps.join(' > '); }
       const same = [...at.parentElement.children].filter((child) => child.localName === at.localName);
       steps.unshift(escape(at.localName) + (same.length > 1 ? `:nth-of-type(${same.indexOf(at) + 1})` : ''));
     }
@@ -210,28 +214,72 @@ const Page = (() => {
       this.view = null;
       this.source = '';
       this.dials = [];
+      this.file = '';
+      this.isInteractive = false;
     }
 
-    get doc() { return this.view?.contentDocument ?? null; }
+    get doc() {
+      if (this.isInteractive) return null;
+      try { return this.view?.contentDocument ?? null; } catch { return null; }
+    }
     get body() { return this.doc?.body ?? null; }
 
+    /// Computes this artifact version's origin and the board's own file URL so nested relative assets
+    /// (`screens/app.css`, `../shared.js`, `#anchor`) resolve against the board's directory instead of `/`.
+    static baseURL(file) {
+      let origin = '';
+      try {
+        if (typeof location !== 'undefined' && location.protocol === 'aere-artifact:' && location.host) {
+          origin = `${location.protocol}//${location.host}`;
+        }
+      } catch {}
+      const clean = typeof file === 'string' && Design.isFile(file) ? file : '';
+      if (!origin || !clean) return { origin, href: '' };
+      const encoded = clean.split('/').map(encodeURIComponent).join('/');
+      return { origin, href: `${origin}/${encoded}` };
+    }
+
+    static insertHead(html, guard) {
+      const trimmed = html.replace(/^\uFEFF/, '');
+      const doctype = /^\s*(?:<!--[\s\S]*?-->\s*)*<!doctype[^>]*>/i.exec(trimmed);
+      if (doctype) return trimmed.slice(0, doctype[0].length) + guard + trimmed.slice(doctype[0].length);
+      return guard + trimmed;
+    }
+
+    /// Strict local-only CSP for isolated opaque-origin `srcdoc` boards (no external CDN/network requests).
+    static interactiveCSP(origin) {
+      const srcOrigin = origin || "'self'";
+      const baseRule = origin ? `base-uri ${origin}` : "base-uri 'none'";
+      return `default-src 'none'; script-src ${srcOrigin} 'unsafe-inline'; style-src ${srcOrigin} 'unsafe-inline'; font-src ${srcOrigin} data:; img-src ${srcOrigin} data: blob:; media-src ${srcOrigin} data: blob:; connect-src 'none'; frame-src 'none'; form-action 'none'; ${baseRule}`;
+    }
+
+    /// Wraps untrusted board HTML for an opaque-origin `sandbox="allow-scripts"` iframe (NO `allow-same-origin`).
+    static wrapInteractive(html, dials, file = '') {
+      const { origin, href } = Page.baseURL(file);
+      const { css, attributes } = Design.dialled(dials ?? []);
+      const attrs = Object.entries(attributes).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([k, v]) => ` ${k}="${v}"`).join('');
+      const dialHTML = (attrs ? `<html${attrs}>` : '') + `<style ${own}>noscript{display:none!important}${css}</style>`;
+      const baseTag = href ? `<base href="${href}">` : '';
+      const csp = Page.interactiveCSP(origin);
+      const guard = `<meta http-equiv="Content-Security-Policy" content="${csp}">${baseTag}<script>for(const n of['RTCPeerConnection','webkitRTCPeerConnection','WebTransport']){try{delete window[n]}catch{}}</script>${dialHTML}`;
+      return Page.insertHead(html, guard);
+    }
+
     /// Draws `html` in `place`. The page before stays on top until this one stands, so nothing blinks.
-    show(html, place, { width, height, ready }) {
+    /// `interactive`: runs live JS in an opaque-origin `sandbox="allow-scripts"` iframe (strictly NO `allow-same-origin`).
+    show(html, place, { width, height, ready, interactive = false, file = '' }) {
       const before = this.view, view = document.createElement('iframe');
-      view.setAttribute('sandbox', 'allow-same-origin');
-      view.setAttribute('tabindex', '-1');
-      view.setAttribute('scrolling', 'no');
+      view.setAttribute('sandbox', interactive ? 'allow-scripts' : 'allow-same-origin');
+      view.setAttribute('tabindex', interactive ? '0' : '-1');
+      view.setAttribute('scrolling', interactive ? 'auto' : 'no');
       view.title = this.name;
       view.style.width = width + 'px';
       view.style.height = height + 'px';
       place.prepend(view);
       this.view = view;
       this.source = html;
-      const doc = view.contentDocument;
-      doc.open();
-      doc.write(html);
-      doc.close();
-      this.dial(this.dials);
+      this.file = file;
+      this.isInteractive = interactive;
       let isDone = false;
       const done = () => {
         if (isDone) return;
@@ -239,7 +287,20 @@ const Page = (() => {
         before?.remove();
         if (this.view === view) ready?.();
       };
-      const waits = [...doc.querySelectorAll('link[rel~="stylesheet"], img')].filter((item) => item.localName === 'link' ? !item.sheet : !item.complete);
+      if (interactive) {
+        view.addEventListener('load', () => { view.dataset.aereLoaded = '1'; soon(done); }, { once: true });
+        setTimeout(done, 800);
+        view.srcdoc = Page.wrapInteractive(html, this.dials, file);
+        return;
+      }
+      const { href } = Page.baseURL(file);
+      const editHTML = href ? Page.insertHead(html, `<base href="${href}" ${own}>`) : html;
+      const doc = view.contentDocument;
+      doc.open();
+      doc.write(editHTML);
+      doc.close();
+      this.dial(this.dials);
+      const waits = [...docAll(doc, 'link[rel~="stylesheet"], img')].filter((item) => item.localName === 'link' ? !item.sheet : !item.complete);
       if (!waits.length) { soon(done); return; }
       let left = waits.length;
       const one = () => { if (--left <= 0) soon(done); };
@@ -259,7 +320,7 @@ const Page = (() => {
       const { doc } = this;
       for (const move of doc?.getAnimations?.() ?? []) { try { if (move.effect.getComputedTiming().endTime === Infinity) move.pause(); else move.finish(); } catch { move.cancel(); } }
       // (An SVG's own are at their end after a minute, or go on for ever.)
-      for (const drawing of doc?.querySelectorAll('svg') ?? []) { drawing.setCurrentTime?.(60); drawing.pauseAnimations?.(); }
+      for (const drawing of doc ? docAll(doc, 'svg') : []) { drawing.setCurrentTime?.(60); drawing.pauseAnimations?.(); }
     }
 
     /// The dials as they stand, in a style and attributes of Aere's own: `html` leaves them out.
@@ -268,7 +329,7 @@ const Page = (() => {
       const doc = this.doc, root = doc?.documentElement;
       if (!root) return;
       const { css, attributes } = Design.dialled(dials);
-      let style = doc.head?.querySelector(`style[${own}]`);
+      let style = doc.head ? elOne(doc.head, `style[${own}]`) : null;
       if (!style) { style = doc.createElement('style'); style.setAttribute(own, ''); (doc.head ?? root).prepend(style); }
       const all = 'noscript{display:none!important}' + css;
       if (style.textContent !== all) style.textContent = all;
@@ -282,9 +343,9 @@ const Page = (() => {
       const doc = this.doc;
       if (!doc?.documentElement) return this.source;
       const root = doc.documentElement.cloneNode(true);
-      for (const item of root.querySelectorAll(`[${own}]`)) item.remove();
+      for (const item of elAll(root, `[${own}]`)) item.remove();
       for (const name of this.dialled ?? []) root.removeAttribute(name);
-      for (const item of root.querySelectorAll('[style=""]')) item.removeAttribute('style');
+      for (const item of elAll(root, '[style=""]')) item.removeAttribute('style');
       return (doc.doctype || /^\s*<!doctype/i.test(this.source) ? '<!doctype html>\n' : '') + root.outerHTML + '\n';
     }
 
@@ -292,12 +353,13 @@ const Page = (() => {
     get isEmpty() { return !!this.body && !this.body.children.length && !this.body.textContent.trim(); }
     /// Nothing that shows: an empty page, or one that its scripts would have to draw.
     get isBlank() {
+      if (this.isInteractive) return false;
       const body = this.body;
       if (!body) return true;
       if (words(body, 1)) return false;
       const plain = (style) => style.backgroundImage === 'none' && /^(?:rgba\(0, 0, 0, 0\)|transparent)$/.test(style.backgroundColor) && !parseFloat(style.borderTopWidth) && style.boxShadow === 'none';
       const view = this.doc.defaultView;
-      return ![...body.querySelectorAll('*')].slice(0, 400).some((el) => {
+      return ![...elAll(body, '*')].slice(0, 400).some((el) => {
         if (silent.has(el.tagName)) return false;
         const box = el.getBoundingClientRect();
         if (box.width < 2 || box.height < 2) return false;
@@ -343,7 +405,7 @@ const Page = (() => {
     }
 
     find(way) {
-      try { const el = this.doc?.querySelector(way); return el && !silent.has(el.tagName) ? el : null; } catch { return null; }
+      try { const el = this.doc ? docOne(this.doc, way) : null; return el && !silent.has(el.tagName) ? el : null; } catch { return null; }
     }
 
     /// The way down to `el` by places, which still holds after the same page was drawn again.
@@ -389,7 +451,7 @@ const Page = (() => {
         const hex = '#' + parts.slice(1, 4).map((part) => Number(part).toString(16).padStart(2, '0')).join('');
         count.set(hex, (count.get(hex) ?? 0) + weight);
       };
-      for (const el of [body, ...body.querySelectorAll('*')].slice(0, 400)) {
+      for (const el of [body, ...elAll(body, '*')].slice(0, 400)) {
         if (silent.has(el.tagName)) continue;
         const style = view.getComputedStyle(el);
         add(style.backgroundColor, 3);

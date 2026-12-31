@@ -152,7 +152,7 @@
     thumb.dot.textContent = String(count);
     page.name = frame.name;
     if (typeof text !== 'string') { page.view?.remove(); page.view = null; thumb.shown = null; return; }
-    if (thumb.shown !== text) { thumb.shown = text; page.dials = it.design.dials; page.show(text, small, { width, height, ready: () => page.rest() }); }
+    if (thumb.shown !== text) { thumb.shown = text; page.dials = it.design.dials; page.show(text, small, { width, height, file: frame.file, ready: () => page.rest() }); }
     const dials = JSON.stringify(it.design.dials);
     if (thumb.dials !== dials) { thumb.dials = dials; page.dial(it.design.dials); page.rest(); }
   };

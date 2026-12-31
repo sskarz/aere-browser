@@ -44,7 +44,7 @@ final class ArtifactCommentsUnitTests: AereUnitTestCase {
 
     private func make(_ title: String = "Pricing page", project: UUID? = nil, chat: UUID = UUID(), label: String = "t1") async throws -> AereArtifact {
         let maker = ArtifactMaker(profileID: profile, projectID: project, chatKey: chat, label: label, agent: "codex")
-        return try await AereArtifacts.create(title: title, kind: .page, summary: "", payload: ArtifactFiles.payload(content: "<h1>One</h1>", kind: .page), by: maker)
+        return try await AereArtifacts.create(title: title, kind: .doc, summary: "", payload: ArtifactFiles.payload(content: "# One", kind: .doc), by: maker)
     }
 
     private func anchor(_ what: String, _ text: String, selector: String = "", nth: Int = 0, alike: Bool = false) -> ArtifactCommentAnchor {
