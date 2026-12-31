@@ -368,8 +368,8 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate {
                 self?.pendingOperations -= 1
                 self?.postChange()
             }
-            await self?.installPackage(from: source, expectedCRXID: nil, sourceStore: "local", storeID: nil,
-                                       profileID: profileID, presenter: presenter)
+            _ = await self?.installPackage(from: source, expectedCRXID: nil, sourceStore: "local", storeID: nil,
+                                           profileID: profileID, presenter: presenter)
         }
     }
 
@@ -418,9 +418,10 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate {
             }
             lastError = nil
             guard let template = storeDownloadTemplate, let url = ChromeWebStore.downloadURL(for: id, template: template) else {
-                lastError = "Installing from the Chrome Web Store isn't available here."
+                let message = "Installing from the Chrome Web Store isn't available here."
+                lastError = message
                 postChange()
-                notifyStorePages(store: "cws", key: id, profileID: profileID, state: "failed", message: lastError)
+                notifyStorePages(store: "cws", key: id, profileID: profileID, state: "failed", message: message)
                 return
             }
             inFlightStoreInstalls.insert(installKey)
@@ -430,11 +431,12 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate {
             postChange()
             let root = self.root
             Task { [weak self, weak presenter] in
+                var installError: String?
                 defer {
                     self?.inFlightStoreInstalls.remove(installKey)
                     self?.pendingOperations -= 1
                     self?.postChange()
-                    self?.finishStoreInstall(store: "cws", key: id, profileID: profileID)
+                    self?.finishStoreInstall(store: "cws", key: id, profileID: profileID, error: installError)
                 }
                 let file: URL
                 do {
@@ -447,11 +449,13 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate {
                         return file
                     }.value
                 } catch {
-                    self?.lastError = error.localizedDescription
+                    let message = error.localizedDescription
+                    installError = message
+                    self?.lastError = message
                     return
                 }
-                await self?.installPackage(from: file, expectedCRXID: id, sourceStore: "cws", storeID: id,
-                                           profileID: profileID, presenter: presenter)
+                installError = await self?.installPackage(from: file, expectedCRXID: id, sourceStore: "cws", storeID: id,
+                                                          profileID: profileID, presenter: presenter)
                 await Task.detached(priority: .utility) { try? FileManager.default.removeItem(at: file) }.value
             }
             return
@@ -471,9 +475,10 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate {
             lastError = nil
             guard let template = amoMetadataTemplate,
                   let metadataURL = FirefoxAMOStore.metadataURL(for: slug, template: template) else {
-                lastError = "Installing from Firefox Add-ons isn't available here."
+                let message = "Installing from Firefox Add-ons isn't available here."
+                lastError = message
                 postChange()
-                notifyStorePages(store: "amo", key: slug, profileID: profileID, state: "failed", message: lastError)
+                notifyStorePages(store: "amo", key: slug, profileID: profileID, state: "failed", message: message)
                 return
             }
             inFlightStoreInstalls.insert(installKey)
@@ -483,11 +488,12 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate {
             postChange()
             let root = self.root
             Task { [weak self, weak presenter] in
+                var installError: String?
                 defer {
                     self?.inFlightStoreInstalls.remove(installKey)
                     self?.pendingOperations -= 1
                     self?.postChange()
-                    self?.finishStoreInstall(store: "amo", key: slug, profileID: profileID)
+                    self?.finishStoreInstall(store: "amo", key: slug, profileID: profileID, error: installError)
                 }
                 let file: URL
                 do {
@@ -505,11 +511,13 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate {
                         return file
                     }.value
                 } catch {
-                    self?.lastError = error.localizedDescription
+                    let message = error.localizedDescription
+                    installError = message
+                    self?.lastError = message
                     return
                 }
-                await self?.installPackage(from: file, expectedCRXID: nil, sourceStore: "amo", storeID: slug,
-                                           profileID: profileID, presenter: presenter)
+                installError = await self?.installPackage(from: file, expectedCRXID: nil, sourceStore: "amo", storeID: slug,
+                                                          profileID: profileID, presenter: presenter)
                 await Task.detached(priority: .utility) { try? FileManager.default.removeItem(at: file) }.value
             }
             return
@@ -519,10 +527,11 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate {
         postChange()
     }
 
-    /// Unpacks (off the main actor), parses, asks, records. Errors end up in `lastError`.
+    /// Unpacks (off the main actor), parses, asks, records. Errors are recorded in `lastError` and returned so the
+    /// caller reports only this install's own outcome.
     private func installPackage(from source: URL, expectedCRXID: String?, sourceStore: String, storeID: String?,
-                                profileID: UUID, presenter: BrowserWindowController?) async {
-        guard workspace?.profile(profileID) != nil else { return }
+                                profileID: UUID, presenter: BrowserWindowController?) async -> String? {
+        guard workspace?.profile(profileID) != nil else { return nil }
         let root = self.root
         let unpacked: ExtensionPackage.Unpacked
         do {
@@ -530,25 +539,27 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate {
                 try ExtensionPackage.install(from: source, into: root, expectedCRXID: expectedCRXID)
             }.value
         } catch {
-            lastError = error.localizedDescription
-            return
+            let message = error.localizedDescription
+            lastError = message
+            return message
         }
         guard workspace?.profile(profileID) != nil else {
             deleteFiles(relativePath: unpacked.relativePath)
-            return
+            return nil
         }
         let folder = root.appendingPathComponent(unpacked.relativePath, isDirectory: true)
         let webExtension: WKWebExtension
         do {
             webExtension = try await WKWebExtension(resourceBaseURL: folder)
         } catch {
-            self.lastError = "WebKit couldn't read the extension: \(error.localizedDescription)"
+            let message = "WebKit couldn't read the extension: \(error.localizedDescription)"
+            self.lastError = message
             self.deleteFiles(relativePath: unpacked.relativePath)
-            return
+            return message
         }
         guard workspace?.profile(profileID) != nil else {
             deleteFiles(relativePath: unpacked.relativePath)
-            return
+            return nil
         }
         var record = ExtensionRecord(id: UUID(), profileID: profileID, directory: unpacked.relativePath,
                                      name: webExtension.displayName ?? unpacked.name,
@@ -573,7 +584,7 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate {
             guard let allowed = answer else {
                 // Dismissed without an answer: nothing is installed.
                 self.deleteFiles(relativePath: unpacked.relativePath)
-                return
+                return nil
             }
             if allowed {
                 record.grantedPermissions = permissions
@@ -585,17 +596,18 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate {
         }
         guard let workspace = self.workspace, workspace.profile(profileID) != nil else {
             self.deleteFiles(relativePath: unpacked.relativePath)
-            return
+            return nil
         }
         if let storeID, workspace.extensions.records(for: profileID).contains(where: {
             $0.crxID == storeID && $0.sourceStore == sourceStore
         }) {
             self.deleteFiles(relativePath: unpacked.relativePath)
-            return
+            return nil
         }
         workspace.extensions.add(record)
         AereMoveLog.note(.extensions)
         rebuildStoreUserScripts()
+        return nil
     }
 
     /// What `ExtensionRecord.crxID` holds: the store id, else a verified .crx id, else a Gecko id — but (#931) never
@@ -1728,18 +1740,21 @@ extension ExtensionManager {
         }
     }
 
-    /// How a finished store install ended, from what it left behind.
-    private func finishStoreInstall(store: String, key: String, profileID: UUID) {
+    /// Pure decision for the store button state at the end of a store install request, using only that request's
+    /// own error (never the shared `lastError` banner, which another install or load may have written).
+    nonisolated static func storeInstallState(installed: Bool, error: String?) -> (state: String, message: String?) {
+        if installed { return ("installed", nil) }
+        if let error { return ("failed", error) }
+        return ("idle", nil)
+    }
+
+    /// How a finished store install ended, from what it left behind and its own error.
+    private func finishStoreInstall(store: String, key: String, profileID: UUID, error: String?) {
         let installed = workspace?.extensions.records(for: profileID).contains {
             $0.crxID == key && ($0.sourceStore == store || (store == "cws" && $0.sourceStore == "local"))
         } == true
-        if installed {
-            notifyStorePages(store: store, key: key, profileID: profileID, state: "installed")
-        } else if let lastError {
-            notifyStorePages(store: store, key: key, profileID: profileID, state: "failed", message: lastError)
-        } else {
-            notifyStorePages(store: store, key: key, profileID: profileID, state: "idle")
-        }
+        let outcome = Self.storeInstallState(installed: installed, error: error)
+        notifyStorePages(store: store, key: key, profileID: profileID, state: outcome.state, message: outcome.message)
     }
 
     private func storePageTabs() -> [WebKitTab] {

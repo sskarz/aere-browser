@@ -7395,3 +7395,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** A read that was cut doesn't count. The refusal names `edit_artifact`, whose edits fit only what is there now.
 - **Verification:** `testAReadThatWasCutIsntTheWholeDoc`, `testAnAgentsTurnIsOneVersionAndThePersonsChangesAreReadFirst`.
 - **Lesson:** "It was read" and "it was shown whole" are two things wherever an answer has a limit.
+
+### 2570. Extension checks and store button errors leaked across profiles and installs (2026-12-30)
+- **Area:** Extensions (`ExtensionUpdater`, `ExtensionManager`)
+- **Symptom:** Checking one profile for extension updates while another profile's check was running returned the first profile's result and skipped the second profile. Dismissing a store install's permission card while another install (or an earlier one) had set `lastError` showed the store button as failed with that other error instead of returning it to Add to Aere.
+- **Root Cause:** `ExtensionUpdater` kept a single `activeCheckTask` not keyed by profile ID. `ExtensionManager.finishStoreInstall` read the shared `lastError` banner instead of the outcome of that install request.
+- **Files / Symbols:** `ExtensionUpdater.ProfileCheckCoordinator`, `ExtensionUpdater.checkForUpdates(profileID:)`, `ExtensionUpdater.checkForUpdatesAll()`, `ExtensionManager.installPackage`, `ExtensionManager.finishStoreInstall`, `ExtensionManager.storeInstallState`.
+- **Fix / Mitigation:** In-flight update checks are tracked per profile so same-profile callers coalesce, different profiles run separately with their own results, and `checkForUpdatesAll()` reuses in-flight profile checks. `installPackage` returns the request's own error string, and `installFromStore` passes that local error (never `self.lastError`) to `finishStoreInstall`.
+- **Verification:** `ExtensionsUnitTests.testUpdaterChecksDifferentProfilesSeparatelyAndCoalescesSameProfile`, `ExtensionsUnitTests.testStoreInstallStateDoesNotLeakErrorsOntoCancelledInstalls`, `ExtensionsE2ETests.testCrossProfileUpdateCheckReturnsEachProfilesOwnResult`, `ExtensionsE2ETests.testCancelledStoreInstallDoesNotInheritAnotherInstallsError`.
+- **Lesson:** Scope in-flight work and its error to the request that produced it; never read a shared UI banner to decide how an async operation ended.

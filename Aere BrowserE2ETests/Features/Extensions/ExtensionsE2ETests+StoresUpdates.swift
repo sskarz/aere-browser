@@ -1702,4 +1702,170 @@ extension ExtensionsE2ETests {
         XCTAssertTrue(darkOK, "A dark page gets Aere's dark paper")
         await saveComposedSnapshot(window: darkWindow, "store-button-dark")
     }
+
+    /// Two profiles checked concurrently each get their own `UpdateCheckResult` instead of returning the first
+    /// profile's result and skipping the second profile.
+    func testCrossProfileUpdateCheckReturnsEachProfilesOwnResult() async throws {
+        let scratch = try makeScratchDirectory("cross-profile-update")
+        defer { try? FileManager.default.removeItem(at: scratch) }
+
+        _ = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        let browser = try self.browser
+        let window = try mainWindow(of: browser)
+        let manager = try extensionManager
+        let workspace = try XCTUnwrap(AereAppController.shared.workspace)
+        let profileA = browser.currentSpace.profileID
+        let profileB = try workspace.createProfileWithSpace(name: "CrossProfileB").profile.id
+
+        let keyA = CRXFixtureWriter.Key.newECDSA()
+        let keyB = CRXFixtureWriter.Key.newECDSA()
+        let idA = keyA.extensionID
+        let idB = keyB.extensionID
+        let crxA1 = CRXFixtureWriter.make(
+            zip: try su_zipData(in: scratch, files: su_extensionFiles(name: "Cross A", version: "1.0",
+                                                                     markerKey: "crossA", markerValue: "1.0")),
+            signers: [keyA]
+        )
+        let crxB1 = CRXFixtureWriter.make(
+            zip: try su_zipData(in: scratch, files: su_extensionFiles(name: "Cross B", version: "1.0",
+                                                                     markerKey: "crossB", markerValue: "1.0")),
+            signers: [keyB]
+        )
+        let crxB2 = CRXFixtureWriter.make(
+            zip: try su_zipData(in: scratch, files: su_extensionFiles(name: "Cross B", version: "2.0",
+                                                                     markerKey: "crossB", markerValue: "2.0")),
+            signers: [keyB]
+        )
+
+        let startedA = OSAllocatedUnfairLock(initialState: false)
+        let bV2URL = fixtureURL("/cross-profile/b-v2.crx").absoluteString
+        fixtureServer.registerRoute("/cross-profile/download") { request in
+            let isB = request.query.contains(idB)
+            return .init(contentType: "application/x-chrome-extension", body: isB ? crxB1 : crxA1)
+        }
+        fixtureServer.registerRoute("/cross-profile/b-v2.crx") { _ in
+            .init(contentType: "application/x-chrome-extension", body: crxB2)
+        }
+        fixtureServer.registerRoute("/cross-profile/omaha") { request in
+            if request.query.contains(idA) {
+                startedA.withLock { $0 = true }
+                return .init(statusCode: 500, statusText: "Server Error", contentType: "text/plain",
+                             body: Data("boom".utf8), delay: 0.6)
+            }
+            let xml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <gupdate><app appid="\(idB)"><updatecheck status="ok" codebase="\(bV2URL)" version="2.0" /></app></gupdate>
+            """
+            return .init(contentType: "application/xml", body: Data(xml.utf8))
+        }
+
+        manager.storeDownloadTemplate = fixtureURL("/cross-profile/download").absoluteString + "?id=%s"
+        manager.omahaUpdateTemplate = fixtureURL("/cross-profile/omaha").absoluteString
+
+        manager.installFromStore(idA, profileID: profileA, presenter: browser)
+        await answerExtensionPermission(allow: true, in: window)
+        try await waitForExtensionsIdle()
+
+        manager.installFromStore(idB, profileID: profileB, presenter: browser)
+        await answerExtensionPermission(allow: true, in: window)
+        try await waitForExtensionsIdle()
+
+        let taskA = Task { await manager.updater.checkForUpdates(profileID: profileA) }
+        let aInFlight = await waitUntil(timeout: 3) {
+            startedA.withLock { $0 } && manager.updater.isCheckingForUpdates
+        }
+        XCTAssertTrue(aInFlight)
+
+        let resultB = await manager.updater.checkForUpdates(profileID: profileB)
+        let resultA = await taskA.value
+        try await waitForExtensionsIdle()
+
+        XCTAssertEqual(resultB, .init(checkedCount: 1, updatedCount: 1, failedCount: 0),
+                       "Profile B must run its own check and return its own result")
+        XCTAssertEqual(resultA, .init(checkedCount: 1, updatedCount: 0, failedCount: 1),
+                       "Profile A must return its own failure result")
+        XCTAssertEqual(workspace.extensions.records(for: profileA).first?.version, "1.0")
+        XCTAssertEqual(workspace.extensions.records(for: profileB).first?.version, "2.0")
+        XCTAssertEqual(manager.pendingOperations, 0)
+        XCTAssertFalse(manager.updater.isCheckingForUpdates)
+    }
+
+    /// When store install A fails while store install B is open at the permission card, cancelling B must send
+    /// `idle` (not `failed` with A's error) to B's store page.
+    func testCancelledStoreInstallDoesNotInheritAnotherInstallsError() async throws {
+        let scratch = try makeScratchDirectory("cancel-error-leak")
+        defer { try? FileManager.default.removeItem(at: scratch) }
+
+        _ = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        let browser = try self.browser
+        let window = try mainWindow(of: browser)
+        let manager = try extensionManager
+        let profileID = browser.currentSpace.profileID
+
+        let keyA = CRXFixtureWriter.Key.newECDSA()
+        let keyB = CRXFixtureWriter.Key.newECDSA()
+        let idA = keyA.extensionID
+        let idB = keyB.extensionID
+        let crxB = CRXFixtureWriter.make(
+            zip: try su_zipData(in: scratch, files: su_extensionFiles(name: "Cancel B", version: "1.0",
+                                                                     markerKey: "cancelB", markerValue: "1.0")),
+            signers: [keyB]
+        )
+        let pathB = "/detail/cancel-leak/\(idB)"
+        fixtureServer.registerRoute("/cancel-leak/download") { request in
+            if request.query.contains(idA) {
+                return .init(statusCode: 404, statusText: "Not Found", contentType: "text/plain", body: Data())
+            }
+            return .init(contentType: "application/x-chrome-extension", body: crxB)
+        }
+        fixtureServer.registerRoute(pathB) { _ in
+            .html("""
+            <!doctype html><html><head><meta charset="utf-8"><title>Store Detail</title></head>
+            <body><button id="b">Add to Chrome</button></body></html>
+            """)
+        }
+
+        manager.storeDownloadTemplate = fixtureURL("/cancel-leak/download").absoluteString + "?id=%s"
+        manager.storeFixtureHosts = ["127.0.0.1": .auto]
+
+        let tab = try await openTabAndWait(fixtureURL(pathB))
+        let web = try webView(of: tab)
+        let buttonReady = await waitUntilAsync(timeout: 8) {
+            (try? await self.driver.evaluateJavaScript(
+                "document.getElementById('b')?.dataset.aereState || ''", in: web) as? String) == "idle"
+        }
+        XCTAssertTrue(buttonReady)
+
+        // Start install B and wait until its permission card is on screen.
+        let clickedB = try await clickElement("#b", in: web)
+        XCTAssertTrue(clickedB)
+        let cardUp = await waitUntil(timeout: 8) {
+            self.driver.findView(identifier: "aere.extensionPermissionCard", in: window) != nil
+        }
+        XCTAssertTrue(cardUp)
+
+        // While B is waiting for an answer, fail install A so manager.lastError is populated.
+        manager.installFromStore(idA, profileID: profileID, presenter: browser)
+        let aFailed = await waitUntil(timeout: 8) {
+            manager.lastError != nil && manager.storeStateNotifications.contains("cws:\(idA):failed")
+        }
+        XCTAssertTrue(aFailed)
+
+        // Dismiss B's permission card without answering (cancel B).
+        browser.dismissOverlay()
+        let bFinished = await waitUntil(timeout: 8) {
+            manager.storeStateNotifications.contains("cws:\(idB):idle")
+                || manager.storeStateNotifications.contains("cws:\(idB):failed")
+        }
+        XCTAssertTrue(bFinished)
+        XCTAssertTrue(manager.storeStateNotifications.contains("cws:\(idB):idle"),
+                      "Cancelling B must report idle, got: \(manager.storeStateNotifications)")
+        XCTAssertFalse(manager.storeStateNotifications.contains("cws:\(idB):failed"),
+                       "Cancelling B must not leak A's error as failed")
+        let buttonText = await waitUntilAsync(timeout: 8) {
+            (try? await self.driver.evaluateJavaScript(
+                "document.getElementById('b')?.textContent || ''", in: web) as? String) == "Add to Aere"
+        }
+        XCTAssertTrue(buttonText, "B's button should return to Add to Aere, not Try Again")
+    }
 }
