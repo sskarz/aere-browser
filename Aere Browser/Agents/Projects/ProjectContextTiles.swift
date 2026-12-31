@@ -220,20 +220,61 @@ final class ProjectContextTileView: ProjectContextItemView {
         label.textColor = (isGone ? AereTheme.Swatch.inkSecondary : .ink).nsColor
         picture.face = item.picture
         picture.isDim = isGone
+        picture.needsYou = false
         offLabel.stringValue = isGone ? "Off here" : ""
         offLabel.isHidden = !isGone
-        let kinds = item.agents
+        let without = Set(item.agents.filter { !item.isOn(for: $0, off) })
+        updateAgentLogos(item.agents, without: without, isGone: isGone)
+        setAccessibilityValue(ProjectAgentItemWords.line(item, off))
+        toolTip = item.name
+        onOpen = open
+        needsLayout = true
+    }
+
+    /// A plugin, tool, or skill hosted on another Mac (same tile geometry, dimming, and needs-you dot as local).
+    func showRemotePart(name: String, face: ProjectItemPictureView.Face, isOn: Bool, hasProblem: Bool, isReadOnly: Bool,
+                        detail: String, at index: Int, open: @escaping () -> Void) {
+        ScribbleLabels.identify(self, "aere.remote.context.tile.\(index)", label: name)
+        label.stringValue = name
+        label.textColor = (isOn ? AereTheme.Swatch.ink : .inkSecondary).nsColor
+        picture.face = face
+        picture.isDim = !isOn
+        picture.needsYou = hasProblem && !isReadOnly
+        offLabel.stringValue = ""
+        offLabel.isHidden = true
+        updateAgentLogos([], without: [], isGone: false)
+        setAccessibilityValue(detail)
+        toolTip = hasProblem && !detail.isEmpty ? detail : name
+        onOpen = open
+        needsLayout = true
+    }
+
+    /// Something the remote Mac's agents have for every chat, with their logos and per-agent dim state.
+    func showRemoteAgentItem(name: String, face: ProjectItemPictureView.Face, agents: [AgentPaneAgentKind],
+                             without: Set<AgentPaneAgentKind>, isGone: Bool, detail: String, at index: Int, open: @escaping () -> Void) {
+        ScribbleLabels.identify(self, "aere.remote.context.agentTile.\(index)", label: name)
+        label.stringValue = name
+        label.textColor = (isGone ? AereTheme.Swatch.inkSecondary : .ink).nsColor
+        picture.face = face
+        picture.isDim = isGone
+        picture.needsYou = false
+        offLabel.stringValue = isGone ? "Off here" : ""
+        offLabel.isHidden = !isGone
+        updateAgentLogos(agents, without: without, isGone: isGone)
+        setAccessibilityValue(detail)
+        toolTip = name
+        onOpen = open
+        needsLayout = true
+    }
+
+    private func updateAgentLogos(_ kinds: [AgentPaneAgentKind], without: Set<AgentPaneAgentKind>, isGone: Bool) {
         if logos.count != kinds.count || !zip(logos, kinds).allSatisfy({ $0.logo == AereAgent(kind: $1).logo }) {
             logos.forEach { $0.removeFromSuperview() }
             logos = kinds.map { AgentBrandLogoView(logo: AereAgent(kind: $0).logo, size: 14) }
             logos.forEach(addSubview)
         }
         // (Some of its agents go without it: only their logos are dim.)
-        for (logo, kind) in zip(logos, kinds) { logo.alphaValue = !isGone && !item.isOn(for: kind, off) ? ScribbleFlat.dimmed : 1 }
-        setAccessibilityValue(ProjectAgentItemWords.line(item, off))
-        toolTip = item.name
-        onOpen = open
-        needsLayout = true
+        for (logo, kind) in zip(logos, kinds) { logo.alphaValue = !isGone && without.contains(kind) ? ScribbleFlat.dimmed : 1 }
     }
 
     override func layout() {

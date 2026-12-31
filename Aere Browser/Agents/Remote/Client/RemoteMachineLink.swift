@@ -191,10 +191,14 @@ final class RemoteMachineLink {
     func project(_ id: UUID) -> RemoteProject? { shownProjects.first { $0.id == id } }
 
     #if DEBUG
-    func seedProjectSettingsForTesting(project: UUID, name: String = "Aere", settings: RemoteProjectSettings) {
-        capabilities.macSharesAll = true
-        projects = [RemoteProject(id: project, name: name)]
+    func seedProjectSettingsForTesting(project: UUID, name: String = "Aere", settings: RemoteProjectSettings,
+                                       isMuted: Bool? = nil, tokenTotals: RemoteUsage.TokenTotals? = nil,
+                                       isOn: Bool = false, macSharesAll: Bool = true, notes: RemoteNotes? = nil) {
+        capabilities.macSharesAll = macSharesAll
+        projects = [RemoteProject(id: project, name: name, isMuted: isMuted, tokenTotals: tokenTotals)]
         projectSettings[project] = settings
+        if let notes { self.notes = notes }
+        state = isOn ? .on : .off
     }
     #endif
 

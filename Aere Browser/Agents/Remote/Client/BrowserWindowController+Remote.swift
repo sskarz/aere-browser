@@ -140,6 +140,7 @@ extension BrowserWindowController {
         view.onOpenArtifactInTab = { [weak self] machine, project, artifact in
             self?.openAereAddress(ArtifactAddress.remoteURL(machine: machine, project: project, artifact: artifact))
         }
+        view.onPresentSettings = { [weak self] card in self?.presentCard(card, .centered) }
         view.onNotice = { [weak self] text in self?.rootView.pageNotice.show(text, kind: .problem) }
         view.onCopied = { [weak self] text in self?.rootView.pageNotice.show(text, kind: .saved) }
         view.onLeave = { [weak self] in self?.leaveRemoteProject() }

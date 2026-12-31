@@ -36,6 +36,7 @@ final class ProjectModelsView: FlippedView, SettingsRowStack {
     var onPress: ((ProjectModelRole, NSView) -> Void)?
     var onPressEffort: ((ProjectModelRole, NSView) -> Void)?
     var onResetToDefaults: (() -> Void)?
+    var onExpandedChanged: ((Bool) -> Void)?
     private(set) var models: [Row] = []
     private(set) var summary = Summary(isCustomized: false, title: "Using AI Agents defaults", detail: "")
     private(set) var isExpanded = false
@@ -128,6 +129,7 @@ final class ProjectModelsView: FlippedView, SettingsRowStack {
         guard isExpanded != expanded else { return }
         isExpanded = expanded
         updateVisibility()
+        onExpandedChanged?(expanded)
         settingsHeightChanged()
     }
 
