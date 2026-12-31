@@ -53,7 +53,7 @@ struct TopRoom: View {
     var body: some View {
         Color.clear
             .modifier(AtTop(isOver: buttons.isEmpty))
-            .topBarScrim(isVisible: !buttons.isEmpty)
+            .topBarScrim(isOver: buttons.isEmpty, isVisible: !buttons.isEmpty)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }

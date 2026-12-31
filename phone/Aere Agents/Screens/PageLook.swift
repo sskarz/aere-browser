@@ -27,7 +27,7 @@ extension EnvironmentValues {
 }
 
 /// A row at the very top: optically center-aligned beside the status cluster on an open vertical Duo (without collapsing reserved height to 0),
-/// locked to the side-strip camera baseline on Duo landscape/cover, and cleanly below the Dynamic Island / bezel edge on standard iPhones.
+/// locked to the measured side-strip camera baseline on Duo landscape/cover (with a15 posture fallbacks), and cleanly below the Dynamic Island / bezel edge on standard iPhones.
 struct AtTop: ViewModifier {
     static let height: CGFloat = PhoneTopBarLayout.barHeight
     /// It lies over the page, which starts at the top itself.
@@ -37,15 +37,17 @@ struct AtTop: ViewModifier {
     @Environment(\.topRow) private var row
     @Environment(\.clockStrip) private var strip
     @Environment(\.clockRoom) private var clockRoom
+    @Environment(\.duoCamera) private var duoCamera
     @Environment(\.verticalSizeClass) private var verticalSizeClass
 
     func body(content: Content) -> some View {
         let placement = PhoneTopBarLayout.placement(
             safeTop: clockRoom,
-            rowHeight: row?.height,
+            rowMaxY: row?.maxY,
             rowMinY: row?.minY,
             rowCenterY: row?.centerY,
             hasStrip: strip != nil,
+            stripCenterY: duoCamera?.measuredCenterY,
             isBelow: isBelow,
             isCompactHeight: verticalSizeClass == .compact
         )
@@ -60,27 +62,72 @@ struct AtTop: ViewModifier {
 }
 
 extension View {
-    /// Soft paper-tone fade behind top-bar controls so scrolled content dissolves smoothly underneath instead of clashing behind pills.
+    /// Soft paper-tone fade behind top-bar controls anchored explicitly from raw screen `y = 0` through the visible controls
+    /// (and any extra subtitle row below them), so scrolled content dissolves smoothly underneath instead of clashing behind pills.
     func topBarScrim(
         paper: Color = .paper,
-        extraBottom: CGFloat = PhoneTopBarLayout.scrimTail,
+        isOver: Bool = false,
+        isBelow: Bool = false,
+        extraContentBelow: CGFloat = 0,
         ignoreHorizontal: Bool = true,
         isVisible: Bool = true
     ) -> some View {
-        background {
+        modifier(TopBarScrim(
+            paper: paper,
+            isOver: isOver,
+            isBelow: isBelow,
+            extraContentBelow: extraContentBelow,
+            ignoreHorizontal: ignoreHorizontal,
+            isVisible: isVisible
+        ))
+    }
+}
+
+private struct TopBarScrim: ViewModifier {
+    let paper: Color
+    let isOver: Bool
+    let isBelow: Bool
+    let extraContentBelow: CGFloat
+    let ignoreHorizontal: Bool
+    let isVisible: Bool
+    @Environment(\.topRow) private var row
+    @Environment(\.clockStrip) private var strip
+    @Environment(\.clockRoom) private var clockRoom
+    @Environment(\.duoCamera) private var duoCamera
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+
+    func body(content: Content) -> some View {
+        let placement = PhoneTopBarLayout.placement(
+            safeTop: clockRoom,
+            rowMaxY: row?.maxY,
+            rowMinY: row?.minY,
+            rowCenterY: row?.centerY,
+            hasStrip: strip != nil,
+            stripCenterY: duoCamera?.measuredCenterY,
+            isBelow: isBelow,
+            isCompactHeight: verticalSizeClass == .compact
+        )
+        let scrim = placement.scrimGeometry(
+            safeTop: clockRoom,
+            isOver: isOver,
+            extraContentBelow: extraContentBelow
+        )
+        content.background(alignment: .top) {
             LinearGradient(
                 stops: [
                     .init(color: paper.opacity(0.96), location: 0),
-                    .init(color: paper.opacity(0.9), location: 0.58),
+                    .init(color: paper.opacity(0.9), location: scrim.fadeStartStop),
                     .init(color: paper.opacity(0), location: 1),
                 ],
                 startPoint: .top,
                 endPoint: .bottom
             )
-            .padding(.bottom, -extraBottom)
-            .ignoresSafeArea(edges: ignoreHorizontal ? [.top, .horizontal] : .top)
+            .frame(height: scrim.height)
+            .offset(y: scrim.topOffset)
+            .ignoresSafeArea(edges: ignoreHorizontal ? .horizontal : [])
             .opacity(isVisible ? 1 : 0)
             .allowsHitTesting(false)
+            .accessibilityHidden(true)
         }
     }
 }
@@ -143,7 +190,8 @@ struct TopLine: View {
         // What scrolls away under it fades.
         .topBarScrim(
             paper: paper,
-            extraBottom: isOver ? AtTop.height + PhoneTopBarLayout.scrimTail : PhoneTopBarLayout.scrimTail,
+            isOver: isOver,
+            isBelow: isBelow,
             isVisible: !isAway
         )
     }

@@ -2,9 +2,9 @@
 //  PhoneTopBarLayout.swift
 //  AerePhoneKit
 //
-//  Pure vertical and horizontal placement math for the top bar row across:
-//  - iPhone Duo Opened Portrait (corner status cluster inside top-right safe area)
-//  - iPhone Duo Opened Landscape & Cover Portrait (side strip, regular height)
+//  Pure vertical, horizontal, scrim, and occlusion-region geometry for the top bar row across:
+//  - iPhone Duo Opened Portrait (flush or tight corner status cluster inside top safe area)
+//  - iPhone Duo Opened Landscape & Cover Portrait (side strip; aligned to measured camera center when available, else a15 fallback)
 //  - iPhone Duo Cover Landscape (side strip, compact height)
 //  - Standard iPhone Portrait (Dynamic Island) & Landscape (compact height)
 //
@@ -17,30 +17,83 @@ public enum PhoneTopBarLayout {
     /// Minimum distance from the raw top edge of the screen to the top of the 52 pt bar row when aligned beside a Duo clock corner.
     /// Keeps the 46 pt pill (plus its 2.2 pt ink stroke) at least 11 pt from the bezel edge instead of clipping at y <= 0.
     public static let minCornerTopPadding: CGFloat = 8
-    /// Optical distance from the bottom of a top-edge-flush Duo status corner safe-area region to the center of the status cluster
+    /// Minimum distance from the raw top edge when aligned to a measured side-strip camera hole (keeps the 46 pt pill >= 7 pt from bezel).
+    public static let minStripTopPadding: CGFloat = 4
+    /// Optical distance from the bottom edge (`maxY`) of a top-edge-flush Duo status corner safe-area region to the center of the status cluster
     /// (`2:11` + 40 pt ring with ~15 pt bottom clearance -> 15 + 20 = 35 pt, matching `midY = 48 pt` inside an 83 pt safe area).
     public static let cornerStatusBottomOffset: CGFloat = 35
     /// Threshold below which a corner occlusion region is considered flush with the top bezel edge (rather than tightly bounding the glyphs).
     public static let cornerFlushTopThreshold: CGFloat = 4
+    /// Maximum bezel gap allowed when classifying a non-flush top-corner status glyph cluster (`minY >= 4`).
+    public static let cornerTightEdgeThreshold: CGFloat = 36
+    /// Maximum bottom Y for a non-flush top-corner status glyph cluster.
+    public static let cornerTightMaxY: CGFloat = 120
+    /// Minimum width distinguishing a corner status cluster (`2:11` + ring) from an isolated side camera cutout (~34×34 pt).
+    public static let cornerStatusMinWidth: CGFloat = 60
+    /// Maximum dimension for an isolated side camera cutout.
+    public static let sideCameraMaxSide: CGFloat = 60
+    /// Maximum bottom Y for an isolated side camera cutout.
+    public static let sideCameraMaxY: CGFloat = 100
+    /// Maximum distance from a horizontal bezel edge for an isolated side camera cutout.
+    public static let sideCameraEdgeReach: CGFloat = 100
     /// Breathing room above the 52 pt bar row below a non-zero top safe-area inset (keeps the 46 pt pill 6 pt below a 59 pt Dynamic Island inset).
     public static let standardTopPadding: CGFloat = 3
     /// Top padding above the 52 pt bar row in compact landscape when `safeTop == 0` without a side strip (keeps the 46 pt pill 12 pt from bezel).
     public static let compactLandscapeTopPadding: CGFloat = 9
-    /// Top padding above the 52 pt bar row beside a Duo side strip in regular height (aligns 46 pt pill to `y = 14..60`, `midY = 37 pt`).
+    /// Explicit a15 fallback top padding beside a Duo side strip in regular height when no camera cutout is reported (`midY = 37 pt`).
     public static let stripTopPadding: CGFloat = 11
-    /// Top padding above the 52 pt bar row beside a Duo side strip in compact height (aligns 46 pt pill to `y = 10..56`, `midY = 33 pt`).
+    /// Explicit a15 fallback top padding beside a Duo side strip in compact height when no camera cutout is reported (`midY = 33 pt`).
     public static let stripCompactTopPadding: CGFloat = 7
     /// Minimum reserved height below `safeTop` when `!isOver`, preventing negative padding from collapsing `AtTop` to 0 pt.
     /// On Duo Open Portrait (`safeTop = 83`), yields `83 + 11 = 94 pt` initial content start so scrolled lines clear the pills cleanly.
     public static let minReservedHeight: CGFloat = 11
     /// Breathing room below the 52 pt bar row (9 pt below the centered 46 pt pill) when not pulled upward into the safe area.
     public static let contentBottomGap: CGFloat = 6
-    /// Extra height of the soft paper-tone fade scrim extending past the reserved top-bar inset.
+    /// Extra height of the soft paper-tone fade scrim extending past the reserved top-bar inset / controls.
     public static let scrimTail: CGFloat = 10
     /// Minimum edge margin beside the top-bar row.
     public static let edgePadding: CGFloat = 14
     /// Minimum center width left between leading and trailing pills before the title drops onto its own row below (`isFull`).
     public static let minTitleRoom: CGFloat = 170
+
+    /// Parsed occlusion region in screen coordinates. `maxY` is explicitly distinct from `height` when `minY > 0` (including fractional origins).
+    public struct CornerRegion: Equatable, Sendable {
+        public let minY: CGFloat
+        public let maxY: CGFloat
+        public let width: CGFloat
+        public let isLeading: Bool
+
+        public init(minY: CGFloat, maxY: CGFloat, width: CGFloat, isLeading: Bool) {
+            self.minY = minY
+            self.maxY = maxY
+            self.width = width
+            self.isLeading = isLeading
+        }
+
+        public var height: CGFloat { max(0, maxY - minY) }
+        public var centerY: CGFloat { (minY + maxY) / 2 }
+    }
+
+    /// Exact rendered geometry and stop positions for the top-bar paper-tone fade scrim.
+    /// Anchored to raw screen `y = 0` via `topOffset` so it does not rely on `ignoresSafeArea` expanding upward from an inset,
+    /// and keeps opacity `>= 0.90` strictly through the visible controls (and any extra subtitle row) before fading out.
+    public struct ScrimGeometry: Equatable, Sendable {
+        /// Total rendered height of the scrim from raw screen `y = 0` through the end of the fade tail.
+        public let height: CGFloat
+        /// Normalized gradient stop (0...1) where opacity stays at 0.90 right past the visible controls / subtitle before fading to 0.
+        public let fadeStartStop: CGFloat
+        /// Vertical offset from the enclosing inset's top (`y = safeTop`) to align the scrim top edge with raw screen `y = 0`.
+        public let topOffset: CGFloat
+
+        public init(height: CGFloat, fadeStartStop: CGFloat, topOffset: CGFloat) {
+            self.height = height
+            self.fadeStartStop = fadeStartStop
+            self.topOffset = topOffset
+        }
+
+        /// Screen Y coordinate where the 0.90 opacity stop lands (strictly at or below the controls).
+        public var fadeStartY: CGFloat { height * fadeStartStop }
+    }
 
     public struct Placement: Equatable, Sendable {
         /// Distance to pull the bar upward above `safeTop` (0 when moving downward or staying at `safeTop`).
@@ -64,6 +117,11 @@ public enum PhoneTopBarLayout {
             safeTop - up + topPadding
         }
 
+        /// Resulting bottom edge of the 52 pt bar in screen coordinates.
+        public func barBottom(safeTop: CGFloat) -> CGFloat {
+            barTop(safeTop: safeTop) + PhoneTopBarLayout.barHeight
+        }
+
         /// Resulting vertical center of the 52 pt bar (and its centered 46 pt pills) in screen coordinates.
         public func barCenterY(safeTop: CGFloat) -> CGFloat {
             barTop(safeTop: safeTop) + PhoneTopBarLayout.barHeight / 2
@@ -80,9 +138,21 @@ public enum PhoneTopBarLayout {
         }
 
         /// Bottom edge of the soft fade scrim in screen coordinates.
-        public func scrimBottomY(safeTop: CGFloat, isOver: Bool = false) -> CGFloat {
-            let base = isOver ? safeTop + topPadding + PhoneTopBarLayout.barHeight : safeTop + totalReservedHeight
-            return base + PhoneTopBarLayout.scrimTail
+        public func scrimBottomY(safeTop: CGFloat, isOver: Bool = false, extraContentBelow: CGFloat = 0) -> CGFloat {
+            let safeTop = max(0, safeTop)
+            return scrimGeometry(safeTop: safeTop, isOver: isOver, extraContentBelow: extraContentBelow).height
+        }
+
+        /// Computes exact scrim frame height, top offset, and point-anchored fade stop from the visible bar geometry.
+        public func scrimGeometry(safeTop: CGFloat, isOver: Bool = false, extraContentBelow: CGFloat = 0) -> ScrimGeometry {
+            let safeTop = max(0, safeTop)
+            let controlsBottom = barBottom(safeTop: safeTop)
+            let extra = max(0, extraContentBelow)
+            let baseBottom = isOver ? controlsBottom : safeTop + totalReservedHeight
+            let fadeStartY = extra > 0 ? max(controlsBottom, baseBottom + extra) : controlsBottom
+            let totalHeight = max(controlsBottom, baseBottom + extra) + PhoneTopBarLayout.scrimTail
+            let stop = totalHeight > 0 ? min(1, max(0, fadeStartY / totalHeight)) : 1
+            return ScrimGeometry(height: totalHeight, fadeStartStop: stop, topOffset: -safeTop)
         }
     }
 
@@ -99,25 +169,104 @@ public enum PhoneTopBarLayout {
         }
     }
 
+    /// Mirrors `phone/Shared/Panes.swift`'s `clockCorner` sourcing contract:
+    /// 1. Prefers top-edge-flush corner safe areas (`minY < 4`, including fractional origins).
+    /// 2. Falls back to tight top-corner status glyph clusters (`minY >= 4 && maxY < 120`, edge-anchored within 36 pt, unioned width >= 60 pt)
+    ///    so isolated side camera cutouts (~34×34 pt) are never treated as status corners.
+    /// Rejects the centered Dynamic Island and full-width rotation-stale bars.
+    public static func cornerRegion(from occlusionFrames: [CGRect], in screenSize: CGSize) -> CornerRegion? {
+        let flush = occlusionFrames.filter { $0.minY < cornerFlushTopThreshold }
+        if let first = flush.first {
+            let all = flush.reduce(first) { $0.union($1) }
+            let isLeading = all.minX < cornerFlushTopThreshold
+            guard isLeading || all.maxX > screenSize.width - cornerFlushTopThreshold,
+                  max(all.width, all.height) < min(screenSize.width, screenSize.height) / 2 else {
+                return nil
+            }
+            return CornerRegion(
+                minY: all.minY,
+                maxY: all.maxY,
+                width: isLeading ? all.maxX : screenSize.width - all.minX,
+                isLeading: isLeading
+            )
+        }
+        let upper = occlusionFrames.filter { $0.minY >= cornerFlushTopThreshold && $0.maxY < cornerTightMaxY }
+        let half = screenSize.width / 2
+        for isLeading in [true, false] {
+            let side = upper.filter { isLeading ? $0.midX < half : $0.midX >= half }
+            guard let first = side.first else { continue }
+            let all = side.reduce(first) { $0.union($1) }
+            let nearEdge = isLeading ? all.minX < cornerTightEdgeThreshold : all.maxX > screenSize.width - cornerTightEdgeThreshold
+            guard nearEdge,
+                  all.width >= cornerStatusMinWidth,
+                  max(all.width, all.height) < min(screenSize.width, screenSize.height) / 2 else {
+                continue
+            }
+            return CornerRegion(
+                minY: all.minY,
+                maxY: all.maxY,
+                width: isLeading ? all.maxX : screenSize.width - all.minX,
+                isLeading: isLeading
+            )
+        }
+        return nil
+    }
+
+    /// Mirrors `phone/Shared/Panes.swift`'s `duoCamera` sourcing contract:
+    /// an isolated compact side-edge camera cutout (`minY >= 4`, `maxY < 100`, `< 60×60 pt`, within 100 pt of left/right bezel).
+    public static func sideCamera(from occlusionFrames: [CGRect], in screenSize: CGSize) -> CornerRegion? {
+        guard let hole = occlusionFrames.first(where: {
+            $0.minY >= cornerFlushTopThreshold
+                && $0.maxY < sideCameraMaxY
+                && $0.width < sideCameraMaxSide
+                && $0.height < sideCameraMaxSide
+                && ($0.maxX < sideCameraEdgeReach || $0.minX > screenSize.width - sideCameraEdgeReach)
+        }) else {
+            return nil
+        }
+        let isLeading = hole.midX < screenSize.width / 2
+        return CornerRegion(
+            minY: hole.minY,
+            maxY: hole.maxY,
+            width: isLeading ? hole.maxX : screenSize.width - hole.minX,
+            isLeading: isLeading
+        )
+    }
+
+    /// Computes vertical placement for the 52 pt top bar row.
+    /// - When `hasStrip == true`, locks to the measured `stripCenterY` (from `duoCamera`) when available, otherwise falls back to the
+    ///   explicit `a15` posture constants (`stripTopPadding` / `stripCompactTopPadding`). Strip postures take precedence over `isBelow`
+    ///   because there is no top-corner status cluster to drop below.
+    /// - `rowMaxY` is the bottom edge (`maxY`) of the corner occlusion region in screen coordinates — never its height when `rowMinY > 0`.
     public static func placement(
         safeTop: CGFloat,
-        rowHeight: CGFloat?,
+        rowMaxY: CGFloat?,
         rowMinY: CGFloat? = nil,
         rowCenterY: CGFloat? = nil,
         hasStrip: Bool,
+        stripCenterY: CGFloat? = nil,
         isBelow: Bool,
         isCompactHeight: Bool = false
     ) -> Placement {
         let safeTop = max(0, safeTop)
         let fullReserved = barHeight + contentBottomGap
         if hasStrip {
+            if let stripCenterY {
+                let targetTop = max(minStripTopPadding, stripCenterY - barHeight / 2)
+                let delta = targetTop - safeTop
+                let up = delta < 0 ? -delta : 0
+                let topPadding = delta > 0 ? delta : 0
+                let barBottom = targetTop + barHeight
+                let rawReserved = barBottom + contentBottomGap - (safeTop + topPadding)
+                return Placement(up: up, topPadding: topPadding, reservedHeight: max(minReservedHeight, rawReserved))
+            }
             let pad = isCompactHeight ? stripCompactTopPadding : stripTopPadding
             return Placement(up: 0, topPadding: pad, reservedHeight: fullReserved)
         }
         if isBelow {
             return Placement(up: 0, topPadding: 0, reservedHeight: fullReserved)
         }
-        guard let rowHeight, rowHeight > 0 else {
+        guard let rowMaxY, rowMaxY > 0 else {
             let pad: CGFloat
             if safeTop > 0 {
                 pad = standardTopPadding
@@ -128,12 +277,12 @@ public enum PhoneTopBarLayout {
         }
         let targetCenterY: CGFloat
         if let rowMinY, rowMinY >= cornerFlushTopThreshold {
-            // The system reported the tight glyph cluster frame itself rather than a top-edge-flush corner safe area.
-            targetCenterY = rowCenterY ?? ((rowMinY + rowHeight) / 2)
+            // Tight status glyph frame (e.g. `y = 28..68`): center directly on the measured bounds.
+            targetCenterY = rowCenterY ?? ((rowMinY + rowMaxY) / 2)
         } else {
-            // Flush top-corner safe area (e.g. Duo Open Portrait `0..83 pt`): status glyphs sit near the lower portion of the corner.
-            let rawCenter = rowCenterY ?? (rowHeight / 2)
-            let opticalCenter = rowHeight - cornerStatusBottomOffset
+            // Flush top-corner safe area (e.g. `0..83` or fractional `1.5..83`): status glyphs sit near the lower portion of the corner.
+            let rawCenter = rowCenterY ?? (((rowMinY ?? 0) + rowMaxY) / 2)
+            let opticalCenter = rowMaxY - cornerStatusBottomOffset
             targetCenterY = max(rawCenter, opticalCenter)
         }
         let targetTop = max(minCornerTopPadding, targetCenterY - barHeight / 2)
