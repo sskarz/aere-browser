@@ -154,7 +154,7 @@ final class ProjectPluginIconsUnitTests: AereUnitTestCase {
         }
     }
 
-    func testPermittedLogoBlocksUnapprovedColdWebFetchButAllowsLocalAndCached() async throws {
+    func testPermittedLogoOmitsWebLogosForDisallowedRowsEvenWhenWarmCached() async throws {
         let webLogo = "https://www.gstatic.com/antigravity/cloudflare.png"
         let localLogo = "/tmp/cloudflare.png"
         var requested: [URL] = []
@@ -170,13 +170,25 @@ final class ProjectPluginIconsUnitTests: AereUnitTestCase {
         try await Task.sleep(for: .milliseconds(30))
         XCTAssertTrue(requested.isEmpty)
 
-        // Once fetched by an approved caller, the in-memory copy may be reused locally.
+        // Warm the web icon through an approved caller.
         let allowed = try XCTUnwrap(ProjectPluginIcons.permittedLogo(webLogo, allowWebFetch: true))
         let came = expectation(forNotification: ProjectPluginIcons.didLoad, object: nil) { $0.object as? String == webLogo }
         XCTAssertNil(ProjectPluginIcons.icon(allowed))
         await fulfillment(of: [came], timeout: 5)
         XCTAssertEqual(requested.map(\.absoluteString), [webLogo])
-        XCTAssertEqual(ProjectPluginIcons.permittedLogo(webLogo, allowWebFetch: false), webLogo)
+
+        // Even while warm-cached, disallowed rows omit the web URL entirely.
+        let disallowedFace: ProjectItemPictureView.Face = .plugin(name: "Cloudflare", logo: ProjectPluginIcons.permittedLogo(webLogo, allowWebFetch: false))
+        XCTAssertNil(disallowedFace.logo)
+
+        // Evict the warm icon (no disk cache entry in XCTest) and reuse the retained face: zero fetches.
+        let other = try XCTUnwrap(ProjectPluginIcons.made(picture))
+        ProjectPluginIcons.storeKeptForTests(other, for: "evictor", limit: 1)
+        XCTAssertEqual(ProjectPluginIcons.keptKeysForTests, ["evictor"])
+        requested.removeAll()
+        XCTAssertNil(ProjectPluginIcons.icon(disallowedFace.logo))
+        try await Task.sleep(for: .milliseconds(30))
+        XCTAssertTrue(requested.isEmpty, "retained disallowed face must never fetch after eviction")
     }
 
     func testBlankAndTransparentRastersAreRejected() throws {

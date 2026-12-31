@@ -182,10 +182,11 @@ enum ProjectPluginIcons {
         return approvedServerHosts.contains(host)
     }
 
-    /// Returns `logo` only if it is already local (a file on this Mac or in memory) or the caller is allowed to fetch a remote marketplace logo.
+    /// Returns `logo` only if it is a file on this Mac or the caller is allowed to fetch a remote marketplace logo.
+    /// Web logos are omitted entirely for disallowed rows so a retained face or remote key can never fetch after LRU/disk eviction.
     static func permittedLogo(_ logo: String?, allowWebFetch: Bool) -> String? {
         guard let logo else { return nil }
-        if isFile(logo) || kept[logo] != nil { return logo }
+        if isFile(logo) { return logo }
         guard isWeb(logo), allowWebFetch else { return nil }
         return logo
     }
