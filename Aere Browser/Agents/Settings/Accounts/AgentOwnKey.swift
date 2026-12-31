@@ -102,21 +102,26 @@ extension AgentCredentials {
     /// True: it is gone. Codex is signed out then; the others go on with their own sign-in.
     func removeOwnKey(of kind: AgentPaneAgentKind) async -> Bool {
         guard let service = AgentOwnKey.service(of: kind) else { return false }
+        var didSignOut = false
         if kind == .codex {
             // Signed in with ChatGPT meanwhile: that stays. No answer isn't one: it may still have the key.
             guard case .state(let state) = await codexAccount() else { return false }
             guard state == .apiKey else { return true }
             guard let launch = await codexLaunch(), (try? await CodexAccount.signOut(launch: launch)) != nil else { return false }
+            RemoteHostOptions.markExplicitSignOut(.codex, true)
             AgentPaneSignInMemory.set(.codex, needsSignIn: true)
+            didSignOut = true
         } else {
             _ = await store.remove(provider: service.provider, account: AgentAccountCatalog.account(ofAgent: kind.rawValue), profileID: AgentAccountCatalog.thisMac)
             if await ownKeyInfo(of: kind) != nil { return false }
             // It may never have had an account. (Antigravity doesn't say, only when a chat starts.)
             if kind == .claude, let route = await AgentPaneServices.launcher?.signInRoute(kind), await RemoteHostSignIns.account(route) == .signedOut {
+                RemoteHostOptions.markExplicitSignOut(kind, true)
                 AgentPaneSignInMemory.set(kind, needsSignIn: true)
+                didSignOut = true
             }
         }
-        keyChanged(kind)
+        keyChanged(kind, reProbe: !didSignOut)
         return true
     }
 
@@ -124,14 +129,20 @@ extension AgentCredentials {
     func forgetOwnKey(of kind: AgentPaneAgentKind) async {
         guard let info = await ownKeyInfo(of: kind) else { return }
         _ = await store.remove(provider: info.provider, account: info.account, profileID: AgentAccountCatalog.thisMac)
-        AgentPaneOptionsMemory.forgetPay(of: kind)
+        AgentPaneOptionsMemory.forget(of: kind)
+        RemoteHostOptions.signInsChanged(for: kind)
         NotificationCenter.default.post(name: AgentOwnKey.didChange, object: kind.rawValue)
         // (Not waited for: Codex is asked too, and the person is waiting.)
         Task { await RemoteHostKeys.look() }
     }
 
-    private func keyChanged(_ kind: AgentPaneAgentKind) {
-        AgentPaneOptionsMemory.forgetPay(of: kind)
+    private func keyChanged(_ kind: AgentPaneAgentKind, reProbe: Bool = true) {
+        AgentPaneOptionsMemory.forget(of: kind)
+        if reProbe {
+            RemoteHostOptions.signInsChanged(for: kind)
+        } else {
+            RemoteHostOptions.broadcastOptions()
+        }
         RemoteHostSignIns.shared.keyChanged(kind)
         NotificationCenter.default.post(name: AgentOwnKey.didChange, object: kind.rawValue)
     }

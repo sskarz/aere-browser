@@ -152,7 +152,7 @@ final class HostConnection {
             case .lookForAgents:
                 await center.lookForAgents()
                 return nil
-            case .mute, .archive, .unarchive, .icon, .newCoordinator, .folder, .part, .agentItem, .disallow, .instruct, .model, .agentsMay, .agentChange: return .init("That machine can't do that.")
+            case .mute, .archive, .unarchive, .icon, .newCoordinator, .folder, .part, .agentItem, .disallow, .instruct, .model, .modelEffort, .resetModels, .agentsMay, .agentChange: return .init("That machine can't do that.")
             }
         // The person's own SSH let them in: there is no key to write down.
         case .register: return .init("A setup link can't be used for a Linux machine.")

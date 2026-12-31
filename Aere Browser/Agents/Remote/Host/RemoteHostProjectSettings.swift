@@ -16,6 +16,7 @@ enum RemoteHostProjectSettings {
     static func look(at id: UUID) async -> RemoteProjectSettings? {
         // (Which agents are ready here is looked up when a device connects, and that may still be under way.)
         if RemoteHostProjects.agents == nil { await RemoteHostProjects.lookForAgents() }
+        RemoteHostOptions.refreshStaleAgents()
         guard RemoteHostChats.isOpen(id), let project = AereProjects.project(id) else { return nil }
         RemoteHostPlugins.glance()
         ProjectAgentItems.tidy(id)
@@ -29,6 +30,9 @@ enum RemoteHostProjectSettings {
         if RemoteHostPlugins.isReadingItems { settings.isReadingAgentItems = true }
         settings.agentsMay = ProjectChanges.rule(in: project.id).rawValue
         settings.changes = ProjectChanges.listed(in: project.id)
+        settings.usesCustomModels = ProjectModels.hasCustomModels(in: project.id)
+        let efforts = modelEfforts(of: project)
+        settings.modelEfforts = efforts.isEmpty ? nil : efforts
         return settings
     }
 
@@ -94,6 +98,21 @@ enum RemoteHostProjectSettings {
             }
             // (A model of another agent than the threads have now is a change of agent, also when it was picked there before.)
             if offered.value != value || role == .thread && ProjectModels.threadAgent(of: project) != kind { ProjectModels.use(value.isEmpty ? nil : value, for: role, kind, in: id) }
+        case .modelEffort(let id, let option, let model, let value):
+            guard RemoteHostChats.isOpen(id) else { return gone }
+            guard let (role, kind) = part(option) else { return "That effort level isn\u{2019}t offered any more." }
+            if value.isEmpty {
+                ProjectModels.useEffort(nil, for: role, kind, model: model, in: id)
+            } else {
+                guard let effortOpt = AgentPaneOptionsMemory.effortOption(for: kind, model: model),
+                      AgentPaneOptionsMemory.isValid(value, for: effortOpt) else {
+                    return "That effort level isn\u{2019}t offered for this model."
+                }
+                ProjectModels.useEffort(value, for: role, kind, model: model, in: id)
+            }
+        case .resetModels(let id):
+            guard RemoteHostChats.isOpen(id) else { return gone }
+            ProjectModels.clearCustomModels(in: id)
         default: return RemotePhoneLimits.onlyOnTheMac
         }
         return nil
@@ -239,10 +258,30 @@ enum RemoteHostProjectSettings {
         let first = itsOwn(kind, now: itself)
         let pick = ProjectModels.picked(role, kind, in: project).flatMap { AgentPaneOptionsMemory.isValid($0, for: option) ? $0 : nil }
         var choices = option.choices.prefix(RemoteOption.maxChoices).map { choice in
-            RemoteOption.Choice(value: choice.value, name: choice.name, line: choice.description.map { AgentAttentionCaption.singleLine($0, limit: 160) }, group: choice.group)
+            let observed = RemoteHostOptions.observedModelEfforts(for: choice, of: kind)
+            return RemoteOption.Choice(value: choice.value, name: choice.name, line: choice.description.map { AgentAttentionCaption.singleLine($0, limit: 160) }, group: choice.group,
+                                supportedEfforts: observed.0, defaultEffort: observed.1)
         }
         if let pick, !choices.contains(where: { $0.value == pick }) { choices.append(.init(value: pick, name: ProjectModels.name(of: pick, in: option))) }
         return RemoteOption(id: "\(role.rawValue).\(kind.rawValue)", name: name, kind: "model", value: pick ?? "", choices: [first] + choices)
+    }
+
+    /// Live effort options for each `models(of:)` slot whose effective model advertises effort choices.
+    private static func modelEfforts(of project: AereProject) -> [String: RemoteOption] {
+        var result: [String: RemoteOption] = [:]
+        for item in models(of: project) {
+            guard let (role, kind) = part(item.id),
+                  let modelValue = ProjectModels.effectiveModelValue(for: role, kind, in: project.id),
+                  let effortOpt = AgentPaneOptionsMemory.effortOption(for: kind, model: modelValue) else { continue }
+            let pick = ProjectModels.pickedEffort(role, kind, model: modelValue, in: project.id)
+                .flatMap { AgentPaneOptionsMemory.isValid($0, for: effortOpt) ? $0 : nil } ?? ""
+            let choices = [RemoteOption.Choice(value: "", name: "Default")] + effortOpt.choices.map {
+                RemoteOption.Choice(value: $0.value, name: $0.name, line: $0.description.map { AgentAttentionCaption.singleLine($0, limit: 160) })
+            }
+            // `line` carries the active model id so the client sends back the exact `(option, model, value)` pair.
+            result[item.id] = RemoteOption(id: item.id, name: effortOpt.name, kind: "thought_level", value: pick, choices: choices, line: modelValue)
+        }
+        return result
     }
 
     /// No pick.

@@ -19,7 +19,20 @@ struct ProjectSettingsScreen: View {
     @State private var isSilent = false
     /// The model whose choices are on screen.
     @State private var opened: String?
+    /// The effort sheet currently open for a role option.
+    @State private var openedEffort: EffortAsk?
+    /// True once the user taps "Customize…" on the collapsed 1-row Models state (`a2` Option A).
+    @State private var customizesModels = false
     @State private var picksIcon = false
+
+    private struct EffortAsk: Identifiable {
+        let optionID: String
+        let model: String
+        let title: String
+        let choices: [AgentModelEffort]
+        let selected: String?
+        var id: String { "\(optionID).\(model)" }
+    }
     /// How many changes are on their way: what that Mac says meanwhile is from before them.
     @State private var going = 0
     @State private var asksForNewChat = false
@@ -61,6 +74,13 @@ struct ProjectSettingsScreen: View {
             .onChange(of: link.setups[project]) { if going == 0, let new = link.setups[project] { take(new) } }
             .onAppear { link.beginSettings(of: project) }
             .onDisappear { link.endSettings(of: project) }
+            .sheet(item: $openedEffort) { ask in
+                EffortPickerSheet(title: ask.title, choices: ask.choices, selected: ask.selected) { chosen in
+                    pickEffort(chosen ?? "", for: ask.optionID, model: ask.model)
+                }
+                .fontDesign(.rounded)
+                .tint(.ink)
+            }
             .coversPages(removes != nil || asksForNewChat)
             .background {
                 Color.clear.alert("Remove \u{201C}\(app.short(removes?.name ?? ""))\u{201D} from this project?", isPresented: Binding { removes != nil } set: { if !$0 { removes = nil } }, presenting: removes) { folder in
@@ -85,7 +105,7 @@ struct ProjectSettingsScreen: View {
         instructions(settings).disabled(!isThere || isSaving).transition(.opacity)
         if !settings.models.isEmpty {
             heading("Models").padding(.top, 26)
-            ForEach(settings.models) { model($0) }.disabled(!isThere).transition(.opacity)
+            modelsSection(of: settings, found).disabled(!isThere).transition(.opacity)
         }
         if let all = settings.folders { folders(all).disabled(!isThere).transition(.opacity) }
         VStack(alignment: .leading, spacing: 0) {
@@ -270,6 +290,100 @@ struct ProjectSettingsScreen: View {
 
     // MARK: Models
 
+    private func isCustomized(_ settings: RemoteProjectSettings) -> Bool {
+        settings.usesCustomModels ?? settings.models.contains { !$0.value.isEmpty }
+    }
+
+    @ViewBuilder private func modelsSection(of settings: RemoteProjectSettings, _ found: RemoteProject) -> some View {
+        let customized = isCustomized(settings)
+        if !customized && !customizesModels {
+            let coord = settings.models.first { $0.id.hasPrefix("coordinator.") }?.id.split(separator: ".").dropFirst().joined(separator: ".")
+            let thread = settings.models.first { $0.id.hasPrefix("thread.") }?.id.split(separator: ".").dropFirst().joined(separator: ".")
+            let summary = [coord, thread].compactMap { kind in kind.flatMap { id in link.agents?.first { $0.kind == id }?.name } }.joined(separator: " \u{00B7} ")
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Using AI Agents defaults").bold()
+                    if !summary.isEmpty { Text(verbatim: summary).font(.subheadline).soft() }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Button("Customize\u{2026}") {
+                    Keyboard.putAway()
+                    customizesModels = true
+                }
+                .buttonStyle(.inkSmall)
+            }
+            .padding(.vertical, 6)
+            .frame(minHeight: 50)
+        } else {
+            HStack(spacing: 12) {
+                Text(customized ? "Custom for this project" : "Using AI Agents defaults")
+                    .font(.subheadline.bold())
+                    .soft()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button("Use defaults") {
+                    resetModels(of: settings)
+                }
+                .buttonStyle(.word)
+            }
+            .padding(.bottom, 4)
+            ForEach(settings.models) { option in
+                model(option)
+                if let effortOpt = settings.modelEfforts?[option.id],
+                   let modelValue = effortOpt.line,
+                   effortOpt.choices.contains(where: { !$0.value.isEmpty }) {
+                    effortRow(option: option, effort: effortOpt, model: modelValue)
+                }
+            }
+        }
+    }
+
+    private func resetModels(of settings: RemoteProjectSettings) {
+        opened = nil
+        customizesModels = false
+        Task {
+            if settings.usesCustomModels != nil {
+                if let problem = await link.resetModels(of: project) { app.editProblem = problem }
+            } else {
+                for option in settings.models where !option.value.isEmpty {
+                    if let problem = await link.pick(model: "", for: option.id, in: project) {
+                        app.editProblem = problem
+                        break
+                    }
+                }
+            }
+            if let now = await link.settings(of: project) { self.settings = now }
+        }
+    }
+
+    private func effortRow(option: RemoteOption, effort: RemoteOption, model: String) -> some View {
+        let liveChoices = effort.choices.filter { !$0.value.isEmpty }.map {
+            AgentModelEffort(value: $0.value, name: $0.name, description: $0.line)
+        }
+        let selected = effort.value.isEmpty ? nil : effort.value
+        let label = selected.flatMap { val in liveChoices.first { $0.value == val }?.name } ?? "Default"
+        return Button {
+            Keyboard.putAway()
+            openedEffort = EffortAsk(optionID: option.id, model: model, title: "\(option.name) \(effort.name)",
+                                     choices: liveChoices, selected: selected)
+        } label: {
+            ModelSummaryLine(title: "\(option.name) \(effort.name)", value: label)
+        }
+        .buttonStyle(.pressRow)
+    }
+
+    private func pickEffort(_ value: String, for optionID: String, model: String) {
+        if var effort = settings?.modelEfforts?[optionID] {
+            effort.value = value
+            settings?.modelEfforts?[optionID] = effort
+        }
+        Task {
+            if let problem = await link.pick(effort: value, for: optionID, model: model, in: project) {
+                app.editProblem = problem
+            }
+            if let now = await link.settings(of: project) { settings = now }
+        }
+    }
+
     @ViewBuilder private func model(_ option: RemoteOption) -> some View {
         let isOpen = opened == option.id
         Button {
@@ -299,8 +413,10 @@ struct ProjectSettingsScreen: View {
         .accessibilityValue(option.choice?.name ?? option.value)
         .accessibilityHint(isOpen ? "Hides the models" : "Shows the models")
         if isOpen {
+            let defaults = option.choices.filter { $0.value.isEmpty }
+            let groups = option.menuGroups(of: option.choices.filter { !$0.value.isEmpty })
             LazyVStack(alignment: .leading, spacing: 0) {
-                ForEach(option.choices) { choice in
+                ForEach(defaults) { choice in
                     let isPicked = choice.value == option.value
                     Button { pick(choice.value, for: option) } label: {
                         HStack(spacing: 12) {
@@ -314,6 +430,39 @@ struct ProjectSettingsScreen: View {
                     }
                     .buttonStyle(.pressRow)
                     .accessibilityAddTraits(isPicked ? .isSelected : [])
+                }
+                if !defaults.isEmpty, !groups.isEmpty {
+                    Rectangle().fill(Color.line).frame(height: 1.5).padding(.leading, 14)
+                }
+                ForEach(Array(groups.enumerated()), id: \.offset) { groupIndex, group in
+                    if let title = group.title, !title.isEmpty {
+                        HStack(spacing: 6) {
+                            Text(verbatim: title)
+                                .font(.system(.caption, design: .rounded, weight: .heavy))
+                                .textCase(.uppercase)
+                                .soft()
+                            if group.isGo { OpenCodeGoBadge() }
+                        }
+                        .padding(.leading, 14)
+                        .padding(.top, groupIndex == 0 && defaults.isEmpty ? 6 : 12)
+                        .padding(.bottom, 2)
+                        .accessibilityAddTraits(.isHeader)
+                    }
+                    ForEach(group.choices) { choice in
+                        let isPicked = choice.value == option.value
+                        Button { pick(choice.value, for: option) } label: {
+                            HStack(spacing: 12) {
+                                Text(verbatim: choice.name).multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+                                DrawnTick(isOn: isPicked, side: 20)
+                            }
+                            .padding(.leading, 14)
+                            .padding(.trailing, 4)
+                            .frame(minHeight: 46)
+                            .contentShape(.rect)
+                        }
+                        .buttonStyle(.pressRow)
+                        .accessibilityAddTraits(isPicked ? .isSelected : [])
+                    }
                 }
             }
             .transition(.opacity)

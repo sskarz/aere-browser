@@ -146,7 +146,10 @@ final class OpenCodeAccountsView: FlippedDrawnView {
             if isOut {
                 // (Only this one is taken out: another sign-out may have ended meanwhile.)
                 Self.lastSaid?.removeAll { $0.credentialID == account.credentialID }
-                if Self.lastSaid?.isEmpty != false { RemoteHostSignIns.shared.signedOutHere(.opencode) }
+                if Self.lastSaid?.isEmpty != false {
+                    RemoteHostOptions.markExplicitSignOut(.opencode, true)
+                    RemoteHostSignIns.shared.signedOutHere(.opencode)
+                }
             }
             guard let self else { return }
             self.generation += 1

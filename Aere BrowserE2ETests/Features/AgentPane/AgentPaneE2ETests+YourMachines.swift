@@ -3092,6 +3092,155 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(panes.chats.count, held)
     }
 
+    func testMidProbeInvalidationDropsStaleResultAndQueuesReplacement() async throws {
+        let (rig, _, _, _, _, _) = try await machinesRig()
+        rig.launcher.choiceList = [.init(kind: .opencode, displayName: "OpenCode", isAvailable: true, unavailableReason: nil, models: [])]
+        let oldOptions = [
+            AgentChatConfigOption(id: "model", name: "Model", category: "model", currentValue: "opencode/free-old", choices: [
+                .init(value: "opencode/free-old", name: "Old Free"),
+            ]),
+        ]
+        let newOptions = [
+            AgentChatConfigOption(id: "model", name: "Model", category: "model", currentValue: "opencode-go/new-model", choices: [
+                .init(value: "opencode-go/new-model", name: "New Go"),
+            ]),
+        ]
+        rig.launcher.optionsByKind[.opencode] = oldOptions
+        rig.launcher.holdsStart = true
+        AgentPaneOptionsMemory.clear()
+        RemoteHostOptions.asksInTests = true
+        addTeardownBlock { @MainActor in
+            AgentPaneOptionsMemory.clear()
+            RemoteHostOptions.resetForTests()
+        }
+
+        let before = rig.launcher.clients.count
+        _ = try await allowedPhone()
+        _ = await waitUntil(timeout: 5) { rig.launcher.clients.count == before + 1 }
+        let staleClient = rig.launcher.clients.last!
+
+        // Account changes while the first probe is suspended: invalidate cache & queue replacement.
+        rig.launcher.optionsByKind[.opencode] = newOptions
+        rig.launcher.holdsStart = false
+        RemoteHostOptions.signInsChanged(for: .opencode)
+
+        // Release the suspended pre-invalidation probe: its old model list must be dropped, then replacement runs.
+        staleClient.releaseStart()
+        _ = await waitUntil(timeout: 8) {
+            rig.launcher.clients.count >= before + 2
+                && AgentPaneOptionsMemory.last(for: .opencode).first?.choices.first?.value == "opencode-go/new-model"
+        }
+        XCTAssertEqual(rig.launcher.clients.count, before + 2, "replacement probe ran after suspended probe drained")
+        XCTAssertEqual(AgentPaneOptionsMemory.last(for: .opencode).first?.choices.map(\.value), ["opencode-go/new-model"])
+    }
+
+    func testInvalidationDuringPayWaitPreservesReplacementProbeOwnership() async throws {
+        let (rig, _, _, _, _, _) = try await machinesRig()
+        rig.launcher.choiceList = [.init(kind: .claude, displayName: "Claude Code", isAvailable: true, unavailableReason: nil, models: [])]
+        let oldOptions = [
+            AgentChatConfigOption(id: "model", name: "Model", category: "model", currentValue: "old-model", choices: [
+                .init(value: "old-model", name: "Old Model"),
+            ]),
+            AgentChatConfigOption(id: "mode", name: "Mode", category: "mode", currentValue: "default", choices: [
+                .init(value: "default", name: "Ask"),
+            ]),
+        ]
+        let newOptions = [
+            AgentChatConfigOption(id: "model", name: "Model", category: "model", currentValue: "new-model", choices: [
+                .init(value: "new-model", name: "New Model"),
+            ]),
+            AgentChatConfigOption(id: "mode", name: "Mode", category: "mode", currentValue: "default", choices: [
+                .init(value: "default", name: "Ask"),
+            ]),
+        ]
+        rig.launcher.optionsByKind[.claude] = oldOptions
+        AgentPaneOptionsMemory.clear()
+        RemoteHostOptions.asksInTests = true
+        addTeardownBlock { @MainActor in
+            AgentPaneOptionsMemory.clear()
+            RemoteHostOptions.resetForTests()
+        }
+
+        let before = rig.launcher.clients.count
+        _ = try await allowedPhone()
+        // Wait until first probe has published options (`asking` cleared) while still waiting for pay (`open` still held).
+        _ = await waitUntil(timeout: 5) {
+            rig.launcher.clients.count == before + 1
+                && !RemoteHostOptions.asking.contains(.claude)
+                && RemoteHostOptions.open.contains(.claude)
+        }
+        XCTAssertTrue(RemoteHostOptions.open.contains(.claude), "reservation stays open during pay wait")
+
+        // Invalidate during the pay wait: replacement must queue and run after the old probe closes.
+        rig.launcher.optionsByKind[.claude] = newOptions
+        RemoteHostOptions.signInsChanged(for: .claude)
+        _ = await waitUntil(timeout: 8) {
+            rig.launcher.clients.count >= before + 2
+                && AgentPaneOptionsMemory.last(for: .claude).first?.choices.first?.value == "new-model"
+                && !RemoteHostOptions.open.contains(.claude)
+        }
+        XCTAssertEqual(rig.launcher.clients.count, before + 2)
+        XCTAssertEqual(AgentPaneOptionsMemory.last(for: .claude).first?.choices.map(\.value), ["new-model"])
+    }
+
+    func testExplicitSignOutBlocksPhoneDiscoveryAndAsyncPrep() async throws {
+        let (rig, _, _, _, _, _) = try await machinesRig()
+        rig.launcher.choiceList = [.init(kind: .codex, displayName: "Codex", isAvailable: true, unavailableReason: nil, models: [])]
+        rig.launcher.optionsByKind[.codex] = FakePaneChatClient.sampleOptions
+        AgentPaneOptionsMemory.clear()
+        RemoteHostOptions.asksInTests = true
+        RemoteHostOptions.markExplicitSignOut(.codex, true)
+        addTeardownBlock { @MainActor in
+            AgentPaneOptionsMemory.clear()
+            RemoteHostOptions.resetForTests()
+        }
+
+        let before = rig.launcher.clients.count
+        _ = try await allowedPhone()
+        try? await Task.sleep(for: .milliseconds(250))
+        XCTAssertEqual(rig.launcher.clients.count, before, "phone discovery skips explicitly signed-out agent")
+
+        // Trigger sign-in reprobe, then explicitly sign out immediately during async preparation: no probe launches.
+        RemoteHostOptions.signInsChanged(for: .codex)
+        RemoteHostOptions.markExplicitSignOut(.codex, true)
+        try? await Task.sleep(for: .milliseconds(250))
+        XCTAssertEqual(rig.launcher.clients.count, before, "sign-out during async prep cancels probe launch")
+    }
+
+    func testUsageProbeHeldBehindModelProbeSkipsAfterExplicitSignOut() async throws {
+        let (rig, _, _, _, _, _) = try await machinesRig()
+        rig.launcher.choiceList = [.init(kind: .claude, displayName: "Claude Code", isAvailable: true, unavailableReason: nil, models: [])]
+        rig.launcher.optionsByKind[.claude] = FakePaneChatClient.sampleOptions
+        rig.launcher.holdsStart = true
+        AgentPaneOptionsMemory.clear()
+        RemoteHostOptions.asksInTests = true
+        RemoteHostUsage.asksInTests = true
+        addTeardownBlock { @MainActor in
+            AgentPaneOptionsMemory.clear()
+            RemoteHostOptions.resetForTests()
+            RemoteHostUsage.resetForTests()
+        }
+
+        let before = rig.launcher.clients.count
+        _ = try await allowedPhone()
+        _ = await waitUntil(timeout: 5) {
+            rig.launcher.clients.count == before + 1 && RemoteHostOptions.open.contains(.claude)
+        }
+        let modelProbe = rig.launcher.clients.last!
+
+        // Enqueue a usage probe while the model probe is open, then explicitly sign out during the wait.
+        let usageTask = Task { await RemoteHostUsage.askAgents() }
+        try? await Task.sleep(for: .milliseconds(100))
+        RemoteHostOptions.markExplicitSignOut(.claude, true)
+
+        // Release the model probe: the queued usage probe must NOT launch a second unseen chat.
+        rig.launcher.holdsStart = false
+        modelProbe.releaseStart()
+        await usageTask.value
+        try? await Task.sleep(for: .milliseconds(250))
+        XCTAssertEqual(rig.launcher.clients.count, before + 1, "queued usage probe skipped after explicit sign-out")
+    }
+
     /// (Media in chats) A phone gets what the chat names and nothing else, and a website is asked only after a press.
     func testThePhoneGetsTheChatsPicturesAndNothingElse() async throws {
         let (_, _, _, _, coordinator, _) = try await machinesRig()

@@ -212,12 +212,19 @@ final class FakePaneChatClient: AgentChatClient {
         return history == nil ? nil : "/tmp"
     }
 
+    /// Optional test hook invoked inside `setConfigOption` to simulate dynamic per-model option changes or refusals.
+    var onSetOption: ((String, String, inout [AgentChatConfigOption]) throws -> Void)?
+
     func setConfigOption(_ id: String, value: String) async throws -> [AgentChatConfigOption] {
         try? await Task.sleep(nanoseconds: 30_000_000)
         if let optionError { throw optionError }
         guard let index = offeredOptions.firstIndex(where: { $0.id == id }) else { throw AgentChatError.protocolError("no \(id)") }
         optionChanges.append((id, value))
-        offeredOptions[index].currentValue = value
+        if let onSetOption {
+            try onSetOption(id, value, &offeredOptions)
+        } else {
+            offeredOptions[index].currentValue = value
+        }
         return offeredOptions
     }
 
@@ -699,6 +706,7 @@ final class FakePaneLauncher: AgentPaneLaunching {
     var signedOut: Set<AgentPaneAgentKind> = []
     /// (Chat redesign) What each kind's client offers: settings and whether it takes pictures.
     var optionsByKind: [AgentPaneAgentKind: [AgentChatConfigOption]] = [:]
+    var onClientCreated: ((FakePaneChatClient) -> Void)?
     var imagesByKind: Set<AgentPaneAgentKind> = []
     var commandsByKind: [AgentPaneAgentKind: [AgentChatCommand]] = [:]
     /// (2026-12-17) How each kind's clients steer (none by default).
@@ -782,6 +790,7 @@ final class FakePaneLauncher: AgentPaneLaunching {
         client.heldLoad = { [weak self] in await self?.waitWhileLoadsAreHeld() }
         client.loadFailsAfterReplay = loadsFailAfterReplay
         client.loadError = loadError
+        onClientCreated?(client)
         clients.append(client)
         return client
     }
