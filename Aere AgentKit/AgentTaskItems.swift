@@ -242,7 +242,8 @@ nonisolated public struct AgentTaskItem: Codable, Equatable, Sendable, Identifia
 
     // MARK: Private helpers
 
-    private static func canonicalToolName(_ toolName: String?, rawInput: [String: Any]) -> String? {
+    /// Shared canonical task tool name resolver (matches known names or falls back to unambiguous shape only when `toolName` is empty).
+    public static func canonicalToolName(_ toolName: String?, rawInput: [String: Any]) -> String? {
         if let raw = toolName?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
             let lower = raw.lowercased()
             // Match bare names or prefixed MCP/ACP titles (e.g. "todowrite", "TodoWrite", "default_api:update_steps").

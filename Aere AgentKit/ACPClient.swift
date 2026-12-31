@@ -1564,13 +1564,17 @@ nonisolated public struct ACPTaskTracker {
 
         let currentName = toolNames[call.id] ?? call.title
         if call.status != .completed {
-            if let rawInput = update["rawInput"] as? [String: Any],
-               let op = Self.parseOp(rawInput, toolName: currentName) {
-                if pendingOps[call.id] == nil, pendingOps.count >= Self.maxPendingOps,
-                   let victim = pendingOps.keys.first {
-                    pendingOps[victim] = nil
+            if let rawInput = update["rawInput"] as? [String: Any] {
+                if let op = Self.parseOp(rawInput, toolName: currentName) {
+                    if pendingOps[call.id] == nil, pendingOps.count >= Self.maxPendingOps,
+                       let victim = pendingOps.keys.first {
+                        pendingOps[victim] = nil
+                    }
+                    pendingOps[call.id] = op
+                } else {
+                    // Replace/clear any stale cached operation when a newer rawInput is rejected or unrecognized.
+                    pendingOps[call.id] = nil
                 }
-                pendingOps[call.id] = op
             }
             return nil
         }
@@ -1620,12 +1624,7 @@ nonisolated public struct ACPTaskTracker {
     /// Parses `rawInput` once into a bounded, typed `PendingTaskOp` matching `AgentTaskItem.normalize` exactly.
     /// No raw JSON dictionaries, unbounded strings, or non-scalar objects are ever retained.
     private static func parseOp(_ rawInput: [String: Any], toolName: String) -> PendingTaskOp? {
-        let lower = toolName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let tail = lower.split(whereSeparator: { ":./ ".contains($0) }).last.map(String.init) ?? lower
-        let canonical: String? = ["todowrite", "taskcreate", "taskupdate", "update_steps", "update_plan"].first {
-            lower == $0 || tail == $0 || lower.hasPrefix($0 + " ")
-        }
-        guard let canonical else { return nil }
+        guard let canonical = AgentTaskItem.canonicalToolName(toolName, rawInput: rawInput) else { return nil }
 
         switch canonical {
         case "todowrite", "update_steps", "update_plan":

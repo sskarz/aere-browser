@@ -219,6 +219,23 @@ final class ProjectThreadTasksAndMenuUnitTests: AereUnitTestCase {
         XCTAssertNil(direct2.applyToolUpdate(["_meta": ["claudeCode": ["toolName": "TaskUpdate"]], "rawInput": blankPriorityID],
                                              call: AgentChatToolCall(id: "u2", title: "Update task", kind: "other", status: .completed)))
         XCTAssertEqual(cached2.tasks, direct2.tasks)
+
+        // Repro 3: A newer rejected rawInput must clear an older cached delete so status-only completion cannot execute it.
+        var stale = seed()
+        let validDelete: [String: Any] = ["taskId": "7", "status": "deleted"]
+        XCTAssertNil(stale.applyToolUpdate(["_meta": ["claudeCode": ["toolName": "TaskUpdate"]], "rawInput": validDelete],
+                                           call: AgentChatToolCall(id: "u3", title: "Update task", kind: "other", status: .inProgress)))
+        XCTAssertNil(stale.applyToolUpdate(["rawInput": blankPriorityID],
+                                           call: AgentChatToolCall(id: "u3", title: "Update task", kind: "other", status: .inProgress)))
+        XCTAssertNil(stale.applyToolUpdate([:], call: AgentChatToolCall(id: "u3", title: "Update task", kind: "other", status: .completed)))
+        XCTAssertEqual(stale.tasks.map(\.id), ["7"], "newer rejected rawInput must clear stale cached delete")
+
+        // Repro 4: Unnamed task-shaped completed update falls back to shared canonicalToolName resolver.
+        var unnamed = ACPTaskTracker()
+        _ = unnamed.applyPlanUpdate([["id": "7", "content": "Ship it", "status": "pending"]])
+        let unnamedDone = unnamed.applyToolUpdate(["rawInput": ["taskId": "7", "status": "completed"]],
+                                                  call: AgentChatToolCall(id: "u4", title: "", kind: "other", status: .completed))
+        XCTAssertEqual(unnamedDone?.first?.status, .completed)
     }
 
     func testFocusedHeaderMenuContainsOnlyApprovedItems() {
