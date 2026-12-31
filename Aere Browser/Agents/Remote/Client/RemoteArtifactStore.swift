@@ -79,6 +79,8 @@ final class RemoteArtifactStore {
     private(set) var lastProblem: [UUID: String] = [:]
     /// Artifacts waiting to be retried automatically once the remote Mac reconnects.
     private var pendingInfo: Set<UUID> = []
+    /// Artifacts observed in at least one remote inventory snapshot, so a stale snapshot never evicts a newly created `.here` artifact.
+    private var seenInInventory: Set<UUID> = []
     private var wasConnected = false
     /// Own design change IDs so an echo from the host does not reload the active canvas.
     private var ownChanges: Set<UUID> = []
@@ -209,6 +211,7 @@ final class RemoteArtifactStore {
 
     func shelfModel(for project: UUID) -> ArtifactShelfModel {
         let list = items(for: project)
+        seenInInventory.formUnion(list.map(\.id))
         guard !list.isEmpty else { return ArtifactShelfModel(projectID: project) }
         return ArtifactShelfModel(projectID: project, items: list.map { entry in
             ArtifactListItem(
@@ -277,6 +280,7 @@ final class RemoteArtifactStore {
         if clearPlace {
             places[id] = nil
             pendingInfo.remove(id)
+            seenInInventory.remove(id)
         }
     }
 
@@ -586,13 +590,20 @@ final class RemoteArtifactStore {
 
     private func handleProjectChanged(_ project: UUID) {
         let liveIDs = Set(items(for: project).map(\.id))
+        seenInInventory.formUnion(liveIDs)
+        // Only evict artifacts that were previously present in the remote inventory and later disappeared;
+        // a newly created artifact fetched via `.here` may briefly be absent from a lagging snapshot.
         let stale = places.compactMap { id, place -> UUID? in
-            guard place == project, !liveIDs.contains(id), inFlightInfo[id] == nil, inFlightThumbs[id] == nil else { return nil }
+            guard place == project, !liveIDs.contains(id), seenInInventory.contains(id),
+                  inFlightInfo[id] == nil, inFlightThumbs[id] == nil else { return nil }
             return id
         }
         for id in stale { evict(artifact: id) }
         NotificationCenter.default.post(name: Self.changed, object: self, userInfo: ["project": project])
     }
+
+    /// Test helper: exercises `handleProjectChanged` without a live `RemoteMachineLink`.
+    func handleProjectChangedForTests(_ project: UUID) { handleProjectChanged(project) }
 
     private func handleArtifactChanged(_ id: UUID) {
         guard let place = places[id] else {

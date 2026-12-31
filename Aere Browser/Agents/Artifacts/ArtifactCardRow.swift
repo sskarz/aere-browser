@@ -16,6 +16,9 @@ import SwiftUI
 
 final class ArtifactCardRow: AgentPaneRowView {
     var onAction: ((AgentPaneCard, String) -> Void)?
+    /// Test hooks for remote artifact cards rendered outside a `RemoteChatView` hierarchy.
+    var remoteStoreOverride: RemoteArtifactStore? { didSet { if remoteStoreOverride !== oldValue { refreshedMissingID = nil; apply() } } }
+    var remoteProjectOverride: UUID? { didSet { if remoteProjectOverride != oldValue { refreshedMissingID = nil; apply() } } }
 
     static let maxWidth: CGFloat = 520
     static let cardHeight: CGFloat = 88
@@ -36,12 +39,25 @@ final class ArtifactCardRow: AgentPaneRowView {
     private var picture: NSImage?
     private var pictureData: Data?
     private var pictureRect = NSRect.zero
+    /// Artifact ID for which a one-shot background `fetchInfo` refresh was already started when absent from cached remote inventory.
+    private var refreshedMissingID: UUID?
 
     /// "making", "saved", "updated", "refused" or "deleted".
     private(set) var look = ""
 
     private var card: AgentPaneCard? { if case .card(let card) = entry.kind { card } else { nil } }
     private var artifactCard: ArtifactCard? { if case .artifact(let artifact)? = card?.kind { artifact } else { nil } }
+    private var enclosingRemoteChatView: RemoteChatView? {
+        var node = superview
+        while let view = node {
+            if let remote = view as? RemoteChatView { return remote }
+            node = view.superview
+        }
+        return nil
+    }
+    private var isRemoteCard: Bool { artifactCard?.isRemote == true || remoteStoreOverride != nil || enclosingRemoteChatView != nil }
+    private var activeRemoteStore: RemoteArtifactStore? { remoteStoreOverride ?? enclosingRemoteChatView?.remoteArtifactStore }
+    private var activeRemoteProject: UUID? { remoteProjectOverride ?? enclosingRemoteChatView?.remoteProjectID }
 
     override init(entry: AgentPaneEntry) {
         super.init(entry: entry)
@@ -50,17 +66,34 @@ final class ArtifactCardRow: AgentPaneRowView {
             label.lineBreakMode = .byTruncatingTail
         }
         [handleLabel, titleLabel, detailLabel, trail].forEach(addSubview)
-        // (A selector, so it goes with the row.)
-        NotificationCenter.default.addObserver(self, selector: #selector(artifactsChanged(_:)), name: AereArtifacts.changed, object: nil)
+        // (Selectors, so they go with the row.)
+        let center = NotificationCenter.default
+        center.addObserver(self, selector: #selector(artifactsChanged(_:)), name: AereArtifacts.changed, object: nil)
+        center.addObserver(self, selector: #selector(remoteArtifactsChanged(_:)), name: RemoteArtifactStore.changed, object: nil)
+        center.addObserver(self, selector: #selector(remoteArtifactsChanged(_:)), name: RemoteArtifactStore.thumbnailsChanged, object: nil)
+        center.addObserver(self, selector: #selector(remoteLinkArtifactsChanged(_:)), name: RemoteMachineLink.artifactsDidChange, object: nil)
         apply()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
+    override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        if isRemoteCard { apply() }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil, isRemoteCard { apply() }
+    }
+
     override func update(_ entry: AgentPaneEntry) {
         let old = card
         super.update(entry)
-        if old != card { apply() }
+        if old != card {
+            refreshedMissingID = nil
+            apply()
+        }
     }
 
     override func restyle() {
@@ -69,17 +102,63 @@ final class ArtifactCardRow: AgentPaneRowView {
     }
 
     @objc private func artifactsChanged(_ note: Notification) {
-        guard let id = artifactCard?.artifact, note.object == nil || note.object as? UUID == id else { return }
+        guard !isRemoteCard, let id = artifactCard?.artifact, note.object == nil || note.object as? UUID == id else { return }
+        apply()
+    }
+
+    @objc private func remoteArtifactsChanged(_ note: Notification) {
+        guard isRemoteCard, let id = artifactCard?.artifact else { return }
+        if let store = activeRemoteStore, let sender = note.object as? RemoteArtifactStore, sender !== store { return }
+        let noteArtifact = note.userInfo?["artifact"] as? UUID
+        let noteProject = note.userInfo?["project"] as? UUID
+        if let noteArtifact, noteArtifact != id { return }
+        if let noteProject, let activeRemoteProject, noteProject != activeRemoteProject { return }
+        guard noteArtifact != nil || noteProject != nil else { return }
+        apply()
+    }
+
+    @objc private func remoteLinkArtifactsChanged(_ note: Notification) {
+        guard isRemoteCard, let id = artifactCard?.artifact else { return }
+        if let link = activeRemoteStore?.link, let sender = note.object as? RemoteMachineLink, sender !== link { return }
+        let noteArtifact = note.userInfo?["artifact"] as? UUID
+        let noteProject = note.userInfo?["project"] as? UUID
+        if let noteArtifact, noteArtifact != id { return }
+        if let noteProject, let activeRemoteProject, noteProject != activeRemoteProject { return }
+        guard noteArtifact != nil || noteProject != nil else { return }
         apply()
     }
 
     private func apply() {
         guard let shown = artifactCard else { return }
-        let live = AereArtifacts.artifact(shown.artifact)
-        let isGone = shown.state != .refused && shown.artifact.map(AereArtifacts.isGone) ?? false
+        let remote = isRemoteCard
+        let store = remote ? activeRemoteStore : nil
+        let remoteProject = remote ? activeRemoteProject : nil
+        let remoteItem = remote ? shown.artifact.flatMap { store?.item($0, in: remoteProject) } : nil
+        let remoteInfo = remote ? shown.artifact.flatMap { store?.remoteInfo($0) } : nil
+        let live = remote ? nil : AereArtifacts.artifact(shown.artifact)
+        // Remote cards never consult local `AereArtifacts.isGone`: show deleted only when the remote host confirms `.gone`.
+        let isGone: Bool = {
+            guard shown.state != .refused, let id = shown.artifact else { return false }
+            return remote ? (store?.isGone(id) ?? false) : AereArtifacts.isGone(id)
+        }()
         // The person may have renamed it since (and deleted it after that).
-        if let name = shown.artifact.flatMap({ AereArtifacts.all[$0]?.title }) { lastTitle = name }
+        if remote {
+            if let name = remoteInfo?.title ?? remoteItem?.title, !name.isEmpty { lastTitle = name }
+        } else if let name = shown.artifact.flatMap({ AereArtifacts.all[$0]?.title }) {
+            lastTitle = name
+        }
         let title = shown.state == .refused ? shown.title : lastTitle ?? shown.title
+        // Trigger a single background refresh when a newly created remote artifact is absent from cached inventory.
+        if remote, !isGone, shown.state != .refused, let id = shown.artifact, let store, let remoteProject,
+           remoteItem == nil, remoteInfo == nil, !store.isMissing(id), store.isConnected,
+           !store.isInfoInFlight(id), refreshedMissingID != id {
+            refreshedMissingID = id
+            Task { @MainActor [weak self, weak store] in
+                guard let store else { return }
+                _ = await store.fetchInfo(id, in: remoteProject, force: true)
+                guard self != nil else { return }
+            }
+        }
         look = isGone ? "deleted" : shown.state.rawValue
         buttons.forEach { $0.removeFromSuperview() }
         buttons = []
@@ -136,7 +215,15 @@ final class ArtifactCardRow: AgentPaneRowView {
         // (An updated card's line has its own fonts.)
         if look != "updated" { detailLabel.font = AereTheme.nsBodyFont(size: style.sized(12)) }
         if titleLabel.stringValue.count > 20 { titleLabel.toolTip = title }
-        if pictureData != live?.thumbnail || picture == nil {
+        if remote {
+            if let id = shown.artifact, let store, let remoteProject, remoteItem != nil || remoteInfo != nil {
+                picture = store.picture(for: id, in: remoteProject)
+                pictureData = nil
+            } else {
+                picture = nil
+                pictureData = nil
+            }
+        } else if pictureData != live?.thumbnail || picture == nil {
             pictureData = live?.thumbnail
             picture = live.flatMap(ArtifactLook.picture)
         }

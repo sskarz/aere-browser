@@ -511,4 +511,98 @@ final class RemoteArtifactStoreUnitTests: AereUnitTestCase {
         XCTAssertEqual(store.metadata[artifactID]?.title, "Newest v3")
         XCTAssertEqual(store.metadata[artifactID]?.version, 3)
     }
+
+    func testRemoteArtifactCardRowDoesNotFalselyReportDeletedBeforeInventorySync() async throws {
+        let store = RemoteArtifactStore(machine: machine, machineName: "Mac mini")
+        let newID = UUID()
+        var fetchCalls = 0
+        var hostState: RemoteArtifact.State = .here
+        var hostTitle = "Thread Links, Tasks & Overflow Menu"
+        store.itemsOverride = { _ in [] } // Not synced into remote inventory snapshot yet.
+        store.fetchOverride = { ask, _ in
+            guard ask.artifact == newID, ask.part == nil else { return RemoteArtifact(.missing) }
+            fetchCalls += 1
+            guard hostState == .here else { return RemoteArtifact(hostState) }
+            var reply = RemoteArtifact(.here)
+            reply.title = hostTitle
+            reply.kind = "design"
+            reply.version = 3
+            reply.file = ArtifactDesign.file
+            reply.view = ArtifactRules.viewFile
+            return reply
+        }
+
+        var wire = RemoteEntry(id: 10, kind: "card", text: "Artifact")
+        wire.card = #"{"id":"\#(UUID().uuidString)","kind":{"artifact":{"_0":{"artifact":"\#(newID.uuidString)","by":"t3","handle":"a10","isFromThread":false,"isStorageFull":false,"kind":"design","note":"","state":"saved","title":"\#(hostTitle)","version":3}}}}"#
+        let entry = RemoteIn.entry(wire)
+        if case .card(let card) = entry.kind, case .artifact(let artifact) = card.kind {
+            XCTAssertEqual(artifact.isRemote, true)
+        } else {
+            return XCTFail("Expected decoded remote artifact card")
+        }
+
+        // Even though `newID` is absent from local `AereArtifacts` AND absent from remote inventory, it must NOT say "was deleted".
+        let row = ArtifactCardRow(entry: entry)
+        XCTAssertEqual(row.look, "saved")
+        XCTAssertFalse(row.texts.joined(separator: " ").contains("was deleted"))
+
+        let refreshed = expectation(forNotification: RemoteArtifactStore.changed, object: store) { note in
+            (note.userInfo?["artifact"] as? UUID) == newID
+        }
+        row.remoteProjectOverride = project
+        row.remoteStoreOverride = store
+        XCTAssertEqual(row.look, "saved")
+        XCTAssertFalse(row.texts.joined(separator: " ").contains("was deleted"))
+
+        await fulfillment(of: [refreshed], timeout: 3)
+        XCTAssertEqual(fetchCalls, 1)
+        XCTAssertEqual(row.look, "saved")
+        XCTAssertFalse(row.texts.joined(separator: " ").contains("was deleted"))
+
+        // Only explicit host `.gone` switches the remote card to "was deleted".
+        hostState = .gone
+        hostTitle = "Thread Links, Tasks & Overflow Menu"
+        let deleted = expectation(forNotification: RemoteArtifactStore.changed, object: store) { note in
+            (note.userInfo?["artifact"] as? UUID) == newID && store.isGone(newID)
+        }
+        _ = await store.fetchInfo(newID, in: project, force: true)
+        await fulfillment(of: [deleted], timeout: 3)
+        XCTAssertEqual(row.look, "deleted")
+        XCTAssertTrue(row.texts.contains("a10 · Thread Links, Tasks & Overflow Menu was deleted"))
+    }
+
+    func testStaleInventorySnapshotDoesNotEvictFreshlyFetchedArtifact() async throws {
+        let store = RemoteArtifactStore(machine: machine, machineName: "Mac mini")
+        var snapshot: [RemoteArtifactItem] = []
+        store.itemsOverride = { [project] id in id == project ? snapshot : [] }
+        store.fetchOverride = { [artifactID] ask, _ in
+            guard ask.artifact == artifactID, ask.part == nil else { return RemoteArtifact(.missing) }
+            var reply = RemoteArtifact(.here)
+            reply.title = "Fresh a10"
+            reply.kind = "design"
+            reply.version = 3
+            reply.file = ArtifactDesign.file
+            reply.view = ArtifactRules.viewFile
+            return reply
+        }
+
+        // Fetch `.here` before the lagging project inventory lists `artifactID`.
+        _ = await store.fetchInfo(artifactID, in: project)
+        XCTAssertNotNil(store.remoteInfo(artifactID))
+        XCTAssertFalse(store.isGone(artifactID))
+
+        // Stale snapshot without `artifactID` must NOT evict it or mark it gone.
+        store.handleProjectChangedForTests(project)
+        XCTAssertNotNil(store.remoteInfo(artifactID))
+        XCTAssertFalse(store.isGone(artifactID))
+
+        // Once the artifact HAS been seen in an inventory snapshot and is later removed, its cache is evicted
+        // (while `isGone` still waits for explicit host `.gone`).
+        snapshot = [RemoteArtifactItem(id: artifactID, number: 10, title: "Fresh a10", kind: "design", version: 3, by: "t3", chat: UUID(), changed: Date(), picture: 0)]
+        store.handleProjectChangedForTests(project)
+        snapshot = []
+        store.handleProjectChangedForTests(project)
+        XCTAssertNil(store.remoteInfo(artifactID))
+        XCTAssertFalse(store.isGone(artifactID))
+    }
 }
