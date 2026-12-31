@@ -66,6 +66,9 @@ nonisolated struct AgentChatWorkplace: Codable, Equatable, Sendable {
     /// (Playtest) `.ownCopy` of a reopened chat whose copy was removed: the copy is made again at this path (the agent
     /// keeps the session under the folder it ran in, so it reopens only there).
     var remakeCopyAt: URL?
+    /// `.workbench` of a reopened multi-folder thread whose workbench was removed: made again at this path so the
+    /// agent reopens the session under its original working folder.
+    var remakeWorkbenchAt: URL?
     /// (PR 2 review) `.ownCopy` not made yet: the branch its copy starts from (nil: the project's HEAD).
     var copyStartPoint: String?
     /// `.workbench`: its folders, and the workbench itself once made (under the copies folder).

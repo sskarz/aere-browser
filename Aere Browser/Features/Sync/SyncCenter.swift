@@ -328,12 +328,23 @@ final class SyncCenter {
     }
 
     /// (#2412) The names of a profile's tabs couldn't be read here: iCloud's are used, instead of deleting them there too.
+    /// Keeps `profilesWithLostNames` set until Sync has caught up and applied iCloud's state (`finishLostNames`).
     private func askForLostNames() {
         guard parts.contains(.sidebar) else { return }
         let titles = TabTitleCenter.center(for: workspace)
         let lost = titles.profilesWithLostNames
         guard !lost.isEmpty else { return }
-        ledger.lost("name", of: .item, ids: workspace.items.values.filter { lost.contains($0.profileID) && titles.name(of: $0.id) == nil }.map(\.id.uuidString))
+        ledger.lost("name", of: .item, ids: workspace.items.values.filter {
+            lost.contains($0.profileID) && titles.name(of: $0.id) == nil && !titles.clearedNamesWhileLost.contains($0.id)
+        }.map(\.id.uuidString))
+    }
+
+    /// Clears lost-name recovery markers once Sync is up to date and iCloud's plan has been applied.
+    private func finishLostNames() {
+        guard isUpToDate, parts.contains(.sidebar) else { return }
+        let titles = TabTitleCenter.center(for: workspace)
+        let lost = titles.profilesWithLostNames
+        guard !lost.isEmpty else { return }
         titles.lostNamesWereAsked(lost)
     }
 
@@ -423,6 +434,7 @@ final class SyncCenter {
             comeIn()
         }
         applyPlan()
+        finishLostNames()
         // What another Mac changed may have made something else here different (a name that was taken).
         noteChanges()
         endTurnIfDone()
@@ -541,6 +553,7 @@ final class SyncCenter {
         if !removals.isEmpty { apply(SyncPlan(removals: removals)) }
         ledger.didApply(entities(), parts: parts)
         isUpToDate = true
+        finishLostNames()
         setArrival(.sending)
         noteChanges()
         notices.forEach { noticePresenter?($0) }

@@ -222,4 +222,25 @@ final class AgentMonitorUnitTests: AereUnitTestCase {
         let high = NSRect(x: 1360, y: corner.y + grown.height + 1, width: 364, height: 400)
         XCTAssertEqual(AgentMonitorLayout.startOrigin(size: small, outset: 0, in: screen, panes: [high]), corner)
     }
+
+    func testTurnEndedClearsStaleUntilSuccessNeed() {
+        let model = AgentAttentionModel.shared
+        let center = AgentMonitorCenter.shared
+        let session = AgentSessionID(rawValue: "stale-need-\(UUID().uuidString)")
+        defer {
+            model.resetForTests()
+            center.resetForTests()
+        }
+        center.upsert(AgentMonitorEntry(sessionID: session, agentName: "Claude Code", colorHex: "#2F6FDE",
+                                        tabID: nil, caption: "Typing", state: .working, isPaused: false, startedAt: Date()))
+        model.end(session: session, error: AgentError(
+            code: .blocked,
+            message: "Aere never types into password, card or one-time-code fields; ask the user to do it (handoff).",
+            nextStep: "Use handoff so the user can fill this field."
+        ))
+        XCTAssertEqual(center.entry(for: session)?.state.needsUser, true)
+
+        model.turnEnded(session)
+        XCTAssertEqual(center.entry(for: session)?.state, .done)
+    }
 }

@@ -110,9 +110,31 @@ extension AgentPaneController {
     /// Whether a saved chat of this agent could be opened here now.
     func canOpen(_ kind: AgentPaneAgentKind) -> Bool { choiceToReopen(kind) != nil }
 
-    /// Where a saved thread goes on. Of one with several folders its agent is told the same ones again. (From what Aere saved, never from
-    /// what is in the workbench now: an agent can put links there.)
-    static func workplace(ofThread record: ProjectChatRecord) -> AgentChatWorkplace {
+    /// Where a saved thread goes on. Of one with several folders its agent is told the same ones again (from what Aere saved,
+    /// never from what is in the workbench now: an agent can put links there). When a finished thread's workbench was removed,
+    /// it is marked to be made again at the exact same path so the agent's session can reopen.
+    static func workplace(ofThread record: ProjectChatRecord, project: AereProject? = nil) -> AgentChatWorkplace {
+        if let cwd = record.cwd, cwd.hasPrefix("/"), !AgentWorkplaceMemory.isFolder(cwd) {
+            let bench = URL(fileURLWithPath: cwd, isDirectory: true).standardizedFileURL
+            if AgentWorkbench.holds(bench), AgentWorktrees.isAereCopy(bench), !FileManager.default.fileExists(atPath: bench.path) {
+                let parts: [AgentChatWorkplace.Part]
+                if let project {
+                    parts = project.folders.filter { AgentWorkplaceMemory.isFolder($0.path) }.map {
+                        AgentChatWorkplace.Part(folder: $0.url.standardizedFileURL, ownCopy: $0.mode == .ownCopy && $0.isGit)
+                    }
+                } else {
+                    let prefix = bench.path + "/"
+                    parts = (record.realFolders ?? []).filter { !$0.standardizedFileURL.path.hasPrefix(prefix) && AgentWorkplaceMemory.isFolder($0.path) }.map {
+                        AgentChatWorkplace.Part(folder: $0.standardizedFileURL, ownCopy: false)
+                    }
+                }
+                if !parts.isEmpty {
+                    var place = AgentChatWorkplace.workbench(parts, project: project?.name ?? bench.deletingLastPathComponent().lastPathComponent)
+                    place.remakeWorkbenchAt = bench
+                    return place
+                }
+            }
+        }
         var place = workplace(forResumedFolder: record.cwd)
         if place.mode == .sameFolder { place.foldersBehind = record.realFolders }
         return place
@@ -136,7 +158,7 @@ extension AgentPaneController {
             guard let found = ProjectCoordinator.workplace(for: project) else { return nil }
             place = found
         } else {
-            place = Self.workplace(ofThread: record)
+            place = Self.workplace(ofThread: record, project: project)
         }
         let resume = record.sessionID.map { AgentPaneResume(id: $0, cwd: record.cwd, title: record.title) }
         let start = AgentProjectStart(spaceID: record.projectID, isCoordinator: record.role == .coordinator,
@@ -155,6 +177,9 @@ extension AgentPaneController {
             chat.restoreTokenLedger(AgentChatTokenLedger(base: tokens))
         }
         showSaved(record.entries, in: chat)
+        if !record.resolved, let waiting = record.waitingQuestions, !waiting.isEmpty {
+            chat.restoreWaitingQuestions(waiting)
+        }
         // (One whose agent never started has only Aere's own lines.)
         if record.entries.contains(where: { $0.type != "notice" }) {
             chat.summaryIfFresh = ProjectCoordinator.summary(of: record.entries, project: project.name, role: record.role)

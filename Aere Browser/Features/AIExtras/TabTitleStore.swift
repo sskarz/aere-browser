@@ -35,6 +35,30 @@ nonisolated enum TabTitleFile {
         folder(root: root).appendingPathComponent("\(profile.uuidString.lowercased()).json", isDirectory: false)
     }
 
+    static func lostMarkerURL(root: URL, profile: UUID) -> URL {
+        folder(root: root).appendingPathComponent("\(profile.uuidString.lowercased()).lost", isDirectory: false)
+    }
+
+    /// Whether a previous load saw an unreadable title file and Sync hasn't finished restoring it yet.
+    static func hasLostNames(root: URL, profile: UUID) -> Bool {
+        FileManager.default.fileExists(atPath: lostMarkerURL(root: root, profile: profile).path)
+    }
+
+    static func markLostNames(root: URL, profile: UUID) {
+        let marker = lostMarkerURL(root: root, profile: profile)
+        let manager = FileManager.default
+        if let attributes = try? manager.attributesOfItem(atPath: folder(root: root).path),
+           (attributes[.type] as? FileAttributeType) == .typeSymbolicLink { return }
+        try? manager.createDirectory(at: folder(root: root), withIntermediateDirectories: true,
+                                     attributes: [.posixPermissions: 0o700])
+        try? Data().write(to: marker, options: .atomic)
+        try? manager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: marker.path)
+    }
+
+    static func clearLostNames(root: URL, profile: UUID) {
+        try? FileManager.default.removeItem(at: lostMarkerURL(root: root, profile: profile))
+    }
+
     /// The saved entries of one profile (empty when there is no usable file).
     static func read(root: URL, profile: UUID) -> [UUID: Entry] { load(root: root, profile: profile).entries }
 
@@ -45,6 +69,7 @@ nonisolated enum TabTitleFile {
         guard (try? file.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true else { return ([:], false) }
         let copy = file.deletingPathExtension().appendingPathExtension("unreadable")
         if !FileManager.default.fileExists(atPath: copy.path) { try? FileManager.default.copyItem(at: file, to: copy) }
+        markLostNames(root: root, profile: profile)
         return ([:], true)
     }
 
@@ -126,6 +151,7 @@ nonisolated enum TabTitleFile {
         let file = url(root: root, profile: profile)
         try? FileManager.default.removeItem(at: file)
         try? FileManager.default.removeItem(at: file.deletingPathExtension().appendingPathExtension("unreadable"))
+        clearLostNames(root: root, profile: profile)
     }
 }
 

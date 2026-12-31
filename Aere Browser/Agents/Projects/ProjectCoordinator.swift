@@ -186,6 +186,8 @@ nonisolated struct ProjectChatRecord: Codable, Equatable, Sendable {
     var tokens: RemoteUsage.TokenTotals?
     /// Monotonic token ledger preserving session ID baseline so resuming never double-counts.
     var tokenLedger: AgentChatTokenLedger?
+    /// Waiting `ask_person` questions still unanswered when the chat was saved (nil when none or resolved).
+    var waitingQuestions: [AgentChatQuestion]? = nil
     var updatedAt: Date
     var entries: [Entry] = []
 
@@ -385,7 +387,13 @@ enum ProjectChatStore {
                              typed: entry.typed.map(clip), folds: entry.foldsAnswer ? true : nil, replyTo: remappedReply)
             case .agent(let text): return .init(type: "agent", text: clip(text))
             case .notice(let text, let problem): return .init(type: "notice", text: clip(text), problem: problem)
-            case .activity(let activity): return .init(type: "activity", text: activity.summary)
+            case .activity(let activity):
+                if activity.isRunning {
+                    var stopped = activity
+                    stopped.stop(interrupted: true)
+                    return .init(type: "activity", text: stopped.summary)
+                }
+                return .init(type: "activity", text: activity.summary)
             case .card(let card): return .init(type: "card", text: "", card: card)
             }
         }
@@ -443,7 +451,8 @@ enum ProjectChatStore {
                 kept.append((oldIndex, (.notice(text: entry.text, isProblem: entry.problem ?? false), nil, nil, nil, false, nil)))
             case "activity":
                 if !entry.text.isEmpty {
-                    kept.append((oldIndex, (.notice(text: "\(savedStepsPrefix)\(entry.text)", isProblem: false), nil, nil, nil, false, nil)))
+                    let text = entry.text == "Working…" ? "Stopped" : entry.text
+                    kept.append((oldIndex, (.notice(text: "\(savedStepsPrefix)\(text)", isProblem: false), nil, nil, nil, false, nil)))
                 }
             case "card":
                 if let card = entry.card {
@@ -1096,6 +1105,8 @@ enum ProjectCoordinator {
         }
         record.earlierSessions = earlier.isEmpty ? nil : Array(earlier.suffix(ProjectChatRecord.maxEarlierSessions))
         record.entries = ProjectChatStore.stored(chat.entriesToSave)
+        let waiting = chat.waitingAskPersonQuestions
+        record.waitingQuestions = (!record.resolved && !waiting.isEmpty) ? waiting : nil
         ProjectChatStore.save(record)
     }
 

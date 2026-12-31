@@ -28,14 +28,25 @@ nonisolated enum AgentWorkbench {
     static func make(_ workplace: AgentChatWorkplace, agent: String) async throws -> AgentChatWorkplace {
         guard workplace.mode == .workbench, var parts = workplace.parts, !parts.isEmpty else { return workplace }
         let fm = FileManager.default
-        let project = AgentWorktrees.slug(workplace.projectName ?? "project", fallback: "project")
-        let holder = root.appendingPathComponent(project, isDirectory: true)
-        try fm.createDirectory(at: holder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        var bench = holder
-        for _ in 0..<8 {
-            bench = holder.appendingPathComponent("\(AgentWorktrees.slug(agent, fallback: "agent"))-"
-                + String(format: "%04x", UInt16.random(in: 0...UInt16.max)), isDirectory: true)
-            if !fm.fileExists(atPath: bench.path) { break }
+        let bench: URL
+        if let remake = workplace.remakeWorkbenchAt?.standardizedFileURL {
+            guard holds(remake), AgentWorktrees.isAereCopy(remake), !fm.fileExists(atPath: remake.path) else {
+                throw AgentWorktrees.Failure.cannotRemakeHere
+            }
+            let holder = remake.deletingLastPathComponent()
+            try fm.createDirectory(at: holder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            bench = remake
+        } else {
+            let project = AgentWorktrees.slug(workplace.projectName ?? "project", fallback: "project")
+            let holder = root.appendingPathComponent(project, isDirectory: true)
+            try fm.createDirectory(at: holder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            var candidate = holder
+            for _ in 0..<8 {
+                candidate = holder.appendingPathComponent("\(AgentWorktrees.slug(agent, fallback: "agent"))-"
+                    + String(format: "%04x", UInt16.random(in: 0...UInt16.max)), isDirectory: true)
+                if !fm.fileExists(atPath: candidate.path) { break }
+            }
+            bench = candidate
         }
         try fm.createDirectory(at: bench, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         var made = workplace

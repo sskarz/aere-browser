@@ -200,4 +200,51 @@ final class ProjectThreadMergeUnitTests: AereUnitTestCase {
                        "Your branch aere/claude-3f2a conflicts with main in README.md. Merge main into your branch, fix the conflicts, "
                            + "commit, and report when it merges cleanly.")
     }
+
+    func testWorkplaceOfFinishedMultiFolderThreadMarksWorkbenchRemake() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("workbench-reopen-\(UUID().uuidString)", isDirectory: true)
+        let copies = base.appendingPathComponent("copies", isDirectory: true)
+        let folderA = base.appendingPathComponent("alpha", isDirectory: true)
+        let folderB = base.appendingPathComponent("beta", isDirectory: true)
+        try FileManager.default.createDirectory(at: folderA, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: folderB, withIntermediateDirectories: true)
+        let previousOverride = AgentWorktrees.rootOverride
+        AgentWorktrees.rootOverride = copies
+        defer {
+            AgentWorktrees.rootOverride = previousOverride
+            try? FileManager.default.removeItem(at: base)
+        }
+
+        let removedBench = AgentWorkbench.root
+            .appendingPathComponent("multi-proj", isDirectory: true)
+            .appendingPathComponent("codex-abcd", isDirectory: true)
+        let project = AereProject(
+            profileID: UUID(),
+            name: "Multi Proj",
+            icon: .stamp(.star, .ink),
+            folders: [
+                AereProject.Folder(path: folderA.path, mode: .ownCopy, isGit: true),
+                AereProject.Folder(path: folderB.path, mode: .inPlace, isGit: false),
+            ],
+            coordinator: .codex
+        )
+        let record = ProjectChatRecord(
+            key: UUID(),
+            projectID: project.id,
+            role: .thread,
+            kind: .codex,
+            sessionID: "s-multi",
+            cwd: removedBench.path,
+            resolved: true,
+            realFolders: [folderA, folderB],
+            updatedAt: Date()
+        )
+
+        let place = AgentPaneController.workplace(ofThread: record, project: project)
+        XCTAssertEqual(place.mode, .workbench)
+        XCTAssertEqual(place.remakeWorkbenchAt?.standardizedFileURL, removedBench.standardizedFileURL)
+        XCTAssertTrue(place.needsWorkbench)
+        XCTAssertEqual(place.parts?.map(\.folder.standardizedFileURL), [folderA.standardizedFileURL, folderB.standardizedFileURL])
+        XCTAssertEqual(place.parts?.map(\.ownCopy), [true, false])
+    }
 }

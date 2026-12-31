@@ -473,4 +473,45 @@ final class ProjectNoteLineUnitTests: AereUnitTestCase {
             XCTAssertEqual(ProjectNoteFlightView.ease(ProjectNoteFlightView.moment(share)), share, accuracy: 0.001)
         }
     }
+
+    func testWaitingAskPersonQuestionsPersistAcrossSaveAndReload() throws {
+        let question = AgentChatQuestion(header: "Deploy", text: "Ship to staging?",
+                                         options: [.init(label: "Yes"), .init(label: "Wait")], allowsOther: true)
+        let record = ProjectChatRecord(key: UUID(), projectID: UUID(), role: .thread, kind: .claude,
+                                       sessionID: "s1", waitingQuestions: [question], updatedAt: Date())
+        let data = try JSONEncoder().encode(record)
+        let decoded = try JSONDecoder().decode(ProjectChatRecord.self, from: data)
+        XCTAssertEqual(decoded.waitingQuestions, [question])
+
+        let choice = AgentPaneAgentChoice(kind: .claude, displayName: "Claude Code", isAvailable: true,
+                                          unavailableReason: nil, models: [])
+        let chat = AgentPaneChat(choice: choice, resume: AgentPaneResume(id: "s1", cwd: nil, title: "Thread"), isProjectChat: true)
+        chat.restoreWaitingQuestions(decoded.waitingQuestions ?? [])
+        XCTAssertEqual(chat.waitingAskPersonQuestions, [question])
+        XCTAssertTrue(chat.needsAnswer)
+        chat.close()
+    }
+
+    func testRunningActivitySavesAsStoppedNotWorked() {
+        var running = AgentPaneActivity()
+        XCTAssertEqual(running.summary, "Working…")
+        let storedRunning = ProjectChatStore.stored([AgentPaneEntry(id: 0, kind: .activity(running))])
+        XCTAssertEqual(storedRunning.first?.type, "activity")
+        XCTAssertEqual(storedRunning.first?.text, "Stopped")
+
+        running.stop(interrupted: true)
+        XCTAssertEqual(running.summary, "Stopped")
+
+        var finished = AgentPaneActivity()
+        finished.stop()
+        XCTAssertEqual(finished.summary, "Worked")
+        let storedFinished = ProjectChatStore.stored([AgentPaneEntry(id: 0, kind: .activity(finished))])
+        XCTAssertEqual(storedFinished.first?.text, "Worked")
+
+        let legacy = ProjectChatStore.kinds([ProjectChatRecord.Entry(type: "activity", text: "Working…")])
+        guard case .notice(let restoredText, false)? = legacy.first?.kind else {
+            return XCTFail("expected restored notice")
+        }
+        XCTAssertEqual(restoredText, "\(ProjectChatStore.savedStepsPrefix)Stopped")
+    }
 }

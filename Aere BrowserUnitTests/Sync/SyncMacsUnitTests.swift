@@ -165,6 +165,62 @@ final class SyncMacsUnitTests: SyncMacsTestCase {
         XCTAssertEqual(try Data(contentsOf: kept), Data("{ not names".utf8), "the damaged file is kept beside it")
     }
 
+    func testTabTitleLostMarkerPersistsAcrossWriteAndClears() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("tab-title-lost-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let profile = UUID(), tab = UUID()
+
+        try FileManager.default.createDirectory(at: TabTitleFile.folder(root: root), withIntermediateDirectories: true)
+        try Data("{ corrupt".utf8).write(to: TabTitleFile.url(root: root, profile: profile))
+
+        let first = TabTitleFile.load(root: root, profile: profile)
+        XCTAssertTrue(first.isUnreadable)
+        XCTAssertTrue(TabTitleFile.hasLostNames(root: root, profile: profile))
+
+        // Overwriting the JSON with a valid file while Sync is off must NOT erase the lost-names marker.
+        TabTitleFile.write(root: root, profile: profile, entries: [tab: .init(title: "Renamed", source: "", named: true)])
+        let second = TabTitleFile.load(root: root, profile: profile)
+        XCTAssertFalse(second.isUnreadable)
+        XCTAssertTrue(TabTitleFile.hasLostNames(root: root, profile: profile))
+
+        TabTitleFile.clearLostNames(root: root, profile: profile)
+        XCTAssertFalse(TabTitleFile.hasLostNames(root: root, profile: profile))
+    }
+
+    func testADamagedFileOfNamesWhileSyncIsOffIsRestoredOnReconnect() async throws {
+        let (a, b) = try await pair()
+        let bread = a.pin("bread"), tea = a.pin("tea")
+        TabTitleCenter.center(for: a.workspace).setName("Sourdough", of: bread)
+        TabTitleCenter.center(for: a.workspace).setName("Oolong", of: tea)
+        rounds()
+        let thereBread = try XCTUnwrap(b.item("bread"))
+        let thereTea = try XCTUnwrap(b.item("tea"))
+        let root = try XCTUnwrap(TabTitleCenter.center(for: b.workspace).storageRoot)
+
+        // Turn Sync off on B, corrupt B's title file, rename only Tea (overwriting JSON), then relaunch again while still off.
+        await b.center.turnOff()
+        try await b.relaunch { _ in
+            TabTitleIO.queue.sync {}
+            try Data("{ not names".utf8).write(to: TabTitleFile.url(root: root, profile: thereBread.profileID))
+        }
+        XCTAssertTrue(TabTitleCenter.center(for: b.workspace).profilesWithLostNames.contains(thereBread.profileID))
+        TabTitleCenter.center(for: b.workspace).setName("Green Tea", of: thereTea.id)
+        TabTitleCenter.center(for: b.workspace).flush()
+
+        try await b.relaunch()
+        XCTAssertTrue(TabTitleCenter.center(for: b.workspace).profilesWithLostNames.contains(thereBread.profileID))
+        XCTAssertNil(TabTitleCenter.center(for: b.workspace).name(of: thereBread.id))
+
+        // Reconnecting Sync must restore Bread's name from iCloud (never delete it) while keeping B's explicit rename of Tea.
+        try await b.turnOn()
+        rounds()
+        XCTAssertEqual(TabTitleCenter.center(for: b.workspace).name(of: thereBread.id), "Sourdough")
+        XCTAssertEqual(TabTitleCenter.center(for: a.workspace).name(of: bread), "Sourdough")
+        XCTAssertEqual(TabTitleCenter.center(for: b.workspace).name(of: thereTea.id), "Green Tea")
+        XCTAssertEqual(TabTitleCenter.center(for: a.workspace).name(of: tea), "Green Tea")
+        XCTAssertFalse(TabTitleCenter.center(for: b.workspace).profilesWithLostNames.contains(thereBread.profileID))
+    }
+
     func testADeletedSpaceIsAnnouncedAndCanBePutBack() async throws {
         let (a, b) = try await pair()
         let garden = try a.workspace.createSpace(name: "Garden", theme: SpaceTheme.allCases[1], profileID: a.home.profileID)

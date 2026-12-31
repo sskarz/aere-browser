@@ -43,9 +43,41 @@ final class TabTitleCenter {
     private(set) weak var workspace: Workspace?
     private(set) var stored: [UUID: Stored] = [:]
     private(set) var loadedProfiles: Set<UUID> = []
-    /// Their file couldn't be read, so that a tab has no name here says nothing until sync asked iCloud for it.
+    /// Their file couldn't be read, so that a tab has no name here says nothing until sync finishes restoring from iCloud.
     private(set) var profilesWithLostNames: Set<UUID> = []
-    func lostNamesWereAsked(_ profiles: Set<UUID>) { profilesWithLostNames.subtract(profiles) }
+    /// Tabs whose names the person explicitly cleared while their profile still waits on iCloud recovery.
+    private(set) var clearedNamesWhileLost: Set<UUID> = []
+
+    /// Whether Sync should publish this tab's `name` field (including `nil` for clearing it).
+    /// While a profile waits on recovery after an unreadable file, missing names are omitted so Sync never deletes them.
+    func shouldSyncName(of id: UUID, profile: UUID) -> Bool {
+        loadedProfiles.contains(profile)
+            && (!profilesWithLostNames.contains(profile) || name(of: id) != nil || clearedNamesWhileLost.contains(id))
+    }
+
+    func lostNamesWereAsked(_ profiles: Set<UUID>) {
+        guard !profiles.isEmpty else { return }
+        profilesWithLostNames.subtract(profiles)
+        if profilesWithLostNames.isEmpty {
+            clearedNamesWhileLost.removeAll()
+        } else if let workspace {
+            clearedNamesWhileLost = clearedNamesWhileLost.filter { id in
+                guard let item = workspace.items[id] else { return false }
+                return profilesWithLostNames.contains(item.profileID)
+            }
+        }
+        guard let root = storageRoot else { return }
+        TabTitleIO.queue.async {
+            for profile in profiles { TabTitleFile.clearLostNames(root: root, profile: profile) }
+        }
+    }
+
+    /// Marks `profile` as having lost names awaiting Sync recovery (persisted via `<uuid>.lost` when storage exists).
+    func markLostNames(in profile: UUID) {
+        profilesWithLostNames.insert(profile)
+        guard let root = storageRoot else { return }
+        TabTitleIO.queue.async { TabTitleFile.markLostNames(root: root, profile: profile) }
+    }
     private var loadingProfiles: Set<UUID> = []
     private var dirtyProfiles: Set<UUID> = []
     private var saveWork: DispatchWorkItem?
@@ -104,6 +136,9 @@ final class TabTitleCenter {
         guard let workspace, let item = workspace.items[id], item.kind == .tab, let tab = workspace.tab(for: item) else { return }
         let override = name.map(TabTitleOverride.name)
         tab.state.titleOverride = override
+        if profilesWithLostNames.contains(item.profileID) {
+            if name == nil { clearedNamesWhileLost.insert(id) } else { clearedNamesWhileLost.remove(id) }
+        }
         guard stored[id]?.override != override else { return }
         if let old = stored[id], old.profileID != item.profileID { markDirty(old.profileID) }
         stored[id] = override.map { Stored(profileID: item.profileID, override: $0) }
@@ -198,6 +233,7 @@ final class TabTitleCenter {
     func profileWasDeleted(_ profile: UUID) {
         stored = stored.filter { $0.value.profileID != profile }
         loadedProfiles.remove(profile)
+        profilesWithLostNames.remove(profile)
         dirtyProfiles.remove(profile)
         guard let root = storageRoot else { return }
         TabTitleIO.queue.async { TabTitleFile.remove(root: root, profile: profile) }
@@ -209,8 +245,9 @@ final class TabTitleCenter {
         for profile in known where !loadedProfiles.contains(profile) && !loadingProfiles.contains(profile) {
             loadingProfiles.insert(profile)
             TabTitleIO.queue.async { [weak self] in
+                let hadLost = TabTitleFile.hasLostNames(root: root, profile: profile)
                 let loaded = TabTitleFile.load(root: root, profile: profile)
-                Task { @MainActor in self?.finishLoad(profile: profile, loaded) }
+                Task { @MainActor in self?.finishLoad(profile: profile, loaded, hadLost: hadLost) }
             }
         }
         // Files of profiles that no longer exist go away (one deleted just before a crash): once per launch.
@@ -224,12 +261,12 @@ final class TabTitleCenter {
         }
     }
 
-    private func finishLoad(profile: UUID, _ loaded: (entries: [UUID: TabTitleFile.Entry], isUnreadable: Bool)) {
+    private func finishLoad(profile: UUID, _ loaded: (entries: [UUID: TabTitleFile.Entry], isUnreadable: Bool), hadLost: Bool = false) {
         let entries = loaded.entries
         loadingProfiles.remove(profile)
         if let workspace, workspace.profile(profile) == nil { return }  // deleted while its file was read
         loadedProfiles.insert(profile)
-        if loaded.isUnreadable { profilesWithLostNames.insert(profile) }
+        if loaded.isUnreadable || hadLost { profilesWithLostNames.insert(profile) }
         for (id, entry) in entries where stored[id] == nil {
             // Another profile's tab id in this profile's file (damaged or edited): not ours to apply.
             if let item = workspace?.items[id], item.profileID != profile { continue }
@@ -289,8 +326,10 @@ final class TabTitleCenter {
         // A profile whose file hasn't been read yet is read now (waiting for the queue), so nothing is overwritten.
         if let root = storageRoot {
             for profile in dirtyProfiles where !loadedProfiles.contains(profile) {
-                let loaded = TabTitleIO.queue.sync { TabTitleFile.load(root: root, profile: profile) }
-                finishLoad(profile: profile, loaded)
+                let (hadLost, loaded) = TabTitleIO.queue.sync {
+                    (TabTitleFile.hasLostNames(root: root, profile: profile), TabTitleFile.load(root: root, profile: profile))
+                }
+                finishLoad(profile: profile, loaded, hadLost: hadLost)
             }
         }
         saveWork?.cancel()
