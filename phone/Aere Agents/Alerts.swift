@@ -32,11 +32,7 @@ final class Alerts: NSObject {
     /// Before the app has finished starting: a tap on an alert may be why it starts.
     func start() {
         center.delegate = self
-        let deny = UNNotificationAction(identifier: PhoneAlertNote.denyAction, title: "Don\u{2019}t Allow", options: .destructive)
-        center.setNotificationCategories([
-            UNNotificationCategory(identifier: PhoneAlertNote.permission, actions: [deny], intentIdentifiers: []),
-            UNNotificationCategory(identifier: PhoneAlertNote.plain, actions: [], intentIdentifiers: []),
-        ])
+        center.setNotificationCategories(PhoneAlertNote.categories())
         // iOS wants to be asked at each start: the phone's address for alerts can change.
         let macs = AppModel.shared.macs
         guard macs.links.contains(where: \.hasAlerts) else {
@@ -191,21 +187,89 @@ final class Alerts: NSObject {
 
     private func take(_ action: String, _ opened: PhoneAlert?) async {
         let app = AppModel.shared
-        guard action == PhoneAlertNote.denyAction, let opened else {
-            if action == UNNotificationDefaultActionIdentifier { app.open(opened) }
+        guard let opened else {
+            if action == UNNotificationDefaultActionIdentifier { app.open(nil) }
             return
         }
-        // iOS gives about half a minute, and less when the app was on screen a moment ago.
-        let no = Task { await app.macs.decline(opened, within: 20) }
-        let extra = ExtraTime()
-        extra.id = UIApplication.shared.beginBackgroundTask { [weak self] in
-            no.cancel()
-            if extra.isStillOn { self?.sayItDidntArrive(opened, why: "The Mac didn\u{2019}t answer in time.") }
+        switch action {
+        case PhoneAlertNote.allowOnceAction:
+            let requiresOwner = Owner.isAsked
+            let isForeground = UIApplication.shared.applicationState == .active
+            guard PhoneAlertNote.allowsQuickAllow(opened.alert) else {
+                app.open(opened)
+                sayPlain(opened, title: "Open to review", why: "Open Aere Agents to review this request.")
+                return
+            }
+            // When owner confirmation is enabled (default), never approve from background without foreground review + confirmation.
+            guard !requiresOwner || isForeground else {
+                app.open(opened)
+                sayPlain(opened, title: "Open to review", why: "Open Aere Agents to confirm and review this request.")
+                return
+            }
+            let sendState = PhoneMacs.QuickAllowSendState()
+            let allow = Task {
+                await app.macs.allowOnce(
+                    opened,
+                    within: 20,
+                    requiresOwnerConfirmation: requiresOwner,
+                    isForeground: isForeground,
+                    confirmOwner: { reason in
+                        switch await Owner.confirm(reason) {
+                        case .yes: .yes
+                        case .no: .no
+                        case .noPasscode: .noPasscode
+                        }
+                    },
+                    sendState: sendState
+                )
+            }
+            let extra = ExtraTime()
+            extra.id = UIApplication.shared.beginBackgroundTask { [weak self] in
+                allow.cancel()
+                if extra.isStillOn {
+                    app.open(opened)
+                    if sendState.didStartSending {
+                        self?.sayPlain(opened, title: "Check whether it was allowed", why: "Delivery couldn\u{2019}t be confirmed. Open Aere Agents before trying again.")
+                    } else {
+                        self?.sayPlain(opened, title: "Your Allow Once wasn\u{2019}t sent", why: "Timed out before sending. Open Aere Agents to review it.")
+                    }
+                }
+                extra.end()
+            }
+            let outcome = await allow.value
+            if extra.isStillOn {
+                switch outcome {
+                case .allowed:
+                    break
+                case .needsReview(let why):
+                    app.open(opened)
+                    sayPlain(opened, title: "Open to review", why: why)
+                case .failed(let why):
+                    app.open(opened)
+                    sayPlain(opened, title: "Your Allow Once wasn\u{2019}t sent", why: why)
+                case .uncertain(let why):
+                    app.open(opened)
+                    sayPlain(opened, title: "Check whether it was allowed", why: why)
+                }
+            }
             extra.end()
+        case PhoneAlertNote.denyAction:
+            // iOS gives about half a minute, and less when the app was on screen a moment ago.
+            let no = Task { await app.macs.decline(opened, within: 20) }
+            let extra = ExtraTime()
+            extra.id = UIApplication.shared.beginBackgroundTask { [weak self] in
+                no.cancel()
+                if extra.isStillOn { self?.sayPlain(opened, title: "Check whether your No arrived", why: "The Mac didn\u{2019}t answer in time.") }
+                extra.end()
+            }
+            let problem = await no.value
+            if extra.isStillOn, let problem { sayPlain(opened, title: "Your No didn\u{2019}t arrive", why: problem) }
+            extra.end()
+        case UNNotificationDefaultActionIdentifier:
+            app.open(opened)
+        default:
+            break
         }
-        let problem = await no.value
-        if extra.isStillOn, let problem { sayItDidntArrive(opened, why: problem) }
-        extra.end()
     }
 
     private final class ExtraTime {
@@ -218,10 +282,12 @@ final class Alerts: NSObject {
         }
     }
 
-    private func sayItDidntArrive(_ opened: PhoneAlert, why: String) {
+    /// Plain tap-to-review notification (never exposes `Allow Once` / `Don't Allow` on review, timeout, or uncertain-delivery follow-ups).
+    private func sayPlain(_ opened: PhoneAlert, title: String, why: String) {
         let content = UNMutableNotificationContent()
         PhoneAlertNote.fill(content, with: opened)
-        content.title = "Your No didn\u{2019}t arrive"
+        content.categoryIdentifier = PhoneAlertNote.plain
+        content.title = title
         content.body = "\(why)\n\(opened.alert.title): \(opened.alert.line)"
         content.sound = .default
         center.add(UNNotificationRequest(identifier: opened.id, content: content, trigger: nil))

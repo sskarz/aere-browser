@@ -1074,6 +1074,8 @@ final class AppModel {
 
     /// A page that takes all of the screen, without the tabs below it.
     var fillsPage: Bool { if panel != nil { false } else { switch path.last { case .terminal?, .screen?: true; default: false } } }
+    /// The right-hand panel shows a terminal (`PanelPages`).
+    var isTerminalInPanel: Bool { if case .terminal? = panel?.last { true } else { false } }
     /// And is dark in both looks.
     var isDarkPage: Bool { if case .terminal? = path.last { fillsPage } else { false } }
 

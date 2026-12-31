@@ -453,6 +453,8 @@ final class ProjectContextView: FlippedDrawnView, NSTextFieldDelegate {
     func controlTextDidChange(_ obj: Notification) { showList() }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        // Leave editing commands to AppKit while composing with an IME.
+        guard !textView.hasMarkedText() else { return false }
         switch selector {
         case #selector(NSResponder.cancelOperation(_:)): return escapeInSearch()
         case #selector(NSResponder.moveDown(_:)): return keyed.focusFirst()
@@ -894,15 +896,19 @@ final class ProjectNewThreadCard: FlippedDrawnView, NSTextFieldDelegate {
     func controlTextDidChange(_ obj: Notification) { refresh() }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        // Leave all Return/modified-Return commands to AppKit while composing with an IME.
+        guard !textView.hasMarkedText() else { return false }
         switch selector {
         case #selector(NSResponder.insertNewline(_:)):
-            if NSApp.currentEvent?.modifierFlags.contains(.shift) == true {
+            let flags = NSApp.currentEvent?.modifierFlags.intersection([.shift, .option, .command, .control]) ?? []
+            if !flags.isDisjoint(with: [.shift, .option]), flags.isDisjoint(with: [.command, .control]) {
                 textView.insertNewlineContinuingList()
                 return true
             }
             startPressed()
             return true
-        case #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)):  // ⌥Return
+        case #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)),  // ⌥Return
+             #selector(NSResponder.insertLineBreak(_:)):
             textView.insertNewlineContinuingList()
             return true
         case #selector(NSResponder.cancelOperation(_:)):
