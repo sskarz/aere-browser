@@ -28,6 +28,8 @@ public struct PhoneAsk: Equatable, Sendable {
     public var why: String?
     /// It didn't come whole.
     public var isCut = false
+    /// Structured, sanitized, pretty-formatted detail for UI rendering across iPhone and Duo.
+    public var formattedDetail = PermissionDetailFormatter.FormattedDetail(kind: .empty)
     /// Once first, then what allows it for good. Of a plan in the agent's order.
     public var allow: [RemoteAsk.Option] = []
     /// All usable reject options (`reject_once` first, then `reject_always`), never dropping `decline`/`cancel`.
@@ -63,9 +65,14 @@ public struct PhoneAsk: Equatable, Sendable {
             return
         }
         // With a reason in `detail` (Codex), the input stands apart.
-        let whole = (tool.input ?? tool.detail ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        var input = RemoteAskText.object(whole)
-        let reason = tool.input != nil && RemoteAskText.object(detail) == nil && !Self.looksLikeJSON(detail) ? detail : ""
+        let limits = PermissionDetailFormatter.Limits.default
+        let sourceWhole = tool.input ?? tool.detail ?? ""
+        let wholeTooLarge = sourceWhole.utf8.count > limits.maxInputBytes
+        let whole = wholeTooLarge ? "" : sourceWhole.trimmingCharacters(in: .whitespacesAndNewlines)
+        let titleBounded = PermissionDetailFormatter.sanitizeBounded(title, preserveNewlines: false, preserveEmojiJoiners: true, maxOutputScalars: limits.maxOutputChars, maxInputBytes: limits.maxInputBytes)
+        let safeTitle = titleBounded.text
+        var input = wholeTooLarge ? nil : RemoteAskText.object(whole)
+        let reason = !wholeTooLarge && tool.input != nil && RemoteAskText.object(detail) == nil && !Self.looksLikeJSON(detail) ? detail : ""
         let kind = tool.kind.lowercased()
         verb = switch kind {
         case "execute": "run this"
@@ -78,22 +85,71 @@ public struct PhoneAsk: Equatable, Sendable {
         default: "do this"
         }
         isHeld = ask.isHeld == true
-        isCut = tool.isCut == true || !hasWholePlan
+        isCut = tool.isCut == true || !hasWholePlan || wholeTooLarge || titleBounded.wasTruncated
         if tool.plan != nil { verb = "go ahead with its plan" }
         why = (!reason.isEmpty ? reason : tool.summary ?? input?["description"] as? String)
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .flatMap { $0.isEmpty ? nil : PhoneText.visible($0) }
+            .flatMap { rawWhy -> String? in
+                guard !rawWhy.isEmpty else { return nil }
+                let bounded = PermissionDetailFormatter.sanitizeBounded(rawWhy, preserveNewlines: true, preserveEmojiJoiners: true, maxOutputScalars: limits.maxOutputChars, maxInputBytes: limits.maxInputBytes)
+                if bounded.wasTruncated { isCut = true }
+                return bounded.text
+            }
 
         // The page says where the chat works.
         if ask.isHere == true { input?["cwd"] = nil }
-        // The input has the command as it is; the title may be a shortened one.
-        let command = kind == "execute" ? RemoteAskText.command(in: input) : nil
-        let grantLines = kind == "other" ? Self.permissionGrantLines(from: whole) : nil
-        if let command {
-            parts.append(.code(PhoneText.visible(command)))
+        // Run the duplicate-preserving, byte-bounded formatter BEFORE any legacy command extraction.
+        formattedDetail = PermissionDetailFormatter.formatToolCall(
+            title: title,
+            kind: kind,
+            detail: tool.detail,
+            input: tool.input,
+            limits: limits
+        )
+        let renderedAggregate = formattedDetail.rendered(maxChars: limits.maxOutputChars)
+        let isAuthoritativeFormattedComplete = formattedDetail.isComplete && renderedAggregate.isComplete
+        let isExecuteAmbiguous = kind == "execute" && !isAuthoritativeFormattedComplete
+        let hasArgvArray: Bool
+        if kind == "execute", let input, let matching = RemoteAskText.commandNames.compactMap({ input[$0] }).first, matching is [String] {
+            hasArgvArray = true
+        } else {
+            hasArgvArray = false
+        }
+        let command = (kind == "execute" && !isExecuteAmbiguous && !hasArgvArray) ? RemoteAskText.command(in: input) : nil
+        let grantLines = (kind == "other" && !wholeTooLarge && isAuthoritativeFormattedComplete) ? Self.permissionGrantLines(from: whole) : nil
+        let isFormattedMCP: Bool
+        switch formattedDetail.kind {
+        case .aereMCP, .mcpEnvelope: isFormattedMCP = tool.plan == nil && grantLines == nil
+        default: isFormattedMCP = false
+        }
+        if isFormattedMCP {
+            if case .aereMCP = formattedDetail.kind, let prettyVerb = formattedDetail.verb {
+                verb = prettyVerb
+            }
+            if !isAuthoritativeFormattedComplete { isCut = true }
+            let rendered = formattedDetail.rendered(maxChars: limits.maxOutputChars)
+            if !rendered.isComplete { isCut = true }
+            if !rendered.text.isEmpty {
+                parts.append(.code(rendered.text))
+            } else if !safeTitle.isEmpty {
+                parts.append(.code(safeTitle))
+            }
+        } else if isExecuteAmbiguous || hasArgvArray {
+            if !isAuthoritativeFormattedComplete { isCut = true }
+            let rendered = formattedDetail.rendered(maxChars: limits.maxOutputChars)
+            if !rendered.isComplete { isCut = true }
+            if !rendered.text.isEmpty {
+                parts.append(.code(rendered.text))
+            } else if !safeTitle.isEmpty {
+                parts.append(.code(safeTitle))
+            }
+        } else if let command {
+            let boundedCommand = PermissionDetailFormatter.sanitizeBounded(command, preserveNewlines: true, preserveEmojiJoiners: true, maxOutputScalars: limits.maxOutputChars, maxInputBytes: limits.maxInputBytes)
+            if boundedCommand.wasTruncated { isCut = true }
+            parts.append(.code(boundedCommand.text))
             for name in RemoteAskText.commandNames { input?[name] = nil }
             input?["description"] = nil
-            if !Self.folded(command).hasPrefix(Self.folded(title)), !title.isEmpty { parts.append(.note("It calls this: " + PhoneText.visible(title))) }
+            if !Self.folded(command).hasPrefix(Self.folded(title)), !safeTitle.isEmpty { parts.append(.note("It calls this: " + safeTitle)) }
         } else if let grantLines {
             // Codex `item/permissions/requestApproval`: always show requested fileSystem/network paths in full, never hidden behind `reason`.
             parts.append(.code(grantLines))
@@ -103,7 +159,7 @@ public struct PhoneAsk: Equatable, Sendable {
             // Where the agent keeps it.
             input?["planFilePath"] = nil
         } else {
-            if !title.isEmpty { parts.append(.code(PhoneText.visible(tool.words.map { $0 + "\n" + title } ?? title))) }
+            if !safeTitle.isEmpty { parts.append(.code(tool.words.map { PhoneText.visible($0) + "\n" + safeTitle } ?? safeTitle)) }
             // A shell's command only in the title has lost its line breaks there: "a # b" may be two lines.
             if title.count >= Self.titleLimit || (kind == "execute" && input == nil) { isCut = true }
         }
@@ -111,17 +167,38 @@ public struct PhoneAsk: Equatable, Sendable {
             let lines = PhoneDiffLine.lines(change).map { PhoneDiffLine(kind: $0.kind, text: PhoneText.visible($0.text)) }
             parts.append(.change(path: PhoneText.visible(change.path), lines: lines))
         }
-        if let input, grantLines == nil {
+        if isFormattedMCP || isExecuteAmbiguous || hasArgvArray {
+            // Already rendered cleanly above via `formattedDetail`.
+        } else if let input, grantLines == nil {
             // The changes show what these say.
             let shown: Set<String> = tool.changes?.isEmpty == false ? ["old_string", "new_string", "content", "file_path", "edits", "patch"] : []
-            let lines = input.keys.sorted().filter { !shown.contains($0) }.map { "\($0): \(Self.text(input[$0]))" }
-            if !lines.isEmpty, tool.plan != nil { parts.append(.note("Sent with the plan:")) }
-            if !lines.isEmpty { parts.append(command == nil ? .code(PhoneText.visible(lines.joined(separator: "\n"))) : .note("Also: " + PhoneText.visible(lines.joined(separator: ", ")))) }
-        } else if grantLines == nil, !whole.isEmpty, !["{}", "[]", "null", "\"\""].contains(whole), whole != title {
+            let remaining = input.keys.sorted().filter { !shown.contains($0) }
+            let needsPrettyJSON = tool.plan == nil && command == nil && (
+                !isAuthoritativeFormattedComplete
+                    || remaining.contains { key in Self.needsPrettyJSONValue(input[key]) }
+            )
+            if needsPrettyJSON {
+                if !isAuthoritativeFormattedComplete { isCut = true }
+                let rendered = formattedDetail.rendered(maxChars: limits.maxOutputChars)
+                if !rendered.isComplete { isCut = true }
+                if !rendered.text.isEmpty { parts.append(.code(rendered.text)) }
+            } else {
+                let lines = remaining.map { "\($0): \(Self.text(input[$0]))" }
+                if !lines.isEmpty, tool.plan != nil { parts.append(.note("Sent with the plan:")) }
+                if !lines.isEmpty { parts.append(command == nil ? .code(PhoneText.visible(lines.joined(separator: "\n"))) : .note("Also: " + PhoneText.visible(lines.joined(separator: ", ")))) }
+            }
+        } else if grantLines == nil, !sourceWhole.isEmpty, !["{}", "[]", "null", "\"\""].contains(whole), whole != title {
             // Codex puts its reason here when it changes files.
-            parts.append(.note(PhoneText.visible(whole)))
-            // JSON that can't be read was cut in the middle.
-            if whole.hasPrefix("{"), Self.looksLikeJSON(whole) { isCut = true }
+            if wholeTooLarge || whole.hasPrefix("{") || whole.hasPrefix("[") {
+                if !isAuthoritativeFormattedComplete { isCut = true }
+                let rendered = formattedDetail.rendered(maxChars: limits.maxOutputChars)
+                if !rendered.isComplete { isCut = true }
+                parts.append(rendered.text.isEmpty ? .note(PhoneText.visible(whole)) : .code(rendered.text))
+            } else {
+                let boundedWhole = PermissionDetailFormatter.sanitizeBounded(whole, preserveNewlines: true, preserveEmojiJoiners: true, maxOutputScalars: limits.maxOutputChars, maxInputBytes: limits.maxInputBytes)
+                if boundedWhole.wasTruncated { isCut = true }
+                parts.append(.note(boundedWhole.text))
+            }
         }
         if parts.isEmpty || (kind == "edit" && input == nil && tool.changes?.isEmpty != false) { isCut = true }
 
@@ -256,6 +333,20 @@ public struct PhoneAsk: Equatable, Sendable {
             if let subpath = path.value?.subpath, !subpath.isEmpty { return "\(kind): \(subpath)" }
             return kind
         default: return nil
+        }
+    }
+
+    private static func needsPrettyJSONValue(_ value: Any?) -> Bool {
+        switch value {
+        case let text as String:
+            return text.contains("\n") || text.contains("\"")
+        case let dict as [String: Any]:
+            if dict.count > 1 { return true }
+            return dict.values.contains { $0 is [String: Any] || $0 is [Any] || ($0 as? String)?.contains("\n") == true }
+        case let array as [Any]:
+            return array.count > 3 || array.contains { $0 is [String: Any] || $0 is [Any] || ($0 as? String)?.contains("\n") == true }
+        default:
+            return false
         }
     }
 

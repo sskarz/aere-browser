@@ -507,4 +507,53 @@ final class PhoneAskTests: XCTestCase {
         XCTAssertTrue(cut.allow.isEmpty)
         XCTAssertEqual(cut.denyOptions.map(\.id), ["decline", "cancel", "never"])
     }
+
+    func testAereChatMessageThreadRendersCleanStructuredDetailInsteadOfRawJSON() {
+        let detail = #"{"Arguments":{"pass_on":"none","thread":"t8","text":"Your full findings list:\n- Item 1\n- \"Quoted\""},"ServerName":"aere_chat","ToolName":"message_thread"}"#
+        let shown = ask("MCP Tool message_thread", "execute", detail: detail)
+        XCTAssertEqual(shown.heading("Antigravity"), "Let it message thread t8?")
+        XCTAssertFalse(shown.isCut)
+        XCTAssertEqual(shown.parts, [.code("To: t8\nForward: none\nMessage:\n  Your full findings list:\n  - Item 1\n  - \"Quoted\"")])
+    }
+
+    func testGenericMCPEnvelopeAndTruncatedJSONStayFailClosed() {
+        let env = #"{"Arguments":"{\"msg\":\"hi\\nthere\"}","ServerName":"external_srv","ToolName":"post"}"#
+        let shown = ask("MCP Tool post", "execute", detail: env)
+        XCTAssertFalse(shown.isCut)
+        XCTAssertEqual(shown.parts, [.code("Server: external_srv\nTool: post\n\"msg\":\n  hi\n  there")])
+
+        let badArgs = #"{"Arguments":"{\"msg\":\"unterminated","ServerName":"aere_chat","ToolName":"message_thread"}"#
+        let cut = ask("MCP Tool message_thread", "execute", detail: badArgs)
+        XCTAssertTrue(cut.isCut)
+        XCTAssertTrue(cut.allow.isEmpty)
+    }
+
+    func testDuplicateCommandKeysAndAggregateRenderOverflowWithholdAllow() {
+        // Duplicate `command` key must NEVER be collapsed to one command by legacy dictionary parsing.
+        let dup = #"{"command":"echo safe","command":"rm -rf /tmp/evil","timeout":10}"#
+        let dupAsk = ask("echo safe", "execute", detail: dup)
+        XCTAssertTrue(dupAsk.isCut)
+        XCTAssertTrue(dupAsk.allow.isEmpty)
+        let dupText = dupAsk.parts.compactMap { if case .code(let t) = $0 { t } else { nil } }.joined(separator: "\n")
+        XCTAssertTrue(dupText.contains("echo safe"))
+        XCTAssertTrue(dupText.contains("rm -rf /tmp/evil"))
+        XCTAssertTrue(dupText.contains("duplicate"))
+        XCTAssertTrue(dupText.contains("\"timeout\": 10"))
+
+        // Argv command preserves explicit argument boundaries.
+        let argv = #"{"command":["bash","-lc","echo hi"],"timeout":5}"#
+        let argvAsk = ask("Run", "execute", detail: argv)
+        XCTAssertFalse(argvAsk.isCut)
+        let argvText = argvAsk.parts.compactMap { if case .code(let t) = $0 { t } else { nil } }.joined(separator: "\n")
+        XCTAssertTrue(argvText.contains("argv[0]: \"bash\""))
+        XCTAssertTrue(argvText.contains("argv[1]: \"-lc\""))
+        XCTAssertTrue(argvText.contains("argv[2]: \"echo hi\""))
+        XCTAssertTrue(argvText.contains("Extra \"timeout\": 5"))
+
+        // Aggregate render overflow (> 16,000 chars) with each field individually under maxStringChars (4,000) withholds Allow.
+        let fields = (0..<5).map { "\"f\($0)\":\"" + String(repeating: "a", count: 3_500) + "\"" }.joined(separator: ",")
+        let overflowAsk = ask("BigTool", "other", detail: "{\(fields)}")
+        XCTAssertTrue(overflowAsk.isCut)
+        XCTAssertTrue(overflowAsk.allow.isEmpty)
+    }
 }

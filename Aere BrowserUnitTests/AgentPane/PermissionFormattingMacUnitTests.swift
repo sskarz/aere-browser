@@ -1,0 +1,80 @@
+@testable import Aere_Browser
+import AereAgentKit
+import AppKit
+import XCTest
+
+@MainActor
+final class PermissionFormattingMacUnitTests: AereUnitTestCase {
+    private let options = [
+        AgentChatPermissionRequest.Option(id: "allow", name: "Allow once", kind: "allow_once"),
+        AgentChatPermissionRequest.Option(id: "deny", name: "Don't allow", kind: "reject_once"),
+    ]
+
+    func testAntigravityMessageThreadCardRendersPrettyFieldsWithoutRawJSON() {
+        let detail = #"{"Arguments":{"pass_on":"none","thread":"t8","text":"Your full findings list:\n- Finding 1\n- \"Quoted\""},"ServerName":"aere_chat","ToolName":"message_thread"}"#
+        let call = AgentChatToolCall(id: "m1", title: "MCP Tool message_thread", kind: "execute", status: .pending, detail: detail)
+        let card = AgentPanePermissionCard(request: AgentChatPermissionRequest(id: "p1", toolCall: call, options: options), agentName: "Antigravity")
+        card.frame = card.frame(over: NSRect(x: 0, y: 0, width: 420, height: 480))
+        card.layoutSubtreeIfNeeded()
+
+        XCTAssertEqual(card.detailMaximumNumberOfLines, 0, "rich detail scrolls instead of clipping")
+        let shown = card.detailDisplayedText
+        XCTAssertTrue(shown.contains("To: t8"), shown)
+        XCTAssertTrue(shown.contains("Forward: none"), shown)
+        XCTAssertTrue(shown.contains("Your full findings list:"), shown)
+        XCTAssertTrue(shown.contains("\"Quoted\""), shown)
+        XCTAssertFalse(shown.contains("\\n"), shown)
+        XCTAssertFalse(shown.contains("ServerName"), shown)
+
+        // Zoom scaling keeps attributed detail intact.
+        card.style.scale = 1.3
+        card.resize()
+        XCTAssertTrue(card.detailDisplayedText.contains("To: t8"))
+    }
+
+    func testShellPipelineCardFormatsMultiLineWithoutDroppingArguments() {
+        let detail = #"{"command":"FOO=1 npm run build && curl -s https://example.org | grep ok; echo end","timeout":30}"#
+        let call = AgentChatToolCall(id: "s1", title: "Run build", kind: "execute", status: .pending, detail: detail)
+        let card = AgentPanePermissionCard(request: AgentChatPermissionRequest(id: "p2", toolCall: call, options: options), agentName: "Codex")
+        card.frame = card.frame(over: NSRect(x: 0, y: 0, width: 420, height: 480))
+        card.layoutSubtreeIfNeeded()
+
+        let shown = card.detailDisplayedText
+        XCTAssertTrue(shown.contains("FOO=1 npm run build"), shown)
+        XCTAssertTrue(shown.contains("&& curl -s https://example.org"), shown)
+        XCTAssertTrue(shown.contains("| grep ok;"), shown)
+        XCTAssertTrue(shown.contains("echo end"), shown)
+        XCTAssertTrue(shown.contains("Extra \"timeout\": 30"), shown)
+        XCTAssertEqual(card.detailMaximumNumberOfLines, 0)
+        XCTAssertTrue(card.buttons.contains { $0.option.kind == "allow_once" })
+    }
+
+    func testDuplicateKeyAndBidiJSONShowsWarningsNeutralizesOverridesAndWithholdsAllow() {
+        let detail = #"{"cmd":"echo ok","cmd":"rm -rf /tmp/\u202Eevil","note":"line1\nline2"}"#
+        let call = AgentChatToolCall(id: "j1", title: "CustomTool", kind: "other", status: .pending, detail: detail)
+        let card = AgentPanePermissionCard(request: AgentChatPermissionRequest(id: "p3", toolCall: call, options: options), agentName: "Claude Code")
+        card.frame = card.frame(over: NSRect(x: 0, y: 0, width: 420, height: 480))
+        card.layoutSubtreeIfNeeded()
+
+        let shown = card.detailDisplayedText
+        XCTAssertFalse(shown.contains("\u{202E}"), shown)
+        XCTAssertTrue(shown.contains("⟨U+202E⟩"), shown)
+        XCTAssertTrue(shown.contains("Duplicate"), shown)
+        XCTAssertTrue(shown.contains("rm -rf /tmp/"), shown)
+        XCTAssertTrue(shown.contains("line1"), shown)
+        XCTAssertTrue(shown.contains("line2"), shown)
+        XCTAssertFalse(card.buttons.contains { $0.option.kind.hasPrefix("allow") }, "ambiguous duplicate keys must withhold Allow")
+        XCTAssertTrue(card.buttons.contains { $0.option.kind == "reject_once" })
+    }
+
+    func testAggregateOverflowWithholdsAllowOnMacCard() {
+        let fields = (0..<5).map { "\"f\($0)\":\"" + String(repeating: "a", count: 3_500) + "\"" }.joined(separator: ",")
+        let call = AgentChatToolCall(id: "ov1", title: "BigTool", kind: "other", status: .pending, detail: "{\(fields)}")
+        let card = AgentPanePermissionCard(request: AgentChatPermissionRequest(id: "p4", toolCall: call, options: options), agentName: "Codex")
+        card.frame = card.frame(over: NSRect(x: 0, y: 0, width: 420, height: 480))
+        card.layoutSubtreeIfNeeded()
+
+        XCTAssertFalse(card.buttons.contains { $0.option.kind.hasPrefix("allow") }, "display-clipped payload must withhold Allow")
+        XCTAssertTrue(card.buttons.contains { $0.option.kind == "reject_once" })
+    }
+}

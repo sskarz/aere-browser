@@ -38,15 +38,21 @@ private struct RealKeys: ViewModifier {
             guard !Keyboard.isComposing else { return .ignored }
             if press.key == .return {
                 Keyboard.dropPrediction()
-                last.isLine = !press.modifiers.isDisjoint(with: [.shift, .option])
+                last.isLine = !press.modifiers.isDisjoint(with: [.shift, .option]) && press.modifiers.isDisjoint(with: [.command, .control])
             }
             let isPlain = press.modifiers.isDisjoint(with: [.shift, .option, .control, .command])
             let does: (BoxKey) -> KeyPress.Result = { act($0) ? .handled : .ignored }
             switch press.key {
             case .return:
                 if last.isLine {
-                    Keyboard.insertLine()
-                } else if press.phase == .down, !act(.take) { _ = act(.send) }
+                    guard Keyboard.insertLine() else {
+                        last.isLine = false
+                        return .ignored
+                    }
+                    return .handled
+                }
+                guard press.modifiers.isDisjoint(with: [.command, .control]) else { return .ignored }
+                if press.phase == .down, !act(.take) { _ = act(.send) }
                 return .handled
             case .downArrow where isPlain: return does(.down)
             case .upArrow where isPlain: return does(.up)
@@ -96,5 +102,15 @@ extension Keyboard {
         field.setMarkedText(nil, selectedRange: NSRange(location: 0, length: 0))
     }
 
-    static func insertLine() { (field as? UITextView)?.insertText("\n") }
+    /// Inserts a literal newline only into the focused, editable multiline `UITextView` (never claiming handled on
+    /// single-line fields, unresolved responders, or while composing).
+    @discardableResult
+    static func insertLine() -> Bool {
+        guard !isComposing, let textView = field as? UITextView, textView.isEditable else { return false }
+        let allowed = textView.delegate?.textView?(textView, shouldChangeTextIn: textView.selectedRange, replacementText: "\n") ?? true
+        guard allowed else { return false }
+        textView.insertText("\n")
+        textView.scrollRangeToVisible(textView.selectedRange)
+        return true
+    }
 }

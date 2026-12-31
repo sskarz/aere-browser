@@ -6,11 +6,22 @@
 import AppKit
 
 extension NSTextView {
-    /// A new line (⇧Return) that continues the list the caret is in (`ListContinuation`), one ⌘Z step.
+    /// A new line (⇧Return / ⌥Return) that continues the list the caret is in (`ListContinuation`), or inserts a plain
+    /// newline directly (never delegating through `insertNewlineIgnoringFieldEditor`), as one ⌘Z step.
     func insertNewlineContinuingList() {
-        guard isEditable, !hasMarkedText(),
-              let step = ListContinuation(newLineIn: string, selection: selectedRange()) else {
-            insertNewlineIgnoringFieldEditor(nil)
+        guard isEditable, !hasMarkedText() else { return }
+        let range = selectedRange()
+        let length = (string as NSString).length
+        guard range.location != NSNotFound, NSMaxRange(range) <= length else { return }
+        guard let step = ListContinuation(newLineIn: string, selection: range) else {
+            breakUndoCoalescing()
+            undoManager?.beginUndoGrouping()
+            defer {
+                undoManager?.endUndoGrouping()
+                breakUndoCoalescing()
+            }
+            insertText("\n", replacementRange: range)
+            scrollRangeToVisible(selectedRange())
             return
         }
         breakUndoCoalescing()
