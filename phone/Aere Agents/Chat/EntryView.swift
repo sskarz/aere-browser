@@ -162,7 +162,7 @@ private struct SwipeToReply: ViewModifier {
 }
 
 /// Hand-drawn curved ink connector from `a9` Option A (`viewBox="0 0 24 25"`).
-private struct InkTetherCurve: Shape {
+nonisolated private struct InkTetherCurve: Shape {
     func path(in rect: CGRect) -> Path {
         let sx = rect.width / 24, sy = rect.height / 25
         var p = Path()
@@ -177,7 +177,7 @@ private struct InkTetherCurve: Shape {
 }
 
 /// Arrow tip at the upper-left end of the ink tether (`a9` Option A, `viewBox="0 0 24 25"`).
-private struct InkTetherTip: Shape {
+nonisolated private struct InkTetherTip: Shape {
     func path(in rect: CGRect) -> Path {
         let sx = rect.width / 24, sy = rect.height / 25
         var p = Path()

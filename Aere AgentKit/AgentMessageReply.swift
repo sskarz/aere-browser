@@ -622,7 +622,8 @@ nonisolated public struct AgentMessageReply: Codable, Equatable, Sendable {
     /// Returns nil for ordinary user text that does not match Aere's exact quoted reply prefix structure.
     public static func parseLeadingReply(from text: String) -> (reply: AgentMessageReply, body: String)? {
         guard text.hasPrefix("Replying to") else { return nil }
-        guard let firstLineEnd = text.firstIndex(where: { $0 == "\n" || $0 == "\r" }) else { return nil }
+        let isLineBreak: (Character) -> Bool = { $0 == "\n" || $0 == "\r" || $0 == "\r\n" }
+        guard let firstLineEnd = text.firstIndex(where: isLineBreak) else { return nil }
         let headerLine = String(text[..<firstLineEnd]).trimmingCharacters(in: .whitespaces)
         guard headerLine.hasSuffix(":") else { return nil }
 
@@ -631,7 +632,7 @@ nonisolated public struct AgentMessageReply: Codable, Equatable, Sendable {
             speaker = ""
         } else if headerLine.hasPrefix("Replying to ") {
             let rawSpeaker = String(headerLine.dropFirst("Replying to ".count).dropLast()).trimmingCharacters(in: .whitespaces)
-            guard !rawSpeaker.isEmpty, rawSpeaker.count <= maxSpeakerLength, !rawSpeaker.contains("\n"), !rawSpeaker.contains("\r") else {
+            guard !rawSpeaker.isEmpty, rawSpeaker.count <= maxSpeakerLength, !rawSpeaker.contains(where: isLineBreak) else {
                 return nil
             }
             speaker = rawSpeaker
@@ -639,23 +640,15 @@ nonisolated public struct AgentMessageReply: Codable, Equatable, Sendable {
             return nil
         }
 
-        // Advance past line ending of header line (`\r\n`, `\n`, or `\r`).
-        var cursor = firstLineEnd
-        if text[cursor] == "\r" {
-            cursor = text.index(after: cursor)
-            if cursor < text.endIndex, text[cursor] == "\n" {
-                cursor = text.index(after: cursor)
-            }
-        } else {
-            cursor = text.index(after: cursor)
-        }
+        // Advance past line break (`\r\n`, `\n`, or `\r` — each is a single Swift Character).
+        var cursor = text.index(after: firstLineEnd)
 
         // Line 2 MUST start with `> ` (matching Aere's exact quotePrefix format).
         guard text[cursor...].hasPrefix("> ") else { return nil }
 
         var quoteLines: [String] = []
         while cursor < text.endIndex {
-            let lineEnd = text[cursor...].firstIndex(where: { $0 == "\n" || $0 == "\r" }) ?? text.endIndex
+            let lineEnd = text[cursor...].firstIndex(where: isLineBreak) ?? text.endIndex
             let line = String(text[cursor..<lineEnd])
 
             let isFirstQuoteLine = quoteLines.isEmpty
@@ -671,16 +664,7 @@ nonisolated public struct AgentMessageReply: Codable, Equatable, Sendable {
                 cursor = text.endIndex
                 break
             }
-            var afterLine = lineEnd
-            if text[afterLine] == "\r" {
-                afterLine = text.index(after: afterLine)
-                if afterLine < text.endIndex, text[afterLine] == "\n" {
-                    afterLine = text.index(after: afterLine)
-                }
-            } else {
-                afterLine = text.index(after: afterLine)
-            }
-            cursor = afterLine
+            cursor = text.index(after: lineEnd)
         }
 
         let rawExcerpt = quoteLines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -691,22 +675,13 @@ nonisolated public struct AgentMessageReply: Codable, Equatable, Sendable {
             body = ""
         } else {
             // Require a blank line separating the quoted header from the message body.
-            let nextLineEnd = text[cursor...].firstIndex(where: { $0 == "\n" || $0 == "\r" }) ?? text.endIndex
+            let nextLineEnd = text[cursor...].firstIndex(where: isLineBreak) ?? text.endIndex
             let sepLine = String(text[cursor..<nextLineEnd])
             guard sepLine.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
             if nextLineEnd == text.endIndex {
                 body = ""
             } else {
-                var bodyStart = nextLineEnd
-                if text[bodyStart] == "\r" {
-                    bodyStart = text.index(after: bodyStart)
-                    if bodyStart < text.endIndex, text[bodyStart] == "\n" {
-                        bodyStart = text.index(after: bodyStart)
-                    }
-                } else {
-                    bodyStart = text.index(after: bodyStart)
-                }
-                body = String(text[bodyStart...])
+                body = String(text[text.index(after: nextLineEnd)...])
             }
         }
 
