@@ -1258,7 +1258,12 @@ public actor ACPClient: AgentChatClient {
             #endif
         case "current_mode_update":
             guard let mode = (update["currentModeId"] as? String) ?? (update["modeId"] as? String),
-                  let index = configOptions.firstIndex(where: { $0.id == AgentChatConfigParsing.legacyModeID }) else { return }
+                  let index = configOptions.firstIndex(where: { $0.id == AgentChatConfigParsing.legacyModeID })
+                    ?? configOptions.firstIndex(where: { $0.category == "mode" && !$0.isBoolean }),
+                  configOptions[index].choices.contains(where: { $0.value == mode }) else { return }
+            let optionID = configOptions[index].id
+            guard picksOnTheirWay[optionID]?.isEmpty ?? true else { return }
+            guard configOptions[index].currentValue != mode else { return }
             configOptions[index].currentValue = mode
             if !isChangingFolders { continuation.yield(.configOptions(paidOptions)) }
         case "available_commands_update":

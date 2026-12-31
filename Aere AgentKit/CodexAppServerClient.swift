@@ -65,8 +65,15 @@ public actor CodexAppServerClient: AgentChatClient {
     private var nextPermission = 1
     /// `AgentChatPermissionRequest.newRun()`
     private let askRun = AgentChatPermissionRequest.newRun()
-    private enum PermissionKind { case command, fileChange, elicitation }
-    private var permissions: [String: (id: AgentJSON, kind: PermissionKind, options: Set<String>, item: String)] = [:]
+    private enum PermissionKind { case command, fileChange, elicitation, permissions }
+    private struct PendingPermission {
+        var id: AgentJSON
+        var kind: PermissionKind
+        var decisions: [String: Any]
+        var item: String
+        var grantedPermissions: [String: Any]?
+    }
+    private var permissions: [String: PendingPermission] = [:]
     /// (Decision cards) Questions asked one card at a time: `request_user_input` (by question id) or an MCP server's
     /// form, by the waiting question's id.
     private enum QuestionSource { case userInput(ids: [String]), form([AgentChatQuestionForms.Field]) }
@@ -78,8 +85,12 @@ public actor CodexAppServerClient: AgentChatClient {
     private var commandLooks = 0
     /// The seconds between two looks at `openCommands`: each longer than the one before, short again when something happened.
     private let commandCheckDelays: [TimeInterval]
-    /// (Chat redesign) `model/list`: each model's id, name, efforts and default effort.
-    private struct ModelEntry { var id: String; var name: String; var description: String?; var efforts: [(String, String)]; var defaultEffort: String? }
+    /// (Chat redesign) `model/list`: each model's id, name, efforts, default effort and service tiers.
+    private struct ServiceTierEntry { var id: String; var name: String; var description: String }
+    private struct ModelEntry {
+        var id: String; var name: String; var description: String?; var efforts: [(String, String)]; var defaultEffort: String?
+        var serviceTiers: [ServiceTierEntry] = []; var defaultServiceTier: String? = nil
+    }
     private var models: [ModelEntry] = []
     /// The model / effort the next `turn/start` asks for (nil = the thread's own).
     private var chosenModel: String?
@@ -96,6 +107,14 @@ public actor CodexAppServerClient: AgentChatClient {
     private var threadIsNew = false
     private var askedForDays: Date?
     private var chosenEffort: String?
+    private var configServiceTier: String?
+    private var chosenServiceTier: String?
+    /// The person picked a speed tier explicitly (otherwise Codex keeps its own config default).
+    private var serviceTierPicked = false
+    /// A non-default service tier is active on the thread (reported by Codex or sent on a prior turn).
+    private var serviceTierSent = false
+    /// Set when switching to a model that lacks the sticky tier previously sent on the thread.
+    private var serviceTierNeedsReset = false
     private var configOptions: [AgentChatConfigOption] = []
     /// What pays, on the account Codex is signed in to.
     private var pay: AgentPay?
@@ -103,6 +122,8 @@ public actor CodexAppServerClient: AgentChatClient {
     private var modelProvider: String?
     public nonisolated static let modelOptionID = "model"
     public nonisolated static let effortOptionID = "reasoning_effort"
+    public nonisolated static let serviceTierOptionID = "service_tier"
+    public nonisolated static let defaultServiceTierID = "default"
     /// (Permission picker) Codex's approval + sandbox presets (the ones its own /approvals offers), as one "mode" setting.
     public nonisolated static let permissionOptionID = "permissions"
     /// "Your Codex config": the person's own Codex settings, when none of the presets says the same.
@@ -590,6 +611,12 @@ public actor CodexAppServerClient: AgentChatClient {
     private func adoptThread(_ thread: [String: Any], options: AgentChatSessionOptions) async {
         chosenModel = (thread["model"] as? String) ?? options.model
         chosenEffort = thread["reasoningEffort"] as? String
+        let rawTier = (thread["serviceTier"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        configServiceTier = rawTier
+        chosenServiceTier = rawTier
+        serviceTierPicked = false
+        serviceTierSent = rawTier != nil && rawTier != Self.defaultServiceTierID
+        serviceTierNeedsReset = false
         configApproval = thread["approvalPolicy"].flatMap { $0 is NSNull ? nil : $0 }
         configSandbox = thread["sandbox"]
         configReviewer = thread["approvalsReviewer"] as? String
@@ -732,9 +759,18 @@ public actor CodexAppServerClient: AgentChatClient {
                 guard let effort = $0["reasoningEffort"] as? String else { return nil }
                 return (effort, AgentChatText.line(($0["description"] as? String) ?? ""))
             }
+            var seenTiers = Set<String>()
+            let serviceTiers: [ServiceTierEntry] = (item["serviceTiers"] as? [[String: Any]] ?? []).compactMap {
+                guard let tierID = $0["id"] as? String, !tierID.isEmpty, seenTiers.insert(tierID).inserted else { return nil }
+                let tierName = AgentChatText.line(($0["name"] as? String) ?? tierID)
+                let tierDetail = AgentChatText.line(($0["description"] as? String) ?? "")
+                return ServiceTierEntry(id: tierID, name: tierName.isEmpty ? tierID : tierName, description: tierDetail)
+            }
+            let defaultTier = (item["defaultServiceTier"] as? String).flatMap { $0.isEmpty ? nil : $0 }
             return ModelEntry(id: id, name: AgentChatText.line((item["displayName"] as? String) ?? id),
                               description: (item["description"] as? String).map { AgentChatText.line($0) }, efforts: efforts,
-                              defaultEffort: item["defaultReasoningEffort"] as? String)
+                              defaultEffort: item["defaultReasoningEffort"] as? String,
+                              serviceTiers: serviceTiers, defaultServiceTier: defaultTier)
         }
         models = Array(models.prefix(AgentChatConfigParsing.maxChoices))
         if chosenModel == nil { chosenModel = accountDefaultModel }
@@ -801,6 +837,25 @@ public actor CodexAppServerClient: AgentChatClient {
                                               currentValue: chosenEffort ?? current.efforts[0].0,
                                               choices: current.efforts.map { .init(value: $0.0, name: $0.0.capitalized, description: $0.1) }))
         }
+        if !current.serviceTiers.isEmpty {
+            var choices = current.serviceTiers.map {
+                AgentChatConfigOption.Choice(value: $0.id, name: $0.name, description: $0.description.isEmpty ? nil : $0.description)
+            }
+            // Live Codex `model/list` lists only non-standard tiers (e.g. "priority" / "Fast"); Standard is represented by nil / "default".
+            if !choices.contains(where: { $0.value == Self.defaultServiceTierID }) {
+                choices.insert(.init(value: Self.defaultServiceTierID, name: "Standard", description: nil), at: 0)
+            }
+            let shownTier: String
+            if let chosenServiceTier, choices.contains(where: { $0.value == chosenServiceTier }) {
+                shownTier = chosenServiceTier
+            } else if let defaultTier = current.defaultServiceTier, choices.contains(where: { $0.value == defaultTier }) {
+                shownTier = defaultTier
+            } else {
+                shownTier = Self.defaultServiceTierID
+            }
+            list.append(AgentChatConfigOption(id: Self.serviceTierOptionID, name: "Speed", category: "model_config",
+                                              currentValue: shownTier, choices: choices))
+        }
         list.append(permissionOption())
         configOptions = list
     }
@@ -809,14 +864,30 @@ public actor CodexAppServerClient: AgentChatClient {
         guard threadID != nil else { throw AgentChatError.notReady("The chat hasn't started yet.") }
         switch id {
         case Self.modelOptionID:
-            guard models.contains(where: { $0.id == value }) else { throw AgentChatError.protocolError("\(value) isn't a Codex model here.") }
+            guard let model = models.first(where: { $0.id == value }) else { throw AgentChatError.protocolError("\(value) isn't a Codex model here.") }
             chosenModel = value
+            let tierUnsupported = chosenServiceTier.map { tier in
+                tier != Self.defaultServiceTierID && !model.serviceTiers.contains(where: { $0.id == tier })
+            } ?? false
+            if tierUnsupported || (model.serviceTiers.isEmpty && (serviceTierSent || (chosenServiceTier != nil && chosenServiceTier != Self.defaultServiceTierID))) {
+                self.chosenServiceTier = nil
+                serviceTierPicked = false
+                if serviceTierSent { serviceTierNeedsReset = true }
+            }
         case Self.effortOptionID:
             guard let model = models.first(where: { $0.id == chosenModel }) ?? models.first,
                   model.efforts.contains(where: { $0.0 == value }) else {
                 throw AgentChatError.protocolError("\(value) isn't a reasoning level of this model.")
             }
             chosenEffort = value
+        case Self.serviceTierOptionID:
+            guard let model = models.first(where: { $0.id == chosenModel }) ?? models.first, !model.serviceTiers.isEmpty,
+                  value == Self.defaultServiceTierID || model.serviceTiers.contains(where: { $0.id == value }) else {
+                throw AgentChatError.protocolError("\(value) isn't a speed tier of this model.")
+            }
+            chosenServiceTier = value
+            serviceTierPicked = true
+            serviceTierNeedsReset = false
         case Self.permissionOptionID:
             if value == Self.ownPermissionsID {
                 guard configPermission == Self.ownPermissionsID || configPermission == nil else {
@@ -879,6 +950,15 @@ public actor CodexAppServerClient: AgentChatClient {
         ]
         if let chosenModel, !models.isEmpty { params["model"] = chosenModel }
         if let chosenEffort, !models.isEmpty { params["effort"] = chosenEffort }
+        if serviceTierPicked, let chosenServiceTier, !models.isEmpty {
+            params["serviceTier"] = chosenServiceTier
+            serviceTierSent = chosenServiceTier != Self.defaultServiceTierID
+            serviceTierNeedsReset = false
+        } else if serviceTierNeedsReset {
+            params["serviceTier"] = Self.defaultServiceTierID
+            serviceTierSent = false
+            serviceTierNeedsReset = false
+        }
         try await closeAgain(threadID)
         params.merge(try permissionParams()) { _, new in new }
         params.merge(folderParams()) { _, new in new }
@@ -1357,14 +1437,29 @@ public actor CodexAppServerClient: AgentChatClient {
         questionRuns.removeAll()
     }
 
-    private func reply(_ waiting: (id: AgentJSON, kind: PermissionKind, options: Set<String>, item: String), _ answer: AgentChatPermissionAnswer) {
-        var choice = "cancel"
-        if case .selected(let optionID) = answer, waiting.options.contains(optionID) { choice = optionID }
+    private func reply(_ waiting: PendingPermission, _ answer: AgentChatPermissionAnswer) {
         switch waiting.kind {
         case .command, .fileChange:
-            channel.reply(to: waiting.id, result: ["decision": choice])
+            let decision: Any
+            if case .selected(let optionID) = answer, let payload = waiting.decisions[optionID] {
+                decision = payload
+            } else {
+                decision = "cancel"
+            }
+            channel.reply(to: waiting.id, result: ["decision": decision])
         case .elicitation:
+            var choice = "cancel"
+            if case .selected(let optionID) = answer, waiting.decisions[optionID] != nil { choice = optionID }
             channel.reply(to: waiting.id, result: ["action": choice])
+        case .permissions:
+            if case .selected(let optionID) = answer,
+               let scope = waiting.decisions[optionID] as? String,
+               scope == "turn" || scope == "session",
+               let granted = waiting.grantedPermissions {
+                channel.reply(to: waiting.id, result: ["permissions": granted, "scope": scope])
+            } else {
+                channel.reply(to: waiting.id, result: ["permissions": [String: Any](), "scope": "turn"])
+            }
         }
     }
 
@@ -1892,7 +1987,9 @@ public actor CodexAppServerClient: AgentChatClient {
             if ["additionalPermissions", "networkApprovalContext"].contains(where: { params[$0].map { !($0 is NSNull) } ?? false })
                 || (params["kind"] as? String).map({ $0 != "command" }) ?? false { call.goesFurther = true }
             call.giveReason(params["reason"] as? String)
-            ask(id: id, kind: .command, call: call, options: Self.commandOptions)
+            let isHumanCommand = (params["kind"] as? String) == "humanCommand"
+            let choices = Self.approvalChoices(from: params["availableDecisions"], allowAmendments: !isHumanCommand, isHumanCommand: isHumanCommand)
+            ask(id: id, kind: .command, call: call, options: choices.options, decisions: choices.decisions)
         case "item/fileChange/requestApproval":
             let itemID = (params["itemId"] as? String) ?? "file"
             var call = tools[itemID] ?? AgentChatToolCall(id: itemID, title: "Change files", kind: "edit", status: .pending)
@@ -1900,7 +1997,8 @@ public actor CodexAppServerClient: AgentChatClient {
             if params["grantRoot"] is String || call.diffs.isEmpty { call.areChangesCut = true }
             if params["grantRoot"] is String { call.goesFurther = true }
             if let reason = params["reason"] as? String { (call.detail, call.detailIsReason) = (String(reason.prefix(4096)), true) }
-            ask(id: id, kind: .fileChange, call: call, options: Self.commandOptions)
+            let choices = Self.approvalChoices(from: params["availableDecisions"], allowAmendments: false)
+            ask(id: id, kind: .fileChange, call: call, options: choices.options, decisions: choices.decisions)
         case "mcpServer/elicitation/request":
             // The approval form (no fields) is a permission card; (Decision cards) a form with fields is asked question
             // by question; a URL is declined.
@@ -1935,7 +2033,30 @@ public actor CodexAppServerClient: AgentChatClient {
                 .init(id: "decline", name: "Don't allow", kind: "reject_once"),
             ])
         case "item/permissions/requestApproval":
-            channel.reply(to: id, result: ["permissions": [String: Any](), "scope": "turn"])
+            guard let granted = Self.sanitizedPermissions(params["permissions"]),
+                  permissions.count < Self.maxPendingPermissions else {
+                channel.reply(to: id, result: ["permissions": [String: Any](), "scope": "turn"])
+                return
+            }
+            let itemID = (params["itemId"] as? String) ?? "permissions-\(askRun)-\(nextPermission)"
+            var call = AgentChatToolCall(id: itemID, title: Self.permissionsTitle(granted), kind: "other", status: .pending)
+            call.goesFurther = true
+            call.take(input: granted)
+            call.giveReason(params["reason"] as? String)
+            let options: [AgentChatPermissionRequest.Option]
+            let decisions: [String: Any]
+            if call.isInputCut {
+                options = [.init(id: "decline", name: "Don't allow", kind: "reject_once")]
+                decisions = [:]
+            } else {
+                options = [
+                    .init(id: "turn", name: "Allow for this turn", kind: "allow_once"),
+                    .init(id: "session", name: "Allow for this chat", kind: "allow_always"),
+                    .init(id: "decline", name: "Don't allow", kind: "reject_once"),
+                ]
+                decisions = ["turn": "turn", "session": "session"]
+            }
+            ask(id: id, kind: .permissions, call: call, options: options, decisions: decisions, grantedPermissions: granted)
         case "item/tool/requestUserInput":
             // (Decision cards) Codex's own question tool: one card per question, the answers by question id.
             let asked = AgentChatQuestionForms.codexQuestions(params)
@@ -1957,14 +2078,197 @@ public actor CodexAppServerClient: AgentChatClient {
         .init(id: "decline", name: "Don't allow", kind: "reject_once"),
     ]
 
-    private func ask(id: AgentJSON, kind: PermissionKind, call: AgentChatToolCall, options: [AgentChatPermissionRequest.Option]) {
+    private nonisolated static let defaultCommandDecisions: [String: Any] = [
+        "accept": "accept",
+        "acceptForSession": "acceptForSession",
+        "decline": "decline",
+    ]
+
+    private nonisolated static let humanCommandOptions: [AgentChatPermissionRequest.Option] = [
+        .init(id: "accept", name: "Allow", kind: "allow_once"),
+        .init(id: "decline", name: "Don't allow", kind: "reject_once"),
+        .init(id: "cancel", name: "Don't allow and stop", kind: "reject_once"),
+    ]
+
+    private nonisolated static let humanCommandDecisions: [String: Any] = [
+        "accept": "accept",
+        "decline": "decline",
+        "cancel": "cancel",
+    ]
+
+    /// Upper bound on non-reject options built from Codex's `availableDecisions` (reject options are always preserved).
+    public nonisolated static let maxApprovalDecisions = 16
+    /// Matches `AgentPanePermissionCard`'s visible button title limit so persistent amendment rules are never truncated (#2399).
+    public nonisolated static let maxAmendmentLabelCharacters = 90
+
+    /// Builds ordered permission options and exact JSON-RPC `decision` payloads from Codex's `availableDecisions`.
+    /// Falls back to `commandOptions` (or `humanCommandOptions` when `isHumanCommand`) when absent, empty, or containing no valid entries.
+    nonisolated static func approvalChoices(from raw: Any?, allowAmendments: Bool, isHumanCommand: Bool = false) -> (options: [AgentChatPermissionRequest.Option], decisions: [String: Any]) {
+        let fallback = isHumanCommand ? (humanCommandOptions, humanCommandDecisions) : (commandOptions, defaultCommandDecisions)
+        guard let entries = raw as? [Any], !entries.isEmpty else { return fallback }
+        var options: [AgentChatPermissionRequest.Option] = []
+        var decisions: [String: Any] = [:]
+        var used: [String: Int] = [:]
+        var nonRejectCount = 0
+        var rejectCount = 0
+        var seenDecline = false
+        var seenCancel = false
+        func uniqueID(_ base: String) -> String {
+            let count = (used[base] ?? 0) + 1
+            used[base] = count
+            return count == 1 ? base : "\(base).\(count)"
+        }
+        for entry in entries {
+            if let word = entry as? String {
+                switch word {
+                case "accept":
+                    guard !isHumanCommand || !used.keys.contains("accept"), nonRejectCount < Self.maxApprovalDecisions else { continue }
+                    let id = uniqueID("accept")
+                    options.append(.init(id: id, name: "Allow", kind: "allow_once"))
+                    decisions[id] = "accept"
+                    nonRejectCount += 1
+                case "acceptForSession":
+                    guard !isHumanCommand, nonRejectCount < Self.maxApprovalDecisions else { continue }
+                    let id = uniqueID("acceptForSession")
+                    options.append(.init(id: id, name: "Allow for this chat", kind: "allow_always"))
+                    decisions[id] = "acceptForSession"
+                    nonRejectCount += 1
+                case "decline":
+                    guard !seenDecline else { continue }
+                    seenDecline = true
+                    let id = uniqueID("decline")
+                    options.append(.init(id: id, name: "Don't allow", kind: "reject_once"))
+                    decisions[id] = "decline"
+                case "cancel":
+                    guard !seenCancel else { continue }
+                    seenCancel = true
+                    let id = uniqueID("cancel")
+                    options.append(.init(id: id, name: "Don't allow and stop", kind: "reject_once"))
+                    decisions[id] = "cancel"
+                default:
+                    break
+                }
+            } else if allowAmendments, !isHumanCommand, let object = entry as? [String: Any] {
+                if let wrapper = object["acceptWithExecpolicyAmendment"] as? [String: Any],
+                   let prefix = wrapper["execpolicy_amendment"] as? [String], !prefix.isEmpty,
+                   prefix.allSatisfy({ !$0.isEmpty }), nonRejectCount < Self.maxApprovalDecisions {
+                    let rawJoined = prefix.joined(separator: " ")
+                    let label = "Allow and remember \"\(rawJoined)\""
+                    guard AgentChatText.line(rawJoined) == rawJoined, label.count <= Self.maxAmendmentLabelCharacters else { continue }
+                    let id = uniqueID("acceptWithExecpolicyAmendment")
+                    options.append(.init(id: id, name: label, kind: "allow_always"))
+                    decisions[id] = ["acceptWithExecpolicyAmendment": ["execpolicy_amendment": prefix]]
+                    nonRejectCount += 1
+                } else if let wrapper = object["applyNetworkPolicyAmendment"] as? [String: Any],
+                          let rule = wrapper["network_policy_amendment"] as? [String: Any],
+                          let action = rule["action"] as? String, action == "allow" || action == "deny",
+                          let host = rule["host"] as? String, !host.isEmpty {
+                    let isAllow = action == "allow"
+                    guard isAllow ? nonRejectCount < Self.maxApprovalDecisions : rejectCount < Self.maxApprovalDecisions else { continue }
+                    let label = isAllow ? "Always allow \(host)" : "Always deny \(host)"
+                    guard AgentChatText.line(host) == host, label.count <= Self.maxAmendmentLabelCharacters else { continue }
+                    let id = uniqueID("applyNetworkPolicyAmendment")
+                    options.append(.init(id: id, name: label, kind: isAllow ? "allow_always" : "reject_always"))
+                    decisions[id] = ["applyNetworkPolicyAmendment": ["network_policy_amendment": ["action": action, "host": host]]]
+                    if isAllow { nonRejectCount += 1 } else { rejectCount += 1 }
+                }
+            }
+        }
+        guard !options.isEmpty else { return fallback }
+        return (options, decisions)
+    }
+
+    private nonisolated static func isRealBool(_ value: Any) -> Bool {
+        guard let number = value as? NSNumber else { return false }
+        return CFGetTypeID(number as CFTypeRef) == CFBooleanGetTypeID()
+    }
+
+    private nonisolated static func isRealPositiveInt(_ value: Any) -> Bool {
+        guard let number = value as? NSNumber, CFGetTypeID(number as CFTypeRef) != CFBooleanGetTypeID() else { return false }
+        let doubleValue = number.doubleValue
+        return doubleValue.isFinite && doubleValue >= 1 && floor(doubleValue) == doubleValue && doubleValue < Double(Int.max)
+    }
+
+    private nonisolated static func isValidFileSystemEntry(_ raw: Any) -> Bool {
+        guard let entry = raw as? [String: Any],
+              Set(entry.keys).isSubset(of: ["access", "path"]),
+              let access = entry["access"] as? String, ["read", "write", "deny"].contains(access),
+              let path = entry["path"] as? [String: Any],
+              let type = path["type"] as? String else { return false }
+        switch type {
+        case "path":
+            guard Set(path.keys).isSubset(of: ["type", "path"]),
+                  let value = path["path"] as? String, !value.isEmpty else { return false }
+            return true
+        case "glob_pattern":
+            guard Set(path.keys).isSubset(of: ["type", "pattern"]),
+                  let pattern = path["pattern"] as? String, !pattern.isEmpty else { return false }
+            return true
+        case "special":
+            guard Set(path.keys).isSubset(of: ["type", "value"]),
+                  let value = path["value"] as? [String: Any],
+                  Set(value.keys).isSubset(of: ["kind", "subpath"]),
+                  let kind = value["kind"] as? String, !kind.isEmpty else { return false }
+            if let subpath = value["subpath"], !(subpath is NSNull), !(subpath is String) { return false }
+            return true
+        default:
+            return false
+        }
+    }
+
+    /// Keeps only schema-valid keys and element types of a Codex `RequestPermissionProfile`.
+    nonisolated static func sanitizedPermissions(_ raw: Any?) -> [String: Any]? {
+        guard let dict = raw as? [String: Any] else { return nil }
+        var out: [String: Any] = [:]
+        if let network = dict["network"] as? [String: Any],
+           let rawEnabled = network["enabled"], isRealBool(rawEnabled),
+           (rawEnabled as? Bool) == true {
+            out["network"] = ["enabled": true]
+        }
+        if let fs = dict["fileSystem"] as? [String: Any] {
+            var cleanFS: [String: Any] = [:]
+            for key in ["read", "write"] {
+                if let list = fs[key] as? [Any], !list.isEmpty,
+                   let strings = list as? [String], strings.allSatisfy({ !$0.isEmpty }) {
+                    cleanFS[key] = strings
+                }
+            }
+            if let entries = fs["entries"] as? [Any], !entries.isEmpty,
+               entries.allSatisfy(isValidFileSystemEntry) {
+                cleanFS["entries"] = entries
+            }
+            if let rawDepth = fs["globScanMaxDepth"], isRealPositiveInt(rawDepth),
+               let depth = (rawDepth as? NSNumber)?.intValue {
+                cleanFS["globScanMaxDepth"] = depth
+            }
+            if cleanFS["read"] != nil || cleanFS["write"] != nil || cleanFS["entries"] != nil {
+                out["fileSystem"] = cleanFS
+            }
+        }
+        return out.isEmpty ? nil : out
+    }
+
+    private nonisolated static func permissionsTitle(_ granted: [String: Any]) -> String {
+        let wantsNetwork = ((granted["network"] as? [String: Any])?["enabled"] as? Bool) == true
+        let wantsFiles = granted["fileSystem"] != nil
+        switch (wantsFiles, wantsNetwork) {
+        case (true, true): return "Allow file and network access"
+        case (false, true): return "Allow network access"
+        case (true, false): return "Allow file access"
+        case (false, false): return "More access"
+        }
+    }
+
+    private func ask(id: AgentJSON, kind: PermissionKind, call: AgentChatToolCall, options: [AgentChatPermissionRequest.Option],
+                     decisions: [String: Any]? = nil, grantedPermissions: [String: Any]? = nil) {
+        let decisionMap = decisions ?? Dictionary(uniqueKeysWithValues: options.map { ($0.id, $0.id as Any) })
         guard permissions.count < Self.maxPendingPermissions else {  // (#1716)
-            reply((id, kind, [], call.id), .cancelled)
+            reply(PendingPermission(id: id, kind: kind, decisions: [:], item: call.id, grantedPermissions: nil), .cancelled)
             return
         }
         let key = "perm-\(askRun)-\(nextPermission)"
         nextPermission += 1
-        permissions[key] = (id, kind, Set(options.map(\.id)), call.id)
+        permissions[key] = PendingPermission(id: id, kind: kind, decisions: decisionMap, item: call.id, grantedPermissions: grantedPermissions)
         continuation.yield(.permissionRequest(AgentChatPermissionRequest(id: key, toolCall: call, options: options)))
     }
 }
