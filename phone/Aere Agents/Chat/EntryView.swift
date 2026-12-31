@@ -411,17 +411,11 @@ struct Bubble: View {
     }
 
     var body: some View {
-        let safeReply: AgentMessageReply?
-        let shownBody: String
-        if hasWireEnvelope {
-            let resolved = AgentMessageReply.resolveForDisplay(text: text, replyTo: replyTo)
-            safeReply = resolved.reply
-            shownBody = resolved.body
-        } else {
-            let safe = replyTo?.sanitized()
-            safeReply = safe?.excerpt.isEmpty == false ? safe : nil
-            shownBody = text
-        }
+        let resolved: (reply: AgentMessageReply?, body: String) = hasWireEnvelope
+            ? AgentMessageReply.resolveForDisplay(text: text, replyTo: replyTo)
+            : (replyTo.flatMap { let safe = $0.sanitized(); return safe.excerpt.isEmpty ? nil : safe }, text)
+        let safeReply = resolved.reply
+        let shownBody = resolved.body
         let canJump = isTargetAvailable ?? (safeReply?.isNavigable ?? false)
         let hasBubbleContent = !shownBody.isEmpty || !note.isEmpty
         let folded = PhoneText.folded(shownBody)
