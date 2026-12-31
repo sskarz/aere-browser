@@ -355,7 +355,7 @@ enum RemoteHostActions {
     static func answerAlwaysInProject(requestID: String, in chat: AgentPaneChat, isPhone: Bool) -> String? {
         guard let waiting = chat.pendingPermission, waiting.id == requestID else { return notWaiting }
         guard mayOfferAlwaysInProject(waiting, in: chat),
-              ProjectCoordinator.allowInProject(requestID: requestID, in: chat) else {
+              ProjectCoordinator.allowInProject(requestID: requestID, in: chat, phoneScoped: isPhone) else {
             return isPhone ? RemotePhoneLimits.onlyOnTheMac : notWaiting
         }
         return nil

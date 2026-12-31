@@ -1510,8 +1510,8 @@ extension AgentPaneE2ETests {
     }
 
     /// Exercises real `.answer` and `.card` wire routes from a simulated phone for eligible and refused
-    /// "Always allow in this project" requests (cut input, oversized projection, external cwd/named folder,
-    /// stale IDs, and mismatched project cards).
+    /// "Always allow in this project" requests (cut input, external cwd/named folder, stale IDs, and
+    /// mismatched project cards). Oversized projection is verified in `RemoteHostUnitTests`.
     func testPhoneAlwaysAllowWireRoutesEnforceEligibilityAndSafety() async throws {
         let (rig, controller, _, space, coordinator, _) = try await machinesRig()
         let phone = Phone()

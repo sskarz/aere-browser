@@ -643,5 +643,53 @@ final class RemoteHostUnitTests: XCTestCase {
         XCTAssertEqual(RemoteHostActions.answerAlwaysInProject(requestID: "bad-plain", in: plainChat, isPhone: true), RemotePhoneLimits.onlyOnTheMac)
         XCTAssertEqual(plainChat.pendingPermission?.id, "bad-plain")
         XCTAssertTrue(plainClient.recorded.isEmpty)
+
+        // Regression: phone-created command rules recheck resolved project/thread roots on every reuse.
+        // If a symlink pointed inside at approval time and is retargeted outside afterwards, standingAnswer must refuse.
+        let insideTarget = tempDir.appendingPathComponent("inside-target", isDirectory: true)
+        try FileManager.default.createDirectory(at: insideTarget, withIntermediateDirectories: true)
+        let retargetCwd = tempDir.appendingPathComponent("retarget-cwd")
+        try FileManager.default.createSymbolicLink(at: retargetCwd, withDestinationURL: insideTarget)
+        let retargetNamed = tempDir.appendingPathComponent("retarget-named")
+        try FileManager.default.createSymbolicLink(at: retargetNamed, withDestinationURL: insideTarget)
+
+        let (retargetCwdChat, _) = await makeRunningChat()
+        let retargetCwdReq = AgentChatPermissionRequest(id: "rt-cwd",
+                                                        toolCall: AgentChatToolCall(id: "rtc", title: "ls", kind: "execute", status: .pending,
+                                                                                    detail: "{\"CommandLine\":\"ls\",\"cwd\":\"\(retargetCwd.path)\"}"),
+                                                        options: options)
+        retargetCwdChat.handle(.permissionRequest(retargetCwdReq))
+        XCTAssertTrue(RemoteHostActions.mayOfferAlwaysInProject(retargetCwdReq, in: retargetCwdChat))
+        XCTAssertNil(RemoteHostActions.answerAlwaysInProject(requestID: "rt-cwd", in: retargetCwdChat, isPhone: true))
+        let cwdRule = "execute:ls" + ProjectCoordinator.folderSeparator + retargetCwd.path
+        XCTAssertTrue(ProjectCoordinator.phoneScopedRules(in: project.id).contains(cwdRule))
+        XCTAssertEqual(ProjectCoordinator.standingAnswer(for: retargetCwdReq, in: retargetCwdChat), "allow")
+
+        let (retargetNamedChat, _) = await makeRunningChat()
+        let retargetNamedReq = AgentChatPermissionRequest(id: "rt-named",
+                                                          toolCall: AgentChatToolCall(id: "rtn", title: "cd link && ls", kind: "execute", status: .pending,
+                                                                                      detail: "{\"command\":\"cd \(retargetNamed.path) && ls\"}"),
+                                                          options: options)
+        retargetNamedChat.handle(.permissionRequest(retargetNamedReq))
+        XCTAssertTrue(RemoteHostActions.mayOfferAlwaysInProject(retargetNamedReq, in: retargetNamedChat))
+        XCTAssertNil(RemoteHostActions.answerAlwaysInProject(requestID: "rt-named", in: retargetNamedChat, isPhone: true))
+        XCTAssertEqual(ProjectCoordinator.standingAnswer(for: retargetNamedReq, in: retargetNamedChat), "allow")
+
+        // Retarget both symlinks outside the project root after approval.
+        try FileManager.default.removeItem(at: retargetCwd)
+        try FileManager.default.createSymbolicLink(at: retargetCwd, withDestinationURL: outsideDir)
+        try FileManager.default.removeItem(at: retargetNamed)
+        try FileManager.default.createSymbolicLink(at: retargetNamed, withDestinationURL: outsideDir)
+
+        XCTAssertNil(ProjectCoordinator.standingAnswer(for: retargetCwdReq, in: retargetCwdChat),
+                     "retargeted cwd symlink must not auto-approve outside project roots")
+        XCTAssertFalse(RemoteHostActions.mayOfferAlwaysInProject(retargetCwdReq, in: retargetCwdChat))
+        XCTAssertNil(ProjectCoordinator.standingAnswer(for: retargetNamedReq, in: retargetNamedChat),
+                     "retargeted named-folder symlink must not auto-approve outside project roots")
+        XCTAssertFalse(RemoteHostActions.mayOfferAlwaysInProject(retargetNamedReq, in: retargetNamedChat))
+
+        // Revoking removes the rule from phoneScopedRules as well.
+        ProjectCoordinator.revoke(cwdRule, in: project.id)
+        XCTAssertFalse(ProjectCoordinator.phoneScopedRules(in: project.id).contains(cwdRule))
     }
 }
