@@ -4101,6 +4101,8 @@ final class AgentPaneChat {
     private func finishStartupOverrides(_ outcome: StartupOverrideOutcome) {
         guard startupOverrideOutcome == nil else { return }
         startupOverrideOutcome = outcome
+        // Clear transient startup intent once settled so subsequent wakes and user chip edits use persisted choices.
+        startupOverrides = nil
         let waiters = startupOverrideWaiters
         startupOverrideWaiters = []
         for waiter in waiters { waiter(outcome) }
@@ -5109,7 +5111,9 @@ final class AgentPaneChat {
     }
 
     /// Applies and confirms explicit MCP `start_thread(model?, effort?)` overrides against the live session before
-    /// reporting success or releasing the thread's first message. Never silently falls back on refusal or mismatch.
+    /// reporting success or releasing the thread's first message. Preserves project effort defaults when only `model`
+    /// is overridden, rechecks session generation across awaits, verifies the final config snapshot still matches
+    /// requested overrides, and clears transient startup intent once settled.
     private func applyExplicitStartupOverrides(_ overrides: ExplicitStartupOverrides,
                                                in initialOptions: [AgentChatConfigOption],
                                                modeDefault: (String, String)?,
@@ -5119,6 +5123,14 @@ final class AgentPaneChat {
         func fail(_ reason: String) {
             finishStartupOverrides(.refused(reason))
             onChange?(.options)
+        }
+        func stillValid() -> Bool {
+            guard clientGeneration == generation, phase != .closed, !hasFailed else { return false }
+            if let expected = overrides.expectedGeneration, expected != AgentPaneOptionsMemory.generation(for: choice.kind) {
+                return false
+            }
+            return !AgentPaneSignInMemory.signedOutInSettings.contains(choice.kind)
+                && !RemoteHostOptions.explicitlySignedOut.contains(choice.kind)
         }
         guard clientGeneration == generation, phase != .closed, !hasFailed else {
             return fail("The chat stopped before confirming its startup model/effort overrides.")
@@ -5132,14 +5144,16 @@ final class AgentPaneChat {
         }
         var liveOptions = initialOptions
         let kind = choice.kind
+        let targetModel = overrides.model ?? overrides.effortTargetModel
 
-        if let modelToUse = overrides.model ?? overrides.effortTargetModel {
+        if let modelToUse = targetModel {
             guard let modelOpt = liveOptions.first(where: \.isModel),
                   AgentPaneOptionsMemory.isValid(modelToUse, for: modelOpt) else {
                 return fail("\(choice.displayName) did not advertise target model \"\(AgentAttentionCaption.singleLine(modelToUse, limit: 80))\".")
             }
             if modelOpt.currentValue != modelToUse {
                 guard let updated = try? await client.setConfigOption(modelOpt.id, value: modelToUse),
+                      stillValid(),
                       !updated.isEmpty,
                       updated.first(where: { $0.id == modelOpt.id })?.currentValue == modelToUse else {
                     return fail("\(choice.displayName) refused target model \"\(AgentAttentionCaption.singleLine(modelToUse, limit: 80))\".")
@@ -5148,26 +5162,41 @@ final class AgentPaneChat {
                 configOptions = updated
                 AgentPaneOptionsMemory.remember(updated, for: kind, asDefaults: false, expectedGeneration: optionsGeneration)
             }
-            guard clientGeneration == generation, phase != .closed, !hasFailed else {
-                return fail("The chat stopped while switching to target model.")
+            guard stillValid() else {
+                return fail("The chat stopped or harness options changed while switching to target model.")
             }
         }
 
         let confirmedModel = liveOptions.first(where: \.isModel)?.currentValue
         if let requestedEffort = overrides.effort {
-            guard let targetModel = overrides.effortTargetModel, !targetModel.isEmpty, confirmedModel == targetModel else {
+            guard let expectedModel = overrides.effortTargetModel, !expectedModel.isEmpty, confirmedModel == expectedModel else {
                 return fail("\(choice.displayName) started on a different model than effort \"\(AgentAttentionCaption.singleLine(requestedEffort, limit: 80))\" was validated for.")
             }
             guard let effortOpt = liveOptions.first(where: \.isEffort),
                   AgentPaneOptionsMemory.isValid(requestedEffort, for: effortOpt) else {
-                return fail("\(choice.displayName) model \"\(AgentAttentionCaption.singleLine(targetModel, limit: 80))\" did not advertise requested effort \"\(AgentAttentionCaption.singleLine(requestedEffort, limit: 80))\".")
+                return fail("\(choice.displayName) model \"\(AgentAttentionCaption.singleLine(expectedModel, limit: 80))\" did not advertise requested effort \"\(AgentAttentionCaption.singleLine(requestedEffort, limit: 80))\".")
             }
             if effortOpt.currentValue != requestedEffort {
                 guard let afterEffort = try? await client.setConfigOption(effortOpt.id, value: requestedEffort),
+                      stillValid(),
                       !afterEffort.isEmpty,
                       afterEffort.first(where: { $0.id == effortOpt.id })?.currentValue == requestedEffort else {
-                    return fail("\(choice.displayName) refused requested effort \"\(AgentAttentionCaption.singleLine(requestedEffort, limit: 80))\" on model \"\(AgentAttentionCaption.singleLine(targetModel, limit: 80))\".")
+                    return fail("\(choice.displayName) refused requested effort \"\(AgentAttentionCaption.singleLine(requestedEffort, limit: 80))\" on model \"\(AgentAttentionCaption.singleLine(expectedModel, limit: 80))\".")
                 }
+                liveOptions = afterEffort
+                configOptions = afterEffort
+                AgentPaneOptionsMemory.remember(afterEffort, for: kind, asDefaults: false, expectedGeneration: optionsGeneration)
+            }
+        } else if let projectSpaceID, let confirmedModel,
+                  let effortOpt = liveOptions.first(where: \.isEffort),
+                  let defaultEffort = ProjectModels.effort(for: .thread, kind, model: confirmedModel, in: projectSpaceID, from: effortOpt),
+                  effortOpt.currentValue != defaultEffort {
+            // Preserve the project's configured effort default for the overridden model when effort wasn't explicitly set.
+            guard let afterEffort = try? await client.setConfigOption(effortOpt.id, value: defaultEffort),
+                  stillValid() else {
+                return fail("The chat stopped or harness options changed while applying project default effort.")
+            }
+            if !afterEffort.isEmpty {
                 liveOptions = afterEffort
                 configOptions = afterEffort
                 AgentPaneOptionsMemory.remember(afterEffort, for: kind, asDefaults: false, expectedGeneration: optionsGeneration)
@@ -5176,16 +5205,35 @@ final class AgentPaneChat {
 
         // Preserve default permission mode on newly started threads even when explicit model/effort overrides are set.
         if let modeDefault, let modeID,
-           liveOptions.first(where: { $0.id == modeID })?.currentValue != modeDefault.1,
-           let afterMode = try? await client.setConfigOption(modeDefault.0, value: modeDefault.1),
-           !afterMode.isEmpty {
-            configOptions = afterMode
-            AgentPaneOptionsMemory.remember(afterMode, for: kind, asDefaults: false, expectedGeneration: optionsGeneration)
+           liveOptions.first(where: { $0.id == modeID })?.currentValue != modeDefault.1 {
+            guard let afterMode = try? await client.setConfigOption(modeDefault.0, value: modeDefault.1),
+                  stillValid() else {
+                return fail("The chat stopped or harness options changed while applying default permission mode.")
+            }
+            if !afterMode.isEmpty {
+                liveOptions = afterMode
+                configOptions = afterMode
+                AgentPaneOptionsMemory.remember(afterMode, for: kind, asDefaults: false, expectedGeneration: optionsGeneration)
+            }
         }
+
+        // Final snapshot verification before persisting or releasing the first task.
+        guard stillValid() else {
+            return fail("The chat stopped or harness options changed before confirming startup overrides.")
+        }
+        let finalModel = liveOptions.first(where: \.isModel)?.currentValue
+        if let modelToVerify = targetModel, finalModel != modelToVerify {
+            return fail("\(choice.displayName) did not stay on target model \"\(AgentAttentionCaption.singleLine(modelToVerify, limit: 80))\".")
+        }
+        if let requestedEffort = overrides.effort,
+           liveOptions.first(where: \.isEffort)?.currentValue != requestedEffort {
+            return fail("\(choice.displayName) did not stay on requested effort \"\(AgentAttentionCaption.singleLine(requestedEffort, limit: 80))\".")
+        }
+
         keepMode()
         if let requestedModel = overrides.model { setPickedModel(requestedModel) }
-        if let requestedEffort = overrides.effort, let confirmedModel {
-            setPickedEffort(requestedEffort, forModel: confirmedModel)
+        if let requestedEffort = overrides.effort, let finalModel {
+            setPickedEffort(requestedEffort, forModel: finalModel)
         }
         finishStartupOverrides(.confirmed(model: overrides.model, effort: overrides.effort))
         onChange?(.options)

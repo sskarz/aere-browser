@@ -1098,4 +1098,231 @@ extension AgentPaneUnitTests {
         XCTAssertTrue(saved, "ordinary project thread effort chip should keep existing keeps: true behavior")
         XCTAssertNil(ordinary.pickedEffort)
     }
+
+    // Re-review P1 #1: thread-ID lookup runs ONLY after override confirmation and single delivery, with cleanup on failure.
+    func testFinalizeStartedThreadConfirmsDeliversOnceThenNumbers() async {
+        final class StubConfigClient: AgentChatClient, @unchecked Sendable {
+            let (events, continuation) = AsyncStream<AgentChatEvent>.makeStream()
+            let sendsTurnEnded = false
+            var handler: (String, String) -> [AgentChatConfigOption]
+            init(handler: @escaping (String, String) -> [AgentChatConfigOption]) { self.handler = handler }
+            func start() async throws -> AgentChatAgentInfo { .init(name: "stub", version: nil, acceptsImages: false, acceptsEmbeddedContext: false) }
+            func newSession(_ options: AgentChatSessionOptions) async throws -> String { "s" }
+            func prompt(_ content: [AgentChatContent]) async throws -> AgentChatStopReason { .endTurn }
+            func respond(to requestID: String, with answer: AgentChatPermissionAnswer) async {}
+            func setConfigOption(_ id: String, value: String) async throws -> [AgentChatConfigOption] { handler(id, value) }
+            func cancel() async {}
+            func close() async { continuation.finish() }
+        }
+
+        let modelOpt = AgentChatConfigOption(id: "model", name: "Model", category: "model", currentValue: "m-one", choices: [
+            .init(value: "m-one", name: "One"), .init(value: "m-two", name: "Two"),
+        ])
+        let switchedModel = AgentChatConfigOption(id: "model", name: "Model", category: "model", currentValue: "m-two", choices: modelOpt.choices)
+        let choice = AgentPaneAgentChoice(kind: .codex, displayName: "Codex", isAvailable: true, unavailableReason: nil, models: [])
+        let folder = FileManager.default.temporaryDirectory
+        let projectID = UUID()
+
+        // Happy path: unnumbered started chat confirms override, delivers task ONCE, then receives a real `tN` thread ID.
+        let thread = AgentPaneChat(choice: choice, workplace: .sameFolder(folder), isProjectChat: true)
+        thread.projectSpaceID = projectID
+        thread.startupOverrides = ExplicitStartupOverrides(model: "m-two", effort: nil, effortTargetModel: nil)
+        XCTAssertNil(ProjectSpaces.threadID(of: thread), "starts unnumbered when firstMessage is deferred")
+        var cleanedUp = false
+        let finalizeTask = Task { @MainActor in
+            await ProjectMCPTools.finalizeStartedThread(
+                thread,
+                hasOverrides: true,
+                forward: nil,
+                deferredMessage: ("Run the audit", "the coordinator"),
+                cleanup: { cleanedUp = true }
+            )
+        }
+        thread.becomeReadyForTests(StubConfigClient { id, _ in id == "model" ? [switchedModel] : [modelOpt] })
+        thread.handle(.configOptions([modelOpt]))
+        let result = await finalizeTask.value
+        guard case .success(let finalized) = result else {
+            return XCTFail("Expected override finalization to succeed, got: \(result)")
+        }
+        XCTAssertFalse(cleanedUp)
+        XCTAssertTrue(finalized.id.hasPrefix("t"), "expected assigned thread ID like t1, got: \(finalized.id)")
+        XCTAssertEqual(finalized.confirmedModel, "m-two")
+        XCTAssertNil(thread.startupOverrides, "transient startupOverrides must be cleared after confirmation")
+        XCTAssertEqual(thread.pickedModel, "m-two")
+        let deliveredCount = thread.entries.filter { if case .user(let text, _) = $0.kind { text == "Run the audit" } else { false } }.count
+            + thread.queuedMessages.filter { $0.text == "Run the audit" }.count
+        XCTAssertEqual(deliveredCount, 1, "deferred task must be delivered exactly once")
+
+        // Failure path: refused override cleans up chat and never numbers or delivers the task.
+        let refusedThread = AgentPaneChat(choice: choice, workplace: .sameFolder(folder), isProjectChat: true)
+        refusedThread.projectSpaceID = projectID
+        refusedThread.startupOverrides = ExplicitStartupOverrides(model: "m-two", effort: nil, effortTargetModel: nil)
+        var refusedCleanedUp = false
+        let refusedTask = Task { @MainActor in
+            await ProjectMCPTools.finalizeStartedThread(
+                refusedThread,
+                hasOverrides: true,
+                forward: nil,
+                deferredMessage: ("Never send this", "the coordinator"),
+                cleanup: { refusedCleanedUp = true }
+            )
+        }
+        refusedThread.becomeReadyForTests(StubConfigClient { _, _ in [modelOpt] })
+        refusedThread.handle(.configOptions([modelOpt]))
+        if case .failure = await refusedTask.value {
+            XCTAssertTrue(refusedCleanedUp)
+            XCTAssertNil(ProjectSpaces.threadID(of: refusedThread))
+            XCTAssertNil(refusedThread.startupOverrides, "transient startupOverrides must be cleared after refusal")
+            XCTAssertTrue(refusedThread.entries.isEmpty)
+        } else {
+            XCTFail("Expected refused override finalization to fail and clean up")
+        }
+    }
+
+    // Re-review P1 #2: prior-run persisted snapshots, unknown availability, and stale per-model efforts fail closed.
+    func testLiveCapabilityFreshnessRejectsPersistedAndStaleEffortObservations() {
+        let prevKinds = ProjectSpaces.availableKinds
+        defer {
+            ProjectSpaces.availableKinds = prevKinds
+            AgentPaneOptionsMemory.clear()
+            ProjectModels.resetForTests()
+            RemoteHostOptions.resetForTests()
+            AgentPaneSignInMemory.clear()
+        }
+        let project = UUID()
+        let acpModels = AgentChatConfigOption(id: "model", name: "Model", category: "model", currentValue: "acp-a", choices: [
+            .init(value: "acp-a", name: "ACP A"),
+            .init(value: "acp-b", name: "ACP B"),
+        ])
+        let acpEffortA = AgentChatConfigOption(id: "thought", name: "Thinking", category: "thought_level", currentValue: "low", choices: [
+            .init(value: "low", name: "Low"), .init(value: "high", name: "High"),
+        ])
+        let acpModelsB = AgentChatConfigOption(id: "model", name: "Model", category: "model", currentValue: "acp-b", choices: acpModels.choices)
+        let acpEffortB = AgentChatConfigOption(id: "thought", name: "Thinking", category: "thought_level", currentValue: "mid", choices: [
+            .init(value: "mid", name: "Mid"),
+        ])
+
+        // Populate in-process observations for both acp-a and acp-b.
+        AgentPaneOptionsMemory.remember([acpModels, acpEffortA], for: .claude)
+        AgentPaneOptionsMemory.remember([acpModelsB, acpEffortB], for: .claude, asDefaults: false)
+
+        // Unknown availability (`availableKinds == nil`) fails closed even with fresh live snapshots.
+        ProjectSpaces.availableKinds = nil
+        XCTAssertTrue(ProjectMCPTools.liveModelsSection().contains("availability has not been checked"))
+        if case .success = ProjectMCPTools.validateThreadModelAndEffort(kind: .claude, model: "acp-a", effort: nil, in: project) {
+            XCTFail("Expected unknown harness availability to fail closed")
+        }
+
+        // Availability known, stale per-model effort observation for `acp-b` fails closed even while model list is fresh.
+        ProjectSpaces.availableKinds = [.claude]
+        AgentPaneOptionsMemory.setLiveTimestampForTests(.distantPast, for: .claude, model: "acp-b")
+        let listing = ProjectMCPTools.listThreads(in: project, includeModels: true)
+        XCTAssertTrue(listing.contains("acp-a (ACP A) · efforts: low, high"))
+        XCTAssertTrue(listing.contains("acp-b (ACP B) · efforts unknown"))
+        if case .success = ProjectMCPTools.validateThreadModelAndEffort(kind: .claude, model: "acp-b", effort: "mid", in: project) {
+            XCTFail("Expected stale per-model effort observation to fail closed")
+        }
+
+        // Simulated restart (persisted defaults still fresh within TTL, in-process live snapshots empty) fails closed.
+        AgentPaneOptionsMemory.dropLiveSnapshotsForTests()
+        XCTAssertFalse(AgentPaneOptionsMemory.isStale(for: .claude), "persisted defaults are still within TTL")
+        XCTAssertTrue(ProjectMCPTools.liveModelsSection().contains("no fresh live models"))
+        if case .success = ProjectMCPTools.validateThreadModelAndEffort(kind: .claude, model: "acp-a", effort: nil, in: project) {
+            XCTFail("Expected persisted prior-run snapshot to fail closed without in-process live observation")
+        }
+    }
+
+    // Re-review P2 #3 & P2 #4: startupOverrides clears after confirmation so later user model picks stick,
+    // model-only override preserves project effort default, and final snapshot drift fails closed.
+    func testStartupOverridesClearAfterConfirmApplyProjectEffortAndVerifyFinalSnapshot() async {
+        final class StubConfigClient: AgentChatClient, @unchecked Sendable {
+            let (events, continuation) = AsyncStream<AgentChatEvent>.makeStream()
+            let sendsTurnEnded = false
+            var calls: [(String, String)] = []
+            var handler: (String, String) -> [AgentChatConfigOption]
+            init(handler: @escaping (String, String) -> [AgentChatConfigOption]) { self.handler = handler }
+            func start() async throws -> AgentChatAgentInfo { .init(name: "stub", version: nil, acceptsImages: false, acceptsEmbeddedContext: false) }
+            func newSession(_ options: AgentChatSessionOptions) async throws -> String { "s" }
+            func prompt(_ content: [AgentChatContent]) async throws -> AgentChatStopReason { .endTurn }
+            func respond(to requestID: String, with answer: AgentChatPermissionAnswer) async {}
+            func setConfigOption(_ id: String, value: String) async throws -> [AgentChatConfigOption] {
+                calls.append((id, value))
+                return handler(id, value)
+            }
+            func cancel() async {}
+            func close() async { continuation.finish() }
+        }
+
+        let project = UUID()
+        defer {
+            ProjectModels.resetForTests()
+            AgentPaneOptionsMemory.clear()
+        }
+        let modelOpt = AgentChatConfigOption(id: "model", name: "Model", category: "model", currentValue: "m-one", choices: [
+            .init(value: "m-one", name: "One"), .init(value: "m-two", name: "Two"),
+        ])
+        let modelTwo = AgentChatConfigOption(id: "model", name: "Model", category: "model", currentValue: "m-two", choices: modelOpt.choices)
+        let effortOpt = AgentChatConfigOption(id: "effort", name: "Effort", category: "thought_level", currentValue: "e-a", choices: [
+            .init(value: "e-a", name: "A"), .init(value: "e-b", name: "B"),
+        ])
+        let effortB = AgentChatConfigOption(id: "effort", name: "Effort", category: "thought_level", currentValue: "e-b", choices: effortOpt.choices)
+        let choice = AgentPaneAgentChoice(kind: .codex, displayName: "Codex", isAvailable: true, unavailableReason: nil, models: [])
+        let folder = FileManager.default.temporaryDirectory
+
+        // 1. Model-only override preserves configured project effort default (`e-b` on `m-two`),
+        //    clears `startupOverrides`, and allows a subsequent user model pick to stick.
+        ProjectModels.pickEffort("e-b", for: .thread, .codex, model: "m-two", in: project)
+        let chat = AgentPaneChat(choice: choice, workplace: .sameFolder(folder), isProjectChat: true)
+        chat.projectSpaceID = project
+        chat.startupOverrides = ExplicitStartupOverrides(model: "m-two", effort: nil, effortTargetModel: nil)
+        let client = StubConfigClient { id, value in
+            switch (id, value) {
+            case ("model", "m-two"): [modelTwo, effortOpt]
+            case ("effort", "e-b"): [modelTwo, effortB]
+            case ("model", "m-one"): [modelOpt, effortOpt]
+            default: [modelTwo, effortB]
+            }
+        }
+        chat.becomeReadyForTests(client)
+        chat.handle(.configOptions([modelOpt, effortOpt]))
+        let outcome = await chat.waitForStartupOverrides(timeout: .seconds(2))
+        XCTAssertEqual(outcome, .confirmed(model: "m-two", effort: nil))
+        XCTAssertNil(chat.startupOverrides, "startupOverrides must be cleared once confirmed")
+        XCTAssertEqual(chat.pickedModel, "m-two")
+        XCTAssertTrue(client.calls.contains { $0.0 == "effort" && $0.1 == "e-b" }, "model-only override must apply project effort default")
+
+        // User changes model chip to `m-one`; the choice sticks and simulates cleanly across reopen.
+        chat.setOption("model", value: "m-one")
+        XCTAssertEqual(chat.pickedModel, "m-one")
+        let reopened = AgentPaneChat(choice: choice, workplace: .sameFolder(folder), isProjectChat: true)
+        reopened.projectSpaceID = project
+        reopened.pickedModel = chat.pickedModel
+        XCTAssertNil(reopened.startupOverrides)
+        XCTAssertEqual(reopened.pickedModel, "m-one")
+
+        // 2. Final snapshot drift: mode switch silently resets model back to `m-one` -> `.refused`, nothing persisted.
+        let modeOpt = AgentChatConfigOption(id: "mode", name: "Mode", category: "mode", currentValue: "plan", choices: [
+            .init(value: "plan", name: "Plan"), .init(value: "ask", name: "Ask"),
+        ])
+        let modeAsk = AgentChatConfigOption(id: "mode", name: "Mode", category: "mode", currentValue: "ask", choices: modeOpt.choices)
+        let driftChat = AgentPaneChat(choice: choice, workplace: .sameFolder(folder), isProjectChat: true)
+        driftChat.projectSpaceID = project
+        driftChat.startupOverrides = ExplicitStartupOverrides(model: "m-two", effort: "e-b", effortTargetModel: "m-two")
+        driftChat.becomeReadyForTests(StubConfigClient { id, value in
+            switch (id, value) {
+            case ("model", "m-two"): [modelTwo, effortOpt, modeOpt]
+            case ("effort", "e-b"): [modelTwo, effortB, modeOpt]
+            default: [modelOpt, effortB, modeAsk] // model drifted back to m-one!
+            }
+        })
+        driftChat.handle(.configOptions([modelOpt, effortOpt, modeOpt]))
+        if case .refused(let why) = await driftChat.waitForStartupOverrides(timeout: .seconds(2)) {
+            XCTAssertTrue(why.contains("did not stay on target model"))
+        } else {
+            XCTFail("Expected final snapshot drift to fail closed")
+        }
+        XCTAssertNil(driftChat.startupOverrides)
+        XCTAssertNil(driftChat.pickedModel)
+        XCTAssertNil(driftChat.pickedEffort)
+    }
 }

@@ -489,29 +489,34 @@ enum ProjectMCPTools {
         return head + "\n" + AgentBridgeFormat.untrusted(lines.joined(separator: "\n")) + modelsSuffix
     }
 
-    /// Returns the harness's fresh, live model option if and only if `kind` is ready, signed in, and non-stale.
+    /// Returns the harness's in-process live model option if and only if availability is known and `kind` is ready,
+    /// signed in, and freshly observed in THIS app run (never accepts persisted snapshots from earlier launches).
     static func liveModelOption(for kind: AgentPaneAgentKind,
                                 ttl: TimeInterval = AgentPaneOptionsMemory.defaultStaleAfter,
                                 now: Date = Date()) -> AgentChatConfigOption? {
-        if let available = ProjectSpaces.availableKinds, !available.contains(kind) { return nil }
-        guard !AgentPaneSignInMemory.signedOutInSettings.contains(kind),
+        guard let available = ProjectSpaces.availableKinds, available.contains(kind),
+              !AgentPaneSignInMemory.signedOutInSettings.contains(kind),
               !RemoteHostOptions.explicitlySignedOut.contains(kind),
-              !AgentPaneOptionsMemory.isStale(for: kind, olderThan: ttl, now: now),
-              let modelOption = AgentPaneOptionsMemory.last(for: kind).first(where: \.isModel),
+              let live = AgentPaneOptionsMemory.liveOptions(for: kind, olderThan: ttl, now: now),
+              let modelOption = live.first(where: \.isModel),
               !modelOption.choices.isEmpty else { return nil }
         return modelOption
     }
 
-    /// Returns the live effort option for an exact, positively identified `modelID` in `modelOption`.
-    /// Never falls back to an unrelated model's base effort option.
+    /// Returns the in-process live effort option for an exact, positively identified `modelID` in `modelOption`.
+    /// Per-model effort observations are independently checked for current-process freshness and generation.
+    /// Never falls back to persisted observations or an unrelated model's base effort option.
     static func liveEffortOption(for kind: AgentPaneAgentKind, model modelID: String,
-                                 in modelOption: AgentChatConfigOption) -> (option: AgentChatConfigOption?, explicitlyNone: Bool) {
+                                 in modelOption: AgentChatConfigOption,
+                                 ttl: TimeInterval = AgentPaneOptionsMemory.defaultStaleAfter,
+                                 now: Date = Date()) -> (option: AgentChatConfigOption?, explicitlyNone: Bool) {
         guard let choice = modelOption.choices.first(where: { $0.value == modelID }) else {
             return (nil, false)
         }
+        let live = AgentPaneOptionsMemory.liveOptions(for: kind, olderThan: ttl, now: now)
         if let supported = choice.supportedEfforts {
             guard !supported.isEmpty else { return (nil, true) }
-            let base = AgentPaneOptionsMemory.last(for: kind).first(where: \.isEffort)
+            let base = live?.first(where: \.isEffort)
             let defaultVal = choice.defaultEffort.flatMap { def in supported.contains { $0.value == def } ? def : nil } ?? supported[0].value
             let opt = AgentChatConfigOption(
                 id: base?.id ?? CodexAppServerClient.effortOptionID,
@@ -522,12 +527,12 @@ enum ProjectMCPTools {
             )
             return (opt, false)
         }
-        if let recorded = AgentPaneOptionsMemory.observedEffort(for: kind, model: modelID) {
+        if let recorded = AgentPaneOptionsMemory.liveObservedEffort(for: kind, model: modelID, olderThan: ttl, now: now) {
             guard let opt = recorded, !opt.choices.isEmpty else { return (nil, true) }
             return (opt, false)
         }
         if !modelOption.currentValue.isEmpty, modelID == modelOption.currentValue,
-           let base = AgentPaneOptionsMemory.last(for: kind).first(where: \.isEffort), !base.choices.isEmpty {
+           let base = live?.first(where: \.isEffort), !base.choices.isEmpty {
             return (base, false)
         }
         return (nil, false)
@@ -536,14 +541,12 @@ enum ProjectMCPTools {
     /// Live models and per-model effort choices advertised by installed/ready, signed-in, fresh harnesses (zero hardcoding).
     static func liveModelsSection(ttl: TimeInterval = AgentPaneOptionsMemory.defaultStaleAfter,
                                   now: Date = Date()) -> String {
-        let kinds: [AgentPaneAgentKind]
-        if let available = ProjectSpaces.availableKinds {
-            kinds = AgentPaneAgentKind.allCases.filter { available.contains($0) }
-        } else {
-            kinds = AgentPaneAgentKind.allCases.filter { liveModelOption(for: $0, ttl: ttl, now: now) != nil }
+        guard let available = ProjectSpaces.availableKinds else {
+            return "Live models: none known yet (harness availability has not been checked in this session)."
         }
+        let kinds = AgentPaneAgentKind.allCases.filter { available.contains($0) }
         guard !kinds.isEmpty else {
-            return "Live models: none known yet (start an agent once to populate its live model list)."
+            return "Live models: none known yet (no ready agents available)."
         }
         var lines = ["Live models (pass exact ids to start_thread):"]
         for kind in kinds {
@@ -562,7 +565,7 @@ enum ProjectMCPTools {
                 let id = AgentAttentionCaption.singleLine(choice.value, limit: 120)
                 let label = AgentAttentionCaption.singleLine(choice.name, limit: 80)
                 let title = (!label.isEmpty && label != id) ? "\(id) (\(label))" : id
-                let effortInfo = liveEffortOption(for: kind, model: choice.value, in: modelOpt)
+                let effortInfo = liveEffortOption(for: kind, model: choice.value, in: modelOpt, ttl: ttl, now: now)
                 let effortPart: String
                 if let effortOpt = effortInfo.option, !effortOpt.choices.isEmpty {
                     let values = effortOpt.choices.map { AgentAttentionCaption.singleLine($0.value, limit: 40) }.joined(separator: ", ")
@@ -683,8 +686,8 @@ enum ProjectMCPTools {
         guard requestedModel != nil || requestedEffort != nil else {
             return .success(.init(model: nil, effort: nil))
         }
-        if let available = ProjectSpaces.availableKinds, !available.contains(kind) {
-            return .failure(Refusal(text: "\(kind.rawValue) isn't set up on this Mac. Omit model/effort or pick a ready agent."))
+        guard let available = ProjectSpaces.availableKinds, available.contains(kind) else {
+            return .failure(Refusal(text: "\(kind.rawValue) availability isn't confirmed on this Mac yet. Omit model/effort or call list_threads(models: true)."))
         }
         if AgentPaneSignInMemory.signedOutInSettings.contains(kind)
             || RemoteHostOptions.explicitlySignedOut.contains(kind) {
@@ -714,7 +717,7 @@ enum ProjectMCPTools {
             }
             targetModelForEffort = effectiveModel
             let modelLabel = " model \"\(AgentAttentionCaption.singleLine(effectiveModel, limit: 80))\""
-            let effortInfo = liveEffortOption(for: kind, model: effectiveModel, in: modelOption)
+            let effortInfo = liveEffortOption(for: kind, model: effectiveModel, in: modelOption, ttl: ttl, now: now)
             guard let effortOpt = effortInfo.option, !effortOpt.choices.isEmpty else {
                 if effortInfo.explicitlyNone {
                     return .failure(Refusal(text: "\(kind.rawValue)\(modelLabel) advertises no effort options. Omit effort or check list_threads(models: true)."))
@@ -842,31 +845,28 @@ enum ProjectMCPTools {
             ProjectSpaces.numberIfNeeded(started)
         }
         if started == nil { AereProjects.removeEmptyThreadScratch(place) }  // (Cleanup review) it didn't start after all
-        guard let thread = started, let id = ProjectSpaces.threadID(of: thread) else {
+        guard let thread = started else {
             return .failure(Refusal(text: "Aere couldn't start another chat in that window."))
         }
-        var confirmedModel: String? = nil
-        var confirmedEffort: String? = nil
-        if hasOverrides {
-            switch await thread.waitForStartupOverrides() {
-            case .refused(let reason):
+        let finalized = await finalizeStartedThread(
+            thread,
+            hasOverrides: hasOverrides,
+            forward: forward,
+            deferredMessage: deferredMessage,
+            cleanup: {
                 owner.closeChat(thread, ask: false, reselect: false)
                 AereProjects.removeEmptyThreadScratch(place)
-                return .failure(Refusal(text: reason))
-            case .confirmed(let model, let effort):
-                guard !Task.isCancelled, thread.phase != .closed, !thread.hasFailed else {
-                    owner.closeChat(thread, ask: false, reselect: false)
-                    AereProjects.removeEmptyThreadScratch(place)
-                    return .failure(Refusal(text: "The thread stopped before receiving its task."))
-                }
-                confirmedModel = model
-                confirmedEffort = effort
             }
-            if let forward {
-                _ = thread.deliver(forward.text, from: AgentPaneChat.forwardedSource, forward: forward.forward)
-            } else if let deferredMessage {
-                _ = thread.deliver(deferredMessage.0, from: deferredMessage.1)
-            }
+        )
+        let id: String
+        let confirmedModel: String?
+        let confirmedEffort: String?
+        switch finalized {
+        case .failure(let why): return .failure(why)
+        case .success(let value):
+            id = value.id
+            confirmedModel = value.confirmedModel
+            confirmedEffort = value.confirmedEffort
         }
         // Before its chip is made (that waits for this turn of the main actor); no title: its first message names it.
         if let title { thread.rename(title) }
@@ -886,6 +886,50 @@ enum ProjectMCPTools {
                         AgentRunSlots.shared.isUnderPressure ? shortOnMemory : nil].compactMap { $0 }
         return .success(Started(id: id, agent: choice.displayName, place: where_, chat: thread, forwarded: forward != nil,
                                 warnings: warnings, confirmedModel: confirmedModel, confirmedEffort: confirmedEffort))
+    }
+
+    /// Confirms explicit startup overrides, delivers the deferred first message once (assigning the thread number),
+    /// and then looks up the thread ID — running `cleanup` on every failure path.
+    static func finalizeStartedThread(
+        _ thread: AgentPaneChat,
+        hasOverrides: Bool,
+        forward: (text: String, forward: AgentPaneForward)?,
+        deferredMessage: (String, String?)?,
+        cleanup: @MainActor () -> Void
+    ) async -> Result<(id: String, confirmedModel: String?, confirmedEffort: String?), Refusal> {
+        var confirmedModel: String? = nil
+        var confirmedEffort: String? = nil
+        if hasOverrides {
+            switch await thread.waitForStartupOverrides() {
+            case .refused(let reason):
+                cleanup()
+                return .failure(Refusal(text: reason))
+            case .confirmed(let model, let effort):
+                guard !Task.isCancelled, thread.phase != .closed, !thread.hasFailed else {
+                    cleanup()
+                    return .failure(Refusal(text: "The thread stopped before receiving its task."))
+                }
+                confirmedModel = model
+                confirmedEffort = effort
+            }
+            let delivered: Bool
+            if let forward {
+                delivered = thread.deliver(forward.text, from: AgentPaneChat.forwardedSource, forward: forward.forward)
+            } else if let deferredMessage {
+                delivered = thread.deliver(deferredMessage.0, from: deferredMessage.1)
+            } else {
+                delivered = false
+            }
+            guard delivered else {
+                cleanup()
+                return .failure(Refusal(text: "Aere couldn't deliver the first message to the thread."))
+            }
+        }
+        guard let id = ProjectSpaces.threadID(of: thread) else {
+            cleanup()
+            return .failure(Refusal(text: "Aere couldn't assign an id to the thread."))
+        }
+        return .success((id: id, confirmedModel: confirmedModel, confirmedEffort: confirmedEffort))
     }
 
     /// (2026-12-29) How many threads there are is the coordinator's choice, so it hears when the Mac can't take more at the moment.

@@ -22,6 +22,11 @@ enum AgentPaneOptionsMemory {
     private static var generations: [AgentPaneAgentKind: Int] = [:]
     static func generation(for kind: AgentPaneAgentKind) -> Int { generations[kind] ?? 0 }
 
+    /// In-process live model snapshots observed during THIS app run (never loaded from persistent defaults).
+    private static var liveSnapshots: [AgentPaneAgentKind: (options: [AgentChatConfigOption], observedAt: Date, generation: Int)] = [:]
+    /// In-process live per-model effort observations observed during THIS app run, independently timestamped & generation-tagged.
+    private static var liveModelEfforts: [AgentPaneAgentKind: [String: (option: AgentChatConfigOption?, observedAt: Date, generation: Int)]] = [:]
+
     static func key(_ kind: AgentPaneAgentKind) -> String { "aere.agentPane.lastOptions.\(kind.rawValue)" }
     static func modelEffortsKey(_ kind: AgentPaneAgentKind) -> String { "aere.agentPane.modelEfforts.\(kind.rawValue)" }
     static func defaultEffortValuesKey(_ kind: AgentPaneAgentKind) -> String { "aere.agentPane.defaultModelEfforts.\(kind.rawValue)" }
@@ -124,12 +129,16 @@ enum AgentPaneOptionsMemory {
         }
         // Record freshness timestamp even when the live list matches what was cached, so background TTL
         // refresh doesn't re-probe unnecessarily. Only stamp when the list actually includes models.
+        let observedAt = Date()
+        let currentGen = generation(for: kind)
         if options.contains(where: \.isModel) {
-            defaults.set(Date(), forKey: fetchedAtKey(kind))
+            defaults.set(observedAt, forKey: fetchedAtKey(kind))
+            liveSnapshots[kind] = (options, observedAt, currentGen)
         }
         // Record per-model effort option (or its explicit absence) for harnesses that update effort options per active model.
         if let incomingModel, !incomingModel.currentValue.isEmpty,
            incomingModel.choices.first(where: { $0.value == incomingModel.currentValue })?.supportedEfforts == nil {
+            liveModelEfforts[kind, default: [:]][incomingModel.currentValue] = (incomingEffort, observedAt, currentGen)
             if rememberEffort(incomingEffort, for: kind, model: incomingModel.currentValue) { didChangeAny = true }
             // Only record a harness-reported DEFAULT effort for this model from a fresh session (`asDefaults == true`),
             // never from a user's custom chat pick.
@@ -243,6 +252,8 @@ enum AgentPaneOptionsMemory {
         generations[kind, default: 0] += 1
         forgetPay(of: kind)
         read[kind] = nil
+        liveSnapshots[kind] = nil
+        liveModelEfforts[kind] = nil
         let defaults = AereSettings.shared.defaults
         let hadData = defaults.data(forKey: key(kind)) != nil
             || defaults.data(forKey: modelEffortsKey(kind)) != nil
@@ -266,14 +277,73 @@ enum AgentPaneOptionsMemory {
         return now.timeIntervalSince(fetched) >= ttl
     }
 
+    /// Returns the in-process live options snapshot for `kind` observed in THIS app run (never persisted from an earlier
+    /// launch), if and only if it is within `ttl` and matches the current generation.
+    static func liveOptions(for kind: AgentPaneAgentKind,
+                            olderThan ttl: TimeInterval = defaultStaleAfter,
+                            now: Date = Date()) -> [AgentChatConfigOption]? {
+        guard let snapshot = liveSnapshots[kind],
+              snapshot.generation == generation(for: kind),
+              now.timeIntervalSince(snapshot.observedAt) < ttl,
+              snapshot.options.contains(where: \.isModel) else { return nil }
+        return snapshot.options
+    }
+
+    /// Returns an in-process live per-model effort observation for `(kind, model)` from THIS app run,
+    /// independently checked against `ttl` and the current generation.
+    /// - `nil`: unobserved in this process, stale, or from an earlier generation
+    /// - `.some(nil)`: freshly observed in this process with NO effort option for this model
+    /// - `.some(.some(option))`: freshly observed in this process with that exact effort option
+    static func liveObservedEffort(for kind: AgentPaneAgentKind,
+                                   model: String,
+                                   olderThan ttl: TimeInterval = defaultStaleAfter,
+                                   now: Date = Date()) -> AgentChatConfigOption?? {
+        guard let entry = liveModelEfforts[kind]?[model],
+              entry.generation == generation(for: kind),
+              now.timeIntervalSince(entry.observedAt) < ttl else { return nil }
+        guard let option = entry.option, !option.choices.isEmpty else { return .some(nil) }
+        return .some(option)
+    }
+
     /// Sets `fetchedAt` directly (tests).
     static func setFetchedAtForTests(_ date: Date?, for kind: AgentPaneAgentKind) {
         let defaults = AereSettings.shared.defaults
         if let date {
             defaults.set(date, forKey: fetchedAtKey(kind))
+            if let existing = liveSnapshots[kind] {
+                liveSnapshots[kind] = (existing.options, date, existing.generation)
+            }
         } else {
             defaults.removeObject(forKey: fetchedAtKey(kind))
+            liveSnapshots[kind] = nil
         }
+    }
+
+    /// Sets or drops an in-process live model snapshot or per-model effort timestamp (tests).
+    static func setLiveTimestampForTests(_ date: Date?, for kind: AgentPaneAgentKind, model: String? = nil) {
+        if let model {
+            guard let date else {
+                liveModelEfforts[kind]?[model] = nil
+                return
+            }
+            if let existing = liveModelEfforts[kind]?[model] {
+                liveModelEfforts[kind]?[model] = (existing.option, date, existing.generation)
+            }
+            return
+        }
+        guard let date else {
+            liveSnapshots[kind] = nil
+            return
+        }
+        if let existing = liveSnapshots[kind] {
+            liveSnapshots[kind] = (existing.options, date, existing.generation)
+        }
+    }
+
+    /// Simulates an app restart by clearing in-process live snapshots while keeping persisted defaults intact (tests).
+    static func dropLiveSnapshotsForTests() {
+        liveSnapshots = [:]
+        liveModelEfforts = [:]
     }
 
     /// Ensures sign-in change observers are registered before the first `remember` call in a launch.
@@ -327,6 +397,8 @@ enum AgentPaneOptionsMemory {
         pays = [:]
         read = [:]
         generations = [:]
+        liveSnapshots = [:]
+        liveModelEfforts = [:]
         lastSignedOut = AgentPaneSignInMemory.signedOutInSettings
         for kind in AgentPaneAgentKind.allCases {
             AereSettings.shared.defaults.removeObject(forKey: key(kind))
