@@ -162,6 +162,7 @@ enum RemoteOut {
         var thread = RemoteThread(id: row.id.key, label: row.threadID, title: row.name, agent: row.kind.rawValue, agentName: row.agentName,
                                   group: row.group.key, line: row.line, since: row.since, question: row.question)
         if row.isUnread { thread.isUnseen = true }
+        if row.isPinned { thread.isPinned = true }
         thread.branch = row.branch
         let pulls = row.pullRequests.compactMap { $0.url?.absoluteString }.prefix(maxPulls)
         if !pulls.isEmpty { thread.pulls = Array(pulls) }

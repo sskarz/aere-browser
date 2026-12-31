@@ -245,6 +245,7 @@ enum RemoteHostChats {
         if chat.hasUnseenFinish || chat.turnProblem != nil { state.isUnseen = true }
         if chat.lastTurnWentWell { state.wentWell = true }
         state.steps = RemoteStep.all(chat.plan)
+        state.tasks = AgentTaskItem.fitted(chat.tasks)
         let machines = AgentMachineWork.shared.shown(for: chat.projectKey)
         if !machines.isEmpty { state.machines = machines }
         if let shown {

@@ -261,9 +261,16 @@ public final class PhoneLink: Identifiable {
     /// Done here to a thread or chat, and not in that Mac's list yet, by chat.
     private var edits: [UUID: [Edit]] = [:]
     private struct Edit {
+        enum Kind: CaseIterable { case name, pin, state }
         let what: RemoteChatEdit
         let number: Int
-        var isName: Bool { if case .rename = what { true } else { false } }
+        var kind: Kind {
+            switch what {
+            case .rename: .name
+            case .pin: .pin
+            case .resolve, .reopen, .close, .delete, .bringIn: .state
+            }
+        }
     }
     @ObservationIgnored private var editCount = 0
     /// Changes of designs that wait for this Mac, by the artifact as a FIFO queue (persisted across app termination by `PhoneMacs`).
@@ -1434,6 +1441,7 @@ public final class PhoneLink: Identifiable {
                 case .rename(let title): row.title = title
                 case .resolve: (row.group, row.isUnseen, row.question) = ("resolved", nil, nil)
                 case .reopen: row.group = "idle"
+                case .pin(let pinned): row.isPinned = pinned ? true : nil
                 case .close, .delete: return nil
                 case .bringIn: break
                 }
@@ -1446,17 +1454,18 @@ public final class PhoneLink: Identifiable {
         for chat in edits.keys {
             let row = mac.projects.lazy.flatMap(\.threads).first { $0.id == chat } ?? mac.chats?.first { $0.id == chat }
             let mine = edits[chat] ?? []
-            // Only what was done last counts: resolved and reopened again, the list from before says the same, and not that it is resolved.
-            for isName in [true, false] {
-                guard let last = mine.last(where: { $0.isName == isName }) else { continue }
+            // Only what was done last per field counts: pinning and resolving quickly never drop each other's optimistic state.
+            for kind in Edit.Kind.allCases {
+                guard let last = mine.last(where: { $0.kind == kind }) else { continue }
                 let isThere = switch last.what {
                 case .rename(let title): row?.title == title
                 case .resolve: row?.group == "resolved"
                 case .reopen: row.map { $0.group != "resolved" } ?? false
+                case .pin(let pinned): (row?.isPinned == true) == pinned
                 case .close, .delete: row == nil
                 case .bringIn: true
                 }
-                if isThere { forgetEdits(of: chat) { $0.isName == isName } }
+                if isThere { forgetEdits(of: chat) { $0.kind == kind } }
             }
         }
     }

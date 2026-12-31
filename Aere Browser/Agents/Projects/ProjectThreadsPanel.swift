@@ -272,6 +272,7 @@ final class ProjectThreadsPanel: FlippedDrawnView, NSTableViewDataSource, NSTabl
     func apply(_ model: ProjectThreadsModel) {
         let old = self.model
         self.model = model
+        threadBar.setThreadKey(model.rows.first(where: \.isSelected)?.id.key)
         if old.rows != model.rows {
             searcher.rebuild(model.rows)
             // The rows changed under a query: match again at once (the agent changed them, not the person typing).

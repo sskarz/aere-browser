@@ -46,7 +46,7 @@ nonisolated enum AereInlineRefs {
     private static let pullWords = try! NSRegularExpression(
         pattern: #"(?<![\w#/])(?:PRs?|[Pp]ull [Rr]equest)\s?#?(\d{1,7})\b"#)
     private static let hash = try! NSRegularExpression(pattern: #"(?<![\w#/&])#(\d{1,7})\b(?![-/]\w)"#)
-    private static let threadID = try! NSRegularExpression(pattern: #"(?<![\w#/.@-])t(\d{1,3})\b(?![.\-/@]\w)"#)
+    private static let threadID = try! NSRegularExpression(pattern: #"(?<![\w#/.@-])t(\d{1,4})\b(?![.\-/@]\w)"#)
 
     /// "t3" when the project's thread t3 sent the message ("thread t3").
     static func threadLabel(from: String?) -> String? {
@@ -67,8 +67,20 @@ nonisolated enum AereInlineRefs {
             return nil
         }
         let id = rest.lowercased()
-        guard id.count >= 2, id.count <= 4, id.hasPrefix("t"), Int(id.dropFirst()) != nil else { return nil }
+        guard id.count >= 2, id.count <= 5, id.hasPrefix("t"), Int(id.dropFirst()) != nil else { return nil }
         return id
+    }
+
+    /// Returns the display title for a thread pill: never cryptic bare `"t78"`, always the thread's real title
+    /// when the link text is empty or only repeats the thread id.
+    static func displayTitle(forWords words: String, threadTitle: String, threadID: String) -> String {
+        let trimmedWords = words.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedTitle = threadTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedTitle.isEmpty else { return trimmedWords.isEmpty ? threadID : trimmedWords }
+        if trimmedWords.isEmpty || trimmedWords.caseInsensitiveCompare(threadID) == .orderedSame {
+            return trimmedTitle
+        }
+        return trimmedWords
     }
 
     // MARK: Files

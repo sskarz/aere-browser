@@ -96,3 +96,36 @@ extension RemoteStep {
         }
     }
 }
+
+extension AgentTaskItem {
+    /// Converts `AgentChatPlanEntry` items (Mac & Linux) into shared `AgentTaskItem` rows.
+    public nonisolated static func fromPlan(_ entries: [AgentChatPlanEntry]) -> [AgentTaskItem] {
+        entries.prefix(maxItems).enumerated().compactMap { index, entry in
+            let title = cleanLine(entry.content)
+            guard !title.isEmpty else { return nil }
+            let status: Status = switch entry.status {
+            case .pending: .pending
+            case .inProgress: .inProgress
+            case .completed: .completed
+            }
+            return AgentTaskItem(id: "plan-\(index + 1)", title: title, status: status)
+        }
+    }
+
+    /// Converts shared `AgentTaskItem` rows back into `AgentChatPlanEntry` items for `AgentChatEvent.plan`.
+    public nonisolated static func toPlanEntries(_ items: [AgentTaskItem]) -> [AgentChatPlanEntry] {
+        items.prefix(maxItems).map { item in
+            let status: AgentChatPlanEntry.Status = switch item.status {
+            case .pending: .pending
+            case .inProgress: .inProgress
+            case .completed: .completed
+            }
+            return AgentChatPlanEntry(content: cleanLine(item.title), status: status)
+        }
+    }
+
+    /// Normalizes a native task/plan `AgentChatToolCall` (when its JSON input is present) into `[AgentTaskItem]`.
+    public nonisolated static func normalize(toolCall: AgentChatToolCall, existing: [AgentTaskItem] = []) -> [AgentTaskItem]? {
+        normalize(toolName: toolCall.title, jsonInput: toolCall.input ?? toolCall.detail, output: toolCall.output, existing: existing)
+    }
+}

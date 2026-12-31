@@ -22,6 +22,7 @@ final class ProjectThreadBar: FlippedDrawnView, NSTextFieldDelegate {
     }
 
     private(set) var model: Model?
+    private(set) var threadKey: UUID?
     var onBack: (() -> Void)?
     var onMenu: ((NSView) -> Void)?
     var onUsage: ((NSView) -> Void)?
@@ -30,12 +31,16 @@ final class ProjectThreadBar: FlippedDrawnView, NSTextFieldDelegate {
 
     let backButton = ScribbleIconButton(glyph: .back, identifier: "aere.thread.header.back", label: "Back to the threads")
     let logo = AgentBrandLogoView(logo: nil, size: 18)
+    let pinBadge = NSImageView()
     let titleLabel = NSTextField(labelWithString: "")
+    let tasksPill = ProjectThreadTasksPill(frame: .zero)
     let usageButton = AgentInkwellButton(identifier: "aere.thread.header.usage")
     let machineChip = AgentMachineChip(identifier: "aere.thread.header.machine")
     let menuButton = ScribbleIconButton(glyph: .more, identifier: "aere.thread.header.menu", label: "Thread menu")
     let renameField = NSTextField(string: "")
     private(set) var isRenaming = false
+    private var tasksPopover: NSPopover?
+    private var observers: [NSObjectProtocol] = []
 
     static let height: CGFloat = 52
 
@@ -48,7 +53,12 @@ final class ProjectThreadBar: FlippedDrawnView, NSTextFieldDelegate {
         backButton.toolTip = "Back to the threads (Esc)"
         menuButton.target = self
         menuButton.action = #selector(menuPressed)
-        menuButton.toolTip = "Open in a tab, rename, resolve or delete"
+        menuButton.toolTip = "Tasks, pin, copy ID, rename, or resolve"
+        pinBadge.image = NSImage(systemSymbolName: "pin.fill", accessibilityDescription: "Pinned")
+        pinBadge.contentTintColor = AereTheme.Swatch.accent.nsColor
+        pinBadge.imageScaling = .scaleProportionallyDown
+        pinBadge.isHidden = true
+        tasksPill.onPress = { [weak self] _ in self?.toggleTasksPopover() }
         usageButton.onPress = { [weak self] view in self?.onUsage?(view) }
         let font = AereTheme.nsBodyFont(size: 15, weight: .semibold)
         titleLabel.font = font
@@ -60,7 +70,79 @@ final class ProjectThreadBar: FlippedDrawnView, NSTextFieldDelegate {
         ScribbleLabels.identify(renameField, "aere.thread.header.rename", label: "Name")
         renameField.delegate = self
         renameField.isHidden = true
-        [backButton, logo, titleLabel, usageButton, machineChip, menuButton, renameField].forEach(addSubview)
+        [backButton, logo, pinBadge, titleLabel, tasksPill, usageButton, machineChip, menuButton, renameField].forEach(addSubview)
+        installObservers()
+    }
+
+    isolated deinit {
+        for observer in observers { NotificationCenter.default.removeObserver(observer) }
+    }
+
+    private func installObservers() {
+        observers.append(NotificationCenter.default.addObserver(forName: AgentPaneChat.tasksDidChangeNotification, object: nil, queue: .main) { [weak self] note in
+            MainActor.assumeIsolated {
+                guard let self, (note.object as? UUID) == self.threadKey || self.threadKey == nil else { return }
+                self.refreshThreadExtras()
+            }
+        })
+        observers.append(NotificationCenter.default.addObserver(forName: ProjectSpaces.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshThreadExtras() }
+        })
+    }
+
+    func setThreadKey(_ key: UUID?) {
+        guard key != threadKey else {
+            refreshThreadExtras()
+            return
+        }
+        closeTasksPopover()
+        threadKey = key
+        refreshThreadExtras()
+    }
+
+    func refreshThreadExtras() {
+        let resolvedKey = threadKey ?? model?.threadID.flatMap { id in
+            ProjectSpaces.allChats.first(where: { $0.phase != .closed && ProjectSpaces.threadID(of: $0) == id })?.projectKey
+        }
+        let isPinned = resolvedKey.map(ProjectCoordinator.isPinned) ?? false
+        if pinBadge.isHidden == isPinned {
+            pinBadge.isHidden = !isPinned
+            needsLayout = true
+        }
+        let tasks: [AgentTaskItem] = resolvedKey.flatMap { key in
+            ProjectSpaces.allChats.first(where: { $0.projectKey == key && $0.phase != .closed })?.tasks
+        } ?? []
+        let hadTasks = !tasksPill.isHidden
+        tasksPill.update(tasks: tasks)
+        if hadTasks != !tasksPill.isHidden {
+            if tasks.isEmpty { closeTasksPopover() }
+            needsLayout = true
+        }
+    }
+
+    private func toggleTasksPopover() {
+        if let popover = tasksPopover, popover.isShown {
+            popover.performClose(nil)
+            return
+        }
+        guard !tasksPill.tasks.isEmpty else { return }
+        let view = ProjectThreadTasksPopoverView(tasks: tasksPill.tasks, threadTitle: model?.title ?? "Tasks")
+        let vc = NSViewController()
+        vc.view = view
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.contentViewController = vc
+        popover.contentSize = view.frame.size
+        popover.delegate = self
+        popover.show(relativeTo: tasksPill.bounds, of: tasksPill, preferredEdge: .maxY)
+        tasksPopover = popover
+        tasksPill.isExpanded = true
+    }
+
+    private func closeTasksPopover() {
+        tasksPopover?.performClose(nil)
+        tasksPopover = nil
+        tasksPill.isExpanded = false
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -76,6 +158,7 @@ final class ProjectThreadBar: FlippedDrawnView, NSTextFieldDelegate {
         titleLabel.stringValue = model.title
         titleLabel.toolTip = model.threadID.map { "\($0) · \(model.title)" } ?? model.title
         titleLabel.setAccessibilityValue(model.title)
+        refreshThreadExtras()
         needsLayout = true
     }
 
@@ -86,7 +169,18 @@ final class ProjectThreadBar: FlippedDrawnView, NSTextFieldDelegate {
     }
 
     @objc private func backPressed() { onBack?() }
-    @objc private func menuPressed() { onMenu?(menuButton) }
+    @objc private func menuPressed() {
+        let menu = ProjectThreadHeaderMenuBuilder.build(
+            threadKey: threadKey,
+            title: model?.title ?? "Thread",
+            threadID: model?.threadID,
+            tasks: tasksPill.tasks,
+            onOpenTasks: { [weak self] in self?.toggleTasksPopover() },
+            onRename: { [weak self] in self?.beginRename() }
+        )
+        BrowserWindowController.lastProjectMenu = menu
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: menuButton.bounds.height + 4), in: menuButton)
+    }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func hitTest(_ point: NSPoint) -> NSView? {
@@ -151,8 +245,20 @@ final class ProjectThreadBar: FlippedDrawnView, NSTextFieldDelegate {
             machineChip.frame = NSRect(x: right - AgentMachineChip.compactWidth, y: mid - AgentMachineChip.height / 2, width: AgentMachineChip.compactWidth, height: AgentMachineChip.height)
             right = machineChip.frame.minX - 6
         }
+        if !tasksPill.isHidden {
+            let maxPill = max(ProjectThreadTasksPill.minWidth, min(ProjectThreadTasksPill.maxWidth, right - backButton.frame.maxX - 110))
+            let pillWidth = min(tasksPill.preferredWidth, maxPill)
+            if pillWidth >= ProjectThreadTasksPill.minWidth {
+                tasksPill.frame = NSRect(x: right - pillWidth, y: mid - ProjectThreadTasksPill.height / 2, width: pillWidth, height: ProjectThreadTasksPill.height)
+                right = tasksPill.frame.minX - 8
+            }
+        }
         logo.frame = NSRect(x: backButton.frame.maxX + 8, y: mid - 9, width: 18, height: 18)
-        let x = logo.frame.maxX + 8
+        var x = logo.frame.maxX + 8
+        if !pinBadge.isHidden {
+            pinBadge.frame = NSRect(x: x, y: mid - 6, width: 12, height: 12)
+            x = pinBadge.frame.maxX + 5
+        }
         titleLabel.frame = NSRect(x: x, y: mid - 10, width: max(0, right - x), height: 20)
         if isRenaming { renameField.frame = NSRect(x: x, y: mid - 10, width: max(0, min(420, right - x)), height: 20) }
     }
@@ -164,5 +270,12 @@ final class ProjectThreadBar: FlippedDrawnView, NSTextFieldDelegate {
         ctx.move(to: CGPoint(x: 0, y: bounds.height - 0.5))
         ctx.addLine(to: CGPoint(x: bounds.width, y: bounds.height - 0.5))
         ctx.strokePath()
+    }
+}
+
+extension ProjectThreadBar: NSPopoverDelegate {
+    func popoverDidClose(_ notification: Notification) {
+        tasksPopover = nil
+        tasksPill.isExpanded = false
     }
 }

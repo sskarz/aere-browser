@@ -75,10 +75,27 @@ private struct BlockView: View {
     @Environment(\.refs) private var refs
 
     /// Bold, italic, code and links inside a line. Only web and mail links stay links, and those to what the project has.
-    private func inline(_ text: String) -> AttributedString {
+    private func parsed(_ text: String) -> (line: AttributedString, code: [Range<AttributedString.Index>]) {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace, failurePolicy: .returnPartiallyParsedIfPossible)
         let line = (try? AttributedString(markdown: PhoneText.markdown(text), options: options)) ?? AttributedString(text)
-        return refs.linked(line, code: line.runs.filter { $0.inlinePresentationIntent?.contains(.code) == true }.map(\.range))
+        let code = line.runs.filter { $0.inlinePresentationIntent?.contains(.code) == true }.map(\.range)
+        return (line, code)
+    }
+
+    private func inline(_ text: String) -> AttributedString {
+        let (line, code) = parsed(text)
+        return refs.linked(line, code: code)
+    }
+
+    /// Renders a line as plain `Text` when it has no thread tags, or flows word chunks + interactive Option B hairline tags when it does.
+    @ViewBuilder private func inlineView(_ text: String) -> some View {
+        let (line, code) = parsed(text)
+        let segments = refs.segments(in: line, code: code)
+        if segments.contains(where: { if case .thread = $0 { return true }; return false }) {
+            HairlineTagFlowText(segments: segments)
+        } else {
+            Text(refs.linked(line, code: code))
+        }
     }
 
     var body: some View {
@@ -86,7 +103,7 @@ private struct BlockView: View {
         case .heading(let level, let text):
             Text(inline(text)).font(.system(level <= 2 ? .title2 : .title3, design: .serif, weight: .bold).italic()).fontDesign(.serif).lineSpacing(0).padding(.top, 5).accessibilityAddTraits(.isHeader)
         case .paragraph(let text):
-            Text(inline(text))
+            inlineView(text)
         case .list(let items):
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(Array(items.enumerated()), id: \.offset) { _, item in
@@ -96,13 +113,13 @@ private struct BlockView: View {
                         } else {
                             Text(item.number ?? "\u{2022}").soft()
                         }
-                        Text(inline(item.text))
+                        inlineView(item.text)
                     }
                     .padding(.leading, CGFloat(item.depth) * 18)
                 }
             }
         case .quote(let text):
-            Text(inline(text)).soft().padding(.leading, 12)
+            inlineView(text).soft().padding(.leading, 12)
                 .overlay(alignment: .leading) { Rectangle().fill(Color.line).frame(width: 3) }
         case .code(let language, let text):
             if showsAll { CodeView(text: text) } else { CodeView(text: text, language: language, isColored: !grows || text.utf8.count < 4000, wraps: false, isHeld: isHeld) }
@@ -222,5 +239,220 @@ private struct CopyButton: View {
             try? await Task.sleep(for: .seconds(1.2))
             if !Task.isCancelled { isDone = false }
         }
+    }
+}
+
+// MARK: - Option B · Hand-Drawn Hairline Tag inline flow
+
+/// Flows plain `AttributedString` words alongside interactive Option B hairline thread pills.
+private struct HairlineTagFlowText: View {
+    let segments: [PhoneRefs.Segment]
+
+    private enum Token: Identifiable {
+        case text(Int, AttributedString)
+        case tag(Int, PhoneRefs.ThreadInfo, String)
+
+        var id: Int {
+            switch self {
+            case .text(let i, _), .tag(let i, _, _): i
+            }
+        }
+    }
+
+    private var tokens: [Token] {
+        var out: [Token] = []
+        var nextID = 0
+        for segment in segments {
+            switch segment {
+            case .thread(let info, let title):
+                out.append(.tag(nextID, info, title))
+                nextID += 1
+            case .text(let attr):
+                let string = String(attr.characters)
+                var index = string.startIndex
+                while index < string.endIndex {
+                    let isSpace = string[index].isWhitespace
+                    var end = index
+                    while end < string.endIndex && string[end].isWhitespace == isSpace {
+                        end = string.index(after: end)
+                    }
+                    let offsetStart = string.distance(from: string.startIndex, to: index)
+                    let offsetEnd = string.distance(from: string.startIndex, to: end)
+                    let attrStart = attr.characters.index(attr.startIndex, offsetBy: offsetStart)
+                    let attrEnd = attr.characters.index(attr.startIndex, offsetBy: offsetEnd)
+                    let piece = AttributedString(attr[attrStart..<attrEnd])
+                    if isSpace {
+                        // Collapse inter-token whitespace into spacing handled by the flow layout unless leading/trailing punctuation attaches.
+                        if let last = out.last, case .text = last {
+                            // Keep one visual space between adjacent text runs; the flow layout handles wrapping.
+                            out.append(.text(nextID, AttributedString(" ")))
+                            nextID += 1
+                        } else if !out.isEmpty {
+                            out.append(.text(nextID, AttributedString(" ")))
+                            nextID += 1
+                        }
+                    } else {
+                        out.append(.text(nextID, piece))
+                        nextID += 1
+                    }
+                    index = end
+                }
+            }
+        }
+        return out
+    }
+
+    var body: some View {
+        InlineTagFlowLayout(lineSpacing: 5) {
+            ForEach(tokens) { token in
+                switch token {
+                case .text(_, let attr):
+                    Text(attr)
+                case .tag(_, let info, let title):
+                    HairlineThreadTag(info: info, title: title)
+                        .padding(.horizontal, 2)
+                }
+            }
+        }
+    }
+}
+
+/// Option B · Hand-Drawn Hairline Tag button for an inline thread mention.
+struct HairlineThreadTag: View {
+    let info: PhoneRefs.ThreadInfo
+    let title: String
+    @Environment(\.openURL) private var openURL
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var isCalm
+
+    var body: some View {
+        let isResolved = info.isResolved
+        let border: Color = isResolved ? .inkSoft : .ink
+        let shadowColor: Color = isResolved ? .line : (scheme == .dark ? Color.white.opacity(0.28) : .ink)
+        let shadowOffset: CGFloat = isResolved ? 1.0 : 1.5
+        Button {
+            if let url = PhoneRefs.address(of: info.id) {
+                openURL(url)
+            }
+        } label: {
+            HStack(spacing: 4.5) {
+                ThreadStateMark(info: info, isCalm: isCalm)
+                    .frame(width: 13, height: 13)
+                Text(verbatim: title)
+                    .font(.system(.subheadline, design: .rounded, weight: .bold))
+                    .foregroundStyle(isResolved ? Color.inkSoft : .ink)
+                    .lineLimit(1)
+            }
+            .padding(.leading, 6)
+            .padding(.trailing, 8)
+            .padding(.vertical, 2)
+            .background(Color.card, in: .rect(cornerRadius: 7, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .strokeBorder(border, lineWidth: 1.5)
+            }
+            .background {
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(shadowColor)
+                    .offset(x: shadowOffset, y: shadowOffset)
+            }
+        }
+        .buttonStyle(.press)
+        .accessibilityIdentifier("aere.threadLink.\(info.label)")
+        .accessibilityLabel("\(title), \(info.stateName) thread")
+        .accessibilityHint("Opens thread")
+        .accessibilityAddTraits(.isLink)
+    }
+}
+
+private struct ThreadStateMark: View {
+    let info: PhoneRefs.ThreadInfo
+    let isCalm: Bool
+    @State private var spinning = false
+
+    var body: some View {
+        if info.isResolved {
+            ZStack {
+                Circle().strokeBorder(Color.inkSoft, lineWidth: 1.5)
+                Image(systemName: "checkmark")
+                    .font(.system(size: 7.5, weight: .bold))
+                    .foregroundStyle(Color.inkSoft)
+            }
+        } else if info.isWorking {
+            ZStack {
+                Circle().strokeBorder(Color(.stampBlue).opacity(0.28), lineWidth: 1.8)
+                Circle()
+                    .trim(from: 0, to: 0.35)
+                    .stroke(Color(.stampBlue), style: StrokeStyle(lineWidth: 1.8, lineCap: .round))
+                    .rotationEffect(.degrees(spinning ? 360 : -90))
+            }
+            .onAppear {
+                guard !isCalm else { return }
+                withAnimation(.linear(duration: 1.5).repeatForever(autoreverses: false)) {
+                    spinning = true
+                }
+            }
+        } else if info.needsAttention {
+            ZStack {
+                Circle().strokeBorder(Color.signal, lineWidth: 1.6)
+                Circle().fill(Color.signal).padding(3.5)
+            }
+        } else {
+            ZStack {
+                Circle().strokeBorder(Color.inkSoft, lineWidth: 1.6)
+                Circle().fill(Color.inkSoft).padding(4.2)
+            }
+        }
+    }
+}
+
+/// Lightweight wrapping layout that keeps text chunks and hairline thread pills aligned cleanly on each line.
+private struct InlineTagFlowLayout: Layout {
+    var lineSpacing: CGFloat = 5
+
+    private struct Line {
+        var indices: [Int] = []
+        var sizes: [CGSize] = []
+        var width: CGFloat = 0
+        var height: CGFloat = 0
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        let lines = arrange(maxWidth: maxWidth, subviews: subviews)
+        let width = lines.map(\.width).max() ?? 0
+        let height = lines.reduce(0) { $0 + $1.height } + max(0, CGFloat(lines.count - 1)) * lineSpacing
+        return CGSize(width: min(maxWidth, width), height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let lines = arrange(maxWidth: bounds.width, subviews: subviews)
+        var y = bounds.minY
+        for line in lines {
+            var x = bounds.minX
+            for (idx, size) in zip(line.indices, line.sizes) {
+                let yOffset = (line.height - size.height) / 2
+                subviews[idx].place(at: CGPoint(x: x, y: y + yOffset), proposal: ProposedViewSize(size))
+                x += size.width
+            }
+            y += line.height + lineSpacing
+        }
+    }
+
+    private func arrange(maxWidth: CGFloat, subviews: Subviews) -> [Line] {
+        var lines: [Line] = [Line()]
+        for (idx, subview) in subviews.enumerated() {
+            let size = subview.sizeThatFits(.unspecified)
+            let last = lines.count - 1
+            if lines[last].width + size.width > maxWidth, !lines[last].indices.isEmpty {
+                lines.append(Line(indices: [idx], sizes: [size], width: size.width, height: size.height))
+            } else {
+                lines[last].indices.append(idx)
+                lines[last].sizes.append(size)
+                lines[last].width += size.width
+                lines[last].height = max(lines[last].height, size.height)
+            }
+        }
+        return lines.filter { !$0.indices.isEmpty }
     }
 }

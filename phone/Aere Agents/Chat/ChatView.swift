@@ -659,8 +659,10 @@ private struct WriteBox: View {
         let steps = state?.steps ?? []
         // (Where somebody writes, and under a card, there is no room for him.)
         let cueComes = link.isCurrent && state?.status == "working" && state?.turnSeconds != nil && state?.ask == nil && hasRoomAbove && !isOverKeyboard && setup == nil && height != .compact
+        let isProjectChat = chat.flatMap { link.chats[$0] }.map { $0.project != RemoteWire.noProject && !$0.state.isCoordinator } == true
+        let hasBottomSteps = !steps.isEmpty && !isProjectChat
         // The to-do list he looks over leaves at once as the keyboard comes: he would hang in the air.
-        let isCueAlone = hasKeyboard && !steps.isEmpty
+        let isCueAlone = hasKeyboard && hasBottomSteps
         let maySend = !isEmpty && app.coming[box]?.isEmpty != false && chat.map(link.isTakingBack) != true && (next == nil || mayGoOn)
         let sendIt: () -> Void = {
             if app.runsCommand(in: box, open: { asks.wrappedValue = $0 }) { return }
@@ -675,8 +677,8 @@ private struct WriteBox: View {
             }
         }
         VStack(alignment: .leading, spacing: 5) {
-            // (The room over the keyboard is for what is said.)
-            if !steps.isEmpty, !hasKeyboard { StepsChip(steps: steps, setup: asks).padding(.trailing, 60).transition(.leavesAtOnce) }
+            // Project threads show the approved top pinned Tasks pill in `ThreadTopBar`; keep bottom `StepsChip` only for plain chats.
+            if hasBottomSteps, !hasKeyboard { StepsChip(steps: steps, setup: asks).padding(.trailing, 60).transition(.leavesAtOnce) }
             InkBar {
                 VStack(alignment: .leading, spacing: 0) {
                     if let activeReply = replyTo?.sanitized() {
@@ -750,8 +752,8 @@ private struct WriteBox: View {
             if !hasKeyboard, !isOverKeyboard || height != .compact { WhereLine(link: link, chat: chat, setup: asks).transition(.leavesAtOnce) }
         }
         // (Behind the to-do list where there is one: that has some air above it.)
-        .background(alignment: .topLeading) { if let cue { HomeCueView(view: cue.back, isAway: isCueAlone).frame(width: 150, height: HomeCue.Place.box.edge).offset(y: (steps.isEmpty || hasKeyboard ? 0 : 4) - HomeCue.Place.box.edge).accessibilityHidden(true) } }
-        .overlay(alignment: .topLeading) { if let cue { HomeCueView(view: cue.front, isAway: isCueAlone).frame(width: 150, height: HomeCue.Place.box.edge).offset(y: (steps.isEmpty || hasKeyboard ? 0 : 4) - HomeCue.Place.box.edge).allowsHitTesting(false).accessibilityHidden(true) } }
+        .background(alignment: .topLeading) { if let cue { HomeCueView(view: cue.back, isAway: isCueAlone).frame(width: 150, height: HomeCue.Place.box.edge).offset(y: (!hasBottomSteps || hasKeyboard ? 0 : 4) - HomeCue.Place.box.edge).accessibilityHidden(true) } }
+        .overlay(alignment: .topLeading) { if let cue { HomeCueView(view: cue.front, isAway: isCueAlone).frame(width: 150, height: HomeCue.Place.box.edge).offset(y: (!hasBottomSteps || hasKeyboard ? 0 : 4) - HomeCue.Place.box.edge).allowsHitTesting(false).accessibilityHidden(true) } }
         .task(id: cueComes) {
             if cue == nil { cue = HomeCue(.box) }
             // Once the box has come to rest: he doesn't ride on it as the keyboard goes.

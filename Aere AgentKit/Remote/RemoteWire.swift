@@ -279,6 +279,8 @@ nonisolated public enum RemoteChatEdit: Codable, Equatable, Sendable {
     case rename(String)
     /// (A thread) It is done and rests, or is open again.
     case resolve, reopen
+    /// (A thread) Pinned to the top of its list.
+    case pin(Bool)
     /// (Outside projects) Out of the list. Its agent keeps it.
     case close
     /// For good. What nobody committed in its own copy is kept on that Mac, as when it is deleted there.
@@ -850,6 +852,8 @@ nonisolated public struct RemoteThread: Codable, Equatable, Sendable, Identifiab
     public var pullStates: [String]?
     /// Its work can be brought in (`RemoteChatEdit.bringIn`), or doesn't fit yet.
     public var merge: RemoteMerge?
+    /// Pinned to the top of its project's thread list.
+    public var isPinned: Bool?
 
     public init(id: UUID, label: String? = nil, title: String, agent: String, agentName: String, group: String = "idle",
                 line: String = "", since: Date? = nil, question: String? = nil) {
@@ -978,6 +982,8 @@ nonisolated public struct RemoteChatState: Codable, Equatable, Sendable {
     public var earlier: UUID?
     /// The agent's own list of what it has to do. Nil: it made none this turn.
     public var steps: [RemoteStep]?
+    /// Normalized checklist of tasks across all harnesses (`TodoWrite`/`TaskCreate`/`TaskUpdate`, `update_plan`, `update_steps`, `todowrite`). Optional for older hosts.
+    public var tasks: [AgentTaskItem]?
     /// The person's other machines its agent may work on now. Nil: none.
     public var machines: [RemoteChatMachine]?
 

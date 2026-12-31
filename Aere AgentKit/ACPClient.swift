@@ -1248,11 +1248,15 @@ public actor ACPClient: AgentChatClient {
             turnShown += 1
             let id = (update["toolCallId"] as? String) ?? UUID().uuidString
             forgetEnded(id)
-            continuation.yield(.toolCall(merged(id, from: update)))
+            let call = merged(id, from: update)
+            continuation.yield(.toolCall(call))
+            if !Self.isByHelper(update) { recordTasksIfAny(from: update, call: call) }
             showWrittenPlan(id, update)
         case "tool_call_update":
             guard let id = update["toolCallId"] as? String else { return }
-            continuation.yield(.toolCallUpdate(merged(id, from: update)))
+            let call = merged(id, from: update)
+            continuation.yield(.toolCallUpdate(call))
+            if !Self.isByHelper(update) { recordTasksIfAny(from: update, call: call) }
             showWrittenPlan(id, update)
         case "config_option_update":
             let updated = AgentChatConfigParsing.options(update["configOptions"])
@@ -1302,10 +1306,41 @@ public actor ACPClient: AgentChatClient {
                 }
                 return AgentChatPlanEntry(content: String(text.prefix(500)), status: status, priority: $0["priority"] as? String)
             }
+            trackedTasks = AgentTaskItem.fromPlan(entries)
             continuation.yield(.plan(entries))
         default:
             break
         }
+    }
+
+    /// Native task list kept in sync from ACP `plan` updates and task tool calls (`TodoWrite`, `TaskCreate`, `TaskUpdate`, `update_steps`, `update_plan`, `todowrite`).
+    private var trackedTasks: [AgentTaskItem] = []
+    /// Tracks temporary IDs assigned to open `TaskCreate` calls so their `tool_call_update` output ID replaces rather than duplicates.
+    private var createdTaskIDs: [String: String] = [:]
+
+    /// Extracts native task updates from a tool call update without changing how the harness runs.
+    private func recordTasksIfAny(from update: [String: Any], call: AgentChatToolCall) {
+        let claudeTool = ((update["_meta"] as? [String: Any])?["claudeCode"] as? [String: Any])?["toolName"] as? String
+        let toolName = claudeTool ?? (update["name"] as? String) ?? call.title
+        var base = trackedTasks
+        if toolName.lowercased().contains("taskcreate"), let priorID = createdTaskIDs[call.id] {
+            base.removeAll { $0.id == priorID }
+        }
+        let updated: [AgentTaskItem]?
+        if let rawInput = update["rawInput"] as? [String: Any] {
+            updated = AgentTaskItem.normalize(toolName: toolName, rawInput: rawInput, output: call.output, existing: base)
+        } else if let json = call.input ?? call.detail {
+            updated = AgentTaskItem.normalize(toolName: toolName, jsonInput: json, output: call.output, existing: base)
+        } else {
+            updated = nil
+        }
+        guard let updated else { return }
+        if toolName.lowercased().contains("taskcreate"), let added = updated.first(where: { item in !base.contains(where: { $0.id == item.id }) }) {
+            createdTaskIDs[call.id] = added.id
+        }
+        guard updated != trackedTasks else { return }
+        trackedTasks = updated
+        continuation.yield(.plan(AgentTaskItem.toPlanEntries(updated)))
     }
 
     /// (Plan card) Antigravity writes its plan into a file of its own, marked as waiting for the person's word, and its answer

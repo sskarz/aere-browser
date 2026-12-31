@@ -91,27 +91,44 @@ final class AgentPaneInlineLinksUnitTests: AereUnitTestCase {
     func testAThreadLinkShowsItsTitleStateAndOpensIt() throws {
         let text = AgentPaneInlineLinks.decorate(paragraph("Started [Fix export](thread:t3) for you."), in: context)
         XCTAssertEqual(drawn(text), ["thread:t3:working"])
-        XCTAssertTrue(text.string.contains("Fix export"))
-        let at = (text.string as NSString).range(of: "Fix export").location
-        let link = try XCTUnwrap(text.attribute(.link, at: at, effectiveRange: nil) as? URL)
+        let attachment = try XCTUnwrap(text.attribute(.attachment, at: 8, effectiveRange: nil) as? NSTextAttachment)
+        XCTAssertEqual(attachment.image?.accessibilityDescription, "Fix export, Working thread")
+        let tip = try XCTUnwrap(text.attribute(.toolTip, at: 8, effectiveRange: nil) as? String)
+        XCTAssertTrue(tip.contains("Fix export"))
+        XCTAssertTrue(tip.contains("t3"))
+        let link = try XCTUnwrap(text.attribute(.link, at: 8, effectiveRange: nil) as? URL)
         XCTAssertEqual(AgentPaneThreadRefs.key(in: link), threadKey)
+        XCTAssertEqual(text.attribute(.underlineStyle, at: 8, effectiveRange: nil) as? Int, 0)
     }
 
-    func testABareThreadIDOfThisProjectIsLinkedAndOthersAreNot() {
-        XCTAssertEqual(drawn(AgentPaneInlineLinks.decorate(paragraph("Asked t3 and t9."), in: context)), ["thread:t3:working"])
+    func testABareThreadIDOfThisProjectIsLinkedAndOthersAreNot() throws {
+        let decorated = AgentPaneInlineLinks.decorate(paragraph("Asked t3 and t9."), in: context)
+        XCTAssertEqual(drawn(decorated), ["thread:t3:working"])
+        let attachment = try XCTUnwrap(decorated.attribute(.attachment, at: 6, effectiveRange: nil) as? NSTextAttachment)
+        XCTAssertEqual(attachment.image?.accessibilityDescription, "Fix export, Working thread", "never cryptic bare t3")
         XCTAssertEqual(drawn(AgentPaneInlineLinks.decorate(paragraph("Run `t3` now."), in: context)), [], "never inside code")
         let plain = AgentPaneLinkContext(projectID: nil, folders: [])
         XCTAssertEqual(drawn(AgentPaneInlineLinks.decorate(paragraph("[Fix export](thread:t3)"), in: plain)), [], "not a project chat")
     }
 
-    func testAMarkStaysWithItsWordsAndOnlyTheWordsAreUnderlined() throws {
-        let text = AgentPaneInlineLinks.decorate(paragraph("Started [Fix export](thread:t3)."), in: context)
-        let at = (text.string as NSString).range(of: "Fix export").location
-        XCTAssertEqual((text.string as NSString).substring(with: NSRange(location: at - 2, length: 2)), "\u{FFFC}\u{202F}",
-                       "a no-break space: the mark never ends a line alone")
-        XCTAssertEqual(text.attribute(.underlineStyle, at: at - 1, effectiveRange: nil) as? Int, 0)
-        XCTAssertNotNil(text.attribute(.link, at: at - 1, effectiveRange: nil), "the gap still opens the link")
-        XCTAssertEqual(text.attribute(.underlineStyle, at: at, effectiveRange: nil) as? Int, NSUnderlineStyle.single.rawValue)
+    func testHairlineTagHasNoUnderlineAndCoversFullPill() throws {
+        let text = AgentPaneInlineLinks.decorate(paragraph("Started [t3](thread:t3)."), in: context)
+        let at = 8
+        let attachment = try XCTUnwrap(text.attribute(.attachment, at: at, effectiveRange: nil) as? NSTextAttachment)
+        XCTAssertNotNil(attachment.image)
+        XCTAssertEqual(attachment.image?.accessibilityDescription, "Fix export, Working thread")
+        XCTAssertEqual(text.attribute(.underlineStyle, at: at, effectiveRange: nil) as? Int, 0)
+        XCTAssertNotNil(text.attribute(.link, at: at, effectiveRange: nil))
+    }
+
+    func testFencedCodeBlockNeverAutoLinksBareThreadID() throws {
+        let view = AgentPaneMarkdownView(frame: NSRect(x: 0, y: 0, width: 400, height: 200))
+        view.linkContext = context
+        view.show("```text\nt3\n```")
+        let textBlocks = view.blockViews.compactMap { $0 as? AgentPaneTextBlockView }
+        for block in textBlocks {
+            XCTAssertEqual(drawn(block.textStorage ?? NSAttributedString()), [], "fenced code must never link t3")
+        }
     }
 
     func testPullRequestsGetTheirRealState() async throws {
