@@ -220,6 +220,8 @@ public actor CodexAppServerClient: AgentChatClient {
     /// a quick turn's `turn/completed` can be read before that answer resumes `awaitTurn`, and was then lost (the
     /// prompt waited forever). `awaitTurn` takes the outcome once the answer names the turn.
     private var earlyCompletions: [String: (status: String, message: String?)] = [:]
+    /// Unsolicited `turn/started` / `turn/completed` notifications that arrive before `thread/start` assigns `threadID`.
+    private var earlyThreadTurns: [(started: Bool, threadID: String, turnID: String)] = []
 
     /// (PR 2, agent commands) The thread's skills (`skills/list`), as commands.
     private struct Skill { var name: String; var description: String; var path: String }
@@ -360,6 +362,7 @@ public actor CodexAppServerClient: AgentChatClient {
             throw AgentChatError.protocolError("codex didn't return a thread id.")
         }
         threadID = id
+        applyEarlyThreadTurns(for: id)
         threadIsNew = true
         addedFolders = options.addedFolders
         let object = answer?.object ?? [:]
@@ -540,7 +543,12 @@ public actor CodexAppServerClient: AgentChatClient {
         }
         let object = answer?.object ?? [:]
         let thread = object["thread"] as? [String: Any]
-        if let resumed = thread?["id"] as? String, !resumed.isEmpty { threadID = resumed }
+        if let resumed = thread?["id"] as? String, !resumed.isEmpty {
+            threadID = resumed
+            applyEarlyThreadTurns(for: resumed)
+        } else {
+            earlyThreadTurns.removeAll()
+        }
         sessionCwd = (object["cwd"] as? String) ?? (thread?["cwd"] as? String) ?? folder?.path
         addedFolders = options.addedFolders
         replay(thread?["turns"])
@@ -1476,8 +1484,13 @@ public actor CodexAppServerClient: AgentChatClient {
         }
         cancelQuestions()
         activeTurn?.cancelRequested = true
-        guard let threadID, let turnID = activeTurn?.id else { return }
-        _ = try? await call("turn/interrupt", ["threadId": threadID, "turnId": turnID], timeout: Self.requestTimeout)
+        var turnIDs: [String] = []
+        if let activeID = activeTurn?.id { turnIDs.append(activeID) }
+        if let ownID = ownTurnID, ownID != activeTurn?.id { turnIDs.append(ownID) }
+        guard let threadID, !turnIDs.isEmpty else { return }
+        for turnID in turnIDs {
+            _ = try? await call("turn/interrupt", ["threadId": threadID, "turnId": turnID], timeout: Self.requestTimeout)
+        }
     }
 
     public func close() async {
@@ -1528,6 +1541,7 @@ public actor CodexAppServerClient: AgentChatClient {
             }
             permissions.removeAll()
             questionRuns.removeAll()
+            earlyThreadTurns.removeAll()
             finishEvents(status: status)
         }
     }
@@ -1582,6 +1596,13 @@ public actor CodexAppServerClient: AgentChatClient {
                 }
                 if active.id == root { return }
             }
+            if threadID == nil, let notificationThreadID = params["threadId"] as? String {
+                if earlyThreadTurns.count < 64 {
+                    earlyThreadTurns.append((started: true, threadID: notificationThreadID, turnID: id))
+                }
+                return
+            }
+            guard isThisThread(params) else { return }
             ownTurnID = id
             continuation.yield(.background(tasks: 0, inTurn: true))
         case "skills/changed":
@@ -1677,7 +1698,13 @@ public actor CodexAppServerClient: AgentChatClient {
                 if earlyCompletions.count >= 16 { earlyCompletions.removeAll() }
                 earlyCompletions[completed] = done
             }
-            if let own = ownTurnID, completed == own {
+            if threadID == nil, let completed, let notificationThreadID = params["threadId"] as? String {
+                if earlyThreadTurns.count < 64 {
+                    earlyThreadTurns.append((started: false, threadID: notificationThreadID, turnID: completed))
+                }
+                return
+            }
+            if isThisThread(params), let own = ownTurnID, completed == own {
                 ownTurnID = nil
                 if activeTurn == nil { forgetCommands() }
                 continuation.yield(.background(tasks: 0, inTurn: false))
@@ -1707,6 +1734,21 @@ public actor CodexAppServerClient: AgentChatClient {
     }
 
     private func isThisThread(_ params: [String: Any]) -> Bool { (params["threadId"] as? String).map { $0 == threadID } ?? true }
+
+    private func applyEarlyThreadTurns(for id: String) {
+        let pending = earlyThreadTurns
+        earlyThreadTurns.removeAll()
+        for item in pending where item.threadID == id {
+            if item.started {
+                ownTurnID = item.turnID
+                continuation.yield(.background(tasks: 0, inTurn: true))
+            } else if ownTurnID == item.turnID {
+                ownTurnID = nil
+                if activeTurn == nil { forgetCommands() }
+                continuation.yield(.background(tasks: 0, inTurn: false))
+            }
+        }
+    }
 
     private func beginCount() { tokensBefore = usage.chatTotal ?? (threadIsNew ? AgentChatUsage.Tokens(total: 0) : nil) }
 

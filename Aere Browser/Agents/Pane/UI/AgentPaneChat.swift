@@ -78,6 +78,9 @@ struct AgentPaneEntry: Equatable {
     var foldsAnswer = false
     /// (Beta 60, a6 Option A) Optional reference to an earlier message in the same chat.
     var replyTo: AgentMessageReply? = nil
+    /// True only for remote wire entries that may still carry a leading `Replying to …:\n> …` envelope.
+    /// Plain locally typed Mac entries stay `false` so their body is always displayed verbatim.
+    var hasWireEnvelope = false
 }
 
 /// (2026-12-17, forwarded messages) What goes with a message of the person's that the coordinator forwards to a thread:
@@ -706,6 +709,10 @@ final class AgentPaneChat {
             && (phase == .idle || phase == .starting || startsWhenWoken || (phase == .ready && !appliedRememberedOptions))
     }
     private(set) var plan: [AgentChatPlanEntry] = []
+    /// Last normalized task checklist (persists across turns so `✓ 4/4` stays visible until replaced or explicitly cleared).
+    private(set) var tasks: [AgentTaskItem] = []
+    /// Posted when a thread's normalized task checklist changes.
+    static let tasksDidChangeNotification = Notification.Name("aere.agentPane.tasks.didChange")
     /// The permission question on screen (the first one waiting).
     var pendingPermission: AgentChatPermissionRequest? { permissionQueue.first }
     /// Its work isn't done before the person answers. (It went on without what its reviewer held back.)
@@ -848,6 +855,8 @@ final class AgentPaneChat {
         case overdue
     }
     private var backgroundHold = BackgroundHold.none
+    /// The person asked Stop while background work or an unsolicited goal turn ran: keep showing it until the client settles.
+    private var backgroundStopPending = false
     /// The hold a message waiting for its slot took over: back if the message leaves the line, gone once its turn runs.
     private var holdBeforeMessage = BackgroundHold.none
     /// (Review) This turn's message came while background work was still to be told: its end tells that too, so a quiet
@@ -1327,7 +1336,8 @@ final class AgentPaneChat {
         personQueue.removeHandedOver(read.map(\.id))
         finishActivity()
         for message in read {
-            let shownText = message.replyTo?.displayText(from: message.text) ?? message.text
+            // Only remote wire messages arrive already enveloped; keep locally typed text verbatim.
+            let shownText = message.isFromAfar ? (message.replyTo?.displayText(from: message.text) ?? message.text) : message.text
             appendEntry(.user(text: shownText, context: message.contextNames))
             entries[entries.count - 1].attachments = message.files
             entries[entries.count - 1].typed = message.typed
@@ -3144,9 +3154,11 @@ final class AgentPaneChat {
         dirty.removeAll()
         needsReload = true
         scheduleFlush()
-        if !plan.isEmpty {
+        if !plan.isEmpty || !tasks.isEmpty {
             plan = []
+            tasks = []
             onChange?(.plan)
+            NotificationCenter.default.post(name: Self.tasksDidChangeNotification, object: projectKey)
         }
     }
 
@@ -3419,7 +3431,9 @@ final class AgentPaneChat {
             }
             opening = [.text(note.text)]
         }
-        let shownText = replyTo?.displayText(from: text) ?? text
+        // Only strip an incoming reply envelope on remote wire messages; local typed text is already separate from `raw`.
+        let isRemoteWire = !fromAfar.isEmpty && ownPart == nil
+        let shownText = isRemoteWire ? (replyTo?.displayText(from: text) ?? text) : text
         appendEntry(.user(text: shownText, context: contextNames))
         entries[entries.count - 1].attachments = files
         entries[entries.count - 1].from = from
@@ -3556,6 +3570,7 @@ final class AgentPaneChat {
         // (Review) A `done` from a turn whose end was never told (its background work outlived it) isn't this turn's.
         resolvesWhenTurnEnds = false
         stopAskedThisTurn = false
+        backgroundStopPending = false
         turnTookOverHold = holdBeforeMessage != .none
         holdBeforeMessage = .none
         setPhase(.running)
@@ -3792,8 +3807,9 @@ final class AgentPaneChat {
         AgentPaneLastChat.save(last)
     }
 
-    /// Esc / Stop: cancels the turn (and answers a waiting permission question `.cancelled`).
+    /// Esc / Stop: cancels the active turn, interrupts background/goal turns through the client, and stops this chat's own browser session.
     func cancel() {
+        let stoppedBrowser = stopBrowserSessions()
         if phase == .waiting {
             // Not started yet: it leaves the line.
             cancelCount += 1
@@ -3811,14 +3827,82 @@ final class AgentPaneChat {
                 onChange?(.phase)
             }
             settleMessage(arrived: false)
+            ProjectSpaces.changed()
             return
         }
-        guard phase == .running, let client else { return }
+        if phase == .running {
+            cancelCount += 1
+            stopAskedThisTurn = true
+            takeBackAllowed()
+            guard let client else {
+                // No live client attached: clear stuck running state so Stop never becomes a no-op.
+                cancelAllPermissions(nil)
+                finishActivity()
+                settleTurnTools(failed: true)
+                appendEntry(.notice(text: Self.stoppedLine, isProblem: false))
+                settleMessage(arrived: false)
+                endTurn(outcome: .stopped)
+                onChange?(.phase)
+                ProjectSpaces.changed()
+                return
+            }
+            cancelAllPermissions(client)
+            Task { await client.cancel() }
+            onChange?(.phase)
+            ProjectSpaces.changed()
+            return
+        }
+        // Idle/ready/resting with background work, an unsolicited goal turn, or a stale turnStartedAt.
+        let hadBackground = backgroundHold != .none || holdBeforeMessage != .none || backgroundTasks > 0 || agentInTurn
+        let hadStaleTurn = turnStartedAt != nil
+        guard hadBackground || hadStaleTurn || stoppedBrowser else { return }
         cancelCount += 1
-        stopAskedThisTurn = true
-        takeBackAllowed()
-        cancelAllPermissions(client)
-        Task { await client.cancel() }
+        if hadStaleTurn { turnStartedAt = nil }
+        if hadBackground, let client {
+            // Keep background/goal state live until the client acknowledges completion (e.g. Codex turn/completed).
+            backgroundStopPending = true
+            cancelAllPermissions(client)
+            Task { await client.cancel() }
+            onChange?(.phase)
+            ProjectSpaces.changed()
+            return
+        }
+        if hadBackground {
+            let wasWaitingHold = backgroundHold != .none
+            endBackgroundHold()
+            holdBeforeMessage = .none
+            backgroundTasks = 0
+            agentInTurn = false
+            lastWordsAt = nil
+            finishActivity()
+            settleTurnTools(failed: true)
+            if wasWaitingHold {
+                tellAboutBackground(.stopped)
+            } else {
+                onChange?(.phase)
+            }
+            ProjectSpaces.changed()
+            return
+        }
+        onChange?(.phase)
+        ProjectSpaces.changed()
+    }
+
+    /// Stops only this chat's directly owned browser session (`openSessionID`), never touching other sessions via
+    /// display-only caller-PID heuristics. Returns true when a live session or monitor entry was stopped/cleared.
+    @discardableResult
+    func stopBrowserSessions() -> Bool {
+        guard let id = openSessionID else { return false }
+        if let session = AgentSessionManager.shared.sessions[id] {
+            guard session.agent.kind == .pane, !session.isClosed else { return false }
+            session.stopTurn()
+            return true
+        }
+        if AgentMonitorCenter.shared.entry(for: id) != nil {
+            AgentAttentionModel.shared.stopped(id)
+            return true
+        }
+        return false
     }
 
     /// Answers every waiting question `.cancelled` (Esc, a turn's end) and takes the card away.
@@ -4674,8 +4758,12 @@ final class AgentPaneChat {
         endsQuietCommandTurn = false
     }
 
-    /// The agent said what it still does outside a prompt.
-    private func backgroundChanged(tasks: Int, inTurn: Bool) {
+    /// The agent said what it still does outside a prompt (`fromClient: false` for the inactivity watchdog).
+    private func backgroundChanged(tasks: Int, inTurn: Bool, fromClient: Bool = true) {
+        if !fromClient && backgroundStopPending {
+            // Inactivity timeout must not settle a pending Stop without client completion.
+            return
+        }
         // (PR 2) A turn the agent starts on its own (Codex working toward a /goal) answers in a reply of its own. Not
         // while our own turn runs: Claude Code says it's in a turn for every prompt too, and its reply stays one row.
         // (Review) Also once this turn's end marker came, though its answer isn't handled yet: the goal's turn follows.
@@ -4685,6 +4773,14 @@ final class AgentPaneChat {
         if agentInTurn, !inTurn { lastWordsAt = nil }
         agentInTurn = inTurn
         if phase == .ready { scheduleRest() }
+        if fromClient, backgroundStopPending, tasks == 0, !inTurn, backgroundHold == .none, phase == .ready || phase == .resting {
+            backgroundStopPending = false
+            finishActivity()
+            settleTurnTools(failed: true)
+            onChange?(.phase)
+            ProjectSpaces.changed()
+            return
+        }
         guard backgroundHold != .none, phase == .ready || phase == .resting else { return }
         guard tasks == 0, !inTurn else {
             backgroundSettling?.cancel()
@@ -4702,10 +4798,11 @@ final class AgentPaneChat {
     /// Nothing runs any more and the agent has said its last word: the thread finished now.
     private func backgroundWorkEnded() {
         guard backgroundHold != .none else { return }
+        let stopped = backgroundStopPending
         endBackgroundHold()
         if phase == .ready { scheduleRest() }
         lastTurnEndedAt = Date()
-        tellAboutBackground(.none)
+        tellAboutBackground(stopped ? .stopped : .none)
         ProjectCoordinator.persist(self)
     }
 
@@ -4751,7 +4848,7 @@ final class AgentPaneChat {
                 let limit = self.hasOpenStep ? Self.maxBackgroundWait : Self.agentTurnStaleAfter
                 let left = limit - (ContinuousClock.now - self.lastEventAt)
                 if left <= .zero {
-                    self.backgroundChanged(tasks: self.backgroundTasks, inTurn: false)
+                    self.backgroundChanged(tasks: self.backgroundTasks, inTurn: false, fromClient: false)
                     return
                 }
                 // Short sleeps: a step can end in between, and the shorter limit counts then.
@@ -4776,6 +4873,7 @@ final class AgentPaneChat {
         backgroundSettling?.cancel()
         backgroundSettling = nil
         backgroundHold = .none
+        backgroundStopPending = false
     }
 
     // MARK: Settings (model, mode, thinking)
@@ -5709,6 +5807,11 @@ final class AgentPaneChat {
         case .held(let held): hold(held)
         case .plan(let entries):
             plan = Array(entries.prefix(Self.maxPlanEntries))
+            let normalized = AgentTaskItem.fromPlan(plan)
+            if normalized != tasks {
+                tasks = normalized
+                NotificationCenter.default.post(name: Self.tasksDidChangeNotification, object: projectKey)
+            }
             onChange?(.plan)
         case .permissionRequest(let request):
             guard phase == .running else {
@@ -7459,4 +7562,7 @@ final class AgentPaneChat {
 
     /// The session's id while it is open (the pane's Watch tab and audit rows use it).
     var openSessionID: AgentSessionID? { sessionID }
+
+    /// Tests: attach a session id without opening a live WKWebView session.
+    func setSessionIDForTests(_ id: AgentSessionID?) { sessionID = id }
 }

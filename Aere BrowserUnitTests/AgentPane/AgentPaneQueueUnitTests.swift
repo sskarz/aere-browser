@@ -73,7 +73,12 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
         var answers: [AgentChatPermissionAnswer] { lock.withLock { said } }
         /// The test ends the turn that was cancelled.
         var holdsCancel = false
-        func cancel() async { if !holdsCancel { end(.success(.cancelled)) } }
+        private var cancelCalls = 0
+        var cancels: Int { lock.withLock { cancelCalls } }
+        func cancel() async {
+            lock.withLock { cancelCalls += 1 }
+            if !holdsCancel { end(.success(.cancelled)) }
+        }
         func close() async { end(.failure(AgentChatError.closed)) }
         var prompts: [String] { lock.withLock { sent } }
         var steers: [String] { lock.withLock { steered } }
@@ -1349,5 +1354,127 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
         chat.setAside()
         XCTAssertFalse(chat.acceptsQueuedMessage)
         XCTAssertFalse(chat.queue("deleted", delivery: .afterTurn))
+    }
+
+    /// Pressing Stop while ready with background tasks or an agent-initiated goal turn forwards cancel to the client
+    /// and keeps background state live until the client actually finishes it (no premature hiding of a running goal turn).
+    func testStopWhileReadyWithBackgroundWorkClearsStateAndCancelsClient() async {
+        let agent = FakeAgent()
+        let chat = await runningChat(.claude, steering: .none, agent: agent)
+        agent.say(.background(tasks: 1, inTurn: true))
+        let sawBackground = await until { chat.backgroundTasks == 1 }
+        XCTAssertTrue(sawBackground)
+        agent.end(.success(.endTurn))
+        let ready = await until { chat.phase == .ready }
+        XCTAssertTrue(ready)
+        XCTAssertTrue(chat.worksInBackground)
+
+        let beforeCancels = chat.cancelCount
+        var phaseChanges = 0
+        chat.onChange = { change in if case .phase = change { phaseChanges += 1 } }
+        chat.cancel()
+
+        XCTAssertEqual(chat.cancelCount, beforeCancels + 1)
+        let forwarded = await until { agent.cancels >= 1 }
+        XCTAssertTrue(forwarded, "Stop while ready with active background work must forward cancel to the client")
+        XCTAssertTrue(chat.worksInBackground, "background/goal state stays live until client confirms completion")
+        XCTAssertGreaterThanOrEqual(phaseChanges, 1)
+
+        agent.say(.background(tasks: 0, inTurn: false))
+        let settled = await until { chat.backgroundTasks == 0 && !chat.worksInBackground }
+        XCTAssertTrue(settled, "client completion clears background/goal state")
+    }
+
+    /// (PR 548 re-review #1) While Stop is pending on an unsolicited goal turn, synthetic inactivity timeout must not
+    /// settle Stop or clear `worksInBackground`; only client completion does.
+    func testStopPendingIgnoresSyntheticInactivityUntilClientCompletion() async {
+        let oldStale = AgentPaneChat.agentTurnStaleAfter
+        AgentPaneChat.agentTurnStaleAfter = .milliseconds(80)
+        defer { AgentPaneChat.agentTurnStaleAfter = oldStale }
+
+        let agent = FakeAgent()
+        let chat = await runningChat(.claude, steering: .none, agent: agent)
+        agent.end(.success(.endTurn))
+        let ready = await until { chat.phase == .ready }
+        XCTAssertTrue(ready)
+
+        agent.say(.background(tasks: 0, inTurn: true))
+        let inGoal = await until { chat.worksInBackground }
+        XCTAssertTrue(inGoal)
+
+        chat.cancel()
+        let forwarded = await until { agent.cancels >= 1 }
+        XCTAssertTrue(forwarded)
+
+        // Wait well past agentTurnStaleAfter: synthetic inactivity must NOT settle pending Stop.
+        try? await Task.sleep(for: .milliseconds(250))
+        XCTAssertTrue(chat.worksInBackground, "inactivity timeout must not settle Stop without client completion")
+
+        // Real client completion settles it cleanly.
+        agent.say(.background(tasks: 0, inTurn: false))
+        let settled = await until { !chat.worksInBackground }
+        XCTAssertTrue(settled, "real client completion settles pending Stop")
+    }
+
+    /// (Finding 2) Stop must never cancel or clear another session matched only by the display-only latest-caller PID heuristic.
+    func testStopDoesNotTouchUnownedSessionMatchedByLatestCallerPID() async {
+        let agent = FakeAgent()
+        let chat = await runningChat(.claude, steering: .none, agent: agent)
+        agent.end(.success(.endTurn))
+        let ready = await until { chat.phase == .ready }
+        XCTAssertTrue(ready)
+
+        let otherSessionID = AgentSessionID.make()
+        let myPID = getpid()
+        AgentSessionCallers.note(otherSessionID, caller: AgentBridgeCaller(parentPID: myPID, name: "test", signature: AgentBridgeCaller.unverifiedSignature))
+        AgentMonitorCenter.shared.upsert(AgentMonitorEntry(
+            sessionID: otherSessionID,
+            agentName: "Other CLI",
+            colorHex: "#3D6ED9",
+            tabID: nil,
+            caption: "Using shared session",
+            state: .working,
+            isPaused: false,
+            startedAt: Date()
+        ))
+        addTeardownBlock {
+            MainActor.assumeIsolated {
+                AgentSessionCallers.forget(otherSessionID)
+                AgentAttentionModel.shared.stopped(otherSessionID)
+            }
+        }
+        chat.cancel()
+        XCTAssertNotNil(AgentMonitorCenter.shared.entry(for: otherSessionID), "Stop must not affect sessions matched only by latest-caller PID")
+    }
+
+    /// Pressing Stop while idle clears any active monitor entry for the chat's session.
+    func testStopWhileIdleStillClearsActiveBrowserAttentionState() async {
+        let agent = FakeAgent()
+        let chat = await runningChat(.claude, steering: .none, agent: agent)
+        agent.end(.success(.endTurn))
+        let ready = await until { chat.phase == .ready }
+        XCTAssertTrue(ready)
+
+        let sessionID = AgentSessionID.make()
+        chat.setSessionIDForTests(sessionID)
+        AgentMonitorCenter.shared.upsert(AgentMonitorEntry(
+            sessionID: sessionID,
+            agentName: "Claude Code",
+            colorHex: "#D94F3D",
+            tabID: nil,
+            caption: "Reading x.com",
+            state: .working,
+            isPaused: false,
+            startedAt: Date()
+        ))
+        addTeardownBlock {
+            MainActor.assumeIsolated {
+                chat.setSessionIDForTests(nil)
+                AgentAttentionModel.shared.stopped(sessionID)
+            }
+        }
+        XCTAssertNotNil(AgentMonitorCenter.shared.entry(for: sessionID))
+        chat.cancel()
+        XCTAssertNil(AgentMonitorCenter.shared.entry(for: sessionID), "Stop must clear active browser attention state even when idle")
     }
 }

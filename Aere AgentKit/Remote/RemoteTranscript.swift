@@ -189,6 +189,7 @@ extension RemoteChatState {
     nonisolated func fitted() -> RemoteChatState {
         var state = self
         state.waiting = waiting.prefix(20).map(RemoteWire.inLine)
+        state.tasks = state.tasks.flatMap(AgentTaskItem.fitted)
         state.held = held.map { held in
             zip(waiting, held).prefix(20).map { text, one in one.map { RemoteHeld(id: $0.id, hasMore: $0.hasMore == true || RemoteWire.inLine(text) != text ? true : nil, files: $0.files) } }
         }

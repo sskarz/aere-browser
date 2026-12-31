@@ -265,6 +265,9 @@ extension BrowserWindowController {
         if let projectDeskStorage { return projectDeskStorage }
         let desk = ProjectDeskView()
         desk.onSelectTab = { [weak self] id in self?.selectTab(id: id) }
+        desk.onCloseTab = { [weak self] id in
+            self?.requestCloseTab(id: id)
+        }
         wireProjectPage(desk)
         wireTerminal(desk)
         projectDeskStorage = desk
@@ -284,15 +287,39 @@ extension BrowserWindowController {
         return ProjectSpaces.tabsOf(chat, space: currentSpace, in: self)
     }
 
-    /// The project changed (a thread opened a tab, a title changed): the desk's column follows.
+    /// The project changed (a thread opened a tab, a title changed): the desk's column and compact toggle follow.
     func refreshProjectDesk() {
         guard let desk = projectDeskStorage, desk.superview != nil else { return }
+        let activeChat = projectPageThread ?? (hasAgentPaneController ? agentPaneController.chat : nil)
         let owner = projectPageThread.flatMap { ProjectSpaces.threadID(of: $0) }
+        let chatKey = activeChat?.projectKey
         let tabs = projectDeskTabs()
-        // The pages column comes in with an agent's first page and goes with its last; with another chat it is just there.
-        let slides = desk.columnOwner == owner && desk.pageProjectID == openProjectID && desk.showsColumn == tabs.isEmpty
+        let isWorking = activeChat.map { $0.isBusy || $0.isWorkingInBackground } ?? false
+        let cancels = activeChat?.cancelCount
+        let ownerChanged = desk.columnChatKey != chatKey || desk.columnOwner != owner || desk.pageProjectID != openProjectID
+        let stopPressed = !ownerChanged && (cancels ?? 0) > (desk.lastCancelCount ?? 0)
+        let turnJustEnded = !ownerChanged && desk.lastOwnerWasWorking && !isWorking
+        let wasShowing = desk.showsColumn
+        desk.columnChatKey = chatKey
         desk.columnOwner = owner
-        if slides { desk.settling { desk.apply(tabs: tabs) } } else { desk.apply(tabs: tabs) }
+        desk.lastOwnerWasWorking = isWorking
+        desk.lastCancelCount = cancels
+        if ownerChanged {
+            desk.apply(tabs: tabs)
+            desk.setColumnExpanded(false, animated: false)
+        } else if stopPressed && wasShowing {
+            desk.settling {
+                desk.apply(tabs: tabs)
+                desk.setColumnExpanded(false, animated: false)
+            }
+        } else if (turnJustEnded && wasShowing) || (tabs.isEmpty && wasShowing) {
+            desk.settling {
+                desk.apply(tabs: tabs)
+                if turnJustEnded { desk.setColumnExpanded(false, animated: false) }
+            }
+        } else {
+            desk.apply(tabs: tabs)
+        }
         // (PR A) The page's header and panel: beside the open project's coordinator chat and its threads.
         if desk.pageProjectID == openProjectID { refreshProjectPage(desk) } else { desk.changingPage { refreshProjectPage(desk) } }
         if hasAgentPaneController {

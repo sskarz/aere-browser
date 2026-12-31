@@ -90,6 +90,7 @@ enum RemoteHostPlugins {
     static func picture(_ face: ProjectItemPictureView.Face) -> RemoteKitPicture {
         switch face {
         case .plugin(_, let logo): picture(.letter, logo: logo)
+        case .remote(_, let key, _, _): .init(.letter, key: key)
         case .glyph(.reader): .init(.skill)
         case .glyph(.terminal): .init(.command)
         case .glyph(.agent): .init(.helper)

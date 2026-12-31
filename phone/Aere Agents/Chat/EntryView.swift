@@ -22,11 +22,26 @@ struct EntryView: View {
     var isLive = false
     private let app = AppModel.shared
     @Environment(\.onReply) private var onReply
-    @Environment(\.highlightedEntryID) private var highlightedEntryID
+    @Environment(\.highlightedEntry) private var highlightedEntry
+    @Environment(\.renderedEntries) private var renderedEntries
+    @Environment(\.onJumpToMessage) private var onJumpToMessage
     @Environment(\.accessibilityReduceMotion) private var isCalm
 
     private var media: ChatMedia { ChatMedia(link: link, chat: chat) }
-    private var isHighlighted: Bool { highlightedEntryID == entry.id }
+    private var activePulseToken: Int? { highlightedEntry?.id == entry.id ? highlightedEntry?.token : nil }
+    private func isTargetReachable(_ reply: AgentMessageReply?) -> Bool {
+        guard let reply, reply.isNavigable else { return false }
+        return renderedEntries.chatID == chat && renderedEntries.ids.contains(reply.messageID)
+    }
+    private func resolveUserEntry(_ entry: RemoteEntry) -> (reply: AgentMessageReply?, body: String, hasWireEnvelope: Bool) {
+        let shouldStrip = entry.hasReplyEnvelope ?? (entry.replyTo != nil)
+        if shouldStrip {
+            let resolved = AgentMessageReply.resolveForDisplay(text: entry.text, replyTo: entry.replyTo)
+            return (resolved.reply, resolved.body, true)
+        }
+        guard let safe = entry.replyTo?.sanitized() else { return (nil, entry.text, false) }
+        return (safe.excerpt.isEmpty ? nil : safe, entry.text, false)
+    }
 
     private func makeReply(speaker: String, text: String) -> AgentMessageReply? {
         let excerpt = AgentMessageReply.clean(text)
@@ -43,18 +58,8 @@ struct EntryView: View {
     }
 
     var body: some View {
-        let content = entryBody
-        content
-            .background {
-                if isHighlighted {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(Color.signal.opacity(0.11))
-                        .padding(.horizontal, -6)
-                        .padding(.vertical, -4)
-                        .transition(.opacity)
-                }
-            }
-            .animation(isCalm ? nil : .easeInOut(duration: 0.25), value: isHighlighted)
+        entryBody
+            .modifier(InkWashPulse(pulseToken: activePulseToken, isCalm: isCalm))
     }
 
     @ViewBuilder private var entryBody: some View {
@@ -66,26 +71,41 @@ struct EntryView: View {
                            told: PhoneText.pickUp(entry)?.rows() ?? [], earlier: shown?.state.earlier.map { .chat(mac: link.id, project: RemoteWire.noProject, $0) })
             } else if let from = entry.from, from != PhoneChatRow.forwarded {
                 let speaker = RemoteEntry.senderName(from)
+                let resolved = resolveUserEntry(entry)
+                let isTargetAvailable = isTargetReachable(resolved.reply)
                 VStack(alignment: .leading, spacing: 4) {
                     Text("From \(speaker)").font(.small).soft()
-                    BlocksView(text: entry.text) { replyActs(speaker: speaker, text: entry.text) }
+                    if let reply = resolved.reply, !reply.excerpt.isEmpty {
+                        InkTetherView(
+                            reply: reply,
+                            isTargetAvailable: isTargetAvailable,
+                            alignsLeft: true,
+                            onJump: onJumpToMessage.map { jump in { jump(reply.messageID) } }
+                        )
+                    }
+                    if !resolved.body.isEmpty {
+                        BlocksView(text: resolved.body) { replyActs(speaker: speaker, text: resolved.body) }
+                    }
                 }
-                .swipeToReply(enabled: onReply != nil) {
-                    if let reply = makeReply(speaker: speaker, text: entry.text) { onReply?(reply) }
+                .swipeToReply(enabled: onReply != nil && !resolved.body.isEmpty) {
+                    if let reply = makeReply(speaker: speaker, text: resolved.body) { onReply?(reply) }
                 }
             } else {
                 let sent = media.isShown ? entry.media ?? [] : []
                 let note = ([entry.context].compactMap { $0 } + PhoneText.files(of: entry, showsMedia: media.isShown)).joined(separator: ", ")
-                let bodyText = entry.replyTo?.displayText(from: entry.text) ?? entry.text
+                let resolved = resolveUserEntry(entry)
+                let isTargetAvailable = isTargetReachable(resolved.reply)
                 VStack(alignment: .trailing, spacing: 8) {
                     if !sent.isEmpty { MediaView(names: sent.map(PhoneMediaName.init), from: media, isTrailing: true).padding(.leading, 50) }
-                    if sent.isEmpty || !entry.text.isEmpty || !note.isEmpty {
+                    if sent.isEmpty || !resolved.body.isEmpty || !note.isEmpty || resolved.reply != nil {
                         Bubble(
                             text: entry.text,
                             note: note,
-                            replyTo: entry.replyTo,
+                            replyTo: resolved.reply,
+                            hasWireEnvelope: resolved.hasWireEnvelope,
+                            isTargetAvailable: isTargetAvailable,
                             onReply: onReply.flatMap { callback in
-                                makeReply(speaker: "You", text: bodyText).map { reply in { callback(reply) } }
+                                makeReply(speaker: "You", text: resolved.body).map { reply in { callback(reply) } }
                             }
                         )
                     }
@@ -113,6 +133,19 @@ struct EntryView: View {
     }
 }
 
+/// Repeatable highlight identity so tapping the same tether twice restarts the ink-wash pulse.
+struct HighlightedEntry: Equatable {
+    let id: Int
+    let token: Int
+}
+
+/// Rendered scroll-target entry IDs scoped to the specific chat currently drawn in `ChatView`.
+struct RenderedEntries: Equatable {
+    static let empty = RenderedEntries(chatID: nil, ids: [])
+    let chatID: UUID?
+    let ids: Set<Int>
+}
+
 extension EnvironmentValues {
     /// The entries whose steps are open in this chat.
     @Entry var openSteps: Binding<Set<Int>> = .constant([])
@@ -122,8 +155,10 @@ extension EnvironmentValues {
     @Entry var onReply: ((AgentMessageReply) -> Void)?
     /// (Beta 60, a6 Option A) Triggered when tapping a quote chip to scroll & highlight the referenced message.
     @Entry var onJumpToMessage: ((Int) -> Void)?
-    /// (Beta 60, a6 Option A) Entry ID briefly highlighted after jumping from a quote chip.
-    @Entry var highlightedEntryID: Int?
+    /// (a9 Option A) Entry ID and pulse token briefly highlighted after jumping from an ink tether.
+    @Entry var highlightedEntry: HighlightedEntry?
+    /// (a9 Option A) Chat-scoped rendered scroll-target entry IDs currently visible in `ChatView`.
+    @Entry var renderedEntries: RenderedEntries = .empty
 }
 
 extension View {
@@ -167,12 +202,195 @@ private struct SwipeToReply: ViewModifier {
     }
 }
 
+/// Hand-drawn curved ink connector from `a9` Option A (`viewBox="0 0 24 25"`).
+nonisolated private struct InkTetherCurve: Shape {
+    func path(in rect: CGRect) -> Path {
+        let sx = rect.width / 24, sy = rect.height / 25
+        var p = Path()
+        p.move(to: CGPoint(x: rect.minX + 2.2 * sx, y: rect.minY + 7.2 * sy))
+        p.addCurve(
+            to: CGPoint(x: rect.minX + 18.2 * sx, y: rect.minY + 23.6 * sy),
+            control1: CGPoint(x: rect.minX + 12.2 * sx, y: rect.minY + 6.5 * sy),
+            control2: CGPoint(x: rect.minX + 17.8 * sx, y: rect.minY + 9.6 * sy)
+        )
+        return p
+    }
+}
+
+/// Arrow tip at the upper-left end of the ink tether (`a9` Option A, `viewBox="0 0 24 25"`).
+nonisolated private struct InkTetherTip: Shape {
+    func path(in rect: CGRect) -> Path {
+        let sx = rect.width / 24, sy = rect.height / 25
+        var p = Path()
+        p.move(to: CGPoint(x: rect.minX + 5.6 * sx, y: rect.minY + 4.4 * sy))
+        p.addLine(to: CGPoint(x: rect.minX + 1.8 * sx, y: rect.minY + 7.3 * sy))
+        p.addLine(to: CGPoint(x: rect.minX + 5.3 * sx, y: rect.minY + 10.2 * sy))
+        return p
+    }
+}
+
+/// Option A · Ink Tether (`a9`): quiet 1-line plain-text excerpt with a delicate curved ink connector above the bubble.
+private struct InkTetherView: View {
+    let reply: AgentMessageReply
+    let isTargetAvailable: Bool
+    var alignsLeft = false
+    var onJump: (() -> Void)?
+    @Environment(\.colorScheme) private var scheme
+
+    private var speakerName: String { reply.speaker.isEmpty ? "message" : reply.speaker }
+    private var faintColor: Color { Color.inkSoft.opacity(scheme == .dark ? 0.55 : 0.48) }
+    private var hasBrandMark: Bool { AgentBrandMark.forAgent(reply.speaker) != nil }
+    private var isInteractive: Bool { isTargetAvailable && onJump != nil }
+
+    private var accessibilityText: String {
+        isTargetAvailable
+            ? "Replying to \(speakerName): \(reply.excerpt)"
+            : "Replying to \(speakerName): \(reply.excerpt), trimmed"
+    }
+
+    private var arrowGlyph: some View {
+        ZStack {
+            if isTargetAvailable {
+                InkTetherCurve()
+                    .stroke(Color.inkSoft.opacity(0.62), style: StrokeStyle(lineWidth: 1.65, lineCap: .round))
+                InkTetherTip()
+                    .stroke(Color.inkSoft.opacity(0.65), style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
+            } else {
+                InkTetherCurve()
+                    .stroke(faintColor, style: StrokeStyle(lineWidth: 1.65, lineCap: .round, dash: [2.5, 3.5]))
+            }
+        }
+        .frame(width: 24, height: 25)
+        .scaleEffect(x: alignsLeft ? -1 : 1, y: 1)
+        .fixedSize()
+        .accessibilityHidden(true)
+    }
+
+    private var pillContent: some View {
+        HStack(spacing: 5.5) {
+            if hasBrandMark {
+                AgentMark(kind: reply.speaker, side: 13)
+                    .saturation(isTargetAvailable ? 1 : 0)
+                    .opacity(isTargetAvailable ? 0.9 : 0.45)
+                    .fixedSize()
+            }
+            excerptText
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .layoutPriority(-1)
+        }
+        .padding(.top, 2)
+        .padding(.bottom, alignsLeft ? 2 : 9)
+        .padding(alignsLeft ? .leading : .trailing, 3)
+    }
+
+    var body: some View {
+        let label = HStack(alignment: .bottom, spacing: 3) {
+            if alignsLeft {
+                arrowGlyph
+                pillContent
+            } else {
+                pillContent
+                arrowGlyph
+            }
+        }
+        .padding(alignsLeft ? .leading : .trailing, alignsLeft ? 2 : 16)
+        .contentShape(.rect)
+
+        if isInteractive, let onJump {
+            Button(action: onJump) { label }
+                .buttonStyle(.press)
+                .accessibilityLabel(accessibilityText)
+                .accessibilityHint("Jumps to referenced message")
+        } else {
+            label
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel(accessibilityText)
+        }
+    }
+
+    private var excerptText: Text {
+        let main = Text(verbatim: reply.excerpt)
+            .font(.system(size: 12, weight: .medium))
+            .foregroundColor(isTargetAvailable ? Color.inkSoft : faintColor)
+        if isTargetAvailable { return main }
+        return main + Text(verbatim: " \u{00B7} trimmed")
+            .font(.system(size: 11))
+            .italic()
+            .foregroundColor(faintColor.opacity(0.78))
+    }
+}
+
+/// `a9` ink-wash highlight pulse (background wash + 3pt left edge bar, ~1.9s ease-in/hold/ease-out).
+/// Keyed by `pulseToken` so tapping the same tether twice restarts the pulse cleanly.
+private struct InkWashPulse: ViewModifier {
+    let pulseToken: Int?
+    let isCalm: Bool
+    @Environment(\.colorScheme) private var scheme
+    @State private var strength: CGFloat = 0
+    @State private var edgeScale: CGFloat = 0.3
+
+    func body(content: Content) -> some View {
+        let washAlpha = scheme == .dark ? 0.12 : 0.085
+        let edgeAlpha = scheme == .dark ? 0.72 : 0.65
+        content
+            .background {
+                if strength > 0.001 {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color.signal.opacity(washAlpha * strength))
+                        .padding(.horizontal, -8)
+                        .padding(.vertical, -4)
+                        .overlay(alignment: .leading) {
+                            Capsule()
+                                .fill(Color.signal.opacity(edgeAlpha * strength))
+                                .frame(width: 3)
+                                .padding(.vertical, 2)
+                                .scaleEffect(y: isCalm ? 1 : edgeScale, anchor: .center)
+                                .offset(x: -8)
+                        }
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+            .task(id: pulseToken) {
+                guard pulseToken != nil else {
+                    strength = 0
+                    edgeScale = 0.3
+                    return
+                }
+                if isCalm {
+                    strength = 1
+                    edgeScale = 1
+                    try? await Task.sleep(for: .milliseconds(1200))
+                    if !Task.isCancelled { strength = 0 }
+                    return
+                }
+                strength = 0
+                edgeScale = 0.3
+                withAnimation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.23)) {
+                    strength = 1
+                    edgeScale = 1
+                }
+                try? await Task.sleep(for: .milliseconds(870))
+                guard !Task.isCancelled else { return }
+                withAnimation(.timingCurve(0.22, 1, 0.36, 1, duration: 0.8)) {
+                    strength = 0
+                    edgeScale = 0.95
+                }
+            }
+    }
+}
+
 /// What the person wrote, on paper in the project's color as on the Mac. A long one is folded.
 struct Bubble: View {
     let text: String
     var note = ""
-    /// Optional quote chip shown above the bubble (`a6` Option A).
+    /// Optional ink-tether reply shown above the bubble (`a9` Option A).
     var replyTo: AgentMessageReply? = nil
+    /// Whether `text` may still carry a leading `Replying to …:\n> …` wire envelope (`false` for plain host bodies).
+    var hasWireEnvelope = true
+    /// Whether the referenced target message still exists in this chat (`false` renders the trimmed state).
+    var isTargetAvailable: Bool? = nil
     /// Triggered by Reply in the hold menu or swipe-to-reply.
     var onReply: (() -> Void)? = nil
     /// What holding it offers. Nil or empty: what every message does.
@@ -193,65 +411,52 @@ struct Bubble: View {
     }
 
     var body: some View {
-        let safeReply = replyTo?.sanitized()
-        let shownBody = safeReply?.displayText(from: text) ?? text
+        let resolved: (reply: AgentMessageReply?, body: String) = hasWireEnvelope
+            ? AgentMessageReply.resolveForDisplay(text: text, replyTo: replyTo)
+            : (replyTo.flatMap { let safe = $0.sanitized(); return safe.excerpt.isEmpty ? nil : safe }, text)
+        let safeReply = resolved.reply
+        let shownBody = resolved.body
+        let canJump = isTargetAvailable ?? (safeReply?.isNavigable ?? false)
+        let hasBubbleContent = !shownBody.isEmpty || !note.isEmpty
         let folded = PhoneText.folded(shownBody)
-        VStack(alignment: .trailing, spacing: 5) {
+        VStack(alignment: .trailing, spacing: 0) {
             if let safeReply, !safeReply.excerpt.isEmpty {
-                let chip = HStack(spacing: 6) {
-                    RoundedRectangle(cornerRadius: 1)
-                        .fill(Color.signal)
-                        .frame(width: 2.5, height: 14)
-                    Text(safeReply.speaker.isEmpty ? "Message" : safeReply.speaker)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(Color.ink)
-                        .lineLimit(1)
-                    Text(safeReply.excerpt)
-                        .font(.caption)
-                        .foregroundStyle(Color.inkSoft)
-                        .lineLimit(1)
-                }
-                .padding(.horizontal, 9)
-                .padding(.vertical, 5)
-                .background(Color.ink.opacity(scheme == .dark ? 0.1 : 0.05), in: .rect(cornerRadius: 8, style: .continuous))
-                if safeReply.isNavigable {
-                    Button { onJumpToMessage?(safeReply.messageID) } label: {
-                        chip.contentShape(.rect)
+                InkTetherView(
+                    reply: safeReply,
+                    isTargetAvailable: canJump,
+                    onJump: onJumpToMessage.map { jump in { jump(safeReply.messageID) } }
+                )
+                .padding(.bottom, hasBubbleContent ? -5 : 4)
+                .zIndex(2)
+            }
+            if hasBubbleContent {
+                VStack(alignment: .leading, spacing: 6) {
+                    if !shownBody.isEmpty { Text(verbatim: isOpen ? shownBody : folded?.shown ?? shownBody).lineSpacing(3) }
+                    if let folded {
+                        Button { unfold() } label: {
+                            Text(isOpen ? "Show less" : folded.hiddenLines > 0 ? "Show \(folded.hiddenLines) more \(folded.hiddenLines == 1 ? "line" : "lines")" : "Show all").frame(minHeight: 44).contentShape(.rect)
+                        }
+                        // (The bubble's own edge is room enough around the words.)
+                        .buttonStyle(.press).font(.small).soft().padding(.vertical, -8)
                     }
-                    .buttonStyle(.press)
-                    .accessibilityLabel("Replying to \(safeReply.speaker): \(safeReply.excerpt)")
-                    .accessibilityHint("Jumps to referenced message")
-                } else {
-                    chip
-                        .accessibilityElement(children: .combine)
-                        .accessibilityLabel("Replying to \(safeReply.speaker): \(safeReply.excerpt)")
+                    if !note.isEmpty { Label(note, systemImage: "paperclip").font(.small).soft().lineLimit(2) }
                 }
-            }
-            VStack(alignment: .leading, spacing: 6) {
-                if !shownBody.isEmpty { Text(verbatim: isOpen ? shownBody : folded?.shown ?? shownBody).lineSpacing(3) }
-                if let folded {
-                    Button { unfold() } label: {
-                        Text(isOpen ? "Show less" : folded.hiddenLines > 0 ? "Show \(folded.hiddenLines) more \(folded.hiddenLines == 1 ? "line" : "lines")" : "Show all").frame(minHeight: 44).contentShape(.rect)
-                    }
-                    // (The bubble's own edge is room enough around the words.)
-                    .buttonStyle(.press).font(.small).soft().padding(.vertical, -8)
+                .padding(.horizontal, 15)
+                .padding(.vertical, 11)
+                .foregroundStyle(Color.ink)
+                .background((stamp ?? .ink).opacity(stamp == nil ? (scheme == .dark ? 0.12 : 0.07) : scheme == .dark ? 0.2 : 0.09), in: .rect(cornerRadius: 18, style: .continuous))
+                .zIndex(1)
+                .holds {
+                    let own = acts?() ?? []
+                    if !own.isEmpty { return own }
+                    var list: [HoldAct] = []
+                    if let onReply { list.append(HoldAct(name: "Reply", icon: .undo) { onReply() }) }
+                    return list + app.acts(for: shownBody)
                 }
-                if !note.isEmpty { Label(note, systemImage: "paperclip").font(.small).soft().lineLimit(2) }
+                .swipeToReply(enabled: onReply != nil) { onReply?() }
             }
-            .padding(.horizontal, 15)
-            .padding(.vertical, 11)
-            .foregroundStyle(Color.ink)
-            .background((stamp ?? .ink).opacity(stamp == nil ? (scheme == .dark ? 0.12 : 0.07) : scheme == .dark ? 0.2 : 0.09), in: .rect(cornerRadius: 18, style: .continuous))
-            .holds {
-                let own = acts?() ?? []
-                if !own.isEmpty { return own }
-                var list: [HoldAct] = []
-                if let onReply { list.append(HoldAct(name: "Reply", icon: .undo) { onReply() }) }
-                return list + app.acts(for: shownBody)
-            }
-            .swipeToReply(enabled: onReply != nil) { onReply?() }
         }
-        .padding(.leading, 44)
+        .padding(.leading, 36)
         .frame(maxWidth: .infinity, alignment: .trailing)
     }
 }

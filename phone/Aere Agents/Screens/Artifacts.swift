@@ -65,9 +65,17 @@ struct ArtifactCard: View {
             }
         }
         .holds { app.acts(for: item, of: project, on: link, in: .artifacts) }
-        .task(id: "\(ObjectIdentifier(one)) \(link.isOn)") { if one.about == nil, link.isOn { await one.look() } }
+        .task(id: "\(ObjectIdentifier(one)) \(link.isOn) \(item.version) \(item.picture)") {
+            one.syncListItem(item)
+            if item.picture == 0 {
+                picture = nil
+                if one.about == nil, link.isOn { await one.look() }
+            } else if link.isOn, one.about == nil || one.pictureStamp != item.picture {
+                await one.look()
+            }
+        }
         .onChange(of: one.about?.picture, initial: true) { old, new in
-            let new = new.flatMap(UIImage.init(data:))
+            let new = item.picture == 0 ? nil : new.flatMap(UIImage.init(data:))
             // (One that is known is there from the start.)
             if picture == nil, old == one.about?.picture { picture = new } else { withAnimation(.fade) { picture = new } }
         }

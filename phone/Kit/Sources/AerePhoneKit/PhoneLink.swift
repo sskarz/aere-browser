@@ -229,6 +229,7 @@ public final class PhoneLink: Identifiable {
     @ObservationIgnored private var mediaAsks: [String: (chat: UUID, answer: CheckedContinuation<RemoteMedia?, Never>)] = [:]
     /// That Mac lets threads and chats be renamed, resolved, closed and deleted from here.
     private var takesEdits = false
+    private var takesPins = false
     /// That Mac lets its projects be renamed, muted, archived and set up from here.
     private var changesProjects = false
     /// That Mac lets a phone do the rest of what is done with a project there: its folders, tools, icon and memory, and delete it.
@@ -261,9 +262,16 @@ public final class PhoneLink: Identifiable {
     /// Done here to a thread or chat, and not in that Mac's list yet, by chat.
     private var edits: [UUID: [Edit]] = [:]
     private struct Edit {
+        enum Kind: CaseIterable { case name, pin, state }
         let what: RemoteChatEdit
         let number: Int
-        var isName: Bool { if case .rename = what { true } else { false } }
+        var kind: Kind {
+            switch what {
+            case .rename: .name
+            case .pin: .pin
+            case .resolve, .reopen, .close, .delete, .bringIn: .state
+            }
+        }
     }
     @ObservationIgnored private var editCount = 0
     /// Changes of designs that wait for this Mac, by the artifact as a FIFO queue (persisted across app termination by `PhoneMacs`).
@@ -719,6 +727,7 @@ public final class PhoneLink: Identifiable {
                 media.lookAgain(key)
                 artifacts.lookAgain(key)
             }
+            artifacts.lookAgainMissingThumbnails()
             sendWaitingPresses()
             sendKept()
             if digits == nil || isAdded { beat() }
@@ -939,6 +948,7 @@ public final class PhoneLink: Identifiable {
                 expectUpdate()
             }
             takesEdits = new.takesEdits ?? false
+            takesPins = new.takesPins ?? false
             forgetEditsThatAreThere()
             changesProjects = new.changesProjects ?? false
             setsUpProjects = new.setsUpProjects ?? false
@@ -1379,8 +1389,19 @@ public final class PhoneLink: Identifiable {
         isFresh && takesEdits && isOnMac(chat) && !gone.contains(chat) && !mac.projects.contains { $0.coordinator?.id == chat }
     }
 
+    public func mayPin(_ chat: UUID) -> Bool {
+        mayEdit(chat) && takesPins && !isPlain(chat)
+    }
+
+    private func isPlain(_ chat: UUID) -> Bool {
+        mac.chats?.contains { $0.id == chat } == true
+    }
+
     /// Shown at once. Returns why that Mac didn't do it, and it is as before then.
     public func edit(_ chat: UUID, _ edit: RemoteChatEdit) async -> String? {
+        if case .pin = edit, !takesPins {
+            return "That Mac\u{2019}s Aere doesn\u{2019}t support pinning threads yet."
+        }
         var what = edit
         if case .rename(let words) = edit {
             let name = RemoteNames.oneLine(words, limit: 80)
@@ -1434,6 +1455,7 @@ public final class PhoneLink: Identifiable {
                 case .rename(let title): row.title = title
                 case .resolve: (row.group, row.isUnseen, row.question) = ("resolved", nil, nil)
                 case .reopen: row.group = "idle"
+                case .pin(let pinned): row.isPinned = pinned ? true : nil
                 case .close, .delete: return nil
                 case .bringIn: break
                 }
@@ -1446,17 +1468,18 @@ public final class PhoneLink: Identifiable {
         for chat in edits.keys {
             let row = mac.projects.lazy.flatMap(\.threads).first { $0.id == chat } ?? mac.chats?.first { $0.id == chat }
             let mine = edits[chat] ?? []
-            // Only what was done last counts: resolved and reopened again, the list from before says the same, and not that it is resolved.
-            for isName in [true, false] {
-                guard let last = mine.last(where: { $0.isName == isName }) else { continue }
+            // Only what was done last per field counts: pinning and resolving quickly never drop each other's optimistic state.
+            for kind in Edit.Kind.allCases {
+                guard let last = mine.last(where: { $0.kind == kind }) else { continue }
                 let isThere = switch last.what {
                 case .rename(let title): row?.title == title
                 case .resolve: row?.group == "resolved"
                 case .reopen: row.map { $0.group != "resolved" } ?? false
+                case .pin(let pinned): (row?.isPinned == true) == pinned
                 case .close, .delete: row == nil
                 case .bringIn: true
                 }
-                if isThere { forgetEdits(of: chat) { $0.isName == isName } }
+                if isThere { forgetEdits(of: chat) { $0.kind == kind } }
             }
         }
     }

@@ -147,11 +147,14 @@ struct AskScreen: View {
     }
 
     private func allow(_ option: RemoteAsk.Option) {
-        // What comes after a plan may be a mode in which the agent never asks, and anything else may be allowed for good.
-        let isPlan = shown?.tool.plan != nil
-        if isPlan ? AgentModeLook(value: option.id, name: option.name) == .free : PhoneAsk.lasts(option) {
-            let asked = shown?.id
-            return warning = FreeMode(link: link, agent: agent, value: option.id, name: option.name, way: isPlan ? .plan : .forGood, machine: shown?.machine.map(PhoneText.visible)) { if !isOver, shown?.id == asked { answer(option.id, nil, as: option.id) } }
+        // "Always allow in this project" is host-gated and project-scoped; confirm via `Owner.isAsked` identically to Allow Once.
+        if !PhoneAsk.isAlwaysInProject(option) {
+            // What comes after a plan may be a mode in which the agent never asks, and anything else may be allowed for good.
+            let isPlan = shown?.tool.plan != nil
+            if isPlan ? AgentModeLook(value: option.id, name: option.name) == .free : PhoneAsk.lasts(option) {
+                let asked = shown?.id
+                return warning = FreeMode(link: link, agent: agent, value: option.id, name: option.name, way: isPlan ? .plan : .forGood, machine: shown?.machine.map(PhoneText.visible)) { if !isOver, shown?.id == asked { answer(option.id, nil, as: option.id) } }
+            }
         }
         guard Owner.isAsked else { return answer(option.id, nil, as: option.id) }
         // (A key that is held down comes again and again.)
@@ -194,14 +197,14 @@ struct AskScreen: View {
 
     private func answer(_ option: String?, _ words: [String]?, as button: String) {
         guard let shown else { return }
-        send(as: button) { .answer(id: $0, chat: chat, request: shown.id, option: option, words: words) }
+        send(as: button) { PhoneAsk.answerRequest(id: $0, chat: chat, ask: shown, optionID: option, words: words) }
     }
 
     private func send(as button: String, isGiven: Bool = true, _ make: @escaping (String) -> RemoteRequest) {
         guard phase == .asking, !isOver else { return }
         phase = .sending(button)
         problem = nil
-        let isNo = shown?.question?.change != nil ? button == AgentChatQuestion.skipID : shown?.question == nil && !(shown.map { PhoneAsk($0, takesLasting: link.takesFreeModes).allow.contains { $0.id == button } } ?? false)
+        let isNo = shown?.question?.change != nil ? button == AgentChatQuestion.skipID : shown?.question == nil && !(shown.map { PhoneAsk($0, takesLasting: link.takesFreeModes).allows(button) } ?? false)
         let asked = shown?.id, given = isGiven ? shown : nil
         app.deck.hold(chat)
         Task {
@@ -281,7 +284,7 @@ private struct PermissionView: View {
     var body: some View {
         VStack(spacing: 0) {
             scroll
-            if !size.isAccessibilitySize { AskBar(wraps: ask.allow.count + ask.denyOptions.count > 3) { buttons }.disabled(isOff).measured { fits.buttons = $0 } }
+            if !size.isAccessibilitySize { AskBar(wraps: ask.allowButtons.count + ask.denyOptions.count > 3 || ask.alwaysInProject != nil) { buttons }.disabled(isOff).measured { fits.buttons = $0 } }
         }
     }
 
@@ -324,11 +327,17 @@ private struct PermissionView: View {
 
     @ViewBuilder private var buttons: some View {
         let once = ask.allow.filter { !PhoneAsk.lasts($0) }
-        ForEach(ask.allow, id: \.id) { option in
+        ForEach(ask.allowButtons, id: \.id) { option in
+            let isAlwaysInProject = PhoneAsk.isAlwaysInProject(option)
             // For good is the second thing to press, in the agent's own words: they say how far it goes.
-            let isLast = PhoneAsk.lasts(option) && !ask.isPlan, isOnly = !isLast && once.count == 1
-            Button { allow(option) } label: { AskButton(key: option.id, words: isOnly && !ask.isPlan && ask.machine == nil ? (ask.isHeld ? option.name.capitalized : "Allow Once") : option.name, icon: asksOwner ? .face : nil, phase: phase, color: isLast ? .ink : .card) }
-                .buttonStyle(InkButton(isPrimary: !isLast)).keyboardShortcut(isOnly && (!ask.isPlan || ask.allow.count == 1) ? KeyboardShortcut(.return, modifiers: .command) : nil).place(isLast ? "allow for good" : "allow")
+            let isLast = isAlwaysInProject || (PhoneAsk.lasts(option) && !ask.isPlan), isOnly = !isLast && once.count == 1
+            let button = Button { allow(option) } label: { AskButton(key: option.id, words: isOnly && !ask.isPlan && ask.machine == nil ? (ask.isHeld ? option.name.capitalized : "Allow Once") : option.name, icon: asksOwner ? .face : nil, phase: phase, color: isLast ? .ink : .card) }
+                .buttonStyle(InkButton(isPrimary: !isLast)).keyboardShortcut(isOnly && (!ask.isPlan || ask.allow.count == 1) ? KeyboardShortcut(.return, modifiers: .command) : nil).place(isAlwaysInProject ? "always in project" : isLast ? "allow for good" : "allow")
+            if isAlwaysInProject {
+                button.accessibilityIdentifier("aere.ask.alwaysInProject")
+            } else {
+                button
+            }
         }
         ForEach(Array(ask.denyOptions.enumerated()), id: \.offset) { _, option in
             let trimmed = option.name.trimmingCharacters(in: .whitespacesAndNewlines)

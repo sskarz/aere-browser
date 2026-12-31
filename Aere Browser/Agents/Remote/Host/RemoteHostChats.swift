@@ -35,7 +35,7 @@ enum RemoteHostChats {
                                  coordinatorModels: models(for: .coordinator, in: project.id),
                                  tokenTotals: projectTotals.isEmpty ? nil : projectTotals)
         }, opensPorts: true, agents: RemoteHostProjects.agents ?? [], looksForAgents: RemoteHostProjects.agents == nil ? true : nil,
-           about: RemoteDirectCenter.shared.about, chats: plain(), takesPicks: true, showsMedia: true, saysUsage: true, keepsNotes: true, switchesAgents: true, takesEdits: true, takesFiles: true, startsThreads: true, makesProjects: true, changesProjects: true, showsArtifacts: true, listsArtifacts: true, setsUpProjects: true,
+           about: RemoteDirectCenter.shared.about, chats: plain(), takesPicks: true, showsMedia: true, saysUsage: true, keepsNotes: true, switchesAgents: true, takesEdits: true, takesPins: true, takesFiles: true, startsThreads: true, makesProjects: true, changesProjects: true, showsArtifacts: true, listsArtifacts: true, setsUpProjects: true,
            archived: archived(), signIns: RemoteHostSignIns.shared.offers, switchesProjectAgents: true, makesFolders: true, takesFreeModes: true, takesSettings: true, takesFolders: true, changesDesigns: true, pluginAgents: RemoteHostPlugins.agents, macSharesAll: true)
     }
 
@@ -245,6 +245,7 @@ enum RemoteHostChats {
         if chat.hasUnseenFinish || chat.turnProblem != nil { state.isUnseen = true }
         if chat.lastTurnWentWell { state.wentWell = true }
         state.steps = RemoteStep.all(chat.plan)
+        state.tasks = AgentTaskItem.fitted(chat.tasks)
         let machines = AgentMachineWork.shared.shown(for: chat.projectKey)
         if !machines.isEmpty { state.machines = machines }
         if let shown {

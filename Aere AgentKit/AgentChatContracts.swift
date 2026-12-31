@@ -596,14 +596,18 @@ nonisolated extension AgentChatToolCall: AgentStepSaid {
 
 nonisolated public struct AgentChatPlanEntry: Sendable, Equatable {
     public enum Status: String, Sendable { case pending, inProgress, completed }
+    public var id: String?
     public var content: String
     public var status: Status
     public var priority: String?
+    public var activeForm: String?
 
-    public init(content: String, status: Status, priority: String? = nil) {
+    public init(id: String? = nil, content: String, status: Status, priority: String? = nil, activeForm: String? = nil) {
+        self.id = id
         self.content = content
         self.status = status
         self.priority = priority
+        self.activeForm = activeForm
     }
 }
 

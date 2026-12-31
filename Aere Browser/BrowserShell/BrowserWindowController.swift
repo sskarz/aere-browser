@@ -641,6 +641,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         if staysOnLearn { keepLearnInFront() }
         reloadSidebar()
         refreshSelection()
+        refreshProjectDesk()
     }
 
     /// (Pages 2026-12-13) The person closes a tab (⌘W, the row's ×, Close Tab): a page with a `beforeunload` handler

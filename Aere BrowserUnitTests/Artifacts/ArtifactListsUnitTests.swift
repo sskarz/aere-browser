@@ -1,4 +1,5 @@
 @testable import Aere_Browser
+import AereAgentKit
 import AppKit
 import Foundation
 import XCTest
@@ -286,7 +287,102 @@ final class ArtifactListsUnitTests: AereUnitTestCase {
         XCTAssertNotNil(ArtifactLook.picture(one))
         XCTAssertEqual(ArtifactLook.decodes, before + 1)
         let stamp = ArtifactLook.thumbnailStamp(one)
+        XCTAssertGreaterThan(stamp, 0, "non-nil thumbnail stamp must be strictly positive")
         one.latestVersion = 2
-        XCTAssertNotEqual(ArtifactLook.thumbnailStamp(one), stamp, "a new version's picture is another one")
+        let v2Stamp = ArtifactLook.thumbnailStamp(one)
+        XCTAssertGreaterThan(v2Stamp, 0)
+        XCTAssertNotEqual(v2Stamp, stamp, "a new version's picture is another one")
+        var sameLen = one
+        sameLen.thumbnail = Data(repeating: 0xAA, count: 256)
+        var changedMiddle = sameLen
+        changedMiddle.thumbnail?[128] = 0xBB
+        let stampA = ArtifactLook.thumbnailStamp(sameLen)
+        let stampB = ArtifactLook.thumbnailStamp(changedMiddle)
+        XCTAssertGreaterThan(stampA, 0)
+        XCTAssertGreaterThan(stampB, 0)
+        XCTAssertEqual(stampA, ArtifactLook.thumbnailStamp(sameLen), "stamp must be deterministic")
+        XCTAssertNotEqual(stampA, stampB, "changing byte 128 in a 256-byte thumbnail must produce a distinct stamp")
+        let viewURL = try XCTUnwrap(ArtifactRules.url(UUID(), version: 1, file: ArtifactRender.viewFile))
+        let pageURL = try XCTUnwrap(ArtifactRules.url(UUID(), version: 1, file: "index.html"))
+        XCTAssertTrue(ArtifactThumbnailer.expectsReadyMarker(viewURL: viewURL), "rendered wrapper always publishes aereReady")
+        XCTAssertFalse(ArtifactThumbnailer.expectsReadyMarker(viewURL: pageURL))
+        XCTAssertFalse(ArtifactThumbnailer.shouldSnapshotOnTimeout(didFinishNavigation: false, isReady: false, hasReadyContract: false))
+        XCTAssertFalse(ArtifactThumbnailer.shouldSnapshotOnTimeout(didFinishNavigation: true, isReady: false, hasReadyContract: ArtifactThumbnailer.expectsReadyMarker(viewURL: viewURL)),
+                       "views with the readiness marker must retry instead of caching an unready blank surface before first probe")
+        XCTAssertTrue(ArtifactThumbnailer.shouldSnapshotOnTimeout(didFinishNavigation: true, isReady: true, hasReadyContract: true))
+        XCTAssertTrue(ArtifactThumbnailer.shouldSnapshotOnTimeout(didFinishNavigation: true, isReady: false, hasReadyContract: false))
+    }
+
+    func testAgentUpdateClearsStaleThumbnailAndThumbnailerRetriesAndGuardsSameVersion() async throws {
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("artifact-thumb-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        let profileID = UUID(), chatKey = UUID()
+        let agent = ArtifactMaker(profileID: profileID, projectID: nil, chatKey: chatKey, label: "chat", agent: "codex")
+        let person = ArtifactMaker(profileID: profileID, projectID: nil, chatKey: chatKey, label: "you", agent: "")
+        let v1PNG = Data("png-v1".utf8), v2PNG = Data("png-v2".utf8)
+        AereArtifacts.resetForTests()
+        AereArtifacts.storageOverride = scratch
+        ArtifactThumbnailer.start()
+        ArtifactThumbnailer.retryDelay = .milliseconds(25)
+        ArtifactThumbnailer.pause = .milliseconds(60)
+        ArtifactThumbnailer.maxAttempts = 3
+        defer {
+            AereArtifacts.resetForTests()
+            AereArtifacts.storageOverride = nil
+            try? FileManager.default.removeItem(at: scratch)
+        }
+
+        var calls = 0
+        var held: [(@MainActor (Data?) -> Void)] = []
+        ArtifactThumbnailer.jobRunner = { _, row, _, done in
+            calls += 1
+            if row.version == 1 {
+                done(calls == 1 ? nil : v1PNG) // fail once, succeed on retry
+            } else {
+                held.append(done)
+            }
+        }
+
+        let v1 = try await AereArtifacts.create(title: "Board", kind: .design, summary: "",
+                                                payload: try ArtifactFiles.payload(content: "<h1>v1</h1>", kind: .design), by: agent)
+        let renderedV1 = await waitUntil(timeout: 2) { AereArtifacts.artifact(v1.id)?.thumbnail == v1PNG }
+        XCTAssertTrue(renderedV1, "transient failure should retry and populate v1 thumbnail")
+        XCTAssertEqual(calls, 2)
+
+        // Agent update clears v1's thumbnail immediately so v1 is never kept or served for v2.
+        _ = try await AereArtifacts.update(v1.id, payload: try ArtifactFiles.payload(content: "<h1>v2a</h1>", kind: .design),
+                                           note: "Rebuild", title: nil, summary: nil, by: agent)
+        XCTAssertNil(AereArtifacts.artifact(v1.id)?.thumbnail)
+        XCTAssertEqual(ArtifactLook.thumbnailStamp(try XCTUnwrap(AereArtifacts.artifact(v1.id))), 0)
+        let startedV2a = await waitUntil(timeout: 2) { held.count == 1 }
+        XCTAssertTrue(startedV2a)
+
+        // Same-version content update while v2a is rendering: stale v2a completion must be ignored.
+        _ = try await AereArtifacts.updateNow(v1.id, payload: try ArtifactFiles.payload(content: "<h1>v2b</h1>", kind: .design),
+                                              note: "Rebuild b", title: nil, summary: nil, by: agent, into: 2)
+        held.removeFirst()(v1PNG)
+        XCTAssertNil(AereArtifacts.artifact(v1.id)?.thumbnail, "stale in-flight capture for older sha256 must be rejected")
+        let startedV2b = await waitUntil(timeout: 2) { !held.isEmpty }
+        XCTAssertTrue(startedV2b)
+        held.removeFirst()(v2PNG)
+        XCTAssertEqual(AereArtifacts.artifact(v1.id)?.thumbnail, v2PNG)
+
+        // Person same-version edit keeps the old picture during `pause`, then clears it if all retries fail.
+        _ = try await AereArtifacts.update(v1.id, payload: try ArtifactFiles.payload(content: "<h1>v3a</h1>", kind: .design),
+                                           note: "Start edit", title: nil, summary: nil, by: person)
+        let startedV3a = await waitUntil(timeout: 2) { !held.isEmpty }
+        XCTAssertTrue(startedV3a)
+        held.removeFirst()(v2PNG)
+        XCTAssertEqual(AereArtifacts.artifact(v1.id)?.thumbnail, v2PNG)
+
+        _ = try await AereArtifacts.updateNow(v1.id, payload: try ArtifactFiles.payload(content: "<h1>v3b</h1>", kind: .design),
+                                              note: "Drag", title: nil, summary: nil, by: person, into: 3)
+        XCTAssertEqual(AereArtifacts.artifact(v1.id)?.thumbnail, v2PNG, "person same-version edit debounces before clearing")
+        for attempt in 1...3 {
+            let started = await waitUntil(timeout: 2) { !held.isEmpty }
+            XCTAssertTrue(started, "expected retry attempt \(attempt)")
+            held.removeFirst()(nil)
+        }
+        XCTAssertNil(AereArtifacts.artifact(v1.id)?.thumbnail, "exhausting retries clears the stale pre-edit thumbnail")
     }
 }

@@ -65,15 +65,21 @@ final class ProjectInstructionsSheetView: ProjectContextItemView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    func show(_ text: String, isReadOnly: Bool) {
+    func show(_ text: String, isReadOnly: Bool, onOpen openAction: (() -> Void)? = nil, onDelete deleteAction: (() -> Void)? = nil) {
         self.text = text
         sheet.show(text)
         setAccessibilityValue(text)
         itemMenu = { [weak self] in
             var menu = ItemMenu()
-            if let open = self?.onOpen { menu.open = [.init("Open Project Settings…", "aere.context.instructions.menu.open", open)] }
+            if let open = openAction ?? self?.onOpen {
+                menu.open = [.init("Open Project Settings\u{2026}", "aere.context.instructions.menu.open", open)]
+            }
             if !text.isEmpty, !isReadOnly {
-                menu.delete = [.init("Delete Instructions", "aere.context.instructions.menu.delete") { [weak self] in self?.onDelete?() }]
+                if let deleteAction {
+                    menu.delete = [.init("Delete Instructions", "aere.context.instructions.menu.delete", deleteAction)]
+                } else {
+                    menu.delete = [.init("Delete Instructions", "aere.context.instructions.menu.delete") { [weak self] in self?.onDelete?() }]
+                }
             }
             return menu
         }
@@ -220,20 +226,61 @@ final class ProjectContextTileView: ProjectContextItemView {
         label.textColor = (isGone ? AereTheme.Swatch.inkSecondary : .ink).nsColor
         picture.face = item.picture
         picture.isDim = isGone
+        picture.needsYou = false
         offLabel.stringValue = isGone ? "Off here" : ""
         offLabel.isHidden = !isGone
-        let kinds = item.agents
+        let without = Set(item.agents.filter { !item.isOn(for: $0, off) })
+        updateAgentLogos(item.agents, without: without, isGone: isGone)
+        setAccessibilityValue(ProjectAgentItemWords.line(item, off))
+        toolTip = item.name
+        onOpen = open
+        needsLayout = true
+    }
+
+    /// A plugin, tool, or skill hosted on another Mac (same tile geometry, dimming, and needs-you dot as local).
+    func showRemotePart(name: String, face: ProjectItemPictureView.Face, isOn: Bool, hasProblem: Bool, isReadOnly: Bool,
+                        detail: String, at index: Int, open: @escaping () -> Void) {
+        ScribbleLabels.identify(self, "aere.remote.context.tile.\(index)", label: name)
+        label.stringValue = name
+        label.textColor = (isOn ? AereTheme.Swatch.ink : .inkSecondary).nsColor
+        picture.face = face
+        picture.isDim = !isOn
+        picture.needsYou = hasProblem && !isReadOnly
+        offLabel.stringValue = ""
+        offLabel.isHidden = true
+        updateAgentLogos([], without: [], isGone: false)
+        setAccessibilityValue(detail)
+        toolTip = hasProblem && !detail.isEmpty ? detail : name
+        onOpen = open
+        needsLayout = true
+    }
+
+    /// Something the remote Mac's agents have for every chat, with their logos and per-agent dim state.
+    func showRemoteAgentItem(name: String, face: ProjectItemPictureView.Face, agents: [AgentPaneAgentKind],
+                             without: Set<AgentPaneAgentKind>, isGone: Bool, detail: String, at index: Int, open: @escaping () -> Void) {
+        ScribbleLabels.identify(self, "aere.remote.context.agentTile.\(index)", label: name)
+        label.stringValue = name
+        label.textColor = (isGone ? AereTheme.Swatch.inkSecondary : .ink).nsColor
+        picture.face = face
+        picture.isDim = isGone
+        picture.needsYou = false
+        offLabel.stringValue = isGone ? "Off here" : ""
+        offLabel.isHidden = !isGone
+        updateAgentLogos(agents, without: without, isGone: isGone)
+        setAccessibilityValue(detail)
+        toolTip = name
+        onOpen = open
+        needsLayout = true
+    }
+
+    private func updateAgentLogos(_ kinds: [AgentPaneAgentKind], without: Set<AgentPaneAgentKind>, isGone: Bool) {
         if logos.count != kinds.count || !zip(logos, kinds).allSatisfy({ $0.logo == AereAgent(kind: $1).logo }) {
             logos.forEach { $0.removeFromSuperview() }
             logos = kinds.map { AgentBrandLogoView(logo: AereAgent(kind: $0).logo, size: 14) }
             logos.forEach(addSubview)
         }
         // (Some of its agents go without it: only their logos are dim.)
-        for (logo, kind) in zip(logos, kinds) { logo.alphaValue = !isGone && !item.isOn(for: kind, off) ? ScribbleFlat.dimmed : 1 }
-        setAccessibilityValue(ProjectAgentItemWords.line(item, off))
-        toolTip = item.name
-        onOpen = open
-        needsLayout = true
+        for (logo, kind) in zip(logos, kinds) { logo.alphaValue = !isGone && without.contains(kind) ? ScribbleFlat.dimmed : 1 }
     }
 
     override func layout() {
@@ -279,6 +326,8 @@ final class ProjectContextListRowView: ProjectContextItemView {
         var glyph: ScribbleGlyph
         var changed: Date?
         var hasProblem = false
+        /// Whether the row has an options menu to expose via its `···` button.
+        var showsOptions = true
         /// Its row in the settings, which knows all it does.
         var row: KeyedItemView
     }
@@ -324,6 +373,7 @@ final class ProjectContextListRowView: ProjectContextItemView {
         (item.row as? ProjectMemoryRowView)?.standIn = self
         showTime()
         row = item.row
+        moreButton.isHidden = !item.showsOptions
         toolTip = item.row.toolTip
         itemMenu = item.row.itemMenu
         onOpen = item.row.onOpen
@@ -360,9 +410,15 @@ final class ProjectContextListRowView: ProjectContextItemView {
     override func layout() {
         super.layout()
         let right = bounds.width - 8
-        moreButton.frame = NSRect(x: right - 26, y: (bounds.height - 26) / 2, width: 26, height: 26)
+        let moreRoom: CGFloat
+        if moreButton.isHidden {
+            moreRoom = 0
+        } else {
+            moreButton.frame = NSRect(x: right - 26, y: (bounds.height - 26) / 2, width: 26, height: 26)
+            moreRoom = 26 + 6
+        }
         let when = whenLabel.stringValue.isEmpty ? 0 : ceil(whenLabel.attributedStringValue.size().width) + 4
-        whenLabel.frame = NSRect(x: moreButton.frame.minX - 6 - when, y: (bounds.height - 18) / 2, width: when, height: 18)
+        whenLabel.frame = NSRect(x: right - moreRoom - when, y: (bounds.height - 18) / 2, width: when, height: 18)
         let width = max(0, whenLabel.frame.minX - 52)
         nameLabel.frame = NSRect(x: 44, y: 9, width: width, height: 21)
         whatLabel.frame = NSRect(x: 44, y: 30, width: width, height: 18)

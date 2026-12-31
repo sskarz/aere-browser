@@ -54,6 +54,14 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
     var onOpenArtifact: ((UUID, String?) -> Void)?
     /// Context usage or plan limits updated.
     var onUsageChanged: ((RemoteUsage?, RemoteUsage?) -> Void)?
+    var onTasksChanged: (([AgentTaskItem]) -> Void)?
+    private var saidTasks: [AgentTaskItem] = []
+
+    var tasks: [AgentTaskItem] {
+        guard let state = shown?.state else { return [] }
+        if let normalized = state.tasks { return normalized }
+        return state.steps.map(AgentTaskItem.fromRemoteSteps) ?? []
+    }
 
     let transcript = AgentPaneTranscriptView(frame: .zero)
     let composerCard = AgentPaneComposerView(frame: .zero)
@@ -83,6 +91,9 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
 
     private(set) var place: Place?
     private weak var link: RemoteMachineLink?
+    /// Shared remote artifact store for artifact cards rendered inside this transcript.
+    var remoteArtifactStore: RemoteArtifactStore? { link.map(RemoteArtifactStore.store(for:)) }
+    var remoteProjectID: UUID? { place?.project }
     private var shown: RemoteChat?
     private var isWatching = false
     private var observers: [NSObjectProtocol] = []
@@ -695,6 +706,11 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
             saidMachines = machines
             onMachines?(machines)
         }
+        let currentTasks = tasks
+        if currentTasks != saidTasks {
+            saidTasks = currentTasks
+            onTasksChanged?(currentTasks)
+        }
         let state = shown?.state, name = link?.name ?? "that Mac"
         let isGone = place?.chat.map { link?.gone.contains($0) ?? false } ?? false
         let closed = isGone ? "This chat isn\u{2019}t on \(name) any more." : state?.closed
@@ -707,7 +723,8 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
         composerCard.sendButton.isEnabled = isOn && closed == nil
         composerCard.stopButton.isEnabled = isOn
         composerCard.addButton.isHidden = !sharesAll || closed != nil || !(link?.capabilities.takesFiles == true || link?.capabilities.takesFolders == true)
-        let isRunning = state?.turnSeconds != nil
+        let status = state.map { RemoteIn.status($0.status) }
+        let isRunning = state?.turnSeconds != nil || status == .working || status == .waiting
         composerCard.isTurnRunning = isRunning
         composerCard.offersSendWhileRunning = isRunning && (!composerCard.textView.string.isEmpty || !pendingFiles.isEmpty)
         composerCard.setFiles(pendingFiles)
@@ -1832,6 +1849,7 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
     func stopWork(on machine: UUID) { press { id, chat in .stopWork(id: id, chat: chat, machine: machine) } }
 
     @objc private func stopPressed() {
+        guard isOn, place?.chat != nil, link != nil else { return }
         cue.stopped()
         press { id, chat in .stop(id: id, chat: chat) }
     }

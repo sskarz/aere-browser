@@ -47,6 +47,7 @@ final class RemoteMachineLink {
         var macSharesAll = false
         var takesPicks = false
         var takesEdits = false
+        var takesPins = false
         var takesFiles = false
         var startsThreads = false
         var makesProjects = false
@@ -69,6 +70,7 @@ final class RemoteMachineLink {
             macSharesAll = projects.macSharesAll ?? false
             takesPicks = projects.takesPicks ?? false
             takesEdits = projects.takesEdits ?? false
+            takesPins = projects.takesPins ?? false
             takesFiles = projects.takesFiles ?? false
             startsThreads = projects.startsThreads ?? false
             makesProjects = projects.makesProjects ?? false
@@ -191,10 +193,21 @@ final class RemoteMachineLink {
     func project(_ id: UUID) -> RemoteProject? { shownProjects.first { $0.id == id } }
 
     #if DEBUG
-    func seedProjectSettingsForTesting(project: UUID, name: String = "Aere", settings: RemoteProjectSettings) {
-        capabilities.macSharesAll = true
-        projects = [RemoteProject(id: project, name: name)]
+    var testFollowsNotesCount: Int { followsNotesCount }
+    var testSettingsFetcher: ((UUID, @escaping (RemoteProjectSettings?) -> Void) -> Void)?
+    var testPressHandler: ((RemoteRequest, @escaping (String?) -> Void) -> Void)?
+    func setStateForTesting(isOn: Bool, macSharesAll: Bool? = nil) {
+        if let macSharesAll { capabilities.macSharesAll = macSharesAll }
+        state = isOn ? .on : .off
+    }
+    func seedProjectSettingsForTesting(project: UUID, name: String = "Aere", settings: RemoteProjectSettings,
+                                       isMuted: Bool? = nil, tokenTotals: RemoteUsage.TokenTotals? = nil,
+                                       isOn: Bool = false, macSharesAll: Bool = true, notes: RemoteNotes? = nil) {
+        capabilities.macSharesAll = macSharesAll
+        projects = [RemoteProject(id: project, name: name, isMuted: isMuted, tokenTotals: tokenTotals)]
         projectSettings[project] = settings
+        if let notes { self.notes = notes }
+        state = isOn ? .on : .off
     }
     #endif
 
@@ -813,6 +826,9 @@ final class RemoteMachineLink {
 
     func fetchProjectSettings(_ project: UUID, done: @escaping (RemoteProjectSettings?) -> Void) {
         guard isOn, capabilities.macSharesAll else { return done(nil) }
+        #if DEBUG
+        if let testSettingsFetcher { return testSettingsFetcher(project, done) }
+        #endif
         let id = UUID().uuidString
         settingsLookings[id] = done
         settingsProjects[id] = project
@@ -885,6 +901,9 @@ final class RemoteMachineLink {
         guard isOn else { return done("\(name) isn\u{2019}t reachable now.") }
         let press = UUID().uuidString
         let request = make(press)
+        #if DEBUG
+        if let testPressHandler { return testPressHandler(request, done) }
+        #endif
         presses[press] = Press(request: request, at: Date(), done: done)
         pressOrder.append(press)
         ask(request)
