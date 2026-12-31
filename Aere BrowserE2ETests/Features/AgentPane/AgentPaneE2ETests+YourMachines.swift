@@ -4111,4 +4111,87 @@ extension AgentPaneE2ETests {
         XCTAssertNil(threadProblem)
         XCTAssertTrue(link.project(space)?.threads.contains(where: { $0.id == threadKey }) == true)
     }
+
+    /// (Visual parity & image previews, 2026-12-30) Remote project header/panel controls match the local Mac page
+    /// (title dropdown, expand/collapse, hide/show, filter button, empty-state New thread), and sent images load
+    /// thumbnails and fetch full-size bytes for Quick Look when clicked.
+    func testRemoteImageAttachmentsAndPanelControls() async throws {
+        let (_, controller, window, space, coordinator, _) = try await machinesRig(hasCodex: true)
+        let (machine, link) = try await addMachine()
+        controller.openRemoteProject(space, on: machine.id)
+        window.setContentSize(NSSize(width: 1200, height: 760))
+        window.layoutIfNeeded()
+
+        let page = controller.remotePage
+        let key = coordinator.projectKey
+        _ = await waitUntil(timeout: 5) { link.chats[key] != nil }
+
+        // Header/panel parity controls
+        XCTAssertFalse(page.nameButton.isHidden, "project title dropdown is visible")
+        XCTAssertFalse(page.expandButton.isHidden, "expand button is visible on wide page")
+        XCTAssertFalse(page.panelButton.isHidden, "panel toggle is visible in panel header")
+        XCTAssertTrue(page.panelShowButton.isHidden, "header panel show toggle is hidden while panel is open")
+        XCTAssertFalse(page.list.filterButton.isHidden, "filter button is visible even when empty")
+
+        // Expand hides coordinator side; toggle back restores it.
+        page.expandButton.performClick(nil)
+        window.layoutIfNeeded()
+        XCTAssertTrue(page.isPanelExpanded)
+        XCTAssertTrue(page.coordinator.isHidden)
+        page.expandButton.performClick(nil)
+        window.layoutIfNeeded()
+        XCTAssertFalse(page.isPanelExpanded)
+        XCTAssertFalse(page.coordinator.isHidden)
+
+        // Hide right panel shows `panelShowButton` in header; clicking it brings panel back.
+        page.panelButton.performClick(nil)
+        window.layoutIfNeeded()
+        XCTAssertFalse(page.isPanelShown)
+        XCTAssertFalse(page.panelShowButton.isHidden)
+        page.panelShowButton.performClick(nil)
+        window.layoutIfNeeded()
+        XCTAssertTrue(page.isPanelShown)
+        XCTAssertTrue(page.panelShowButton.isHidden)
+
+        // Host message with an attached PNG image streams over RemoteWire and loads its thumbnail + full preview.
+        let image = NSImage(size: NSSize(width: 12, height: 12))
+        image.lockFocus()
+        NSColor.systemBlue.setFill()
+        NSRect(x: 0, y: 0, width: 12, height: 12).fill()
+        image.unlockFocus()
+        let png = try XCTUnwrap(image.tiffRepresentation.flatMap { NSBitmapImageRep(data: $0)?.representation(using: .png, properties: [:]) })
+        let attachment = try coordinator.attachments.add(data: png, name: "blue.png", mimeType: "image/png")
+        let attID = attachment.id
+        coordinator.send("See attached", context: [], contextNames: nil)
+
+        // Wait for the remote transcript chip to render AND fetch its `.small` thumbnail from the host.
+        var foundChip: AgentPaneFileChip?
+        _ = await waitUntil(timeout: 8) {
+            func findChip(in view: NSView) -> AgentPaneFileChip? {
+                if let chip = view as? AgentPaneFileChip, chip.attachment.id == attID { return chip }
+                for sub in view.subviews { if let hit = findChip(in: sub) { return hit } }
+                return nil
+            }
+            if let chip = findChip(in: page.coordinator.transcript), chip.attachment.thumbnail != nil {
+                foundChip = chip
+                return true
+            }
+            return false
+        }
+        let chip = try XCTUnwrap(foundChip, "remote sent image chip should load its thumbnail from the host")
+        XCTAssertTrue(chip.attachment.isRemote)
+        XCTAssertTrue(chip.isPreviewable)
+        XCTAssertTrue(chip.accessibilityPerformPress(), "pressing the remote image chip triggers preview download")
+
+        // Verify the host serves full-size bytes for Quick Look.
+        var fetched: RemoteMedia?
+        var done = false
+        link.fetchMedia(RemoteMediaAsk(RemoteMediaName.sentScheme + attID.uuidString, part: .init(of: .whole, from: 0)), in: key) { reply in
+            fetched = reply
+            done = true
+        }
+        _ = await waitUntil(timeout: 8) { done }
+        XCTAssertEqual(fetched?.state, .here)
+        XCTAssertFalse(fetched?.part?.data.isEmpty ?? true)
+    }
 }

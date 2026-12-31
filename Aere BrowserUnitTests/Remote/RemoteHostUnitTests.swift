@@ -177,6 +177,50 @@ final class RemoteHostUnitTests: XCTestCase {
         XCTAssertNotEqual(note, RemotePhoneLimits.onlyOnTheMac)
     }
 
+    /// Remote user messages preserve `aere-file:` media attachments as chips instead of flattening them into text.
+    @MainActor
+    func testRemoteEntryKeepsMediaAttachmentsAsPreviewableChips() throws {
+        let id = UUID()
+        var remote = RemoteEntry(id: 7, kind: "user", text: "Look at this")
+        remote.files = ["shot.png", "notes.txt"]
+        remote.media = [RemoteMediaName(target: RemoteMediaName.sentScheme + id.uuidString, words: "shot.png")]
+        let entry = RemoteIn.entry(remote, clock: 0)
+        XCTAssertEqual(entry.attachments.count, 1)
+        let file = try XCTUnwrap(entry.attachments.first)
+        XCTAssertEqual(file.id, id)
+        XCTAssertEqual(file.name, "shot.png")
+        XCTAssertEqual(file.remoteTarget, RemoteMediaName.sentScheme + id.uuidString)
+        XCTAssertTrue(file.isRemote)
+        XCTAssertTrue(file.isImage)
+        if case .user(_, let context) = entry.kind {
+            XCTAssertEqual(context, "notes.txt", "only non-media file names belong in context")
+        } else {
+            XCTFail("expected user entry")
+        }
+
+        let chip = AgentPaneFileChip(attachment: file, identifier: "test.remote.chip", removable: false)
+        XCTAssertFalse(chip.isPreviewable, "remote chip without handler cannot preview locally")
+        var previewed: AgentPaneAttachment?
+        chip.onPreview = { (attachment: AgentPaneAttachment, _) in previewed = attachment }
+        XCTAssertTrue(chip.isPreviewable)
+        XCTAssertTrue(chip.accessibilityPerformPress())
+        XCTAssertEqual(previewed?.remoteTarget, file.remoteTarget)
+
+        // Local existing file chip is previewable without any custom handler.
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent("aere-chip-test-\(UUID().uuidString).png")
+        try Data([0x89, 0x50, 0x4E, 0x47]).write(to: temp)
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let localFile = AgentPaneAttachment(id: UUID(), name: "local.png", mimeType: "image/png", byteCount: 4, fileURL: temp, thumbnail: nil)
+        let localChip = AgentPaneFileChip(attachment: localFile, identifier: "test.local.chip", removable: false)
+        XCTAssertTrue(localChip.isPreviewable)
+        XCTAssertEqual(localChip.accessibilityRole(), .button)
+
+        // Pasted text chip stays non-previewable.
+        let pasted = AgentPaneAttachment(id: UUID(), name: "pasted.txt", mimeType: "text/plain", byteCount: 4, fileURL: temp, thumbnail: nil, pastedLines: 2)
+        let pastedChip = AgentPaneFileChip(attachment: pasted, identifier: "test.pasted.chip", removable: false)
+        XCTAssertFalse(pastedChip.isPreviewable)
+    }
+
     /// The ends of a real connection of this process, as the check reads them from `sshd`.
     func testTheEndsOfAConnectionAreRead() throws {
         let server = socket(AF_INET, SOCK_STREAM, 0), client = socket(AF_INET, SOCK_STREAM, 0)

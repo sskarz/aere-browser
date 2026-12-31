@@ -13,9 +13,10 @@
 import AereAgentKit
 import AppKit
 import Foundation
+import Quartz
 import UniformTypeIdentifiers
 
-final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
+final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrency QLPreviewPanelDataSource, QLPreviewPanelDelegate {
     /// What this shows: a project's coordinator, or a thread. `chat` nil: nobody has written to the coordinator yet.
     struct Place: Equatable {
         var machine: UUID
@@ -96,6 +97,17 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
     static var isInFront: (NSWindow) -> Bool = { NSApp.isActive && $0.isKeyWindow }
     /// What was typed for each chat that isn't on screen.
     private var drafts: [UUID: String] = [:]
+    /// Cached small thumbnails for attachments on the other Mac (`aere-file:<uuid>`).
+    private var remoteThumbnails: [String: NSImage] = [:]
+    private var loadingThumbnails: Set<String> = []
+    /// Downloaded full-size files for Quick Look preview, kept in a private temp folder.
+    private var previewFolder: URL?
+    private var previewFiles: [String: URL] = [:]
+    private var previewItemURL: URL?
+    private var previewTitle = ""
+    private weak var previewSourceView: NSView?
+    private var previewGeneration = 0
+    private var loadingPreviewTarget: String?
     /// Something typed for any chat there wasn't sent.
     var keepsUnsentWords: Bool { ([composerCard.textView.string] + drafts.values).contains { AgentPaneDrafts.draft($0) != nil } }
 
@@ -150,6 +162,7 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
         waitingButton.setAccessibilityLabel("Manage waiting messages")
         emptyLabel.alignment = .center
         transcript.onOpenLink = { [weak self] url in self?.openLink(url) }
+        transcript.onPreviewFile = { [weak self] attachment, chip in self?.previewRemoteFile(attachment, from: chip) }
         transcript.onCardAction = { [weak self] card, action in self?.pressed(card, action) }
         transcript.onCardWords = { [weak self] card, words in self?.press { id, chat in .card(id: id, chat: chat, card: card.id, action: nil, words: words) } }
         cue.isHidden = isThread
@@ -211,6 +224,7 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
         observers.forEach(NotificationCenter.default.removeObserver)
         ticking?.invalidate()
         closeMenu()
+        cleanUpPreviews()
         if isWatching, let chat = place?.chat { link?.unwatch(chat) }
     }
 
@@ -250,6 +264,7 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
                 pendingIsSure = false
                 pendingFolders = []
                 clearPendingFiles()
+                cleanUpPreviews()
             } else if let place {
                 // Not new, only unknown until that Mac listed its projects again: what was typed in it before comes first.
                 let kept = takeDraft(for: place), typed = composerCard.textView.string
@@ -289,6 +304,13 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
         // Off screen, that Mac needn't send it.
         if window == nil { stopWatching(); closeMenu() } else { startWatching(); follow(nil) }
         lookedAt()
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        guard newWindow == nil, QLPreviewPanel.sharedPreviewPanelExists(), let panel = QLPreviewPanel.shared(), panel.dataSource === self else { return }
+        endPreviewPanelControl(panel)
+        panel.orderOut(nil)
     }
 
     override func viewDidUnhide() {
@@ -342,7 +364,17 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
         transcript.hidesRelays = !shown.state.isCoordinator
         transcript.agentName = shown.state.agentName
         followClock(shown.state)
-        var entries = shown.entries.map { RemoteIn.entry($0, clock: clock) }
+        var entries = shown.entries.map { entry -> AgentPaneEntry in
+            var mapped = RemoteIn.entry(entry, clock: clock)
+            if !mapped.attachments.isEmpty {
+                for index in mapped.attachments.indices {
+                    if let target = mapped.attachments[index].remoteTarget, let image = remoteThumbnails[target] {
+                        mapped.attachments[index].thumbnail = image
+                    }
+                }
+            }
+            return mapped
+        }
         if shown.isCut {
             // Its own number: no entry has a negative one.
             entries.insert(AgentPaneEntry(id: -1, kind: .notice(text: "\(Self.cutNotePrefix)\(link?.name ?? "that Mac").", isProblem: false)), at: 0)
@@ -361,7 +393,184 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate {
         } else {
             reload(entries, key, staysPut: old?.id == shown.id)
         }
+        loadMissingThumbnails(for: entries)
         refreshState()
+    }
+
+    // MARK: Remote media thumbnails & Quick Look preview
+
+    private func cleanUpPreviews() {
+        previewGeneration += 1
+        remoteThumbnails = [:]
+        loadingThumbnails = []
+        loadingPreviewTarget = nil
+        previewItemURL = nil
+        previewSourceView = nil
+        previewFiles = [:]
+        if let folder = previewFolder {
+            try? FileManager.default.removeItem(at: folder)
+            previewFolder = nil
+        }
+        if QLPreviewPanel.sharedPreviewPanelExists(), let panel = QLPreviewPanel.shared(), panel.dataSource === self {
+            endPreviewPanelControl(panel)
+            panel.orderOut(nil)
+        }
+    }
+
+    private func loadMissingThumbnails(for entries: [AgentPaneEntry]) {
+        guard isOn, let chat = place?.chat, let link else { return }
+        let generation = previewGeneration
+        for entry in entries {
+            for attachment in entry.attachments where attachment.isImage && attachment.thumbnail == nil {
+                guard let target = attachment.remoteTarget,
+                      remoteThumbnails[target] == nil,
+                      !loadingThumbnails.contains(target) else { continue }
+                loadingThumbnails.insert(target)
+                downloadMedia(target: target, size: .small, in: chat, link: link, generation: generation) { [weak self] result in
+                    guard let self, self.previewGeneration == generation, self.place?.chat == chat else { return }
+                    self.loadingThumbnails.remove(target)
+                    guard case .success(let (data, _)) = result, let image = NSImage(data: data) else { return }
+                    self.remoteThumbnails[target] = image
+                    var changed = IndexSet()
+                    for row in self.entries.indices {
+                        var didUpdate = false
+                        for idx in self.entries[row].attachments.indices where self.entries[row].attachments[idx].remoteTarget == target {
+                            self.entries[row].attachments[idx].thumbnail = image
+                            didUpdate = true
+                        }
+                        if didUpdate { changed.insert(row) }
+                    }
+                    if !changed.isEmpty {
+                        self.transcript.apply(self.entries, changed: changed)
+                    }
+                }
+            }
+        }
+    }
+
+    func previewRemoteFile(_ attachment: AgentPaneAttachment, from chip: NSView?) {
+        guard let target = attachment.remoteTarget, let chat = place?.chat, let link else { return }
+        if let existing = previewFiles[target], FileManager.default.fileExists(atPath: existing.path) {
+            presentQuickLook(url: existing, title: attachment.name, from: chip)
+            return
+        }
+        guard isOn else {
+            onNotice?("\(link.name) isn\u{2019}t reachable right now.")
+            return
+        }
+        guard loadingPreviewTarget != target else { return }
+        loadingPreviewTarget = target
+        let generation = previewGeneration
+        downloadMedia(target: target, size: .whole, in: chat, link: link, generation: generation) { [weak self] result in
+            guard let self, self.previewGeneration == generation, self.place?.chat == chat else { return }
+            self.loadingPreviewTarget = nil
+            switch result {
+            case .success(let (data, mime)):
+                guard let url = self.writePreviewFile(data, target: target, name: attachment.name, mime: mime) else {
+                    self.onNotice?("Couldn\u{2019}t open \(attachment.name).")
+                    return
+                }
+                self.previewFiles[target] = url
+                self.presentQuickLook(url: url, title: attachment.name, from: chip)
+            case .failure(let message):
+                self.onNotice?(message.text)
+            }
+        }
+    }
+
+    private struct PreviewFailure: Error { let text: String }
+
+    private func downloadMedia(target: String, size: RemoteMediaAsk.Size, in chat: UUID, link: RemoteMachineLink, generation: Int, done: @escaping (Result<(Data, String?), PreviewFailure>) -> Void) {
+        let maxBytes = size == .small ? 8 * 1024 * 1024 : RemoteWire.maxFileBytes
+        var buffer = Data()
+        var mark: String?
+        var mime: String?
+        func fetch(from offset: Int) {
+            guard previewGeneration == generation, place?.chat == chat, link.isOn else {
+                return done(.failure(PreviewFailure(text: "The connection dropped.")))
+            }
+            link.fetchMedia(RemoteMediaAsk(target, part: .init(of: size, from: offset)), in: chat) { [weak self] reply in
+                guard let self, self.previewGeneration == generation, self.place?.chat == chat else {
+                    return done(.failure(PreviewFailure(text: "Cancelled.")))
+                }
+                guard reply.state == .here, let part = reply.part else {
+                    let message = switch reply.state {
+                    case .there: "This file is too big to send from \(link.name). Open it there."
+                    case .missing: "That file isn\u{2019}t on \(link.name) any more."
+                    case .offline: "Couldn\u{2019}t load that file from \(link.name)."
+                    default: "That file couldn\u{2019}t be opened."
+                    }
+                    return done(.failure(PreviewFailure(text: message)))
+                }
+                if let expectedMark = mark, part.mark != expectedMark {
+                    return done(.failure(PreviewFailure(text: "That file changed on \(link.name). Try again.")))
+                }
+                mark = part.mark
+                mime = part.type
+                guard part.total <= maxBytes, part.from == buffer.count else {
+                    return done(.failure(PreviewFailure(text: "Couldn\u{2019}t read that file from \(link.name).")))
+                }
+                buffer.append(part.data)
+                if buffer.count >= part.total {
+                    return done(.success((buffer, mime)))
+                }
+                guard !part.data.isEmpty else {
+                    return done(.failure(PreviewFailure(text: "Couldn\u{2019}t finish loading that file from \(link.name).")))
+                }
+                fetch(from: buffer.count)
+            }
+        }
+        fetch(from: 0)
+    }
+
+    private func writePreviewFile(_ data: Data, target: String, name: String, mime: String?) -> URL? {
+        let fm = FileManager.default
+        if previewFolder == nil {
+            let folder = fm.temporaryDirectory.appendingPathComponent("aere-remote-preview-\(UUID().uuidString)", isDirectory: true)
+            guard (try? fm.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])) != nil else { return nil }
+            previewFolder = folder
+        }
+        guard let folder = previewFolder else { return nil }
+        let rawName = (name as NSString).lastPathComponent
+            .replacingOccurrences(of: "/", with: "-")
+            .replacingOccurrences(of: ":", with: "-")
+        var safeName = rawName.isEmpty ? "preview" : rawName
+        if (safeName as NSString).pathExtension.isEmpty, let mime, let ext = UTType(mimeType: mime)?.preferredFilenameExtension {
+            safeName += ".\(ext)"
+        }
+        let stem = "\(target.hashValue)-\(safeName)"
+        let url = folder.appendingPathComponent(stem, isDirectory: false)
+        guard fm.createFile(atPath: url.path, contents: data, attributes: [.posixPermissions: 0o600]) else { return nil }
+        return url
+    }
+
+    private func presentQuickLook(url: URL, title: String, from view: NSView?) {
+        guard window != nil, let panel = QLPreviewPanel.shared() else { return }
+        previewItemURL = url
+        previewTitle = title
+        previewSourceView = view
+        window?.makeFirstResponder(self)
+        panel.reloadData()
+        panel.makeKeyAndOrderFront(nil)
+    }
+
+    override var acceptsFirstResponder: Bool { true }
+    override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool { previewItemURL != nil }
+    override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) {
+        panel.dataSource = self
+        panel.delegate = self
+    }
+    override func endPreviewPanelControl(_ panel: QLPreviewPanel!) {
+        panel.dataSource = nil
+        panel.delegate = nil
+    }
+    func numberOfPreviewItems(in panel: QLPreviewPanel!) -> Int { previewItemURL == nil ? 0 : 1 }
+    func previewPanel(_ panel: QLPreviewPanel!, previewItemAt index: Int) -> (any QLPreviewItem)! {
+        previewItemURL.map { AgentPaneQuickLookItem($0, title: previewTitle) }
+    }
+    func previewPanel(_ panel: QLPreviewPanel!, sourceFrameOnScreenFor item: (any QLPreviewItem)!) -> NSRect {
+        guard let view = previewSourceView, let window = view.window else { return .zero }
+        return window.convertToScreen(view.convert(view.bounds, to: nil))
     }
 
     /// What the transcript has.
