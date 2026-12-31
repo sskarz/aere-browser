@@ -43,6 +43,14 @@ final class RemoteProjectView: FlippedDrawnView {
     private(set) var shown: Shown?
     private var selectionGeneration = 0
     private weak var openSettingsCard: RemoteProjectSettingsCard?
+    private func invalidateOpenSettingsCardIfNeeded() {
+        guard let card = openSettingsCard else { return }
+        if !card.matches(machine: shown?.machine, project: shown?.project, link: link) {
+            selectionGeneration += 1
+            card.invalidate()
+            openSettingsCard = nil
+        }
+    }
     private(set) var panelTab: PanelTab = .threads
     let coordinator = RemoteChatView(isThread: false)
     let thread = RemoteChatView(isThread: true)
@@ -279,6 +287,7 @@ final class RemoteProjectView: FlippedDrawnView {
     private var link: RemoteMachineLink? { shown.flatMap { RemoteMachines.shared.link($0.machine) } }
 
     func refresh() {
+        invalidateOpenSettingsCardIfNeeded()
         guard let shown else {
             coordinator.show(nil, link: nil)
             thread.show(nil, link: nil)
@@ -421,7 +430,17 @@ final class RemoteProjectView: FlippedDrawnView {
         }
         openSettingsCard?.invalidate()
         let expectedGen = selectionGeneration
-        let card = RemoteProjectSettingsCard(project: shown.project, link: link, section: section, writes: writes)
+        let targetMachine = shown.machine
+        let targetProject = shown.project
+        let targetLinkID = ObjectIdentifier(link)
+        let card = RemoteProjectSettingsCard(project: targetProject, link: link, section: section, writes: writes)
+        card.isParentCurrent = { [weak self] in
+            guard let self else { return false }
+            return self.selectionGeneration == expectedGen
+                && self.shown?.machine == targetMachine
+                && self.shown?.project == targetProject
+                && self.link.map(ObjectIdentifier.init) == targetLinkID
+        }
         card.onNotice = { [weak self] text in
             guard let self, self.selectionGeneration == expectedGen else { return }
             self.onNotice?(text)

@@ -4753,16 +4753,16 @@ extension AgentPaneE2ETests {
             XCTAssertGreaterThan(tile.frame.width, 0)
             XCTAssertGreaterThan(tile.frame.height, 0)
         }
-        // Verify rebuilt folder row menu survives and opening Settings presents the unified remote card.
+        // Verify rebuilt folder row menu survives and opening Settings presents the real overlay card.
         XCTAssertFalse(page.contextView.listRows.isEmpty)
         XCTAssertNotNil(page.contextView.listRows.first?.itemMenu?().build())
-        var presented: OverlayCardView?
-        let previousPresent = page.onPresentSettings
-        defer { page.onPresentSettings = previousPresent }
-        page.onPresentSettings = { presented = $0 }
         page.contextView.settingsButton.performClick(nil)
-        XCTAssertTrue(presented is RemoteProjectSettingsCard)
-        (presented as? RemoteProjectSettingsCard)?.invalidate()
+        let card = try XCTUnwrap(controller.rootView.overlay?.card as? RemoteProjectSettingsCard)
+        XCTAssertEqual(card.nameBlock.aboutLabel.stringValue, "")
+        XCTAssertFalse(card.nameBlock.iconButton.isEnabled)
+        card.select(.folders)
+        XCTAssertEqual(card.section, .folders)
+        controller.rootView.dismissOverlay()
 
         // Also verify real AppKit caching display of the Context view succeeds cleanly.
         let rep = try XCTUnwrap(page.contextView.bitmapImageRepForCachingDisplay(in: page.contextView.bounds))

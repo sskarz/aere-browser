@@ -65,15 +65,21 @@ final class ProjectInstructionsSheetView: ProjectContextItemView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    func show(_ text: String, isReadOnly: Bool) {
+    func show(_ text: String, isReadOnly: Bool, onOpen openAction: (() -> Void)? = nil, onDelete deleteAction: (() -> Void)? = nil) {
         self.text = text
         sheet.show(text)
         setAccessibilityValue(text)
         itemMenu = { [weak self] in
             var menu = ItemMenu()
-            if let open = self?.onOpen { menu.open = [.init("Open Project Settings…", "aere.context.instructions.menu.open", open)] }
+            if let open = openAction ?? self?.onOpen {
+                menu.open = [.init("Open Project Settings\u{2026}", "aere.context.instructions.menu.open", open)]
+            }
             if !text.isEmpty, !isReadOnly {
-                menu.delete = [.init("Delete Instructions", "aere.context.instructions.menu.delete") { [weak self] in self?.onDelete?() }]
+                if let deleteAction {
+                    menu.delete = [.init("Delete Instructions", "aere.context.instructions.menu.delete", deleteAction)]
+                } else {
+                    menu.delete = [.init("Delete Instructions", "aere.context.instructions.menu.delete") { [weak self] in self?.onDelete?() }]
+                }
             }
             return menu
         }

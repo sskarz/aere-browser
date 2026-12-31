@@ -281,6 +281,74 @@ final class RemoteContextViewUnitTests: AereUnitTestCase {
         XCTAssertEqual(view.testBackingRowCount, 0)
     }
 
+    func testDeferredInstructionsDeleteAndSettingsCardInvalidation() {
+        let projectA = UUID()
+        let projectB = UUID()
+        let machineID = UUID()
+        let link1 = RemoteMachineLink(machine: RemoteMachine(id: machineID, name: "Mac mini", host: "mini.example"))
+        let link2 = RemoteMachineLink(machine: RemoteMachine(id: machineID, name: "Mac mini", host: "mini.example"))
+        var dispatched: [RemoteRequest] = []
+        link1.testPressHandler = { req, done in dispatched.append(req); done(nil) }
+        link2.testPressHandler = { req, done in dispatched.append(req); done(nil) }
+        link1.seedProjectSettingsForTesting(project: projectA, name: "Project A",
+                                            settings: RemoteProjectSettings(instructions: "Alpha", most: 4_000, models: []), isOn: true)
+        link2.seedProjectSettingsForTesting(project: projectA, name: "Project A",
+                                            settings: RemoteProjectSettings(instructions: "Beta", most: 4_000, models: []), isOn: true)
+
+        let view = RemoteContextView(frame: NSRect(x: 0, y: 0, width: 480, height: 700))
+        view.show(machine: machineID, project: projectA, link: link1)
+        let menuA = try? XCTUnwrap(view.instructions.itemMenu?().build())
+        let deleteItem = menuA?.items.first { $0.title == "Delete Instructions" }
+        XCTAssertNotNil(deleteItem)
+
+        // While still on Project A, deferred delete fires with Project A's instructions snapshot.
+        if let target = deleteItem?.target, let action = deleteItem?.action {
+            _ = target.perform(action, with: deleteItem)
+        }
+        XCTAssertEqual(dispatched.count, 1)
+        if case .project(_, .instruct(let sentProject, let sentText, let before)) = dispatched[0] {
+            XCTAssertEqual(sentProject, projectA)
+            XCTAssertEqual(sentText, "")
+            XCTAssertEqual(before, "Alpha")
+        } else {
+            XCTFail("Expected .project(.instruct) request")
+        }
+
+        // Switch to Project B and invoke the retained old menu item -> must be rejected.
+        link1.seedProjectSettingsForTesting(project: projectB, name: "Project B",
+                                            settings: RemoteProjectSettings(instructions: "Keep me", most: 4_000, models: []), isOn: true)
+        view.show(machine: machineID, project: projectB, link: link1)
+        if let target = deleteItem?.target, let action = deleteItem?.action {
+            _ = target.perform(action, with: deleteItem)
+        }
+        XCTAssertEqual(dispatched.count, 1, "Stale Instructions menu delete must not fire against newly selected project")
+
+        // Open settings card while offline, verify reconnect refreshes from host.
+        var cardFetches = 0
+        link1.setStateForTesting(isOn: false, macSharesAll: false)
+        link1.testSettingsFetcher = { _, done in
+            cardFetches += 1
+            done(RemoteProjectSettings(instructions: "Reconnected", most: 4_000, models: []))
+        }
+        let card = RemoteProjectSettingsCard(project: projectA, link: link1, section: .general)
+        XCTAssertEqual(cardFetches, 0)
+        link1.setStateForTesting(isOn: true, macSharesAll: true)
+        XCTAssertEqual(cardFetches, 1, "Open settings card refreshes automatically on reconnect")
+        XCTAssertEqual(card.settings?.instructions, "Reconnected")
+
+        // Replacing the link instance for the same machine UUID invalidates via matches / isParentCurrent.
+        XCTAssertTrue(card.matches(machine: machineID, project: projectA, link: link1))
+        XCTAssertFalse(card.matches(machine: machineID, project: projectA, link: link2))
+        var cancelled = false
+        card.onCancel = { cancelled = true }
+        var activeLink = link1
+        card.isParentCurrent = { activeLink === link1 }
+        activeLink = link2
+        card.notificationsSwitch.performClick(nil)
+        XCTAssertTrue(cancelled, "Replaced link identity must invalidate open settings card")
+        XCTAssertEqual(dispatched.count, 1, "Invalidated card must not dispatch writes")
+    }
+
     func testRemoteContextFormattingCoversAgentItemsAndModels() {
         let partial = RemoteProjectSettings.AgentItem(id: "s1", group: .skill, name: "Docs",
                                                       picture: RemoteKitPicture(.skill), agents: ["claude", "codex"], without: ["codex"], isOn: true)

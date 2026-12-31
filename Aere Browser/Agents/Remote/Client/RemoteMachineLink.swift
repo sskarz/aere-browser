@@ -193,6 +193,7 @@ final class RemoteMachineLink {
     #if DEBUG
     var testFollowsNotesCount: Int { followsNotesCount }
     var testSettingsFetcher: ((UUID, @escaping (RemoteProjectSettings?) -> Void) -> Void)?
+    var testPressHandler: ((RemoteRequest, @escaping (String?) -> Void) -> Void)?
     func setStateForTesting(isOn: Bool, macSharesAll: Bool? = nil) {
         if let macSharesAll { capabilities.macSharesAll = macSharesAll }
         state = isOn ? .on : .off
@@ -898,6 +899,9 @@ final class RemoteMachineLink {
         guard isOn else { return done("\(name) isn\u{2019}t reachable now.") }
         let press = UUID().uuidString
         let request = make(press)
+        #if DEBUG
+        if let testPressHandler { return testPressHandler(request, done) }
+        #endif
         presses[press] = Press(request: request, at: Date(), done: done)
         pressOrder.append(press)
         ask(request)

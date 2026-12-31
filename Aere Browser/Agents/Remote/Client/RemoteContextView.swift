@@ -238,6 +238,22 @@ final class RemoteContextView: FlippedDrawnView, NSTextFieldDelegate {
     var onOpenSettings: ((ProjectSettingsCard.Section, Bool) -> Void)?
     var onNotice: ((String) -> Void)?
     var onSaved: ((String) -> Void)?
+    /// Optional parent-selection check (e.g. `RemoteProjectView` verifying machine, project, generation, and link identity).
+    var isParentCurrent: (() -> Bool)?
+
+    private var canAct: Bool {
+        if isInvalidated { return false }
+        if let isParentCurrent, !isParentCurrent() {
+            invalidate()
+            return false
+        }
+        return true
+    }
+
+    func matches(machine: UUID?, project: UUID?, link: RemoteMachineLink?) -> Bool {
+        guard let selfLink = self.link, let link else { return false }
+        return selfLink.id == machine && projectID == project && selfLink === link
+    }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -266,8 +282,8 @@ final class RemoteContextView: FlippedDrawnView, NSTextFieldDelegate {
             self?.showsAllAgentItems = true
             self?.rebuild()
         }
-        instructions.onOpen = { [weak self] in self?.openSettings(.general, writes: true) }
-        instructions.onDelete = { [weak self] in self?.deleteInstructions() }
+        instructions.onOpen = nil
+        instructions.onDelete = nil
         statusLabel.alignment = .center
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
@@ -471,9 +487,8 @@ final class RemoteContextView: FlippedDrawnView, NSTextFieldDelegate {
         onOpenSettings?(section, writes)
     }
 
-    private func deleteInstructions() {
-        guard let target = currentTarget, let link, let settings, !settings.instructions.isEmpty else { return }
-        let before = settings.instructions
+    private func deleteInstructions(before: String, for target: Target, via link: RemoteMachineLink) {
+        guard isCurrent(target), !before.isEmpty else { return }
         press(for: target, via: link, { .project(id: $0, .instruct(project: target.projectID, "", before: before)) }, success: "Deleted instructions") { [weak self] in
             guard let self, self.isCurrent(target) else { return }
             self.reload()
@@ -583,8 +598,18 @@ final class RemoteContextView: FlippedDrawnView, NSTextFieldDelegate {
         let showsTools = filter == .everything || filter == .tools
         let showsSkills = filter == .everything || filter == .skills
 
-        // Instructions sheet
-        instructions.show(settings.instructions, isReadOnly: isReadOnly)
+        // Instructions sheet: bind menu open/delete closures to this target and instructions snapshot.
+        let instructionsSnapshot = settings.instructions
+        let openInstructions: () -> Void = { [weak self] in
+            guard let self, self.isCurrent(target) else { return }
+            self.openSettings(.general, writes: true)
+        }
+        let deleteInstructionsAction: () -> Void = { [weak self] in
+            self?.deleteInstructions(before: instructionsSnapshot, for: target, via: link)
+        }
+        instructions.onOpen = openInstructions
+        instructions.onDelete = isReadOnly || instructionsSnapshot.isEmpty ? nil : deleteInstructionsAction
+        instructions.show(instructionsSnapshot, isReadOnly: isReadOnly, onOpen: openInstructions, onDelete: isReadOnly ? nil : deleteInstructionsAction)
         instructions.isHidden = !query.isEmpty || filter != .everything
 
         // Only in this project tiles (nil from older host -> hidden)
@@ -795,6 +820,8 @@ final class RemoteContextView: FlippedDrawnView, NSTextFieldDelegate {
     }
 
     private func clearItems() {
+        instructions.onOpen = nil
+        instructions.onDelete = nil
         tiles.forEach { $0.removeFromSuperview() }
         tiles = []
         agentTiles.forEach { $0.removeFromSuperview() }
@@ -892,6 +919,22 @@ final class RemoteProjectSettingsCard: ProjectPanelCard {
 
     var onNotice: ((String) -> Void)?
     var onSaved: ((String) -> Void)?
+    /// Optional parent-selection check (e.g. `RemoteProjectView` verifying machine, project, generation, and link identity).
+    var isParentCurrent: (() -> Bool)?
+
+    private var canAct: Bool {
+        if isInvalidated { return false }
+        if let isParentCurrent, !isParentCurrent() {
+            invalidate()
+            return false
+        }
+        return true
+    }
+
+    func matches(machine: UUID?, project: UUID?, link: RemoteMachineLink?) -> Bool {
+        guard let selfLink = self.link, let link else { return false }
+        return selfLink.id == machine && projectID == project && selfLink === link
+    }
 
     // Sidebar
     private let sideIcon = ProjectIconView()
@@ -1074,7 +1117,7 @@ final class RemoteProjectSettingsCard: ProjectPanelCard {
                 let sender = note.object.map { ObjectIdentifier($0 as AnyObject) }
                 let changedProject = note.userInfo?["project"] as? UUID
                 MainActor.assumeIsolated {
-                    guard let self, !self.isInvalidated, let link = self.link else { return }
+                    guard let self, self.canAct, let link = self.link else { return }
                     if name != RemoteMachines.didChange, sender != ObjectIdentifier(link) { return }
                     if name == RemoteMachineLink.settingsDidChange, let changedProject, changedProject != self.projectID { return }
                     if let latest = link.projectSettings[self.projectID] {
@@ -1094,12 +1137,12 @@ final class RemoteProjectSettingsCard: ProjectPanelCard {
     }
 
     private func refreshFromHost() {
-        guard !isInvalidated, let link, link.isOn, link.capabilities.macSharesAll, !isFetching else { return }
+        guard canAct, let link, link.isOn, link.capabilities.macSharesAll, !isFetching else { return }
         isFetching = true
         fetchGeneration += 1
         let expectedFetch = fetchGeneration
         link.fetchProjectSettings(projectID) { [weak self] fetched in
-            guard let self, !self.isInvalidated, self.fetchGeneration == expectedFetch else { return }
+            guard let self, self.canAct, self.fetchGeneration == expectedFetch else { return }
             self.isFetching = false
             if let fetched {
                 self.settings = fetched
@@ -1110,13 +1153,13 @@ final class RemoteProjectSettingsCard: ProjectPanelCard {
     }
 
     private func press(_ make: @escaping (String) -> RemoteRequest, success: String? = nil, after: (() -> Void)? = nil) {
-        guard !isInvalidated, let link else { return }
+        guard canAct, let link else { return }
         guard link.isOn else {
             onNotice?("\(link.name) isn\u{2019}t reachable right now.")
             return
         }
         link.press(make) { [weak self] problem in
-            guard let self, !self.isInvalidated else { return }
+            guard let self, self.canAct else { return }
             if let problem { self.onNotice?(problem) } else {
                 if let success { self.onSaved?(success) }
                 after?()
@@ -1414,13 +1457,13 @@ final class RemoteProjectSettingsCard: ProjectPanelCard {
     // MARK: Actions
 
     private func saveInstructions(_ text: String, before: String) {
-        guard !isInvalidated, let link else { return }
+        guard canAct, let link else { return }
         guard link.isOn else {
             instructions.say("That Mac isn\u{2019}t reachable right now.")
             return
         }
         link.press({ .project(id: $0, .instruct(project: self.projectID, text, before: before)) }) { [weak self] problem in
-            guard let self, !self.isInvalidated else { return }
+            guard let self, self.canAct else { return }
             if let problem {
                 self.instructions.say(problem)
                 self.onNotice?(problem)
@@ -1499,18 +1542,18 @@ final class RemoteProjectSettingsCard: ProjectPanelCard {
     }
 
     private func editNote(_ note: RemoteNote?) {
-        guard !isInvalidated, let window, let link, link.isOn else { return }
+        guard canAct, let window, let link, link.isOn else { return }
         if let note {
             link.fetchNote(owner: projectID, file: note.file) { [weak self] body in
-                guard let self, !self.isInvalidated, let window = self.window else { return }
+                guard let self, self.canAct, let window = self.window else { return }
                 RemoteContextFormatting.presentNoteEditor(title: note.name, body: body ?? "", file: note.file, owner: self.projectID, was: body, in: window) { [weak self] name, text in
-                    guard let self, !self.isInvalidated else { return }
+                    guard let self, self.canAct else { return }
                     self.press({ .changeNote(id: $0, .save(owner: self.projectID, file: note.file, name: name, text: text, was: body)) }, success: "Saved note")
                 }
             }
         } else {
             RemoteContextFormatting.presentNoteEditor(title: "", body: "", file: nil, owner: projectID, was: nil, in: window) { [weak self] name, text in
-                guard let self, !self.isInvalidated else { return }
+                guard let self, self.canAct else { return }
                 self.press({ .changeNote(id: $0, .save(owner: self.projectID, file: nil, name: name, text: text, was: nil)) }, success: "Saved note")
             }
         }
@@ -1531,9 +1574,9 @@ final class RemoteProjectSettingsCard: ProjectPanelCard {
     @objc private func newNotePressed() { editNote(nil) }
 
     @objc private func addFolderPressed() {
-        guard !isInvalidated, let window, let link, link.isOn else { return }
+        guard canAct, let window, let link, link.isOn else { return }
         RemoteFolderSheet.show(for: link.id, in: window, at: nil) { [weak self] folder in
-            guard let self, !self.isInvalidated else { return }
+            guard let self, self.canAct else { return }
             self.press({ .project(id: $0, .folder(project: self.projectID, path: folder.path, .add)) }) { [weak self] in
                 self?.refreshFromHost()
             }
