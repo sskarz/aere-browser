@@ -1488,13 +1488,19 @@ final class PhoneLinkTests: XCTestCase {
         XCTAssertEqual(multiPool.labelText, "86%")
         XCTAssertEqual(multiPool.primaryTone, .low)
 
-        // Expired text-only meter with a reset timestamp never synthesizes a 0% plan ring or suppresses context fallback.
+        // Expired text-only meter with a reset timestamp (even with stale isReached) never synthesizes a 0% plan ring.
         let expiredTextOnly = RemoteUsageIndicator.make(limits: [
             group("codex", "Plan", .init(id: "credits", name: "Credits", text: "$12.00 left", resetsAt: now.addingTimeInterval(-60)))
         ], contextFraction: 0.33, now: now)
         XCTAssertEqual(expiredTextOnly.mode, .context(fraction: 0.33))
         XCTAssertEqual(expiredTextOnly.labelText, "33%")
         XCTAssertEqual(expiredTextOnly.accessibilityValue, "33% full")
+        let expiredReachedTextOnly = RemoteUsageIndicator.make(limits: [
+            group("codex", "Plan", .init(id: "credits", name: "Credits", used: nil, text: "$0.00 left", resetsAt: now.addingTimeInterval(-60), isReached: true))
+        ], contextFraction: 0.33, now: now)
+        XCTAssertEqual(expiredReachedTextOnly.mode, .context(fraction: 0.33))
+        XCTAssertEqual(expiredReachedTextOnly.labelText, "33%")
+        XCTAssertEqual(expiredReachedTextOnly.accessibilityValue, "33% full")
         XCTAssertNil(RemoteUsageIndicator.nextReset(in: [
             group("codex", "Plan", .init(id: "credits", name: "Credits", text: "$12.00 left", resetsAt: now.addingTimeInterval(3600)))
         ], after: now))

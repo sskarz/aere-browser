@@ -350,20 +350,22 @@ nonisolated public struct RemoteUsageIndicator: Equatable, Sendable {
 
         for group in limits {
             for meter in group.meters {
-                // Never synthesize a numeric ring for a text-only allowance (expired or not).
-                guard meter.used != nil || meter.isReached == true else { continue }
                 let over = meter.isOver(now)
                 let fraction: Double
                 let reached: Bool
                 if over {
+                    // Only numeric percentage meters reset to a 0% ring; an expired nonnumeric meter is skipped.
+                    guard meter.used != nil else { continue }
                     fraction = 0
                     reached = false
                 } else if let used = meter.used {
                     fraction = clamp(used)
                     reached = meter.isReached == true
-                } else {
+                } else if meter.isReached == true {
                     fraction = 1
                     reached = true
+                } else {
+                    continue
                 }
                 let classified = classify(id: meter.id, name: meter.name)
                 let candidate = Window(kind: classified.kind, label: meter.name, shortLabel: classified.shortLabel, fraction: fraction, isReached: reached)
