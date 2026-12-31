@@ -325,8 +325,8 @@ final class PhoneArtifactTests: XCTestCase {
         mac.send(.artifact(id: v3AskID, made(3, "Board", picture: v3PNG)))
         await wait("v3 thumb") { one.about?.picture == v3PNG && one.pictureStamp == 123 }
 
-        // Stale in-flight reply arriving after list resets to 0 must never restore the old image.
-        mac[\.artifacts] = [plan: made(4, "Board", picture: nil)]
+        // Stale in-flight reply arriving after list resets to 0 must never restore the old image or overwrite metadata.
+        mac[\.artifacts] = [plan: made(4, "Board v4", picture: nil)]
         mac[\.isMute] = true
         let beforeStale = mac.requests.count
         let staleLook = Task { await one.look() }
@@ -334,13 +334,15 @@ final class PhoneArtifactTests: XCTestCase {
         guard case .artifact(let staleAskID, _, _) = mac.requests.last else {
             return XCTFail("expected stale artifact request")
         }
-        one.syncListItem(item(plan, "Board", version: 4, picture: 0))
+        one.syncListItem(item(plan, "Board v4", version: 4, picture: 0))
         XCTAssertNil(one.about?.picture)
         XCTAssertEqual(one.pictureStamp, 0)
         mac[\.isMute] = false
-        mac.send(.artifact(id: staleAskID, made(3, "Board", picture: v3PNG)))
+        mac.send(.artifact(id: staleAskID, made(3, "Stale Board v3", picture: v3PNG)))
         await staleLook.value
         XCTAssertNil(one.about?.picture)
         XCTAssertEqual(one.pictureStamp, 0)
+        XCTAssertEqual(one.about?.title, "Board v4", "stale reply must not overwrite newer metadata")
+        XCTAssertEqual(one.about?.version, 4)
     }
 }

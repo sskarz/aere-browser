@@ -267,8 +267,9 @@ const Page = (() => {
 
     /// Draws `html` in `place`. The page before stays on top until this one stands, so nothing blinks.
     /// `interactive`: runs live JS in an opaque-origin `sandbox="allow-scripts"` iframe (strictly NO `allow-same-origin`).
-    show(html, place, { width, height, ready, interactive = false, file = '' }) {
-      const before = this.view, view = document.createElement('iframe');
+    show(html, place, { width, height, ready, failed, interactive = false, file = '' }) {
+      const before = this.view, wasInteractive = this.isInteractive, wasFile = this.file, wasSource = this.source;
+      const view = document.createElement('iframe');
       view.setAttribute('sandbox', interactive ? 'allow-scripts' : 'allow-same-origin');
       view.setAttribute('tabindex', interactive ? '0' : '-1');
       view.setAttribute('scrolling', interactive ? 'auto' : 'no');
@@ -287,6 +288,18 @@ const Page = (() => {
         before?.remove();
         if (this.view === view) ready?.();
       };
+      const fail = () => {
+        if (isDone) return;
+        isDone = true;
+        view.remove();
+        if (this.view === view) {
+          this.view = before;
+          this.source = wasSource;
+          this.file = wasFile;
+          this.isInteractive = wasInteractive;
+        }
+        failed?.();
+      };
       if (interactive) {
         view.addEventListener('load', () => { view.dataset.aereLoaded = '1'; soon(done); }, { once: true });
         setTimeout(done, 800);
@@ -296,13 +309,13 @@ const Page = (() => {
       const { href } = Page.baseURL(file);
       const editHTML = href ? Page.insertHead(html, `<base href="${href}" ${own}>`) : html;
       const doc = view.contentDocument;
-      if (!doc) { soon(done); return; }
+      if (!doc) { fail(); return; }
       try {
         doc.open();
         doc.write(editHTML);
         doc.close();
       } catch {
-        soon(done);
+        fail();
         return;
       }
       this.dial(this.dials);

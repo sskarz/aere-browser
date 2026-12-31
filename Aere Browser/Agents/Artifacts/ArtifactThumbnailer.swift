@@ -157,6 +157,12 @@ enum ArtifactThumbnailer {
         }
     }
 
+    /// Only fall back to snapshotting on timeout when navigation finished and either the view already signaled ready
+    /// or it does not use Aere's `aereReady` marker contract.
+    nonisolated static func shouldSnapshotOnTimeout(didFinishNavigation: Bool, isReady: Bool, hasReadyContract: Bool) -> Bool {
+        didFinishNavigation && (isReady || !hasReadyContract)
+    }
+
     /// `image` at exactly 480 × 300 pixels.
     nonisolated static func png(_ image: CGImage) -> Data? {
         guard let context = CGContext(data: nil, width: Int(pixels.width), height: Int(pixels.height), bitsPerComponent: 8, bytesPerRow: 0,
@@ -174,8 +180,11 @@ private final class ArtifactThumbnailJob: NSObject, WKNavigationDelegate {
     private let view: WKWebView
     private var done: ((Data?) -> Void)?
     private var timer: Task<Void, Never>?
+    private var readyTask: Task<Void, Never>?
     private var snapTimer: Task<Void, Never>?
     private var didFinishNavigation = false
+    private var isReady = false
+    private var hasReadyContract = false
     private var isSnapping = false
 
     init(_ artifact: AereArtifact, _ row: AereArtifactVersion, limit: Duration, done: @escaping (Data?) -> Void) {
@@ -192,10 +201,14 @@ private final class ArtifactThumbnailJob: NSObject, WKNavigationDelegate {
         timer = Task { @MainActor [weak self] in
             try? await Task.sleep(for: limit)
             guard let self, !Task.isCancelled, self.done != nil else { return }
-            // If navigation already completed, snap what rendered instead of throwing away a slow canvas.
-            if self.didFinishNavigation {
+            if ArtifactThumbnailer.shouldSnapshotOnTimeout(
+                didFinishNavigation: self.didFinishNavigation,
+                isReady: self.isReady,
+                hasReadyContract: self.hasReadyContract
+            ) {
                 self.snap()
             } else {
+                // Treat missed readiness deadline on views with the marker contract as a failed attempt so retries run.
                 self.finish(nil)
             }
         }
@@ -205,6 +218,7 @@ private final class ArtifactThumbnailJob: NSObject, WKNavigationDelegate {
     func cancel() {
         done = nil
         timer?.cancel()
+        readyTask?.cancel()
         snapTimer?.cancel()
         view.stopLoading()
         view.navigationDelegate = nil
@@ -215,6 +229,7 @@ private final class ArtifactThumbnailJob: NSObject, WKNavigationDelegate {
         guard let done else { return }
         self.done = nil
         timer?.cancel()
+        readyTask?.cancel()
         snapTimer?.cancel()
         view.stopLoading()
         view.navigationDelegate = nil
@@ -228,15 +243,26 @@ private final class ArtifactThumbnailJob: NSObject, WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         didFinishNavigation = true
-        Task { @MainActor [weak self] in
+        readyTask?.cancel()
+        readyTask = Task { @MainActor [weak self] in
             // Aere's own views (including the unified canvas for designs, slides and pages) say when they are drawn.
             try? await Task.sleep(for: .milliseconds(300))
-            while let self, self.done != nil, !self.isSnapping {
-                let ready = try? await self.view.evaluateJavaScript("document.documentElement.dataset.aereReady ?? ''", in: nil, contentWorld: ArtifactPageWatcher.world)
-                if ready as? String == "1" { break }
+            let probe = "(document.documentElement.dataset.aereReady === '1' ? '1' : '0') + ':' + ((window.aereCanvas || document.getElementById('aere-state') || document.querySelector('script[src$=\"/.aere-canvas.js\"], script[src$=\"/.aere-view.js\"]')) ? '1' : '0')"
+            while let self, !Task.isCancelled, self.done != nil, !self.isSnapping {
+                let state = (try? await self.view.evaluateJavaScript(probe, in: nil, contentWorld: ArtifactPageWatcher.world)) as? String
+                guard !Task.isCancelled, self.done != nil else { return }
+                if let state {
+                    let parts = state.split(separator: ":")
+                    if parts.count == 2 {
+                        self.isReady = parts[0] == "1"
+                        self.hasReadyContract = parts[1] == "1"
+                        if self.isReady || !self.hasReadyContract { break }
+                    }
+                }
                 try? await Task.sleep(for: .milliseconds(100))
             }
-            self?.snap()
+            guard let self, !Task.isCancelled, self.done != nil else { return }
+            self.snap()
         }
     }
 

@@ -81,6 +81,13 @@ public final class PhoneArtifact: Identifiable {
         }
     }
 
+    fileprivate func invalidateForRemoval() {
+        pictureGeneration += 1
+        knownListStamp = nil
+        pictureStamp = 0
+        if about?.picture != nil { about?.picture = nil }
+    }
+
     private func ask() async {
         isSilent = false
         let generation = pictureGeneration
@@ -90,9 +97,9 @@ public final class PhoneArtifact: Identifiable {
         case .here:
             guard var reply = answer else { return }
             if generation != pictureGeneration {
-                // List stamp changed or cleared while this response was in flight; drop stale picture and re-fetch.
-                reply.picture = nil
+                // List state changed or cleared while this response was in flight; drop stale reply and re-fetch.
                 looksAgain = true
+                return
             } else if let expectedStamp, expectedStamp == 0 {
                 reply.picture = nil
                 pictureStamp = 0
@@ -203,7 +210,7 @@ public final class PhoneArtifacts {
         let changedIDs = Set(had.keys).union(has.keys).filter { had[$0] != has[$0] }
         for id in changedIDs {
             for item in items.values.compactMap({ $0[id] }) {
-                if let next = has[id] { item.syncListItem(next) }
+                if let next = has[id] { item.syncListItem(next) } else { item.invalidateForRemoval() }
                 Task { await item.look() }
             }
         }

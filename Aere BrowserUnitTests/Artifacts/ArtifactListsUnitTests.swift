@@ -286,14 +286,26 @@ final class ArtifactListsUnitTests: AereUnitTestCase {
         XCTAssertNotNil(ArtifactLook.picture(one))
         XCTAssertEqual(ArtifactLook.decodes, before + 1)
         let stamp = ArtifactLook.thumbnailStamp(one)
+        XCTAssertGreaterThan(stamp, 0, "non-nil thumbnail stamp must be strictly positive")
         one.latestVersion = 2
-        XCTAssertNotEqual(ArtifactLook.thumbnailStamp(one), stamp, "a new version's picture is another one")
+        let v2Stamp = ArtifactLook.thumbnailStamp(one)
+        XCTAssertGreaterThan(v2Stamp, 0)
+        XCTAssertNotEqual(v2Stamp, stamp, "a new version's picture is another one")
         var sameLen = one
-        sameLen.thumbnail = Data(repeating: 0xAA, count: 400)
+        sameLen.thumbnail = Data(repeating: 0xAA, count: 256)
         var changedMiddle = sameLen
-        changedMiddle.thumbnail?[200] = 0xBB
-        XCTAssertNotEqual(ArtifactLook.thumbnailStamp(sameLen), ArtifactLook.thumbnailStamp(changedMiddle),
-                          "bytes differing in the middle with equal length and suffix produce distinct stamps")
+        changedMiddle.thumbnail?[128] = 0xBB
+        let stampA = ArtifactLook.thumbnailStamp(sameLen)
+        let stampB = ArtifactLook.thumbnailStamp(changedMiddle)
+        XCTAssertGreaterThan(stampA, 0)
+        XCTAssertGreaterThan(stampB, 0)
+        XCTAssertEqual(stampA, ArtifactLook.thumbnailStamp(sameLen), "stamp must be deterministic")
+        XCTAssertNotEqual(stampA, stampB, "changing byte 128 in a 256-byte thumbnail must produce a distinct stamp")
+        XCTAssertFalse(ArtifactThumbnailer.shouldSnapshotOnTimeout(didFinishNavigation: false, isReady: false, hasReadyContract: false))
+        XCTAssertFalse(ArtifactThumbnailer.shouldSnapshotOnTimeout(didFinishNavigation: true, isReady: false, hasReadyContract: true),
+                       "views with the readiness marker must retry instead of caching an unready blank surface")
+        XCTAssertTrue(ArtifactThumbnailer.shouldSnapshotOnTimeout(didFinishNavigation: true, isReady: true, hasReadyContract: true))
+        XCTAssertTrue(ArtifactThumbnailer.shouldSnapshotOnTimeout(didFinishNavigation: true, isReady: false, hasReadyContract: false))
     }
 
     func testAgentUpdateClearsStaleThumbnailAndThumbnailerRetriesAndGuardsSameVersion() async throws {

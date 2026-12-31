@@ -179,9 +179,10 @@ const canvas = (() => {
     const text = it.files[frame.file];
     if (page.view) { page.view.style.width = frame.width + 'px'; page.view.style.height = height + 'px'; }
     const needsReload = part.shown !== text || (it.mode !== 'comment' && page.isInteractive !== wantInteractive);
-    if (typeof text !== 'string') { page.view?.remove(); page.view = null; page.source = ''; part.shown = null; part.isBlank = false; }
+    if (typeof text !== 'string') { page.view?.remove(); page.view = null; page.source = ''; part.shown = null; part.isBlank = false; part.isReady = false; }
     else if (needsReload && !(keeps && page.view && page.isInteractive === wantInteractive)) {
       page.dials = it.design.dials;
+      part.shown = text;
       page.show(text, part.art, { width: frame.width, height, file: frame.file, interactive: wantInteractive && it.mode !== 'comment', ready: () => {
         const at = it.frame(frame.id);
         if (!at) return;
@@ -193,9 +194,15 @@ const canvas = (() => {
         }
         over1(part, at);
         it.draw();
+      }, failed: () => {
+        const at = it.frame(frame.id);
+        part.shown = null;
+        part.isReady = false;
+        if (at) over1(part, at);
+        it.draw();
       } });
     }
-    part.shown = text ?? null;
+    if (typeof text !== 'string') part.shown = null;
     over1(part, frame);
   };
 

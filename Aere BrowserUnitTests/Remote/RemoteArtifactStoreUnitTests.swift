@@ -808,9 +808,11 @@ final class RemoteArtifactStoreUnitTests: AereUnitTestCase {
         lateReply.kind = "design"
         lateReply.version = 2
         lateReply.picture = red
-        pendingThumb?.resume(returning: lateReply)
+        let resumedLate = pendingThumb
         pendingThumb = nil
-        try? await Task.sleep(for: .milliseconds(30))
+        resumedLate?.resume(returning: lateReply)
+        let drainedLate = await waitUntil(timeout: 2) { !store.isThumbnailInFlight(self.artifactID) }
+        XCTAssertTrue(drainedLate)
         XCTAssertNil(store.thumbnailData(for: artifactID), "late reply must not populate cache when stamp reset to 0")
 
         // Non-zero stamp returning picture == nil stops spinning on repeated redraws until stamp changes.
@@ -819,10 +821,127 @@ final class RemoteArtifactStoreUnitTests: AereUnitTestCase {
         currentItems[0].picture = 55
         let beforeNilFetch = fetchCalls
         XCTAssertNil(store.picture(for: artifactID, in: project))
-        try? await Task.sleep(for: .milliseconds(30))
-        XCTAssertEqual(fetchCalls, beforeNilFetch + 1)
+        let fetchedNil = await waitUntil(timeout: 2) { fetchCalls == beforeNilFetch + 1 && !store.isThumbnailInFlight(self.artifactID) }
+        XCTAssertTrue(fetchedNil)
+        store.handleProjectChangedForTests(self.project) // same stamp 55 should remain suppressed
         XCTAssertNil(store.picture(for: artifactID, in: project))
-        try? await Task.sleep(for: .milliseconds(30))
         XCTAssertEqual(fetchCalls, beforeNilFetch + 1, "same stamp returning nil must not spin-fetch on every redraw")
+    }
+
+    func testThumbnailStampChangeRetiresHeldRequestAndGuardsOverlaps() async throws {
+        let store = RemoteArtifactStore(machine: machine, machineName: "Mac mini")
+        let red = makePNG(color: .systemRed)
+        let blue = makePNG(color: .systemBlue)
+        let chatID = UUID()
+        var currentItems = [
+            RemoteArtifactItem(id: artifactID, number: 14, title: "Design", kind: "design", version: 1,
+                               by: "t3", chat: chatID, changed: Date(), picture: 10),
+        ]
+        store.itemsOverride = { [project] id in id == project ? currentItems : [] }
+        var pending: [CheckedContinuation<RemoteArtifact, Never>?] = []
+        store.fetchOverride = { _, _ in
+            await withCheckedContinuation { pending.append($0) }
+        }
+
+        // 1. Hold request A (stamp 10), update inventory to B (stamp 20) with NO later host event.
+        //    B must be fetched automatically and late A must be ignored.
+        XCTAssertNil(store.picture(for: artifactID, in: project))
+        let startedA = await waitUntil(timeout: 2) { pending.count == 1 }
+        XCTAssertTrue(startedA)
+
+        currentItems[0].version = 2
+        currentItems[0].picture = 20
+        store.handleProjectChangedForTests(project)
+        let startedB = await waitUntil(timeout: 2) { pending.count == 2 }
+        XCTAssertTrue(startedB, "changing stamp A->B while A is held must retire A and fetch B immediately")
+
+        var replyB = RemoteArtifact(.here)
+        replyB.title = "Design v2"
+        replyB.kind = "design"
+        replyB.version = 2
+        replyB.picture = blue
+        let loadedB = expectation(forNotification: RemoteArtifactStore.thumbnailsChanged, object: store)
+        pending[1]?.resume(returning: replyB)
+        pending[1] = nil
+        await fulfillment(of: [loadedB], timeout: 3)
+        XCTAssertEqual(store.thumbnailData(for: artifactID), blue)
+        XCTAssertEqual(store.remoteInfo(artifactID)?.title, "Design v2")
+
+        var replyA = RemoteArtifact(.here)
+        replyA.title = "Stale Design v1"
+        replyA.kind = "design"
+        replyA.version = 1
+        replyA.picture = red
+        pending[0]?.resume(returning: replyA)
+        pending[0] = nil
+        let settled = await waitUntil(timeout: 2) { !store.isInfoInFlight(self.artifactID) && !store.isThumbnailInFlight(self.artifactID) }
+        XCTAssertTrue(settled)
+        XCTAssertEqual(store.thumbnailData(for: artifactID), blue, "late A must not evict B")
+        XCTAssertEqual(store.remoteInfo(artifactID)?.title, "Design v2", "late A must not overwrite B metadata")
+
+        // 2. Overlapping fetchInfo(stamp 20) and picture(stamp 30): B finishes first, late A finishes second.
+        let infoA = Task { await store.fetchInfo(artifactID, in: project, force: true) }
+        let startedInfoA = await waitUntil(timeout: 2) { pending.count == 3 }
+        XCTAssertTrue(startedInfoA)
+
+        currentItems[0].version = 3
+        currentItems[0].picture = 30
+        XCTAssertNil(store.picture(for: artifactID, in: project))
+        let startedPicB = await waitUntil(timeout: 2) { pending.count == 4 }
+        XCTAssertTrue(startedPicB)
+
+        var reply30 = RemoteArtifact(.here)
+        reply30.title = "Design v3"
+        reply30.kind = "design"
+        reply30.version = 3
+        reply30.picture = red
+        let loaded30 = expectation(forNotification: RemoteArtifactStore.thumbnailsChanged, object: store)
+        pending[3]?.resume(returning: reply30)
+        pending[3] = nil
+        await fulfillment(of: [loaded30], timeout: 3)
+
+        pending[2]?.resume(returning: replyB)
+        pending[2] = nil
+        let infoAResult = await infoA.value
+        XCTAssertNil(infoAResult, "superseded fetchInfo must return nil")
+        XCTAssertEqual(store.thumbnailData(for: artifactID), red)
+        XCTAssertEqual(store.remoteInfo(artifactID)?.title, "Design v3")
+
+        // 3. Request started with no inventory entry finishes after stamp 77 appears: must not bind unknown bytes to 77.
+        let noEntryID = UUID()
+        var dynamicItems: [RemoteArtifactItem] = []
+        store.itemsOverride = { [project] id in id == project ? dynamicItems : [] }
+        let unknownFetch = Task { await store.fetchInfo(noEntryID, in: project, force: true) }
+        let startedUnknown = await waitUntil(timeout: 2) { pending.count == 5 }
+        XCTAssertTrue(startedUnknown)
+        dynamicItems = [RemoteArtifactItem(id: noEntryID, number: 15, title: "Late Entry", kind: "design", version: 1, by: "t3", chat: chatID, changed: Date(), picture: 77)]
+        var unknownReply = RemoteArtifact(.here)
+        unknownReply.title = "Late Entry"
+        unknownReply.kind = "design"
+        unknownReply.version = 1
+        unknownReply.picture = blue
+        pending[4]?.resume(returning: unknownReply)
+        pending[4] = nil
+        _ = await unknownFetch.value
+        XCTAssertNil(store.thumbnailData(for: noEntryID), "bytes fetched with no inventory entry must not bind to a newly known stamp")
+
+        // 4. Undecodable non-nil bytes suppress repeat fetches for the same stamp.
+        let badID = UUID()
+        dynamicItems = [RemoteArtifactItem(id: badID, number: 16, title: "Bad PNG", kind: "design", version: 1, by: "t3", chat: chatID, changed: Date(), picture: 88)]
+        var badCalls = 0
+        store.fetchOverride = { _, _ in
+            badCalls += 1
+            var reply = RemoteArtifact(.here)
+            reply.title = "Bad PNG"
+            reply.kind = "design"
+            reply.version = 1
+            reply.picture = Data("not-a-valid-png".utf8)
+            return reply
+        }
+        XCTAssertNil(store.picture(for: badID, in: project))
+        let badFetched = await waitUntil(timeout: 2) { badCalls == 1 && !store.isThumbnailInFlight(badID) }
+        XCTAssertTrue(badFetched)
+        XCTAssertNil(store.picture(for: badID, in: project))
+        XCTAssertEqual(badCalls, 1, "undecodable non-nil bytes must suppress repeat fetches for the same stamp")
     }
 }

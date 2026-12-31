@@ -412,6 +412,8 @@ test('a small picture: no tools, and it says when all of it stands', async (lab)
 test('a multi-page design becomes ready without waiting for hidden tabs', async (lab) => {
   await lab.page.waitForFunction(() => document.documentElement.dataset.aereReady === '1');
   assert.equal(await lab.js(() => document.documentElement.dataset.aereReady), '1');
+  const visibleHeading = await lab.js(() => document.querySelector('.fr:not(.away) iframe')?.contentDocument?.querySelector('h1')?.textContent ?? '');
+  assert.ok(visibleHeading.length > 0, 'visible frame should render before signaling ready');
 }, {
   state: {
     canEdit: false,
@@ -424,6 +426,43 @@ test('a multi-page design becomes ready without waiting for hidden tabs', async 
       ],
     }),
   },
+});
+
+test('a failed iframe write preserves the prior view and never marks ready', async (lab) => {
+  const result = await lab.js(() => new Promise((resolve) => {
+    const place = document.createElement('div');
+    document.body.append(place);
+    const page = new Page('Fault');
+    let failedCount = 0;
+    const finish = (value) => { place.remove(); resolve(value); };
+    page.show('<h1>Good</h1>', place, {
+      width: 300,
+      height: 200,
+      ready: () => {
+        const prior = page.view;
+        const origCreate = document.createElement.bind(document);
+        document.createElement = (tag, ...rest) => {
+          const el = origCreate(tag, ...rest);
+          if (tag === 'iframe') {
+            Object.defineProperty(el, 'contentDocument', { get: () => null });
+          }
+          return el;
+        };
+        page.show('<h1>Broken</h1>', place, {
+          width: 300,
+          height: 200,
+          ready: () => { document.createElement = origCreate; finish({ ok: false, reason: 'unexpected ready' }); },
+          failed: () => {
+            failedCount += 1;
+            document.createElement = origCreate;
+            finish({ ok: failedCount === 1 && page.view === prior && prior.isConnected, heading: page.body?.querySelector('h1')?.textContent });
+          },
+        });
+      },
+      failed: () => finish({ ok: false, reason: 'initial load failed' }),
+    });
+  }));
+  assert.deepEqual(result, { ok: true, heading: 'Good' });
 });
 
 test('design.json is read and written as Aere does it', async (lab) => {
