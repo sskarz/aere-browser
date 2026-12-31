@@ -152,6 +152,12 @@ final class AgentSessionManager: AgentSessionProviding {
         return session
     }
 
+    /// (Tests) Registers a session directly when the unit-test host has no app workspace.
+    func registerForTests(_ session: AgentSession) {
+        sessions[session.id] = session
+        openOrder.append(session.id)
+    }
+
     func closeSession(_ id: AgentSessionID) {
         guard let session = sessions[id] else { return }
         sessions[id] = nil

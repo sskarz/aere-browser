@@ -83,7 +83,19 @@ enum ProjectInbox {
     private static var kept: [UUID: [AgentPaneCard]] = [:]
     /// (#2346) The last "While you were away" card kept per project since Aere started: after a relaunch it is old news.
     private static var newestAway: [UUID: UUID] = [:]
-    private static var notes: [UUID: [String]] = [:]
+    /// Metadata attached to a pending note line so partial consumption by `read_reports`
+    /// removes only the exact report entry and accurately recomputes pending delivery state.
+    nonisolated struct NoteEntry: Codable, Equatable, Sendable {
+        var text: String
+        var reportID: UUID? = nil
+        var threadKey: UUID? = nil
+        var isFromThread: Bool = false
+        var isUrgent: Bool = false
+        var isProblem: Bool = false
+        var at: Date? = nil
+    }
+
+    private static var noteEntries: [UUID: [NoteEntry]] = [:]
     private static var notesSincePerson: [UUID: Int] = [:]
     /// The threads the notes since then were about.
     private static var heardOf: [UUID: Set<UUID>] = [:]
@@ -320,25 +332,35 @@ enum ProjectInbox {
 
     /// One short line about `thread` for the coordinator agent (sent with others that land close together).
     /// `isBranch`: what a check of its branch found; only the newest of a thread's counts. `isProblem`: it failed or is stuck.
-    static func tellCoordinator(about thread: AgentPaneChat, what: String, text: String, isBranch: Bool = false, isProblem: Bool = false) {
+    static func tellCoordinator(about thread: AgentPaneChat, what: String, text: String, isBranch: Bool = false, isProblem: Bool = false,
+                                reportID: UUID? = nil) {
         guard let project = thread.projectSpaceID, !thread.isCoordinator else { return }
         let waits = thread.needsAnswer
         let line = noteLine(thread: ProjectCoordinator.threadLabel(thread), agent: thread.choice.displayName, what: what,
                             waits: waits, outcome: text, origin: thread.threadOrigin)
-        var list = notes[project] ?? []
+        let now = Date()
+        let isProblem = isProblem || what == "failed"
+        let entry = NoteEntry(
+            text: line,
+            reportID: reportID,
+            threadKey: thread.projectKey,
+            isFromThread: !isBranch,
+            isUrgent: waits || isProblem,
+            isProblem: isProblem,
+            at: now
+        )
+        var list = noteEntries[project] ?? []
         if isBranch {
             // Forty threads that all add to one file: each report changes what is said about every other branch.
             let start = "- \(ProjectCoordinator.threadLabel(thread)) (\(thread.choice.displayName))" + branchStart
-            list.removeAll { $0.hasPrefix(start) }
+            list.removeAll { $0.text.hasPrefix(start) }
         }
-        list.append(line)
-        notes[project] = shortened(list)
-        let now = Date()
+        list.append(entry)
+        noteEntries[project] = shortenedEntries(list)
         if heldSince[project] == nil { heldSince[project] = now }
         if heldFrom[project]?[thread.projectKey] == nil { heldFrom[project, default: [:]][thread.projectKey] = now }
         heardOf[project, default: []].insert(thread.projectKey)
         if !isBranch { heardThemselves[project, default: []].insert(thread.projectKey) }
-        let isProblem = isProblem || what == "failed"
         if waits || isProblem { urgent[project] = (urgent[project]?.first ?? now, now) }
         if isProblem {
             hasProblem.insert(project)
@@ -354,10 +376,11 @@ enum ProjectInbox {
     private static let leftOut = "- (older updates left out: list_threads shows every thread)"
 
     /// Never a report, a failure or a question while a line about a branch or an artifact is there.
-    static func shortened(_ lines: [String], to most: Int = maxNotes, reports: Int = maxReportNotes) -> [String] {
-        guard lines.count > most else { return lines }
-        var list = lines.filter { $0 != leftOut }
-        func isMinor(_ line: String) -> Bool {
+    static func shortenedEntries(_ entries: [NoteEntry], to most: Int = maxNotes, reports: Int = maxReportNotes) -> [NoteEntry] {
+        guard entries.count > most else { return entries }
+        var list = entries.filter { $0.text != leftOut }
+        func isMinor(_ entry: NoteEntry) -> Bool {
+            let line = entry.text
             // "- t3 · Title (Codex) has its branch aere/x checked. Outcome: …", "- t3 made a4 · …"
             if let outcome = line.range(of: " Outcome: ") {
                 let what = line[..<outcome.lowerBound]
@@ -366,7 +389,7 @@ enum ProjectInbox {
             let words = line.split(separator: " ", maxSplits: 4)
             return words.count > 3 && ["made", "updated"].contains(words[2])
         }
-        var isShorter = list.count < lines.count
+        var isShorter = list.count < entries.count
         while list.count >= most, let minor = list.firstIndex(where: isMinor) {
             list.remove(at: minor)
             isShorter = true
@@ -375,26 +398,30 @@ enum ProjectInbox {
             list.removeFirst(list.count - reports + 1)
             isShorter = true
         }
-        return isShorter ? [leftOut] + list : list
+        return isShorter ? [NoteEntry(text: leftOut)] + list : list
+    }
+
+    static func shortened(_ lines: [String], to most: Int = maxNotes, reports: Int = maxReportNotes) -> [String] {
+        shortenedEntries(lines.map { NoteEntry(text: $0) }, to: most, reports: reports).map(\.text)
     }
 
     /// (Agent experience PR C) A line about a thread's artifact ("- t3 made a4 · …"). It goes with the thread's next
     /// report or end rather than starting a turn of the coordinator's by itself; a later change replaces the line.
     static func tellCoordinator(artifact line: String, in project: UUID) {
         var line = line
-        var list = notes[project] ?? []
+        var list = noteEntries[project] ?? []
         func words(_ line: String) -> [Substring] { line.split(separator: " ", maxSplits: 4) }  // "-" "t3" "made" "a4" …
         let new = words(line)
         if new.count > 4, let at = list.firstIndex(where: {
-            let old = words($0)
+            let old = words($0.text)
             return old.count > 4 && old[0] == new[0] && old[1] == new[1] && ["made", "updated"].contains(old[2]) && old[3] == new[3]
         }) {
             // Made and changed before the coordinator heard of it: "made", at its newest version.
-            if words(list[at])[2] == "made", let verb = line.range(of: " updated ") { line.replaceSubrange(verb, with: " made ") }
+            if words(list[at].text)[2] == "made", let verb = line.range(of: " updated ") { line.replaceSubrange(verb, with: " made ") }
             list.remove(at: at)
         }
-        list.append(line)
-        notes[project] = shortened(list)
+        list.append(NoteEntry(text: line))
+        noteEntries[project] = shortenedEntries(list)
         saveSoon(project)
     }
 
@@ -462,7 +489,13 @@ enum ProjectInbox {
     static func countedNotes(in project: UUID) -> Int { notesSincePerson[project] ?? 0 }
 
     /// Notes waiting for the project's coordinator (tests).
-    static func waitingNotes(in project: UUID) -> [String] { notes[project] ?? [] }
+    static func waitingNotes(in project: UUID) -> [String] { noteEntries[project]?.map(\.text) ?? [] }
+    static func waitingNoteEntries(in project: UUID) -> [NoteEntry] { noteEntries[project] ?? [] }
+    static func pendingHeldFrom(in project: UUID) -> [UUID: Date] { heldFrom[project] ?? [:] }
+    static func pendingHeldSince(in project: UUID) -> Date? { heldSince[project] }
+    static func pendingHeardThemselves(in project: UUID) -> Set<UUID> { heardThemselves[project] ?? [] }
+    static func pendingUrgent(in project: UUID) -> (first: Date, newest: Date)? { urgent[project] }
+    static func pendingHasProblem(in project: UUID) -> Bool { hasProblem.contains(project) }
 
     /// The message a batch of notes goes as: what happened, in Aere's words, with the threads' text fenced as data.
     /// `now`: how things stand (`tellNow`), in the first line. No lines:
@@ -504,7 +537,7 @@ enum ProjectInbox {
     }
 
     private static func scheduleDelivery(_ project: UUID, after delay: Duration) {
-        guard !(notes[project] ?? []).isEmpty else { return }
+        guard !(noteEntries[project] ?? []).isEmpty else { return }
         // (Review) The earliest deadline wins: a steady stream of updates can't push delivery back forever.
         let deadline = ContinuousClock.now + delay
         if deliveries[project] != nil, let current = deadlines[project], current <= deadline { return }
@@ -525,14 +558,19 @@ enum ProjectInbox {
 
     /// The project's waiting notes: those that may go, and those about a thread being deleted, which wait for its Undo (they
     /// go with the thread, or after Undo).
-    static func sortedNotes(_ project: UUID) -> (go: [String], held: [String]) {
-        let lines = notes[project] ?? []
+    static func sortedNoteEntries(_ project: UUID) -> (go: [NoteEntry], held: [NoteEntry]) {
+        let entries = noteEntries[project] ?? []
         let labels = ProjectDeletion.pendingThreads.values.filter { $0.projectID == project }.compactMap(\.label)
-        let held = lines.filter { line in labels.contains { isLine(line, about: $0) } }
-        guard !held.isEmpty else { return (lines, []) }
-        let go = lines.filter { !held.contains($0) }
+        let held = entries.filter { entry in labels.contains { isLine(entry.text, about: $0) } }
+        guard !held.isEmpty else { return (entries, []) }
+        let go = entries.filter { entry in !labels.contains { isLine(entry.text, about: $0) } }
         // "(older updates left out …)" says nothing by itself.
-        return go.contains { !$0.hasPrefix("- (older") } ? (go, held) : ([], lines)
+        return go.contains { !$0.text.hasPrefix("- (older") } ? (go, held) : ([], entries)
+    }
+
+    static func sortedNotes(_ project: UUID) -> (go: [String], held: [String]) {
+        let sorted = sortedNoteEntries(project)
+        return (sorted.go.map(\.text), sorted.held.map(\.text))
     }
 
     /// A thread's delete was undone: what was held about it may go.
@@ -547,7 +585,8 @@ enum ProjectInbox {
     /// Sends the waiting notes as one message when the coordinator is idle (else they wait for its turn to end).
     @discardableResult
     static func deliverNotes(_ project: UUID) -> Bool {
-        let (lines, held) = sortedNotes(project)
+        let (goEntries, heldEntries) = sortedNoteEntries(project)
+        let lines = goEntries.map(\.text)
         guard !lines.isEmpty,
               let coordinator = liveCoordinator(in: project),
               coordinator.phase == .ready || coordinator.phase == .resting,
@@ -560,7 +599,7 @@ enum ProjectInbox {
         }
         guard tell(coordinator, lines, in: project) else { return false }
         let waited = heldSince[project].map { Date().timeIntervalSince($0) } ?? 0
-        notes[project] = held.isEmpty ? nil : held
+        noteEntries[project] = heldEntries.isEmpty ? nil : heldEntries
         let about = heardThemselves[project] ?? []
         noNotesWait(project)
         if goesWithTheLast {
@@ -675,6 +714,95 @@ enum ProjectInbox {
         guard owedSince[project] != nil else { return }
         owedSince[project] = Date()
         checkOwed(project, after: .seconds(tellAfter))
+    }
+
+    /// Removes waiting inbox note entries for reports the coordinator has already read with `read_reports`,
+    /// so it doesn't get woken up with a duplicate follow-up turn.
+    /// Only entries carrying an explicit persisted `reportID` are consumed; legacy string-only entries
+    /// lack reliable provenance (report history is trimmed independently of pending notes) and stay pending.
+    @discardableResult
+    static func consumeReports(_ read: [ProjectSpaces.Report], in project: UUID) -> Int {
+        guard !read.isEmpty, var list = noteEntries[project], !list.isEmpty else { return 0 }
+        let readIDs = Set(read.map(\.id))
+        let before = list.count
+        list.removeAll { entry in
+            guard let reportID = entry.reportID else { return false }
+            return readIDs.contains(reportID)
+        }
+        let removed = before - list.count
+        guard removed > 0 else { return 0 }
+        noteEntries[project] = list
+        recomputePendingState(in: project)
+        saveSoon(project)
+        return removed
+    }
+
+    /// Recomputes pending delivery metadata strictly from surviving `NoteEntry` records, leaving
+    /// `heardOf` (activity already heard since the person last wrote) intact.
+    private static func recomputePendingState(in project: UUID) {
+        guard let list = noteEntries[project],
+              list.contains(where: { !$0.text.hasPrefix("- (older") }) else {
+            noteEntries[project] = nil
+            deliveries.removeValue(forKey: project)?.cancel()
+            deadlines[project] = nil
+            noNotesWait(project)
+            return
+        }
+        heldSince[project] = list.compactMap(\.at).min()
+        var newHeldFrom: [UUID: Date] = [:]
+        var newHeardThemselves: Set<UUID> = []
+        var urgentTimes: [Date] = []
+        var problemFound = false
+        for entry in list {
+            if let key = entry.threadKey {
+                if let at = entry.at {
+                    newHeldFrom[key] = newHeldFrom[key].map { min($0, at) } ?? at
+                }
+                if entry.isFromThread { newHeardThemselves.insert(key) }
+            }
+            if entry.isUrgent, let at = entry.at { urgentTimes.append(at) }
+            if entry.isProblem { problemFound = true }
+        }
+        heldFrom[project] = newHeldFrom.isEmpty ? nil : newHeldFrom
+        heardThemselves[project] = newHeardThemselves.isEmpty ? nil : newHeardThemselves
+        if let first = urgentTimes.min(), let newest = urgentTimes.max() {
+            urgent[project] = (first, newest)
+        } else {
+            urgent[project] = nil
+        }
+        if problemFound {
+            hasProblem.insert(project)
+        } else {
+            hasProblem.remove(project)
+        }
+    }
+
+    /// Best-effort problem detection strictly for legacy string-only lines migrated from older files.
+    /// Skips `" Outcome: "` inside a thread title, and stops at the first recognized valid note header
+    /// (problem or non-problem) so outcome text can never turn a successful report into a failure.
+    private static func isLegacyProblemLine(_ line: String) -> Bool {
+        guard line.hasPrefix("- ") else { return false }
+        let problemSuffixes = [") failed.", ") is stuck."]
+        let nonProblemSuffixes = [
+            ") reported.",
+            ") ended its turn.",
+            ") finished its turn without a report.",
+            ") ended its turn without a report; a command it started still runs in the background.",
+            ") ended its turn without a report; a command it started still runs in the background was stopped before it ended.",
+            ") showed its plan and the person declined it; it waits for the person.",
+            ") ended with changes nobody committed, kept in its copy.",
+        ]
+        let waitingSuffix = " It is waiting for the person to answer a question."
+        var searchStart = line.startIndex
+        while let range = line.range(of: " Outcome: ", range: searchStart..<line.endIndex) {
+            let rawHead = line[..<range.lowerBound]
+            let head = rawHead.hasSuffix(waitingSuffix) ? rawHead.dropLast(waitingSuffix.count) : rawHead
+            if problemSuffixes.contains(where: { head.hasSuffix($0) }) { return true }
+            if nonProblemSuffixes.contains(where: { head.hasSuffix($0) }) { return false }
+            searchStart = range.upperBound
+        }
+        let tail = line.hasSuffix(waitingSuffix) ? line.dropLast(waitingSuffix.count) : line[...]
+        return problemSuffixes.contains(where: { tail.hasSuffix($0) })
     }
 
     private static func noNotesWait(_ project: UUID) {
@@ -849,6 +977,7 @@ enum ProjectInbox {
         var projectID: UUID
         var cards: [AgentPaneCard] = []
         var notes: [String] = []
+        var noteEntries: [NoteEntry]? = nil
         var reports: [ProjectSpaces.Report] = []
         /// (2026-12-29) `owedSince`.
         var owedSince: Date?
@@ -888,9 +1017,24 @@ enum ProjectInbox {
             guard let data = try? Data(contentsOf: file), let saved = try? decoder.decode(Saved.self, from: data),
                   !forgotten.contains(saved.projectID) else { continue }
             if !saved.cards.isEmpty { kept[saved.projectID] = Array(saved.cards.suffix(maxKeptCards)) }
-            if !saved.notes.isEmpty { notes[saved.projectID] = shortened(saved.notes) }
+            if let savedEntries = saved.noteEntries, !savedEntries.isEmpty {
+                let restoredEntries = shortenedEntries(savedEntries)
+                noteEntries[saved.projectID] = restoredEntries
+                if restoredEntries.contains(where: \.isProblem) { hasProblem.insert(saved.projectID) }
+            } else if !saved.notes.isEmpty {
+                var migrated = saved.notes.map { line in
+                    NoteEntry(text: line, isProblem: saved.hasProblem == true && isLegacyProblemLine(line))
+                }
+                if saved.hasProblem == true, !migrated.contains(where: \.isProblem) {
+                    for index in migrated.indices where !migrated[index].text.hasPrefix("- (older") {
+                        migrated[index].isProblem = true
+                    }
+                }
+                let restoredEntries = shortenedEntries(migrated)
+                noteEntries[saved.projectID] = restoredEntries
+                if restoredEntries.contains(where: \.isProblem) { hasProblem.insert(saved.projectID) }
+            }
             owedSince[saved.projectID] = saved.owedSince
-            if saved.hasProblem == true { hasProblem.insert(saved.projectID) }
             ProjectSpaces.restoreReports(saved.reports, in: saved.projectID)
         }
     }
@@ -908,7 +1052,9 @@ enum ProjectInbox {
 
     static func saveNow(_ project: UUID) {
         guard !forgotten.contains(project) else { return }
-        let saved = Saved(projectID: project, cards: kept[project] ?? [], notes: notes[project] ?? [],
+        let currentEntries = noteEntries[project] ?? []
+        let saved = Saved(projectID: project, cards: kept[project] ?? [], notes: currentEntries.map(\.text),
+                          noteEntries: currentEntries.isEmpty ? nil : currentEntries,
                           reports: ProjectSpaces.allReports(in: project), owedSince: owedSince[project],
                           hasProblem: hasProblem.contains(project) ? true : nil)
         let folder = folder
@@ -932,10 +1078,9 @@ enum ProjectInbox {
     /// (Managing things) A thread was deleted for good: what was kept about it for the coordinator goes with it.
     static func forget(thread key: UUID, label: String?, in project: UUID) {
         kept[project] = kept[project]?.compactMap { $0.without(thread: key) }
-        if let label, let lines = notes[project] {
-            let left = lines.filter { !isLine($0, about: label) }
-            notes[project] = left.contains { !$0.hasPrefix("- (older") } ? left : nil
-            if notes[project] == nil { noNotesWait(project) }
+        if let label, let entries = noteEntries[project] {
+            noteEntries[project] = entries.filter { !isLine($0.text, about: label) }
+            recomputePendingState(in: project)
         }
         saveSoon(project)
     }
@@ -945,7 +1090,7 @@ enum ProjectInbox {
         forgotten.insert(project)
         kept[project] = nil
         newestAway[project] = nil
-        notes[project] = nil
+        noteEntries[project] = nil
         rounds[project] = nil
         owedSince[project] = nil
         telling.remove(project)
@@ -963,7 +1108,7 @@ enum ProjectInbox {
     static func resetForTests() {
         kept = [:]
         newestAway = [:]
-        notes = [:]
+        noteEntries = [:]
         heldSince = [:]
         heldFrom = [:]
         heardThemselves = [:]

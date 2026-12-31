@@ -24,11 +24,22 @@ nonisolated public struct AgentChatQuestionRun: Sendable {
     public private(set) var answers: [[String]?]
     /// The questions the person has answered or skipped once.
     private var asked: Set<Int> = []
+    public var askedIndices: Set<Int> { asked }
     public private(set) var index = 0
 
     public init(_ questions: [AgentChatQuestion]) {
         self.questions = questions
         answers = Array(repeating: nil, count: questions.count)
+    }
+
+    /// Restores an in-progress question run (validates bounds so corrupt saved state is rejected).
+    public init?(questions: [AgentChatQuestion], answers: [[String]?], asked: Set<Int>, index: Int) {
+        guard !questions.isEmpty, answers.count == questions.count, questions.indices.contains(index),
+              asked.allSatisfy({ questions.indices.contains($0) }) else { return nil }
+        self.questions = questions
+        self.answers = answers
+        self.asked = asked
+        self.index = index
     }
 
     /// The question to ask now. Asked before (the person went back): it says so, with what they answered then.

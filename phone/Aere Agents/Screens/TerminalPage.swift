@@ -76,7 +76,7 @@ struct TerminalPage: View {
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             // (What runs there isn't for the app switcher's picture either, nor for whoever holds a locked phone.)
-            TopLine(title: front == nil || phase != .active ? "Terminal" : terminals.selected.flatMap { titles[$0] } ?? "Terminal", mark: .pen(.terminal), menu: obstacle == nil ? AnyView(menu(shown, titles)) : nil)
+            TopLine(title: front == nil || phase != .active ? "Terminal" : terminals.selected.flatMap { titles[$0] } ?? "Terminal", mark: .pen(.terminal), paper: Self.paper, menu: obstacle == nil ? AnyView(menu(shown, titles)) : nil)
         }
         .background { Self.paper.ignoresSafeArea(edges: app.fillsPage ? .all : [.vertical, .trailing]) }
         .environment(\.colorScheme, .dark)

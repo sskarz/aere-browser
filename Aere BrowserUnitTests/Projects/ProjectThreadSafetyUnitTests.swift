@@ -180,6 +180,257 @@ final class ProjectThreadSafetyUnitTests: AereUnitTestCase {
             third.standardizedFileURL.path,
         ])
     }
+
+    func testInitialProjectFolderDetectsGitSynchronously() throws {
+        let manager = FileManager.default
+        let root = manager.temporaryDirectory.appendingPathComponent("init-folder-\(UUID().uuidString)", isDirectory: true)
+        let repo = root.appendingPathComponent("repo", isDirectory: true)
+        let sub = repo.appendingPathComponent("sub", isDirectory: true)
+        let worktree = root.appendingPathComponent("worktree", isDirectory: true)
+        let plain = root.appendingPathComponent("plain", isDirectory: true)
+        let broken = root.appendingPathComponent("broken", isDirectory: true)
+        defer { try? manager.removeItem(at: root) }
+
+        try manager.createDirectory(at: repo.appendingPathComponent(".git", isDirectory: true), withIntermediateDirectories: true)
+        try Data("ref: refs/heads/main\n".utf8).write(to: repo.appendingPathComponent(".git/HEAD"))
+        try manager.createDirectory(at: sub, withIntermediateDirectories: true)
+        try manager.createDirectory(at: worktree, withIntermediateDirectories: true)
+        try Data("gitdir: \(repo.path)/.git/worktrees/wt1\n".utf8).write(to: worktree.appendingPathComponent(".git"))
+        try manager.createDirectory(at: plain, withIntermediateDirectories: true)
+        try manager.createDirectory(at: broken.appendingPathComponent(".git", isDirectory: true), withIntermediateDirectories: true)
+
+        let repoEntry = BrowserWindowController.initialProjectFolder(for: repo)
+        XCTAssertTrue(repoEntry.isGit)
+        XCTAssertEqual(repoEntry.mode, .ownCopy)
+
+        let subEntry = BrowserWindowController.initialProjectFolder(for: sub)
+        XCTAssertTrue(subEntry.isGit)
+        XCTAssertEqual(subEntry.mode, .ownCopy)
+
+        let worktreeEntry = BrowserWindowController.initialProjectFolder(for: worktree)
+        XCTAssertTrue(worktreeEntry.isGit)
+        XCTAssertEqual(worktreeEntry.mode, .ownCopy)
+
+        let plainEntry = BrowserWindowController.initialProjectFolder(for: plain)
+        XCTAssertFalse(plainEntry.isGit)
+        XCTAssertEqual(plainEntry.mode, .inPlace)
+
+        let brokenEntry = BrowserWindowController.initialProjectFolder(for: broken)
+        XCTAssertFalse(brokenEntry.isGit)
+        XCTAssertEqual(brokenEntry.mode, .inPlace)
+    }
+
+    func testStartThreadCannotDowngradeOwnCopyProject() async throws {
+        let manager = FileManager.default
+        let root = manager.temporaryDirectory.appendingPathComponent("own-copy-lock-\(UUID().uuidString)", isDirectory: true)
+        let repo = root.appendingPathComponent("repo", isDirectory: true)
+        let plain = root.appendingPathComponent("plain", isDirectory: true)
+        try manager.createDirectory(at: repo, withIntermediateDirectories: true)
+        try manager.createDirectory(at: plain, withIntermediateDirectories: true)
+        let prevHooks = ProjectMCPTools.threadStartHooksForTests
+        let prevChoices = AgentPaneServices.testChoicesOverride
+        let prevKinds = ProjectSpaces.availableKinds
+        let project = AereProjects.create(
+            name: "Isolated",
+            icon: .stamp(.star, .ink),
+            folders: [.init(path: repo.path, mode: .ownCopy, isGit: true)],
+            coordinator: .codex,
+            profileID: UUID()
+        )
+        defer {
+            ProjectMCPTools.threadStartHooksForTests = prevHooks
+            AgentPaneServices.testChoicesOverride = prevChoices
+            ProjectSpaces.availableKinds = prevKinds
+            ProjectSpaces.forgetFolderKinds()
+            if AereProjects.project(project.id) != nil { AereProjects.delete(project.id) }
+            try? manager.removeItem(at: root)
+        }
+
+        func runGit(_ args: [String]) throws {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+            process.currentDirectoryURL = repo
+            process.arguments = args
+            try process.run()
+            process.waitUntilExit()
+            XCTAssertEqual(process.terminationStatus, 0, "git \(args.joined(separator: " ")) failed")
+        }
+        try runGit(["init"])
+        try runGit(["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "init"])
+
+        // Default (non-UI) call cannot downgrade `.ownCopy` to `.sameFolder`.
+        let blocked = await ProjectSpaces.workplaceSaying(for: project, ownCopy: false)
+        XCTAssertEqual(blocked.place.mode, .ownCopy)
+
+        // Explicit UI override (`allowFolderOverride: true`) still respects the person's pick.
+        let allowed = await ProjectSpaces.workplaceSaying(for: project, ownCopy: false, allowFolderOverride: true)
+        XCTAssertEqual(allowed.place.mode, .sameFolder)
+
+        // Upgrading an `.inPlace` git folder to `.ownCopy` remains allowed.
+        let inPlaceGit = AereProject(
+            id: UUID(), profileID: project.profileID, name: "Upgradeable", icon: .stamp(.star, .ink),
+            folders: [.init(path: repo.path, mode: .inPlace, isGit: true)], coordinator: .codex
+        )
+        let upgraded = await ProjectSpaces.workplaceSaying(for: inPlaceGit, ownCopy: true)
+        XCTAssertEqual(upgraded.place.mode, .ownCopy)
+
+        // Multi-folder workbench keeps `.ownCopy` git folders isolated even with `ownCopy: false`.
+        let multi = AereProject(
+            id: UUID(), profileID: project.profileID, name: "Multi", icon: .stamp(.star, .ink),
+            folders: [
+                .init(path: repo.path, mode: .ownCopy, isGit: true),
+                .init(path: plain.path, mode: .inPlace, isGit: false),
+            ],
+            coordinator: .codex
+        )
+        let bench = await ProjectSpaces.workplaceSaying(for: multi, ownCopy: false)
+        XCTAssertEqual(bench.place.mode, .workbench)
+        XCTAssertEqual(bench.place.parts?.map(\.ownCopy), [true, false])
+
+        // Real `start_thread` MCP dispatch with `workplace: "project_folder"` cannot bypass `.ownCopy`.
+        let codex = AgentPaneAgentChoice(kind: .codex, displayName: "Codex", isAvailable: true, unavailableReason: nil, models: [])
+        AgentPaneServices.testChoicesOverride = [codex]
+        ProjectSpaces.availableKinds = [.codex]
+        let coordinator = AgentPaneChat(choice: codex, workplace: .sameFolder(repo), isProjectChat: true)
+        coordinator.projectSpaceID = project.id
+        coordinator.isCoordinator = true
+        var receivedPlace: AgentChatWorkplace?
+        ProjectMCPTools.threadStartHooksForTests = (
+            start: { choice, place, start in
+                receivedPlace = place
+                let thread = AgentPaneChat(choice: choice, workplace: place, isProjectChat: true)
+                thread.projectSpaceID = start.spaceID
+                thread.projectThreadNumber = ProjectSpaces.nextThreadNumber(in: start.spaceID)
+                return thread
+            },
+            close: { _ in }
+        )
+        let response = await ProjectMCPTools.startThreadTool(
+            from: coordinator, in: project.id,
+            ["agent": "codex", "task": "Inspect files", "pass_on": "none", "workplace": "project_folder"]
+        )
+        XCTAssertNil(response["isError"], "expected success, got: \(response)")
+        XCTAssertEqual(receivedPlace?.mode, .ownCopy)
+        let reply = ((response["content"] as? [[String: Any]])?.first?["text"] as? String) ?? ""
+        XCTAssertTrue(reply.contains("own copy"), reply)
+
+        // Freshly initialized git repo with NO commits: locked `.ownCopy` refuses instead of falling back to the real checkout.
+        let emptyRepo = root.appendingPathComponent("empty-repo", isDirectory: true)
+        try manager.createDirectory(at: emptyRepo, withIntermediateDirectories: true)
+        let initEmpty = Process()
+        initEmpty.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+        initEmpty.currentDirectoryURL = emptyRepo
+        initEmpty.arguments = ["init"]
+        try initEmpty.run()
+        initEmpty.waitUntilExit()
+        XCTAssertEqual(initEmpty.terminationStatus, 0)
+
+        let emptyProject = AereProjects.create(
+            name: "NoCommits",
+            icon: .stamp(.star, .ink),
+            folders: [.init(path: emptyRepo.path, mode: .ownCopy, isGit: true)],
+            coordinator: .codex,
+            profileID: project.profileID
+        )
+        defer { if AereProjects.project(emptyProject.id) != nil { AereProjects.delete(emptyProject.id) } }
+        let emptyResolved = await ProjectSpaces.resolveWorkplace(for: emptyProject, ownCopy: false)
+        if case .success(let value) = emptyResolved {
+            XCTFail("expected refusal for locked no-commit repo, got \(value)")
+        }
+        let emptySaying = await ProjectSpaces.workplaceSaying(for: emptyProject, ownCopy: false)
+        XCTAssertEqual(emptySaying.place.mode, .none, "never fall back to real checkout")
+        receivedPlace = nil
+        let emptyMCP = await ProjectMCPTools.startThreadTool(
+            from: coordinator, in: emptyProject.id,
+            ["agent": "codex", "task": "Inspect files", "pass_on": "none", "workplace": "project_folder"]
+        )
+        XCTAssertEqual(emptyMCP["isError"] as? Bool, true)
+        XCTAssertNil(receivedPlace, "thread must not start in the real checkout")
+
+        // Reduced workbench (1 missing + 1 locked no-commit repo) also refuses; explicit override keeps BOTH notices.
+        let missing = root.appendingPathComponent("gone", isDirectory: true)
+        let reducedLocked = AereProject(
+            id: UUID(), profileID: project.profileID, name: "ReducedLocked", icon: .stamp(.star, .ink),
+            folders: [
+                .init(path: missing.path, mode: .ownCopy, isGit: true),
+                .init(path: emptyRepo.path, mode: .ownCopy, isGit: true),
+            ],
+            coordinator: .codex
+        )
+        if case .success(let value) = await ProjectSpaces.resolveWorkplace(for: reducedLocked, ownCopy: false) {
+            XCTFail("expected refusal for reduced locked workbench, got \(value)")
+        }
+        let reducedAllowed = await ProjectSpaces.resolveWorkplace(for: reducedLocked, ownCopy: false, allowFolderOverride: true)
+        if case .success(let resolved) = reducedAllowed {
+            XCTAssertEqual(resolved.place.mode, .sameFolder)
+            XCTAssertTrue(resolved.notice?.contains("isn't there any more") == true, resolved.notice ?? "")
+        } else {
+            XCTFail("expected success when override is explicitly allowed")
+        }
+        let reducedWithNotice = AereProject(
+            id: UUID(), profileID: project.profileID, name: "ReducedNotice", icon: .stamp(.star, .ink),
+            folders: [
+                .init(path: missing.path, mode: .inPlace, isGit: false),
+                .init(path: emptyRepo.path, mode: .inPlace, isGit: true),
+            ],
+            coordinator: .codex
+        )
+        let reducedUpgraded = await ProjectSpaces.resolveWorkplace(for: reducedWithNotice, ownCopy: true)
+        if case .success(let resolved) = reducedUpgraded {
+            XCTAssertEqual(resolved.place.mode, .sameFolder)
+            XCTAssertTrue(resolved.notice?.contains("isn't there any more") == true, resolved.notice ?? "")
+            XCTAssertTrue(resolved.notice?.contains("no saved versions yet") == true, resolved.notice ?? "")
+        } else {
+            XCTFail("expected combined fallback notice for non-locked reduced workbench")
+        }
+
+        // Workbench with locked `.ownCopy` folder whose stored `isGit` is false refuses instead of linking it.
+        let badMetaMulti = AereProject(
+            id: UUID(), profileID: project.profileID, name: "BadMeta", icon: .stamp(.star, .ink),
+            folders: [
+                .init(path: repo.path, mode: .ownCopy, isGit: false),
+                .init(path: plain.path, mode: .inPlace, isGit: false),
+            ],
+            coordinator: .codex
+        )
+        if case .success(let value) = await ProjectSpaces.resolveWorkplace(for: badMetaMulti, ownCopy: false) {
+            XCTFail("expected refusal for locked folder with isGit == false, got \(value)")
+        }
+
+        // Workbench materialization fails (never symlinks the real folder) when a locked part cannot be copied,
+        // while an optional copy (`requiresOwnCopy` nil) still falls back to a symlink.
+        let copiesRoot = root.appendingPathComponent("copies", isDirectory: true)
+        let prevRoot = AgentWorktrees.rootOverride
+        AgentWorktrees.rootOverride = copiesRoot
+        defer { AgentWorktrees.rootOverride = prevRoot }
+
+        let lockedPlace = await ProjectSpaces.resolveWorkplace(for: multi, ownCopy: false)
+        if case .success(let resolved) = lockedPlace {
+            XCTAssertEqual(resolved.place.parts?.map(\.requiresOwnCopy), [true, nil])
+        } else {
+            XCTFail("expected locked workbench to succeed when committed repo is present")
+        }
+
+        let lockedUnborn = AgentChatWorkplace.workbench([
+            .init(folder: emptyRepo.standardizedFileURL, ownCopy: true, requiresOwnCopy: true),
+            .init(folder: plain.standardizedFileURL, ownCopy: false),
+        ], project: "LockedUnborn")
+        do {
+            _ = try await AgentWorkbench.make(lockedUnborn, agent: "codex")
+            XCTFail("expected AgentWorkbench.make to throw for locked unborn repo")
+        } catch let error as AgentWorkbench.RequiredCopyError {
+            XCTAssertTrue(error.message.contains("requires its own copy"), error.message)
+        }
+
+        let optionalUnborn = AgentChatWorkplace.workbench([
+            .init(folder: emptyRepo.standardizedFileURL, ownCopy: true),
+            .init(folder: plain.standardizedFileURL, ownCopy: false),
+        ], project: "OptionalUnborn")
+        let fallbackMade = try await AgentWorkbench.make(optionalUnborn, agent: "codex")
+        XCTAssertEqual(fallbackMade.parts?.first?.copyFellBack, true)
+        XCTAssertEqual(fallbackMade.parts?.first?.ownCopy, false)
+        _ = try? await AgentWorkbench.remove(fallbackMade, discardChanges: true)
+    }
 }
 
 /// (2026-12-18, thread safety PR 2) How a thread's branch check reads, and what the person's fix request asks.
@@ -199,5 +450,170 @@ final class ProjectThreadMergeUnitTests: AereUnitTestCase {
         XCTAssertEqual(ProjectThreadMerge.fixRequest(source, target: "main", files: ["README.md"]),
                        "Your branch aere/claude-3f2a conflicts with main in README.md. Merge main into your branch, fix the conflicts, "
                            + "commit, and report when it merges cleanly.")
+    }
+
+    func testWorkplaceOfFinishedMultiFolderThreadMarksWorkbenchRemake() async throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("workbench-reopen-\(UUID().uuidString)", isDirectory: true)
+        let copies = base.appendingPathComponent("copies", isDirectory: true)
+        let folderA = base.appendingPathComponent("alpha", isDirectory: true)
+        let folderB = base.appendingPathComponent("beta", isDirectory: true)
+        let folderC = base.appendingPathComponent("gamma", isDirectory: true)
+        try FileManager.default.createDirectory(at: folderA, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: folderB, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: folderC, withIntermediateDirectories: true)
+        let previousOverride = AgentWorktrees.rootOverride
+        AgentWorktrees.rootOverride = copies
+        defer {
+            AgentWorktrees.rootOverride = previousOverride
+            try? FileManager.default.removeItem(at: base)
+        }
+
+        let removedBench = AgentWorkbench.root
+            .appendingPathComponent("multi-proj", isDirectory: true)
+            .appendingPathComponent("codex-abcd", isDirectory: true)
+        let savedLayout = [
+            AgentChatWorkplace.Part(folder: folderA, ownCopy: true),
+            AgentChatWorkplace.Part(folder: folderB, ownCopy: false),
+        ]
+        // Even if the project later adds folderC and flips folderA to in-place, the thread must keep its saved layout.
+        let mutatedProject = AereProject(
+            profileID: UUID(),
+            name: "Multi Proj",
+            icon: .stamp(.star, .ink),
+            folders: [
+                AereProject.Folder(path: folderA.path, mode: .inPlace, isGit: true),
+                AereProject.Folder(path: folderB.path, mode: .inPlace, isGit: false),
+                AereProject.Folder(path: folderC.path, mode: .inPlace, isGit: false),
+            ],
+            coordinator: .codex
+        )
+        let record = ProjectChatRecord(
+            key: UUID(),
+            projectID: mutatedProject.id,
+            role: .thread,
+            kind: .codex,
+            sessionID: "s-multi",
+            cwd: removedBench.path,
+            resolved: true,
+            realFolders: [folderA, folderB],
+            workbenchLayout: savedLayout,
+            updatedAt: Date()
+        )
+
+        let place = AgentPaneController.workplace(ofThread: record)
+        XCTAssertEqual(place.mode, .workbench)
+        XCTAssertEqual(place.remakeWorkbenchAt?.standardizedFileURL, removedBench.standardizedFileURL)
+        XCTAssertTrue(place.needsWorkbench)
+        XCTAssertEqual(place.parts?.map(\.folder.standardizedFileURL), [folderA.standardizedFileURL, folderB.standardizedFileURL])
+        XCTAssertEqual(place.parts?.map(\.ownCopy), [true, false])
+
+        // Actually recreate a saved link-only workbench at the exact original path.
+        let linkOnlyRecord = ProjectChatRecord(
+            key: UUID(),
+            projectID: mutatedProject.id,
+            role: .thread,
+            kind: .codex,
+            sessionID: "s-links",
+            cwd: removedBench.path,
+            resolved: true,
+            realFolders: [folderA, folderB],
+            workbenchLayout: [
+                AgentChatWorkplace.Part(folder: folderA, ownCopy: false),
+                AgentChatWorkplace.Part(folder: folderB, ownCopy: false),
+            ],
+            updatedAt: Date()
+        )
+        let linkPlace = AgentPaneController.workplace(ofThread: linkOnlyRecord)
+        let recreated = try await AgentWorkbench.make(linkPlace, agent: "Codex")
+        XCTAssertEqual(recreated.workbench?.standardizedFileURL, removedBench.standardizedFileURL)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: removedBench.path))
+        XCTAssertEqual(recreated.parts?.count, 2)
+        _ = try await AgentWorkbench.remove(recreated, discardChanges: true)
+
+        // Legacy records without workbenchLayout return .none explicitly instead of guessing from project.folders.
+        let legacyRecord = ProjectChatRecord(
+            key: UUID(),
+            projectID: mutatedProject.id,
+            role: .thread,
+            kind: .codex,
+            sessionID: "s-legacy",
+            cwd: removedBench.path,
+            resolved: true,
+            realFolders: [folderA, folderB],
+            workbenchLayout: nil,
+            updatedAt: Date()
+        )
+        XCTAssertEqual(AgentPaneController.workplace(ofThread: legacyRecord).mode, .none)
+    }
+
+    func testRebuiltNestedGitFolderWorktreePreservesOriginalEntryName() async throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("workbench-nested-\(UUID().uuidString)", isDirectory: true)
+        let copies = base.appendingPathComponent("copies", isDirectory: true)
+        let repo = base.appendingPathComponent("monorepo", isDirectory: true)
+        let nested = repo.appendingPathComponent("packages/app", isDirectory: true)
+        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+        let previousOverride = AgentWorktrees.rootOverride
+        AgentWorktrees.rootOverride = copies
+        defer {
+            AgentWorktrees.rootOverride = previousOverride
+            try? FileManager.default.removeItem(at: base)
+        }
+
+        func runGit(_ args: [String], in dir: URL) throws {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+            process.arguments = args
+            process.currentDirectoryURL = dir
+            process.standardOutput = Pipe()
+            process.standardError = Pipe()
+            try process.run()
+            process.waitUntilExit()
+            XCTAssertEqual(process.terminationStatus, 0, "git \(args.joined(separator: " ")) failed")
+        }
+        try runGit(["init"], in: repo)
+        try runGit(["config", "user.name", "Test"], in: repo)
+        try runGit(["config", "user.email", "test@example.com"], in: repo)
+        try "hello\n".write(to: nested.appendingPathComponent("index.txt"), atomically: true, encoding: .utf8)
+        try runGit(["add", "."], in: repo)
+        try runGit(["commit", "-m", "init"], in: repo)
+
+        let initial = AgentChatWorkplace.workbench([AgentChatWorkplace.Part(folder: nested, ownCopy: true)], project: "Mono")
+        let made = try await AgentWorkbench.make(initial, agent: "Codex")
+        let originalBench = try XCTUnwrap(made.workbench)
+        let originalPart = try XCTUnwrap(made.parts?.first)
+        XCTAssertEqual(originalPart.entryName, "app")
+        XCTAssertEqual(originalPart.entry?.lastPathComponent, "app")
+        XCTAssertEqual(originalPart.subpath, "packages/app")
+        _ = try await AgentWorkbench.remove(made, discardChanges: true)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: originalBench.path))
+
+        // Persist the stripped layout exactly as ProjectCoordinator.saveNow does (Git root + subpath + entryName).
+        let savedLayout = [
+            AgentChatWorkplace.Part(
+                folder: originalPart.folder.standardizedFileURL,
+                ownCopy: originalPart.ownCopy,
+                entryName: originalPart.entryName ?? originalPart.entry?.lastPathComponent,
+                subpath: originalPart.subpath,
+                copyFellBack: originalPart.copyFellBack
+            ),
+        ]
+        let record = ProjectChatRecord(
+            key: UUID(),
+            projectID: UUID(),
+            role: .thread,
+            kind: .codex,
+            sessionID: "s-nested",
+            cwd: originalBench.path,
+            resolved: true,
+            workbenchLayout: savedLayout,
+            updatedAt: Date()
+        )
+        let place = AgentPaneController.workplace(ofThread: record)
+        let rebuilt = try await AgentWorkbench.make(place, agent: "Codex")
+        let rebuiltPart = try XCTUnwrap(rebuilt.parts?.first)
+        XCTAssertEqual(rebuilt.workbench?.standardizedFileURL, originalBench.standardizedFileURL)
+        XCTAssertEqual(rebuiltPart.entry?.lastPathComponent, "app", "must reuse nested folder entry name, not Git root 'monorepo'")
+        XCTAssertEqual(rebuiltPart.subpath, "packages/app")
+        _ = try? await AgentWorkbench.remove(rebuilt, discardChanges: true)
     }
 }

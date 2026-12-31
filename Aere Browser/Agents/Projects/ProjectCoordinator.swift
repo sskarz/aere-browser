@@ -188,6 +188,28 @@ nonisolated struct ProjectChatRecord: Codable, Equatable, Sendable {
     var tokens: RemoteUsage.TokenTotals?
     /// Monotonic token ledger preserving session ID baseline so resuming never double-counts.
     var tokenLedger: AgentChatTokenLedger?
+    /// Saved state of an in-progress `openForms` question run (Codex `request_user_input_async`).
+    /// Sensitive answers (`question.hidesAnswer`) are always scrubbed before persistence.
+    struct SavedOpenForm: Codable, Equatable, Sendable {
+        var id: String
+        var text: String
+        var questions: [AgentChatQuestion]
+        var answers: [[String]?]
+        var askedIndices: [Int]
+        var index: Int
+        /// Index into `record.entries` of the agent message row marked `isOnCard` (nil if trimmed or unavailable).
+        var entryIndex: Int?
+    }
+
+    /// Waiting `ask_person` questions still unanswered when the chat was saved (nil when none or resolved).
+    var waitingQuestions: [AgentChatQuestion]? = nil
+    /// Waiting `openForms` question runs still unanswered when the chat was saved (nil when none or resolved).
+    var waitingForms: [SavedOpenForm]? = nil
+    /// Exact queue order of waiting cards (`"q:<idx>"` for `waitingQuestions`, `"f:<idx>"` for `waitingForms`).
+    var waitingOrder: [String]? = nil
+    /// Original workbench folder layout (source paths, copy modes, subpaths, entry names) so reopening a finished multi-folder
+    /// thread after its workbench is removed never substitutes the project's current folders, copy modes, or entry names.
+    var workbenchLayout: [AgentChatWorkplace.Part]? = nil
     var updatedAt: Date
     var entries: [Entry] = []
 
@@ -365,6 +387,17 @@ enum ProjectChatStore {
     /// Also one saved when it kept fewer.
     static func isTrimmedNotice(_ text: String) -> Bool { text.hasPrefix(trimmedStart) }
 
+    /// Maps an in-memory entry ID to its saved index in `stored(entries, limit:)`, or nil if trimmed out.
+    static func storedEntryIndex(for entryID: Int, in entries: [AgentPaneEntry], limit: Int = ProjectChatRecord.maxEntries) -> Int? {
+        let isTrimmed = entries.count > limit || entries.contains { if case .notice(let text, _) = $0.kind { isTrimmedNotice(text) } else { false } }
+        let headCount = isTrimmed ? 1 : 0
+        let kept = entries.suffix(limit - headCount).filter { entry in
+            if case .notice(let text, _) = entry.kind { !isTrimmedNotice(text) } else { true }
+        }
+        guard let offset = kept.firstIndex(where: { $0.id == entryID }) else { return nil }
+        return headCount + offset
+    }
+
     static func stored(_ entries: [AgentPaneEntry], limit: Int = ProjectChatRecord.maxEntries) -> [ProjectChatRecord.Entry] {
         // (PR 97 review) Past the cap, the oldest go, and the chat says so where they were.
         let isTrimmed = entries.count > limit || entries.contains { if case .notice(let text, _) = $0.kind { isTrimmedNotice(text) } else { false } }
@@ -387,7 +420,13 @@ enum ProjectChatStore {
                              typed: entry.typed.map(clip), folds: entry.foldsAnswer ? true : nil, replyTo: remappedReply)
             case .agent(let text): return .init(type: "agent", text: clip(text))
             case .notice(let text, let problem): return .init(type: "notice", text: clip(text), problem: problem)
-            case .activity(let activity): return .init(type: "activity", text: activity.summary)
+            case .activity(let activity):
+                if activity.isRunning {
+                    var stopped = activity
+                    stopped.stop(interrupted: true)
+                    return .init(type: "activity", text: stopped.summary)
+                }
+                return .init(type: "activity", text: activity.summary)
             case .card(let card): return .init(type: "card", text: "", card: card)
             }
         }
@@ -445,7 +484,8 @@ enum ProjectChatStore {
                 kept.append((oldIndex, (.notice(text: entry.text, isProblem: entry.problem ?? false), nil, nil, nil, false, nil)))
             case "activity":
                 if !entry.text.isEmpty {
-                    kept.append((oldIndex, (.notice(text: "\(savedStepsPrefix)\(entry.text)", isProblem: false), nil, nil, nil, false, nil)))
+                    let text = entry.text == "Working…" ? "Stopped" : entry.text
+                    kept.append((oldIndex, (.notice(text: "\(savedStepsPrefix)\(text)", isProblem: false), nil, nil, nil, false, nil)))
                 }
             case "card":
                 if let card = entry.card {
@@ -1035,12 +1075,12 @@ enum ProjectCoordinator {
 
     /// A thread reported: a report card in the coordinator chat, and a short note for the coordinator agent. `isStuck`: it can't go
     /// on without help, which nobody should wait to hear.
-    static func reported(_ thread: AgentPaneChat, text: String, isStuck: Bool = false) {
+    static func reported(_ thread: AgentPaneChat, text: String, isStuck: Bool = false, reportID: UUID? = nil) {
         guard let project = thread.projectSpaceID, !thread.isCoordinator else { return }
         let from = threadLabel(thread)
         ProjectInbox.post(AgentPaneCard(kind: isStuck ? .ended(thread: thread.projectKey, from: from, text: text, how: ProjectNoteLine.stuck)
                                             : .report(thread: thread.projectKey, from: from, text: text)), in: project)
-        ProjectInbox.tellCoordinator(about: thread, what: isStuck ? "is stuck" : "reported", text: text, isProblem: isStuck)
+        ProjectInbox.tellCoordinator(about: thread, what: isStuck ? "is stuck" : "reported", text: text, isProblem: isStuck, reportID: reportID)
         thread.appendCard(AgentPaneCard(kind: .reportedBack(at: Date())))
         ProjectInbox.noteAway(project, isStuck ? .failed : .reported, thread: thread, words: text)
     }
@@ -1089,6 +1129,16 @@ enum ProjectCoordinator {
         record.branch = chat.workplace.branch ?? old?.branch
         record.folders = kept.addedFolders.isEmpty ? nil : kept.addedFolders
         record.realFolders = kept.workplace.realFolders.isEmpty ? nil : kept.workplace.realFolders
+        if kept.workplace.mode == .workbench, let parts = kept.workplace.parts, !parts.isEmpty {
+            record.workbenchLayout = parts.map {
+                AgentChatWorkplace.Part(folder: $0.folder.standardizedFileURL, ownCopy: $0.ownCopy,
+                                        entryName: $0.entryName ?? $0.entry?.lastPathComponent,
+                                        subpath: $0.subpath, copyFellBack: $0.copyFellBack,
+                                        requiresOwnCopy: $0.requiresOwnCopy)
+            }
+        } else {
+            record.workbenchLayout = kept.savedWorkbenchLayout ?? old?.workbenchLayout
+        }
         record.tokens = chat.tokenLedger.isEmpty ? nil : chat.tokenLedger.total
         record.tokenLedger = chat.tokenLedger.isEmpty ? nil : chat.tokenLedger
         record.origin = chat.isCoordinator ? nil : chat.threadOrigin
@@ -1098,7 +1148,18 @@ enum ProjectCoordinator {
             earlier.append(session)
         }
         record.earlierSessions = earlier.isEmpty ? nil : Array(earlier.suffix(ProjectChatRecord.maxEarlierSessions))
-        record.entries = ProjectChatStore.stored(chat.entriesToSave)
+        let savedEntries = chat.entriesToSave
+        record.entries = ProjectChatStore.stored(savedEntries)
+        if record.resolved {
+            record.waitingQuestions = nil
+            record.waitingForms = nil
+            record.waitingOrder = nil
+        } else {
+            let waiting = chat.waitingState(in: savedEntries)
+            record.waitingQuestions = waiting.questions.isEmpty ? nil : waiting.questions
+            record.waitingForms = waiting.forms.isEmpty ? nil : waiting.forms
+            record.waitingOrder = waiting.order.isEmpty ? nil : waiting.order
+        }
         ProjectChatStore.save(record)
     }
 
@@ -1118,6 +1179,9 @@ enum ProjectCoordinator {
         record.resolved = true
         record.isUnseen = nil
         record.resolvedNote = note
+        record.waitingQuestions = nil
+        record.waitingForms = nil
+        record.waitingOrder = nil
         ProjectChatStore.save(record)
         ThreadStatusLines.forget(chat.projectKey)  // a finished thread isn't still "running the tests"
         ProjectSpaces.changed()
@@ -1143,6 +1207,9 @@ enum ProjectCoordinator {
         record.resolved = true
         record.isUnseen = nil
         record.resolvedNote = note
+        record.waitingQuestions = nil
+        record.waitingForms = nil
+        record.waitingOrder = nil
         record.settledPulls = Array(Set((record.settledPulls ?? []) + pulls)).sorted()
         ProjectChatStore.save(record)
         ThreadStatusLines.forget(key)

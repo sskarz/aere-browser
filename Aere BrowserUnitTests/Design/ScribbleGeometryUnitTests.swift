@@ -159,6 +159,40 @@ final class ScribbleGeometryUnitTests: AereUnitTestCase {
         }
         RemoteMachinePicture.draw(.macBook, in: CGRect(x: 0, y: 0, width: 40, height: 35), ctx.cgContext, dark: false)
     }
+
+    func testSettingsSingleLineLabelTruncatesTail() {
+        let label = SettingsText.label("Sanskars-Very-Long-MacBook-Pro-16-Inch-Hostname.local")
+        SettingsText.singleLine(label)
+        XCTAssertEqual(label.lineBreakMode, .byTruncatingTail)
+        XCTAssertEqual(label.maximumNumberOfLines, 1)
+        XCTAssertEqual(label.cell?.wraps, false)
+        XCTAssertEqual(label.cell?.truncatesLastVisibleLine, true)
+    }
+
+    func testScribbleIconButtonClearsHoverWhenHiddenOrRemoved() throws {
+        let button = ScribbleIconButton(glyph: .close, identifier: "aere.test.hover", label: "Close")
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        defer { window.orderOut(nil) }
+        window.contentView?.addSubview(button)
+        let entered = try XCTUnwrap(NSEvent.enterExitEvent(
+            with: .mouseEntered, location: .zero, modifierFlags: [], timestamp: 0,
+            windowNumber: window.windowNumber, context: nil, eventNumber: 1, trackingNumber: 1, userData: nil
+        ))
+
+        button.mouseEntered(with: entered)
+        XCTAssertTrue(button.isHovering)
+
+        button.isHidden = true
+        XCTAssertFalse(button.isHovering)
+
+        button.isHidden = false
+        button.mouseEntered(with: entered)
+        XCTAssertTrue(button.isHovering)
+
+        button.removeFromSuperview()
+        XCTAssertFalse(button.isHovering)
+    }
 }
 
 private extension CGRect {

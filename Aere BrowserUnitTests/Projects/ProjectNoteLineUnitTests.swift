@@ -473,4 +473,340 @@ final class ProjectNoteLineUnitTests: AereUnitTestCase {
             XCTAssertEqual(ProjectNoteFlightView.ease(ProjectNoteFlightView.moment(share)), share, accuracy: 0.001)
         }
     }
+
+    func testWaitingAskPersonQuestionsPersistAcrossSaveAndReload() throws {
+        let question = AgentChatQuestion(header: "Deploy", text: "Ship to staging?",
+                                         options: [.init(label: "Yes"), .init(label: "Wait")], allowsOther: true)
+        let record = ProjectChatRecord(key: UUID(), projectID: UUID(), role: .thread, kind: .claude,
+                                       sessionID: "s1", waitingQuestions: [question], updatedAt: Date())
+        let data = try JSONEncoder().encode(record)
+        let decoded = try JSONDecoder().decode(ProjectChatRecord.self, from: data)
+        XCTAssertEqual(decoded.waitingQuestions, [question])
+
+        let choice = AgentPaneAgentChoice(kind: .claude, displayName: "Claude Code", isAvailable: true,
+                                          unavailableReason: nil, models: [])
+        let chat = AgentPaneChat(choice: choice, resume: AgentPaneResume(id: "s1", cwd: nil, title: "Thread"), isProjectChat: true)
+        chat.restoreWaitingQuestions(decoded.waitingQuestions ?? [])
+        XCTAssertEqual(chat.waitingAskPersonQuestions, [question])
+        XCTAssertTrue(chat.needsAnswer)
+        chat.close()
+    }
+
+    func testRunningActivitySavesAsStoppedNotWorked() {
+        var running = AgentPaneActivity()
+        XCTAssertEqual(running.summary, "Working…")
+        let storedRunning = ProjectChatStore.stored([AgentPaneEntry(id: 0, kind: .activity(running))])
+        XCTAssertEqual(storedRunning.first?.type, "activity")
+        XCTAssertEqual(storedRunning.first?.text, "Stopped")
+
+        running.stop(interrupted: true)
+        XCTAssertEqual(running.summary, "Stopped")
+
+        var finished = AgentPaneActivity()
+        finished.stop()
+        XCTAssertEqual(finished.summary, "Worked")
+        let storedFinished = ProjectChatStore.stored([AgentPaneEntry(id: 0, kind: .activity(finished))])
+        XCTAssertEqual(storedFinished.first?.text, "Worked")
+
+        let legacy = ProjectChatStore.kinds([ProjectChatRecord.Entry(type: "activity", text: "Working…")])
+        guard case .notice(let restoredText, false)? = legacy.first?.kind else {
+            return XCTFail("expected restored notice")
+        }
+        XCTAssertEqual(restoredText, "\(ProjectChatStore.savedStepsPrefix)Stopped")
+    }
+
+    func testOpenFormsPersistPartiallyAnsweredScrubSecretsAndRestoreFormPath() throws {
+        let q0 = AgentChatQuestion(header: "Env", text: "Which environment?", options: [.init(label: "Alpha"), .init(label: "Beta")], allowsOther: true)
+        let q1 = AgentChatQuestion(header: "Token", text: "API token?", options: [], allowsOther: true, isSecret: true)
+        let q2 = AgentChatQuestion(header: "Deploy", text: "Start now?", options: [.init(label: "Yes"), .init(label: "No")], allowsOther: false)
+        let savedForm = ProjectChatRecord.SavedOpenForm(
+            id: "call-1",
+            text: "Three quick questions",
+            questions: [q0, q1, q2],
+            answers: [["Alpha"], ["should-never-persist"], nil],
+            askedIndices: [0, 1],
+            index: 1,
+            entryIndex: 0
+        )
+        let record = ProjectChatRecord(
+            key: UUID(),
+            projectID: UUID(),
+            role: .thread,
+            kind: .codex,
+            sessionID: "s-open-form",
+            waitingForms: [savedForm],
+            updatedAt: Date(),
+            entries: [ProjectChatRecord.Entry(type: "agent", text: "Three quick questions")]
+        )
+        let decoded = try JSONDecoder().decode(ProjectChatRecord.self, from: JSONEncoder().encode(record))
+        XCTAssertEqual(decoded.waitingForms?.count, 1)
+
+        // Legacy records without waitingForms still decode cleanly.
+        let legacyRecord = ProjectChatRecord(key: UUID(), projectID: UUID(), role: .thread, kind: .codex, updatedAt: Date())
+        let legacyDecoded = try JSONDecoder().decode(ProjectChatRecord.self, from: JSONEncoder().encode(legacyRecord))
+        XCTAssertNil(legacyDecoded.waitingForms)
+
+        let choice = AgentPaneAgentChoice(kind: .codex, displayName: "Codex", isAvailable: true, unavailableReason: nil, models: [])
+        let chat = AgentPaneChat(choice: choice, resume: AgentPaneResume(id: "s-open-form", cwd: nil, title: "Thread"), isProjectChat: true)
+        chat.restoredEntries = ProjectChatStore.kinds(decoded.entries)
+        chat.showSavedEntries()
+        chat.restoreWaitingOpenForms(decoded.waitingForms ?? [])
+
+        XCTAssertEqual(chat.pendingPermission?.form, "asked-call-1")
+        XCTAssertEqual(chat.pendingPermission?.question?.text, "API token?")
+        XCTAssertTrue(chat.entries[0].isOnCard)
+
+        // Snapshot scrubs the secret question's answer while keeping Q0's progress.
+        let snapshot = chat.waitingOpenForms(in: chat.entriesToSave)
+        XCTAssertEqual(snapshot.count, 1)
+        XCTAssertEqual(snapshot[0].answers, [["Alpha"], nil, nil])
+        XCTAssertEqual(snapshot[0].askedIndices, [0])
+        XCTAssertEqual(snapshot[0].index, 1)
+        XCTAssertEqual(snapshot[0].entryIndex, 0)
+
+        // Answer Q1 (secret) then Q2 through the form-specific path.
+        chat.answerQuestion(requestID: chat.pendingPermission?.id, words: ["my-secret-value"])
+        XCTAssertEqual(chat.pendingPermission?.form, "asked-call-1")
+        XCTAssertEqual(chat.pendingPermission?.question?.text, "Start now?")
+        chat.answerPermission(requestID: chat.pendingPermission?.id, optionID: "choice.0")
+        XCTAssertNil(chat.pendingPermission)
+        XCTAssertTrue(chat.waitingOpenForms(in: chat.entriesToSave).isEmpty)
+
+        // The "You answered" card includes Q0's pre-relaunch answer and never reveals Q1's secret value.
+        let answeredCard = chat.entries.compactMap { entry -> AgentPaneCard? in
+            if case .card(let card) = entry.kind, case .answered = card.kind { return card }
+            return nil
+        }.last
+        guard case .answered(_, let answers)? = answeredCard?.kind else {
+            return XCTFail("expected You answered card")
+        }
+        XCTAssertEqual(answers.first?.words, ["Alpha"])
+        XCTAssertFalse(answers.flatMap(\.words).contains("my-secret-value"))
+
+        // Resolved threads clear waiting questions/forms.
+        let resolvedKey = UUID()
+        let savedWaiting = ProjectChatRecord(
+            key: resolvedKey, projectID: UUID(), role: .thread, kind: .codex,
+            waitingQuestions: [q0], waitingForms: [savedForm], updatedAt: Date()
+        )
+        ProjectChatStore.save(savedWaiting)
+        ProjectCoordinator.resolve(record: resolvedKey, note: "Done")
+        XCTAssertNil(ProjectChatStore.record(resolvedKey)?.waitingQuestions)
+        XCTAssertNil(ProjectChatStore.record(resolvedKey)?.waitingForms)
+        ProjectChatStore.remove(resolvedKey)
+
+        // Closed chats ignore restoreWaitingOpenForms.
+        chat.close()
+        chat.restoreWaitingOpenForms([savedForm])
+        XCTAssertNil(chat.pendingPermission)
+    }
+
+    func testRestoredFormRewindsToScrubbedSecretAndPreservesMixedQueueOrder() {
+        let secretQ = AgentChatQuestion(header: "Token", text: "Enter secret?", options: [], allowsOther: true, isSecret: true)
+        let middleQ = AgentChatQuestion(header: "Env", text: "Which env?", options: [.init(label: "Alpha"), .init(label: "Beta")], allowsOther: true)
+        let finalQ = AgentChatQuestion(header: "Deploy", text: "Ship?", options: [.init(label: "Yes"), .init(label: "No")], allowsOther: false)
+
+        // User answered the secret at index 0 and middle at index 1, advancing to index 2 before quitting.
+        let pastSecretForm = ProjectChatRecord.SavedOpenForm(
+            id: "call-rewind",
+            text: "Deploy steps",
+            questions: [secretQ, middleQ, finalQ],
+            answers: [["should-be-scrubbed"], ["Alpha"], nil],
+            askedIndices: [0, 1],
+            index: 2,
+            entryIndex: nil
+        )
+        let choice = AgentPaneAgentChoice(kind: .codex, displayName: "Codex", isAvailable: true, unavailableReason: nil, models: [])
+        let rewindChat = AgentPaneChat(choice: choice, resume: AgentPaneResume(id: "s-rewind", cwd: nil, title: "Rewind"), isProjectChat: true)
+        rewindChat.restoreWaitingOpenForms([pastSecretForm])
+        XCTAssertEqual(rewindChat.pendingPermission?.form, "asked-call-rewind")
+        XCTAssertEqual(rewindChat.pendingPermission?.question?.text, "Enter secret?",
+                       "must rewind to scrubbed earlier secret step instead of silently skipping it")
+
+        // Mixed queue order: openForm first, standalone ask_person second.
+        let standalone = AgentChatQuestion(header: "Note", text: "Any note?", options: [.init(label: "None")], allowsOther: true)
+        let orderChat = AgentPaneChat(choice: choice, resume: AgentPaneResume(id: "s-order", cwd: nil, title: "Order"), isProjectChat: true)
+        orderChat.restoreWaitingOpenForms([pastSecretForm])
+        XCTAssertTrue(orderChat.askPerson(standalone, persists: false))
+        let state = orderChat.waitingState(in: orderChat.entriesToSave)
+        XCTAssertEqual(state.order, ["f:0", "q:0"])
+
+        let restoredOrder = AgentPaneChat(choice: choice, resume: AgentPaneResume(id: "s-order-2", cwd: nil, title: "Order2"), isProjectChat: true)
+        restoredOrder.restoreWaitingState(questions: state.questions, forms: state.forms, order: state.order)
+        XCTAssertEqual(restoredOrder.permissionQueue.count, 2)
+        XCTAssertEqual(restoredOrder.permissionQueue[0].form, "asked-call-rewind")
+        XCTAssertNil(restoredOrder.permissionQueue[1].form)
+        XCTAssertEqual(restoredOrder.permissionQueue[1].question?.text, "Any note?")
+
+        rewindChat.close()
+        orderChat.close()
+        restoredOrder.close()
+    }
+
+    func testReadReportsConsumesMatchingInboxNotes() throws {
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent("aere-inbox-\(UUID().uuidString)", isDirectory: true)
+        let prevFolder = ProjectInbox.folderOverride
+        ProjectInbox.folderOverride = temp
+        ProjectSpaces.resetForTests()
+        let project = AereProjects.create(name: "Reports", icon: .stamp(.star, .ink), folders: [],
+                                          coordinator: nil, profileID: UUID())
+        let restartedProject = AereProjects.create(name: "Restarted", icon: .stamp(.star, .ink), folders: [],
+                                                   coordinator: nil, profileID: UUID())
+        defer {
+            ProjectSpaces.resetForTests()
+            ProjectInbox.flushNow()
+            ProjectInbox.folderOverride = prevFolder
+            if AereProjects.project(project.id) != nil { AereProjects.delete(project.id) }
+            if AereProjects.project(restartedProject.id) != nil { AereProjects.delete(restartedProject.id) }
+            try? FileManager.default.removeItem(at: temp)
+        }
+
+        let codex = AgentPaneAgentChoice(kind: .codex, displayName: "Codex", isAvailable: true, unavailableReason: nil, models: [])
+        let t1 = AgentPaneChat(choice: codex, workplace: .sameFolder(temp), isProjectChat: true)
+        t1.projectSpaceID = project.id
+        t1.projectThreadNumber = 1
+        t1.rename("First")
+        let t2 = AgentPaneChat(choice: codex, workplace: .sameFolder(temp), isProjectChat: true)
+        t2.projectSpaceID = project.id
+        t2.projectThreadNumber = 2
+        t2.rename("Second")
+
+        ProjectSpaces.addReport(from: t1, text: "First report done.")
+        ProjectSpaces.addReport(from: t2, text: "Stuck waiting on API.", isStuck: true)
+        ProjectInbox.tellCoordinator(about: t2, what: "failed", text: "Process exited")
+        XCTAssertEqual(ProjectInbox.waitingNotes(in: project.id).count, 3)
+
+        // Reading only the newest report removes only that report's pending notice.
+        let one = ProjectMCPTools.readReports(in: project.id, ["last": 1])
+        let oneText = ((one["content"] as? [[String: Any]])?.first?["text"] as? String) ?? ""
+        XCTAssertTrue(oneText.contains("Stuck waiting on API."), oneText)
+        let afterOne = ProjectInbox.waitingNotes(in: project.id)
+        XCTAssertEqual(afterOne.count, 2, "\(afterOne)")
+        XCTAssertTrue(afterOne.contains { $0.contains("First report done.") })
+        XCTAssertTrue(afterOne.contains { $0.contains("failed. Outcome: Process exited") })
+
+        // Reading all reports clears the remaining report notice while keeping non-report notices.
+        _ = ProjectMCPTools.readReports(in: project.id, ["last": 10])
+        let afterAll = ProjectInbox.waitingNotes(in: project.id)
+        XCTAssertEqual(afterAll.count, 1, "\(afterAll)")
+        XCTAssertTrue(afterAll[0].contains("failed. Outcome: Process exited"), afterAll[0])
+
+        // Legacy string-only entries have no reportID provenance (report history trims independently of notes),
+        // so read_reports leaves them pending instead of guessing by rendered text.
+        let t3 = AgentPaneChat(choice: codex, workplace: .sameFolder(temp), isProjectChat: true)
+        t3.projectSpaceID = restartedProject.id
+        t3.projectThreadNumber = 3
+        t3.rename("Restored")
+        let restored = ProjectSpaces.Report(chatKey: t3.projectKey, from: "Restored · Codex", text: "Restored summary.", at: Date())
+        let legacySaved = ProjectInbox.Saved(
+            projectID: restartedProject.id,
+            notes: [ProjectInbox.noteLine(thread: "t3 · Restored", agent: "Codex", what: "reported", waits: false, outcome: "Restored summary.")],
+            noteEntries: nil,
+            reports: [restored]
+        )
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
+        try encoder.encode(legacySaved).write(to: temp.appendingPathComponent("\(restartedProject.id.uuidString).json"))
+        ProjectSpaces.resetForTests()
+        ProjectInbox.loadNow()
+        XCTAssertEqual(ProjectInbox.waitingNotes(in: restartedProject.id).count, 1)
+        _ = ProjectMCPTools.readReports(in: restartedProject.id, ["last": 1])
+        XCTAssertEqual(ProjectInbox.waitingNotes(in: restartedProject.id).count, 1, "legacy string-only line without reportID stays pending")
+
+        // Surviving legacy failure line preserves problem state across consuming another report AND across save/reload,
+        // including when the thread title itself contains `" Outcome: "`.
+        let legacyFailID = UUID()
+        let legacyFailSaved = ProjectInbox.Saved(
+            projectID: legacyFailID,
+            notes: [ProjectInbox.noteLine(thread: "t9 · Build Outcome: macOS", agent: "Codex", what: "failed", waits: false, outcome: "Exit 1")],
+            noteEntries: nil,
+            reports: [],
+            hasProblem: true
+        )
+        try encoder.encode(legacyFailSaved).write(to: temp.appendingPathComponent("\(legacyFailID.uuidString).json"))
+        ProjectSpaces.resetForTests()
+        ProjectInbox.loadNow()
+        XCTAssertTrue(ProjectInbox.pendingHasProblem(in: legacyFailID))
+        let newer = AgentPaneChat(choice: codex, workplace: .sameFolder(temp), isProjectChat: true)
+        newer.projectSpaceID = legacyFailID
+        newer.projectThreadNumber = 10
+        newer.rename("Newer")
+        ProjectSpaces.addReport(from: newer, text: "Unrelated ok report.")
+        _ = ProjectMCPTools.readReports(in: legacyFailID, ["last": 1])
+        XCTAssertEqual(ProjectInbox.waitingNotes(in: legacyFailID).count, 1, "legacy failed line stays pending")
+        XCTAssertTrue(ProjectInbox.pendingHasProblem(in: legacyFailID), "legacy problem state survives partial consumption")
+        ProjectInbox.saveNow(legacyFailID)
+        ProjectInbox.flushNow()
+        ProjectSpaces.resetForTests()
+        ProjectInbox.loadNow()
+        XCTAssertTrue(ProjectInbox.pendingHasProblem(in: legacyFailID), "legacy problem state survives structured save and reload")
+
+        // Mixed legacy batch: a successful report whose outcome contains `") failed. Outcome: "` must not inherit
+        // `isProblem` once the actual failed thread is deleted.
+        let legacyMixedID = UUID()
+        let legacyMixedSaved = ProjectInbox.Saved(
+            projectID: legacyMixedID,
+            notes: [
+                ProjectInbox.noteLine(thread: "t9 · Build Outcome: macOS", agent: "Codex", what: "failed", waits: false, outcome: "Exit 1"),
+                ProjectInbox.noteLine(thread: "t2 · Build", agent: "Codex", what: "reported", waits: false,
+                                      outcome: "Old attempt (worker) failed. Outcome: retry passed"),
+            ],
+            noteEntries: nil,
+            reports: [],
+            hasProblem: true
+        )
+        try encoder.encode(legacyMixedSaved).write(to: temp.appendingPathComponent("\(legacyMixedID.uuidString).json"))
+        ProjectSpaces.resetForTests()
+        ProjectInbox.loadNow()
+        XCTAssertTrue(ProjectInbox.pendingHasProblem(in: legacyMixedID))
+        ProjectInbox.forget(thread: UUID(), label: "t9", in: legacyMixedID)
+        XCTAssertEqual(ProjectInbox.waitingNotes(in: legacyMixedID).count, 1)
+        XCTAssertFalse(ProjectInbox.pendingHasProblem(in: legacyMixedID),
+                       "successful report with ') failed. Outcome: ' in outcome text must not keep problem flag")
+
+        // Duplicate & clipped outcomes survive restart with persisted report IDs; rereading never drops the older one.
+        let dupProject = AereProjects.create(name: "Dup", icon: .stamp(.star, .ink), folders: [], coordinator: nil, profileID: UUID())
+        defer { if AereProjects.project(dupProject.id) != nil { AereProjects.delete(dupProject.id) } }
+        ProjectSpaces.resetForTests()
+        let t4 = AgentPaneChat(choice: codex, workplace: .sameFolder(temp), isProjectChat: true)
+        t4.projectSpaceID = dupProject.id
+        t4.projectThreadNumber = 4
+        t4.rename("Clipped")
+        let sharedPrefix = String(repeating: "A", count: ProjectInbox.noteCharacters + 20)
+        ProjectSpaces.addReport(from: t4, text: sharedPrefix + " FIRST")
+        ProjectSpaces.addReport(from: t4, text: sharedPrefix + " SECOND")
+        ProjectInbox.saveNow(dupProject.id)
+        ProjectInbox.flushNow()
+        ProjectSpaces.resetForTests()
+        ProjectInbox.loadNow()
+        XCTAssertEqual(ProjectInbox.waitingNoteEntries(in: dupProject.id).count, 2)
+        _ = ProjectMCPTools.readReports(in: dupProject.id, ["last": 1])
+        XCTAssertEqual(ProjectInbox.waitingNoteEntries(in: dupProject.id).count, 1, "only newest report removed")
+        _ = ProjectMCPTools.readReports(in: dupProject.id, ["last": 1])
+        XCTAssertEqual(ProjectInbox.waitingNoteEntries(in: dupProject.id).count, 1, "rereading never drops the older colliding report")
+
+        // Partial consumption recomputes sender and problem/urgency state from surviving entries, not outcome text.
+        let stateProject = AereProjects.create(name: "State", icon: .stamp(.star, .ink), folders: [], coordinator: nil, profileID: UUID())
+        defer { if AereProjects.project(stateProject.id) != nil { AereProjects.delete(stateProject.id) } }
+        ProjectSpaces.resetForTests()
+        let s1 = AgentPaneChat(choice: codex, workplace: .sameFolder(temp), isProjectChat: true)
+        s1.projectSpaceID = stateProject.id
+        s1.projectThreadNumber = 1
+        s1.rename("StuckOne")
+        let s2 = AgentPaneChat(choice: codex, workplace: .sameFolder(temp), isProjectChat: true)
+        s2.projectSpaceID = stateProject.id
+        s2.projectThreadNumber = 2
+        s2.rename("QuietTwo")
+        ProjectSpaces.addReport(from: s2, text: "Mentioned is stuck. and failed. in outcome text.")
+        ProjectSpaces.addReport(from: s1, text: "Actually stuck.", isStuck: true)
+        XCTAssertTrue(ProjectInbox.pendingHasProblem(in: stateProject.id))
+        XCTAssertNotNil(ProjectInbox.pendingUrgent(in: stateProject.id))
+        XCTAssertEqual(Set(ProjectInbox.pendingHeldFrom(in: stateProject.id).keys), [s1.projectKey, s2.projectKey])
+        _ = ProjectMCPTools.readReports(in: stateProject.id, ["last": 1]) // consumes s1's stuck report
+        XCTAssertFalse(ProjectInbox.pendingHasProblem(in: stateProject.id), "problem flag cleared despite surviving outcome text")
+        XCTAssertNil(ProjectInbox.pendingUrgent(in: stateProject.id), "urgent flag cleared despite surviving outcome text")
+        XCTAssertEqual(Set(ProjectInbox.pendingHeldFrom(in: stateProject.id).keys), [s2.projectKey])
+        XCTAssertEqual(ProjectInbox.pendingHeardThemselves(in: stateProject.id), [s2.projectKey])
+    }
 }
