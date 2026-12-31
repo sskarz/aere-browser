@@ -11,7 +11,7 @@ import UserNotifications
 final class PhonePolishTests: XCTestCase {
     private let chat = UUID(), project = UUID()
 
-    private func makeMacs(_ mac: FakeMac, alerts: Bool = true) throws -> PhoneMacs {
+    @MainActor private func makeMacs(_ mac: FakeMac, alerts: Bool = true) throws -> PhoneMacs {
         let keys = InMemoryPhoneKeys(), me = RemoteIdentity(), key = RemoteSSHKey()
         var kept = PhoneMac(mac.link)
         if alerts {
