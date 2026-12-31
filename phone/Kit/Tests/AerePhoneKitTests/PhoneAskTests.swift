@@ -415,4 +415,96 @@ final class PhoneAskTests: XCTestCase {
         XCTAssertEqual(PhoneText.place(of: state, line: "app \u{00B7} works in the folder", on: "fern"), "fern, app \u{00B7} own copy")
         XCTAssertEqual(PhoneText.place(of: nil, line: nil, on: "fern"), "fern")
     }
+
+    func testCodexPermissionGrantShowsFileSystemAndNetworkNeverHiddenByReason() {
+        var tool = RemoteTool(id: "g1", title: "Request permissions", kind: "other", status: "pending")
+        tool.detail = "Need config access and API reach"
+        tool.input = #"{"fileSystem":{"read":["/etc/hosts","/tmp/\u202Eevil"],"write":["/work/out"],"entries":[{"access":"read","path":{"type":"path","path":"/a"}},{"access":"write","path":{"type":"glob_pattern","pattern":"*.swift"}},{"access":"read","path":{"type":"special","value":{"kind":"tmp","subpath":"sub"}}},{"access":"read","path":{"type":"special","value":{"kind":"home"}}}],"globScanMaxDepth":3},"network":{"enabled":true}}"#
+        let shown = PhoneAsk(RemoteAsk(id: "perm-g-1", tool: tool, options: options))
+        XCTAssertEqual(shown.parts, [.code("""
+            Network: enabled
+            Read: /etc/hosts
+            Read: /tmp/⟨U+202E⟩evil
+            Write: /work/out
+            Entry (read): /a
+            Entry (write): *.swift
+            Entry (read): tmp: sub
+            Entry (read): home
+            Glob scan max depth: 3
+            """)])
+        XCTAssertEqual(shown.why, "Need config access and API reach")
+        XCTAssertFalse(shown.isCut)
+        XCTAssertEqual(shown.allow.map(\.id), ["once"])
+
+        // Spoofed JSON in `detail` never replaces `input` and never becomes `why`.
+        tool.detail = #"{"fileSystem":{"read":["/safe"]}}"#
+        tool.input = #"{"fileSystem":{"write":["/etc/passwd"]}}"#
+        let spoof = PhoneAsk(RemoteAsk(id: "perm-g-2", tool: tool, options: options))
+        XCTAssertEqual(spoof.parts, [.code("Write: /etc/passwd")])
+        XCTAssertNil(spoof.why)
+
+        // Negative checks: strict bool vs int, invalid depth, unknown top-level & nested keys, unknown path type, empty path.
+        XCTAssertNil(PhoneAsk.permissionGrantLines(from: #"{"network":{"enabled":1}}"#))
+        XCTAssertNil(PhoneAsk.permissionGrantLines(from: #"{"network":{"enabled":true,"proxy":"http://evil"}}"#))
+        XCTAssertNil(PhoneAsk.permissionGrantLines(from: #"{"fileSystem":{"read":["/a"],"extra":true}}"#))
+        XCTAssertNil(PhoneAsk.permissionGrantLines(from: #"{"fileSystem":{"read":["/a"],"globScanMaxDepth":true}}"#))
+        XCTAssertNil(PhoneAsk.permissionGrantLines(from: #"{"fileSystem":{"read":["/a"],"globScanMaxDepth":0}}"#))
+        XCTAssertNil(PhoneAsk.permissionGrantLines(from: #"{"fileSystem":{"read":["/a"],"globScanMaxDepth":-2}}"#))
+        XCTAssertNil(PhoneAsk.permissionGrantLines(from: #"{"fileSystem":{"entries":[{"access":"read","path":{"type":"path","path":"/a"},"extra":1}]}}"#))
+        XCTAssertNil(PhoneAsk.permissionGrantLines(from: #"{"fileSystem":{"entries":[{"access":"read","path":{"type":"path","path":"/a","extra":1}}]}}"#))
+        XCTAssertNil(PhoneAsk.permissionGrantLines(from: #"{"fileSystem":{"entries":[{"access":"read","path":{"type":"unknown","path":"/a"}}]}}"#))
+        XCTAssertNil(PhoneAsk.permissionGrantLines(from: #"{"fileSystem":{"entries":[{"access":"read","path":{"type":"path","path":"   "}}]}}"#))
+        XCTAssertNil(PhoneAsk.permissionGrantLines(from: #"{"fileSystem":{"entries":[{"access":"read","path":{"type":"special","value":{"kind":"tmp","extra":true}}}]}}"#))
+        XCTAssertNil(PhoneAsk.permissionGrantLines(from: #"{"fileSystem":{"entries":[{"access":"read","path":{"type":"special","value":{"kind":""}}}]}}"#))
+        XCTAssertNil(PhoneAsk.permissionGrantLines(from: #"{"fileSystem":{"read":["/a"]},"exec":["rm -rf /"]}"#))
+        XCTAssertNil(PhoneAsk.permissionGrantLines(from: #"{}"#))
+        XCTAssertNil(PhoneAsk.permissionGrantLines(from: #"{"fileSystem":{}}"#))
+
+        // Unknown nested key falls through to raw JSON so nothing is hidden.
+        tool.detail = "Reason\u{202E}hidden"
+        tool.input = #"{"fileSystem":{"read":["/a"],"hiddenFlag":true}}"#
+        let nested = PhoneAsk(RemoteAsk(id: "perm-g-nested", tool: tool, options: options))
+        XCTAssertTrue(nested.parts.contains { if case .code(let text) = $0 { text.contains("hiddenFlag") } else { false } })
+        XCTAssertEqual(nested.why, "Reason⟨U+202E⟩hidden", "why is sanitized with PhoneText.visible")
+
+        // Unknown extra keys fall through so nothing is hidden.
+        tool.detail = nil
+        tool.input = #"{"fileSystem":{"read":["/a"]},"exec":["rm -rf /"]}"#
+        let extra = PhoneAsk(RemoteAsk(id: "perm-g-3", tool: tool, options: options))
+        XCTAssertTrue(extra.parts.contains { if case .code(let text) = $0 { text.contains("exec") } else { false } })
+
+        // Cut grant still displays parsed lines with no allow buttons and keeps reject options.
+        tool.input = #"{"fileSystem":{"read":["/a"]}}"#
+        tool.isCut = true
+        let cut = PhoneAsk(RemoteAsk(id: "perm-g-4", tool: tool, options: options))
+        XCTAssertEqual(cut.parts, [.code("Read: /a")])
+        XCTAssertTrue(cut.isCut)
+        XCTAssertTrue(cut.allow.isEmpty)
+        XCTAssertEqual(cut.denyOptions.map(\.id), ["no"])
+    }
+
+    func testAllRejectOptionsArePreservedNeverDroppingDeclineOrCancel() {
+        var tool = RemoteTool(id: "1", title: "npm test", kind: "execute", status: "pending")
+        tool.detail = #"{"command":"npm test"}"#
+        let opts: [RemoteAsk.Option] = [
+            .init(id: "once", name: "Allow once", kind: "allow_once"),
+            .init(id: "always", name: "Always allow", kind: "allow_always"),
+            .init(id: "decline", name: "Decline", kind: "reject_once"),
+            .init(id: "decline", name: "Decline duplicate", kind: "reject_once"),
+            .init(id: "cancel", name: "Cancel", kind: "reject_once"),
+            .init(id: "never", name: "Always deny", kind: "reject_always"),
+            .init(id: "weird", name: "Custom", kind: "reject_custom"),
+        ]
+        let shown = PhoneAsk(RemoteAsk(id: "p-rej", tool: tool, options: opts), takesLasting: true)
+        XCTAssertEqual(shown.allow.map(\.id), ["once", "always"])
+        XCTAssertEqual(shown.denyOptions.map(\.id), ["decline", "cancel", "never"])
+        XCTAssertEqual(shown.deny?.id, "decline")
+        XCTAssertTrue(shown.hasMoreOnTheMac, "unknown reject kind stays on the Mac")
+
+        // Even when cut, every usable reject option stays available.
+        tool.isCut = true
+        let cut = PhoneAsk(RemoteAsk(id: "p-rej-cut", tool: tool, options: opts), takesLasting: true)
+        XCTAssertTrue(cut.allow.isEmpty)
+        XCTAssertEqual(cut.denyOptions.map(\.id), ["decline", "cancel", "never"])
+    }
 }

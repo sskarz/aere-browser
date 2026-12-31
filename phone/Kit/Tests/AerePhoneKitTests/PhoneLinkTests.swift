@@ -1642,4 +1642,61 @@ final class PhoneLinkTests: XCTestCase {
         XCTAssertEqual(PhoneText.agentAfter(entry, in: all, now: "OpenCode"), "Claude Code")
         XCTAssertEqual(PhoneText.agentAfter(other, in: all, now: "OpenCode"), "OpenCode")
     }
+
+    @MainActor func testBooleanAndExtraOptionsAreSentPickedAndKept() async throws {
+        let mac = FakeMac(), keys = InMemoryPhoneKeys(), me = RemoteIdentity(), key = RemoteSSHKey()
+        let keptMac = PhoneMac(mac.link)
+        _ = keys.save(me.secret, as: "identity")
+        _ = keys.save(key.secret, as: keptMac.keyName)
+        mac[\.keys] = [key.publicLine]
+        mac[\.allowed] = [me.id]
+
+        let speed = RemoteOption(id: "service_tier", name: "Speed", kind: "model_config", value: "standard",
+                                 choices: [.init(value: "standard", name: "Standard"), .init(value: "fast", name: "Fast")])
+        let flag = RemoteOption(id: "web_search", name: "Web search", kind: "option", value: "false",
+                                choices: [.init(value: "false", name: "Off"), .init(value: "true", name: "On")],
+                                isBoolean: true, line: "Let the agent search the web")
+        let emptyFlag = RemoteOption(id: "empty_flag", name: "Empty flag", kind: "option", value: "false",
+                                     choices: [], isBoolean: true)
+        XCTAssertTrue(flag.takes("true"))
+        XCTAssertTrue(flag.takes("false"))
+        XCTAssertFalse(flag.takes("maybe"))
+        XCTAssertTrue(emptyFlag.takes("true"))
+        XCTAssertFalse(RemotePhoneLimits.mayPick("true", for: emptyFlag), "fail-closed when choices are empty")
+
+        let chat = UUID()
+        let allOpts = [speed, flag]
+        mac[\.options] = ["claude": allOpts]
+        mac[\.chatOptions] = [chat: allOpts]
+        mac[\.chats] = [chat: RemoteChat(id: chat, project: RemoteWire.noProject, revision: 1,
+                                          state: RemoteChatState(title: "Test", agent: "claude", agentName: "Claude Code"), entries: [])]
+
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try JSONEncoder().encode([keptMac]).write(to: file)
+
+        let macs = PhoneMacs(file: file, world: mac.world(keys))
+        let link = macs.links[0]
+        macs.wake()
+        await wait("on") { link.isFresh && link.options(for: "claude")?.count == 2 }
+        link.watch(chat)
+        await wait("chat options") { link.options(in: chat)?.count == 2 }
+
+        link.pick("fast", for: "service_tier", in: chat)
+        link.pick("true", for: "web_search", in: chat)
+        await wait("picked") {
+            link.options(in: chat)?.first { $0.id == "service_tier" }?.value == "fast"
+                && link.options(in: chat)?.first { $0.id == "web_search" }?.value == "true"
+        }
+        XCTAssertTrue(mac.requests.contains { if case .option(_, chat, "service_tier", "fast", _) = $0 { true } else { false } })
+        XCTAssertTrue(mac.requests.contains { if case .option(_, chat, "web_search", "true", _) = $0 { true } else { false } })
+
+        // Short non-core and boolean options survive persistence across relaunch.
+        macs.sleep()
+        let again = PhoneMacs(file: file, world: mac.world(keys))
+        let restored = again.links[0].options(for: "claude")
+        XCTAssertEqual(restored?.first { $0.id == "service_tier" }?.kind, "model_config")
+        XCTAssertEqual(restored?.first { $0.id == "web_search" }?.isBoolean, true)
+        XCTAssertEqual(restored?.first { $0.id == "web_search" }?.line, "Let the agent search the web")
+    }
 }

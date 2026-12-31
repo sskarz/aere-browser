@@ -11,12 +11,43 @@ import AereAlertKit
 import Foundation
 import Observation
 
+private actor DesignChangesWriter {
+    func write(_ items: [KeptDesignChange], to url: URL, backupCorrupt: Bool) {
+        if backupCorrupt, FileManager.default.fileExists(atPath: url.path) {
+            let backup = url.deletingPathExtension().appendingPathExtension("corrupt.json")
+            try? FileManager.default.removeItem(at: backup)
+            try? FileManager.default.copyItem(at: url, to: backup)
+        }
+        if items.isEmpty {
+            try? FileManager.default.removeItem(at: url)
+            return
+        }
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .secondsSince1970
+        guard let data = try? encoder.encode(items) else { return }
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        #if os(iOS)
+        try? data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        #else
+        try? data.write(to: url, options: .atomic)
+        #endif
+    }
+}
+
 @MainActor @Observable
 public final class PhoneMacs {
     public private(set) var links: [PhoneLink] = []
     @ObservationIgnored private let world: PhoneWorld
     /// Nil: nothing is kept.
     @ObservationIgnored private let file: URL?
+    @ObservationIgnored private let designChangesFile: URL?
+    @ObservationIgnored private let designChangesWriter = DesignChangesWriter()
+    @ObservationIgnored private var isChangesLocked = false
+    @ObservationIgnored private var isChangesUnread = false
+    /// Offline design edits belonging to Mac UUIDs not loaded when `isUnread == true`.
+    @ObservationIgnored private var orphanedDesignChanges: [KeptDesignChange] = []
+    @ObservationIgnored private var savingChanges: Task<Void, Never>?
+    @ObservationIgnored private var pendingChangesWrite: Task<Void, Never>?
     @ObservationIgnored private var isAwake = false
     /// The one being set up, not in `links` yet: it comes and goes with the app too.
     @ObservationIgnored private weak var newcomer: PhoneLink?
@@ -31,10 +62,16 @@ public final class PhoneMacs {
 
     public init(file: URL?, world: PhoneWorld) {
         self.file = file
+        self.designChangesFile = file.map(Self.designChangesURL(for:))
         self.world = world
         // (What was opened or played last time goes now, not when something is opened again.)
         _ = PhoneMedia.folder
         readFile()
+    }
+
+    private static func designChangesURL(for macsFile: URL) -> URL {
+        let stem = macsFile.deletingPathExtension().lastPathComponent
+        return macsFile.deletingLastPathComponent().appendingPathComponent("\(stem)-design-changes.json")
     }
 
     private func readFile() {
@@ -47,18 +84,52 @@ public final class PhoneMacs {
         links = macs.map { PhoneLink($0, world: world) }
         links.forEach { $0.isOffline = isOffline }
         links.forEach(follow)
+        readDesignChanges()
+    }
+
+    private func readDesignChanges() {
+        guard let designChangesFile else { return }
+        guard FileManager.default.fileExists(atPath: designChangesFile.path) else {
+            isChangesLocked = false
+            isChangesUnread = false
+            orphanedDesignChanges = []
+            return
+        }
+        let data = try? Data(contentsOf: designChangesFile)
+        isChangesLocked = data == nil
+        guard let data else {
+            isChangesUnread = true
+            return
+        }
+        guard let read = try? Self.decoder.decode([KeptChange].self, from: data) else {
+            isChangesUnread = true
+            return
+        }
+        let entries = KeptDesignChange.bounded(read.compactMap(\.entry))
+        isChangesUnread = read.contains { $0.entry == nil }
+        let loadedIDs = Set(links.map(\.id))
+        orphanedDesignChanges = isUnread ? entries.filter { !loadedIDs.contains($0.mac) } : []
+        for link in links {
+            let mine = entries.filter { $0.mac == link.id }
+            if !mine.isEmpty { link.restoreKeptChanges(mine) }
+        }
     }
 
     /// iOS can start the app for an alert before the phone was unlocked for the first time, when no file can be read yet.
     public func readAgain() {
-        guard isLocked else { return }
-        readFile()
-        if isAwake { links.forEach { $0.wake() } }
+        guard isLocked || isChangesLocked else { return }
+        if isLocked {
+            readFile()
+            if isAwake { links.forEach { $0.wake() } }
+        } else if isChangesLocked {
+            readDesignChanges()
+        }
     }
 
     /// Not kept anywhere (`PhoneDemo`).
     init(_ macs: [PhoneMac], world: PhoneWorld) {
         file = nil
+        designChangesFile = nil
         self.world = world
         links = macs.map { PhoneLink($0, world: world) }
     }
@@ -66,6 +137,11 @@ public final class PhoneMacs {
     private struct Kept: Decodable {
         var mac: PhoneMac?
         init(from decoder: any Decoder) throws { mac = try? PhoneMac(from: decoder) }
+    }
+
+    private struct KeptChange: Decodable {
+        var entry: KeptDesignChange?
+        init(from decoder: any Decoder) throws { entry = try? KeptDesignChange(from: decoder) }
     }
 
     private static let encoder: JSONEncoder = {
@@ -103,6 +179,7 @@ public final class PhoneMacs {
         isAwake = false
         all.filter { declining[$0.id] == nil }.forEach { $0.sleep() }
         saveNow()
+        saveKeptChanges(urgent: true, explicit: false)
     }
 
     /// Before the app leaves: up to `seconds` for what the person just pressed to arrive.
@@ -164,18 +241,22 @@ public final class PhoneMacs {
         isUnread = false
         follow(link)
         saveNow()
+        saveKeptChanges(urgent: true, explicit: true)
     }
 
     /// Takes it off this phone. That Mac still lists the phone until it is removed there.
     public func remove(_ link: PhoneLink) {
         links.removeAll { $0 === link }
+        orphanedDesignChanges.removeAll { $0.mac == link.id }
         isUnread = false
         forget(link)
         saveNow()
+        saveKeptChanges(urgent: true, explicit: true)
     }
 
     private func forget(_ link: PhoneLink) {
         link.onKeep = nil
+        link.onKeptChanges = nil
         // Else that Mac would go on writing alerts for this phone. One that isn't connected now does, until the phone is removed there
         // too; they are listed without a sound (`PhoneAlert.Found.forAnother`).
         if link.hasAlerts, link.isOn {
@@ -240,6 +321,7 @@ public final class PhoneMacs {
 
     private func follow(_ link: PhoneLink) {
         link.onKeep = { [weak self] in self?.saveSoon() }
+        link.onKeptChanges = { [weak self] urgent in self?.saveKeptChanges(urgent: urgent, explicit: true) }
     }
 
     private func saveSoon() {
@@ -261,5 +343,47 @@ public final class PhoneMacs {
         #else
         try? data.write(to: file, options: .atomic)
         #endif
+    }
+
+    /// Snapshots offline design edits on `@MainActor`, debounces non-urgent saves, and encodes/writes atomically off `@MainActor`.
+    private func saveKeptChanges(urgent: Bool, explicit: Bool) {
+        guard !isChangesLocked, designChangesFile != nil else { return }
+        // Don't overwrite a corrupt file on a passive sleep when nothing new happened.
+        let isExplicit = explicit || savingChanges != nil
+        if !isExplicit, isChangesUnread { return }
+        if urgent {
+            savingChanges?.cancel()
+            savingChanges = nil
+            enqueueKeptChangesWrite(explicit: isExplicit)
+            return
+        }
+        savingChanges?.cancel()
+        savingChanges = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled, let self else { return }
+            self.savingChanges = nil
+            self.enqueueKeptChangesWrite(explicit: isExplicit)
+        }
+    }
+
+    private func enqueueKeptChangesWrite(explicit: Bool) {
+        guard !isChangesLocked, let designChangesFile else { return }
+        let backupCorrupt = explicit && isChangesUnread
+        if backupCorrupt { isChangesUnread = false }
+        let items = KeptDesignChange.bounded(orphanedDesignChanges + links.flatMap(\.allKeptChanges))
+        let previous = pendingChangesWrite
+        let writer = designChangesWriter
+        pendingChangesWrite = Task {
+            await previous?.value
+            await writer.write(items, to: designChangesFile, backupCorrupt: backupCorrupt)
+        }
+    }
+
+    /// Flushes any debounced or in-flight offline design edit write and waits for disk completion.
+    public func flushKeptChanges() async {
+        if savingChanges != nil {
+            saveKeptChanges(urgent: true, explicit: true)
+        }
+        await pendingChangesWrite?.value
     }
 }

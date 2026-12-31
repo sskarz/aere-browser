@@ -259,7 +259,7 @@ private struct PermissionView: View {
     var body: some View {
         VStack(spacing: 0) {
             scroll
-            if !size.isAccessibilitySize { AskBar { buttons }.disabled(isOff).measured { fits.buttons = $0 } }
+            if !size.isAccessibilitySize { AskBar(wraps: ask.allow.count + ask.denyOptions.count > 3) { buttons }.disabled(isOff).measured { fits.buttons = $0 } }
         }
     }
 
@@ -308,7 +308,11 @@ private struct PermissionView: View {
             Button { allow(option) } label: { AskButton(key: option.id, words: isOnly && !ask.isPlan && ask.machine == nil ? (ask.isHeld ? option.name.capitalized : "Allow Once") : option.name, icon: asksOwner ? .face : nil, phase: phase, color: isLast ? .ink : .card) }
                 .buttonStyle(InkButton(isPrimary: !isLast)).keyboardShortcut(isOnly && (!ask.isPlan || ask.allow.count == 1) ? KeyboardShortcut(.return, modifiers: .command) : nil).place(isLast ? "allow for good" : "allow")
         }
-        if let option = ask.deny { Button { deny(option) } label: { AskButton(key: option.id, words: ask.isPlan ? option.name : "Don\u{2019}t Allow", phase: phase, color: .signal, isNo: true).frame(maxWidth: .infinity) }.buttonStyle(.word) }
+        ForEach(Array(ask.denyOptions.enumerated()), id: \.offset) { _, option in
+            let trimmed = option.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            let name = ask.isPlan || ask.denyOptions.count > 1 ? trimmed : "Don\u{2019}t Allow"
+            Button { deny(option) } label: { AskButton(key: option.id, words: name.isEmpty ? "Don\u{2019}t Allow" : name, phase: phase, color: .signal, isNo: true).frame(maxWidth: .infinity) }.buttonStyle(.word)
+        }
     }
 }
 
@@ -432,13 +436,27 @@ private struct QuestionView: View {
 
 /// Its buttons, at the bottom of the card.
 struct AskBar<Content: View>: View {
+    /// Scroll sideways in compact height when more than 3 buttons appear so none get crushed.
+    var wraps = false
     @ViewBuilder var content: Content
     @Environment(\.verticalSizeClass) private var height
 
     var body: some View {
         // On its side a phone has no room for buttons on top of each other.
-        let layout = height == .compact ? AnyLayout(HStackLayout(spacing: 10)) : AnyLayout(VStackLayout(spacing: 4))
-        layout { content }
+        Group {
+            if height == .compact {
+                if wraps {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 10) { content.fixedSize(horizontal: true, vertical: false) }
+                    }
+                    .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+                } else {
+                    HStack(spacing: 10) { content }
+                }
+            } else {
+                VStack(spacing: 4) { content }
+            }
+        }
             .dynamicTypeSize(...(height == .compact ? DynamicTypeSize.xxxLarge : .accessibility5))
             .padding(EdgeInsets(top: 8, leading: 18, bottom: 12, trailing: 18))
             .frame(maxWidth: .infinity)

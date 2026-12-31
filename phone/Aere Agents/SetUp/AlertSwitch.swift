@@ -22,8 +22,10 @@ struct AlertSwitch: View {
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
-        if link.canAlert == false {
-            Text("Notifications need a newer Aere on \(link.name).").font(.subheadline).soft()
+        if let problem = link.alertProblem {
+            Text(problem == .noCloud
+                 ? "Aere on \(link.name) doesn\u{2019}t have iCloud."
+                 : "Notifications need a newer Aere on \(link.name).").font(.subheadline).soft()
         } else if link.canAlert == true || link.hasAlerts {
             VStack(alignment: .leading, spacing: 10) {
                 Toggle(isNamed ? link.name : "Notifications", isOn: Binding { link.hasAlerts } set: { set($0) })
