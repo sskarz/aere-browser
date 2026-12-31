@@ -144,4 +144,55 @@ nonisolated extension AgentChatConfigOption {
         }
         return order.flatMap { groups[$0] ?? [] }
     }
+
+    /// Groups model choices for Settings and Project menus, putting **`OpenCode Go`** above **`Free`** and then
+    /// remaining providers in order. Recognizes `opencode-go/*` model ids even when the harness omits a group label.
+    public struct MenuGroup: Equatable, Sendable {
+        public var title: String?
+        public var isGo: Bool
+        public var choices: [Choice]
+    }
+
+    public static func isGoModel(value: String, group: String? = nil) -> Bool {
+        AgentModelMenuOrdering.isGoModel(value: value, group: group)
+    }
+
+    public static func menuGroupRank(_ title: String?) -> Int {
+        AgentModelMenuOrdering.rank(title)
+    }
+
+    /// Cleanly grouped choices for model pickers (Settings ▸ AI Agents, Project ▸ General, and iOS).
+    public var menuGroups: [MenuGroup] {
+        guard isModel else { return [MenuGroup(title: nil, isGo: false, choices: choices)] }
+        var order: [String] = []
+        var byKey: [String: (title: String?, choices: [Choice])] = [:]
+        for var choice in grouped {
+            var title = choice.group?.trimmingCharacters(in: .whitespacesAndNewlines)
+            if title?.isEmpty == true { title = nil }
+            if title == nil {
+                if Self.isGoModel(value: choice.value, group: nil) {
+                    title = "OpenCode Go"
+                } else if choice.pay?.kind == "free" {
+                    title = "Free"
+                }
+            }
+            choice.group = title
+            let key = title?.lowercased() ?? ""
+            if byKey[key] == nil {
+                order.append(key)
+                byKey[key] = (title, [])
+            }
+            byKey[key]?.choices.append(choice)
+        }
+        let sorted = order.enumerated().sorted { lhs, rhs in
+            let leftRank = Self.menuGroupRank(byKey[lhs.element]?.title)
+            let rightRank = Self.menuGroupRank(byKey[rhs.element]?.title)
+            return leftRank == rightRank ? lhs.offset < rhs.offset : leftRank < rightRank
+        }
+        return sorted.compactMap { _, key in
+            guard let entry = byKey[key], !entry.choices.isEmpty else { return nil }
+            let isGo = entry.title?.localizedCaseInsensitiveCompare("OpenCode Go") == .orderedSame
+            return MenuGroup(title: entry.title, isGo: isGo, choices: entry.choices)
+        }
+    }
 }

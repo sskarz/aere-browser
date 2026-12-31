@@ -16,11 +16,22 @@ extension BrowserWindowController {
             guard let self, let project = self.openProject, !project.isArchived else { return }
             self.popUpProjectMenu(self.projectModelMenu(role, for: project), from: view)
         }
+        context.onPressModelEffort = { [weak self] role, view in
+            guard let self, let project = self.openProject, !project.isArchived else { return }
+            self.popUpProjectMenu(self.projectEffortMenu(role, for: project), from: view)
+        }
+        context.onResetModels = { [weak self] in
+            guard let self, let project = self.openProject, !project.isArchived else { return }
+            ProjectModels.clearCustomModels(in: project.id)
+            self.refreshProjectDesk()
+        }
     }
 
     func projectModelRows(for project: AereProject) -> [ProjectModelsView.Row] {
         // The Threads menu lists the agents set up here: look once if nobody has yet.
         if ProjectSpaces.availableKinds == nil, ProjectSpaces.availableKindsCheckedAt == nil { lookForAvailableAgents() }
+        // Silently refresh any ready harness whose cached options are stale (catches external CLI sign-ins).
+        RemoteHostOptions.refreshStaleAgents()
         return ProjectModelRole.allCases.compactMap { role in
             ProjectModels.agent(for: role, of: project).map { ProjectModels.row(role, $0, in: project.id) }
         }
@@ -50,31 +61,26 @@ extension BrowserWindowController {
     }
 
     private func addModels(of kind: AgentPaneAgentKind, _ role: ProjectModelRole, _ project: UUID, to menu: NSMenu, isUsed: Bool) {
-        let agent = AereAgent(kind: kind).displayName
-        let option = AgentPaneOptionsMemory.last(for: kind).first(where: \.isModel)
         let prefix = "aere.context.models.\(role.rawValue).\(kind.rawValue)"
-        let pick = ProjectModels.picked(role, kind, in: project).flatMap { value in
-            option.map { AgentPaneOptionsMemory.isValid(value, for: $0) } ?? true ? value : nil
+        let pick = ProjectModels.picked(role, kind, in: project)
+        ProjectModelMenus.addGroupedModels(of: kind, role: role, prefix: prefix, pick: pick, isUsed: isUsed, to: menu) { [weak self] value in
+            self?.pickProjectModel(value, for: role, kind, in: project)
         }
-        let now = option.flatMap { option in
-            ProjectModels.automatic(role, kind, from: option).map { ProjectModels.name(of: $0, in: option) }
+    }
+
+    func projectEffortMenu(_ role: ProjectModelRole, for project: AereProject) -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        guard let kind = ProjectModels.agent(for: role, of: project),
+              let modelValue = ProjectModels.effectiveModelValue(for: role, kind, in: project.id),
+              let effortOpt = AgentPaneOptionsMemory.effortOption(for: kind, model: modelValue) else { return menu }
+        let prefix = "aere.context.models.\(role.rawValue).effort.\(kind.rawValue)"
+        let pick = ProjectModels.pickedEffort(role, kind, model: modelValue, in: project.id)
+        ProjectModelMenus.addEffortChoices(for: effortOpt, prefix: prefix, pick: pick, to: menu) { [weak self] value in
+            ProjectModels.useEffort(value, for: role, kind, model: modelValue, in: project.id)
+            self?.refreshProjectDesk()
         }
-        let title = ProjectModels.hasAutomatic(kind) ? "Automatic" + (now.map { " (\($0))" } ?? "") : "Same as Other \(agent) Chats"
-        menu.addAction(title, "\(prefix).automatic") { [weak self] in self?.pickProjectModel(nil, for: role, kind, in: project) }
-            .state = isUsed && pick == nil ? .on : .off
-        menu.addItem(.separator())
-        guard let option else {
-            let note = NSMenuItem(title: "\(agent) lists its models once it has started", action: nil, keyEquivalent: "")
-            note.isEnabled = false
-            menu.addItem(note)
-            return
-        }
-        for (index, choice) in option.choices.enumerated() {
-            menu.addAction(choice.name, "\(prefix).\(index)") { [weak self] in
-                self?.pickProjectModel(choice.value, for: role, kind, in: project)
-            }
-            .state = isUsed && pick == choice.value ? .on : .off
-        }
+        return menu
     }
 
     func pickProjectModel(_ value: String?, for role: ProjectModelRole, _ kind: AgentPaneAgentKind, in project: UUID) {

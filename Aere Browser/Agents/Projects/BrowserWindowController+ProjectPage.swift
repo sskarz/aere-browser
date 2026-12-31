@@ -256,6 +256,7 @@ extension BrowserWindowController {
                      missing: missing,
                      folderDates: ProjectFolderPresence.dates.filter { date in project.folders.contains { $0.path == date.key } },
                      models: projectModelRows(for: project),
+                     modelSummary: ProjectModels.summary(for: project),
                      allowed: ProjectCoordinator.allowedKinds(in: project.id).map { .init(kind: $0, name: ProjectCoordinator.kindName($0)) },
                      agentsMay: ProjectChanges.rule(in: project.id), changes: ProjectChanges.listed(in: project.id),
                      about: about, isArchived: project.isArchived,

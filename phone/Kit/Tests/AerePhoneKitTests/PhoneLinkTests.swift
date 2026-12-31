@@ -1095,6 +1095,59 @@ final class PhoneLinkTests: XCTestCase {
         await wait("nobody looks any more") { if case .settings(false)? = mac.requests.last { true } else { false } }
     }
 
+    /// Global Coordinator / Threads defaults (`a2` Option A) and grouped OpenCode Go model ordering on iOS.
+    @MainActor func testProjectDefaultsMirrorAndGroupedOpenCodeGoOrdering() async {
+        let mac = FakeMac(), link = known(mac)
+        mac[\.agentSettings] = RemoteAgentSettings(
+            agents: [.init(kind: "opencode", name: "OpenCode", options: offered())],
+            answersProjects: false,
+            projectDefaults: .init(coordinatorAgent: "claude", threadAgent: "opencode", models: [:])
+        )
+        link.wake()
+        let page = Task { await link.followSettings() }
+        await wait("settings") { link.shownSettings?.projectDefaults != nil }
+        mac[\.isMute] = true
+        let changeAgent = Task { await link.change(.defaultAgent(role: "coordinator", agent: "opencode")) }
+        let changeModel = Task { await link.change(.defaultModel(role: "thread", agent: "opencode", value: "opencode-go/deepseek-v4.1-flash")) }
+        let changeEffort = Task { await link.change(.defaultEffort(role: "coordinator", agent: "opencode", model: "opencode-go/deepseek-v4.1-flash", value: "high")) }
+        await wait("optimistic") {
+            link.shownSettings?.projectDefaults?.coordinatorAgent == "opencode"
+                && link.shownSettings?.projectDefaults?.model(for: "thread", agent: "opencode") == "opencode-go/deepseek-v4.1-flash"
+                && link.shownSettings?.projectDefaults?.effort(for: "coordinator", agent: "opencode", model: "opencode-go/deepseek-v4.1-flash") == "high"
+        }
+        mac[\.isMute] = false
+        for ask in mac.requests { if case .changeSetting(let id, _) = ask { mac.send(.done(id: id, problem: nil)) } }
+        let results = await [changeAgent.value, changeModel.value, changeEffort.value]
+        XCTAssertEqual(results, [nil, nil, nil])
+
+        let option = RemoteOption(id: "model", name: "Model", kind: "model", value: "opencode/pickle", choices: [
+            .init(value: "anthropic/opus", name: "Opus", group: "Anthropic"),
+            .init(value: "opencode/pickle", name: "Big Pickle", pay: AgentPay(.free, "Free")),
+            .init(value: "opencode-go/deepseek-v4.1-flash", name: "DeepSeek V4.1 Flash"),
+        ])
+        let groups = option.menuGroups(of: option.choices)
+        XCTAssertEqual(groups.map(\.title), ["OpenCode Go", "Free", "Anthropic"])
+        XCTAssertEqual(groups.map(\.isGo), [true, false, false])
+
+        // Threads "Same as Coordinator" (nil) inherits the resolved Coordinator agent, not the first agent.
+        let inherited = RemoteAgentSettings.ProjectDefaults(coordinatorAgent: "opencode", threadAgent: nil, models: [:])
+        XCTAssertEqual(inherited.resolvedAgent(for: "coordinator", fallback: "claude"), "opencode")
+        XCTAssertEqual(inherited.resolvedAgent(for: "thread", fallback: "claude"), "opencode")
+        let automatic = RemoteAgentSettings.ProjectDefaults(coordinatorAgent: nil, threadAgent: nil, models: [:])
+        XCTAssertEqual(automatic.resolvedAgent(for: "coordinator", fallback: "claude"), "claude")
+        XCTAssertEqual(automatic.resolvedAgent(for: "thread", fallback: "claude"), "claude")
+        // Host-resolved automatic Coordinator wins over phone list-order fallback for both roles.
+        let hostAutomatic = RemoteAgentSettings.ProjectDefaults(
+            coordinatorAgent: nil,
+            threadAgent: nil,
+            resolvedCoordinatorAgent: "antigravity",
+            models: [:]
+        )
+        XCTAssertEqual(hostAutomatic.resolvedAgent(for: "coordinator", fallback: "claude"), "antigravity")
+        XCTAssertEqual(hostAutomatic.resolvedAgent(for: "thread", fallback: "claude"), "antigravity")
+        page.cancel()
+    }
+
     /// Bug class: "Signed in" at an agent that isn't, because it can't be signed in from here.
     @MainActor func testWhoIsSignedOutThere() async {
         let mac = FakeMac(), link = known(mac)

@@ -347,13 +347,20 @@ nonisolated public struct AgentChatConfigOption: Sendable, Equatable, Identifiab
         public var group: String?
         /// A model: what pays for it, where that is known.
         public var pay: AgentPay?
+        /// Per-model effort choices advertised live by the harness. Nil: not reported per model; empty: explicitly unsupported.
+        public var supportedEfforts: [AgentModelEffort]?
+        /// The harness's default effort value for this model choice (when reported live).
+        public var defaultEffort: String?
         public var id: String { value }
-        public init(value: String, name: String, description: String? = nil, group: String? = nil, pay: AgentPay? = nil) {
+        public init(value: String, name: String, description: String? = nil, group: String? = nil, pay: AgentPay? = nil,
+                    supportedEfforts: [AgentModelEffort]? = nil, defaultEffort: String? = nil) {
             self.value = value
             self.name = name
             self.description = description
             self.group = group
             self.pay = pay
+            self.supportedEfforts = supportedEfforts
+            self.defaultEffort = defaultEffort
         }
     }
 
@@ -385,6 +392,12 @@ nonisolated public struct AgentChatConfigOption: Sendable, Equatable, Identifiab
     }
 
     public var isModel: Bool { category == "model" || (category == nil && (id == "model" || id == "models")) }
+
+    /// True for a thinking / reasoning effort option advertised by ACP or Codex (never hardcoded lists).
+    public var isEffort: Bool {
+        !isBoolean && (category == "thought_level" || category == "reasoning_effort"
+            || (category == nil && ["thought_level", "reasoning_effort", "effort"].contains(id.lowercased())))
+    }
 }
 
 /// (Chat redesign) A slash command the agent offers (ACP `available_commands_update`).
