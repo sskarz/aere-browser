@@ -11,6 +11,7 @@
 //  `aere.card.<entry id>.open`, `.openTab` and `.manage` (storage full).
 //
 
+import AereAgentKit
 import AppKit
 import SwiftUI
 
@@ -216,7 +217,8 @@ final class ArtifactCardRow: AgentPaneRowView {
         if look != "updated" { detailLabel.font = AereTheme.nsBodyFont(size: style.sized(12)) }
         if titleLabel.stringValue.count > 20 { titleLabel.toolTip = title }
         if remote {
-            if let id = shown.artifact, let store, let remoteProject, remoteItem != nil || remoteInfo != nil {
+            if let id = shown.artifact, let store, let remoteProject,
+               (remoteItem?.picture ?? 0) > 0 || store.thumbnailData(for: id) != nil {
                 picture = store.picture(for: id, in: remoteProject)
                 pictureData = nil
             } else {
