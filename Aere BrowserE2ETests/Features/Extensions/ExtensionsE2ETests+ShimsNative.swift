@@ -151,7 +151,11 @@ extension ExtensionsE2ETests {
         let installedDir = manager.root.appendingPathComponent(complexRecord.directory, isDirectory: true)
         let meta = try XCTUnwrap(ExtensionManifestNormalizer.readMetadata(in: installedDir))
         XCTAssertFalse(meta.declaredNativeMessaging)
-        XCTAssertEqual(meta.shimmedAPIs, ["identity", "notifications", "offscreen", "sidePanel"])
+        let supportsNativeOffscreen = await ExtensionManifestNormalizer.detectNativeOffscreenSupport()
+        let expectedShimmedAPIs = supportsNativeOffscreen
+            ? ["identity", "notifications", "sidePanel"]
+            : ["identity", "notifications", "offscreen", "sidePanel"]
+        XCTAssertEqual(meta.shimmedAPIs, expectedShimmedAPIs)
         XCTAssertEqual(meta.sidePanelPath, "panel.html")
         XCTAssertTrue(FileManager.default.fileExists(atPath: installedDir.appendingPathComponent("_aere_shim.js").path))
 
@@ -163,7 +167,8 @@ extension ExtensionsE2ETests {
         let manifestPerms = normalizedManifest["permissions"] as? [String] ?? []
         XCTAssertTrue(manifestPerms.contains("nativeMessaging"))
         XCTAssertFalse(manifestPerms.contains("sidePanel"))
-        XCTAssertFalse(manifestPerms.contains("offscreen"))
+        XCTAssertEqual(manifestPerms.contains("offscreen"), supportsNativeOffscreen,
+                       "offscreen must stay in manifest.json iff WebKit supports it natively")
 
         let swText = try String(contentsOf: installedDir.appendingPathComponent("sw/background.js"), encoding: .utf8)
         XCTAssertTrue(swText.hasPrefix("importScripts('/_aere_shim.js');\n"))
@@ -368,6 +373,12 @@ extension ExtensionsE2ETests {
                 });
                 return true;
               }
+              if (msg && msg.from === 'offscreen-ack') {
+                api.storage.local.set({ swReply: msg.reply || 'none' }).then(() => {
+                  sendResponse({ ok: true });
+                });
+                return true;
+              }
             });
             """,
             "offscreen.html": """
@@ -378,7 +389,10 @@ extension ExtensionsE2ETests {
             const api = globalThis.chrome || globalThis.browser;
             (async () => {
               const resp = await api.runtime.sendMessage({ from: 'offscreen', payload: 'hello-42' });
-              await api.storage.local.set({ swReply: resp && resp.reply ? resp.reply : 'none' });
+              await api.runtime.sendMessage({
+                from: 'offscreen-ack',
+                reply: resp && resp.reply ? resp.reply : 'none'
+              });
             })();
             """,
             "control.html": """
@@ -387,16 +401,57 @@ extension ExtensionsE2ETests {
             """,
         ])
 
+        let offscreenSupport = await ExtensionManifestNormalizer.detectNativeOffscreenSupportState()
+        let isNativeOffscreen = offscreenSupport != .unavailable
+        let expectedImpl = isNativeOffscreen ? "native" : "shim"
+        let expectedShimInstalled = offscreenSupport != .nativeAllNamespaces
+
         let record = try await installAndAllow(try dittoZip(folder), named: "Offscreen Parity", in: browser)
+        let installedDir = try extensionManager.root.appendingPathComponent(record.directory, isDirectory: true)
+        let manifestData = try Data(contentsOf: installedDir.appendingPathComponent("manifest.json"))
+        let manifest = try XCTUnwrap(JSONSerialization.jsonObject(with: manifestData) as? [String: Any])
+        let manifestPerms = manifest["permissions"] as? [String] ?? []
+        let shimExists = FileManager.default.fileExists(
+            atPath: installedDir.appendingPathComponent(AereExtensionMetadata.shimFileName).path
+        )
+        switch offscreenSupport {
+        case .nativeAllNamespaces:
+            XCTAssertTrue(manifestPerms.contains("offscreen"), "Native WebKit offscreen must stay declared in manifest.json")
+            XCTAssertFalse(manifestPerms.contains("nativeMessaging"), "Native offscreen extension must not add nativeMessaging")
+            XCTAssertNil(ExtensionManifestNormalizer.readMetadata(in: installedDir),
+                         "Native offscreen extension must not generate _aere_meta.json")
+            XCTAssertFalse(shimExists, "Full native offscreen extension must not inject _aere_shim.js")
+        case .nativeNeedsAlias:
+            XCTAssertTrue(manifestPerms.contains("offscreen"), "Alias-only native offscreen must stay declared in manifest.json")
+            XCTAssertFalse(manifestPerms.contains("nativeMessaging"), "Alias-only native offscreen must not add nativeMessaging")
+            XCTAssertNil(ExtensionManifestNormalizer.readMetadata(in: installedDir),
+                         "Alias-only native offscreen must not generate _aere_meta.json")
+            XCTAssertTrue(shimExists, "Alias-only native offscreen must inject _aere_shim.js")
+        case .unavailable:
+            XCTAssertFalse(manifestPerms.contains("offscreen"), "Fallback shim strips offscreen from manifest.json")
+            XCTAssertTrue(manifestPerms.contains("nativeMessaging"), "Fallback shim adds nativeMessaging")
+            let meta = try XCTUnwrap(ExtensionManifestNormalizer.readMetadata(in: installedDir))
+            XCTAssertEqual(meta.shimmedAPIs, ["offscreen"])
+            XCTAssertTrue(shimExists, "Fallback shim must inject _aere_shim.js")
+        }
+
         let context = try await shims_loadBackground(of: record.id)
         let ctrlWV = try await shims_openOptionsAndWaitReady(context: context, in: browser)
 
         let res = try await shims_evalAsync("""
         const api = globalThis.chrome || globalThis.browser;
+        const shimInstalled = Boolean(globalThis.__aereShimInstalled);
+        const shimSource = (globalThis.__aereShimSources && globalThis.__aereShimSources.offscreen) || null;
+        const shimErrors = Array.isArray(globalThis.__aereShimErrors) ? globalThis.__aereShimErrors : [];
+        const activeImpl = shimSource || (shimInstalled ? 'unknown' : 'native');
+
         const hasBefore = await new Promise((resolve) => api.offscreen.hasDocument(resolve));
+        // WebKit 27.3 native chrome.offscreen exposes createDocument/closeDocument/hasDocument without offscreen.Reason;
+        // fall back to the spec string value when Reason is absent (the shim exposes Reason.DOM_PARSER).
+        const reasonValue = (api.offscreen.Reason && api.offscreen.Reason.DOM_PARSER) || 'DOM_PARSER';
         await api.offscreen.createDocument({
           url: 'offscreen.html',
-          reasons: [api.offscreen.Reason.DOM_PARSER],
+          reasons: [reasonValue],
           justification: 'Parse DOM offscreen'
         });
         const hasDuring = await api.offscreen.hasDocument();
@@ -416,7 +471,13 @@ extension ExtensionsE2ETests {
           if (stored.offscreenEcho && stored.swReply) break;
           await new Promise((r) => setTimeout(r, 50));
         }
-        await api.offscreen.closeDocument();
+        const hasBeforeClose = await api.offscreen.hasDocument();
+        let closeError = null;
+        try {
+          await api.offscreen.closeDocument();
+        } catch (e) {
+          closeError = e.message;
+        }
         const hasAfter = await api.offscreen.hasDocument();
         let closeAgainError = null;
         try {
@@ -425,23 +486,48 @@ extension ExtensionsE2ETests {
           closeAgainError = e.message;
         }
         return {
+          activeImpl,
+          shimInstalled,
+          shimErrors,
           hasBefore,
           hasDuring,
           dupError,
           offscreenEcho: stored.offscreenEcho || null,
           swReply: stored.swReply || null,
+          hasBeforeClose,
+          closeError,
           hasAfter,
           closeAgainError
         };
         """, in: ctrlWV) as? [String: Any]
 
+        let activeImpl = res?["activeImpl"] as? String
+        XCTAssertEqual(activeImpl, expectedImpl, "Expected \(expectedImpl) offscreen implementation, got \(activeImpl ?? "nil")")
+        XCTAssertEqual(res?["shimInstalled"] as? Bool, expectedShimInstalled)
+        XCTAssertEqual((res?["shimErrors"] as? [[String: Any]])?.count ?? 0, 0,
+                       "Unexpected shim attach diagnostics: \(String(describing: res?["shimErrors"]))")
         XCTAssertEqual(res?["hasBefore"] as? Bool, false)
         XCTAssertEqual(res?["hasDuring"] as? Bool, true)
-        XCTAssertNotNil(res?["dupError"] as? String)
+        let dupError = try XCTUnwrap(res?["dupError"] as? String, "Duplicate createDocument must reject (\(expectedImpl))")
         XCTAssertEqual(res?["offscreenEcho"] as? String, "sw-received:hello-42")
         XCTAssertEqual(res?["swReply"] as? String, "pong-from-sw")
+        XCTAssertEqual(res?["hasBeforeClose"] as? Bool, true,
+                       "Offscreen document must still be open before closeDocument() (\(expectedImpl))")
+        XCTAssertNil(res?["closeError"] as? String,
+                     "closeDocument() failed while document was open (\(expectedImpl))")
         XCTAssertEqual(res?["hasAfter"] as? Bool, false)
-        XCTAssertNotNil(res?["closeAgainError"] as? String)
+        let closeAgainError = try XCTUnwrap(res?["closeAgainError"] as? String,
+                                            "closeDocument() with no open document must reject (\(expectedImpl))")
+        switch offscreenSupport {
+        case .nativeAllNamespaces, .nativeNeedsAlias:
+            XCTAssertTrue(dupError.localizedCaseInsensitiveContains("offscreen"),
+                          "Unexpected native dup error: \(dupError)")
+            XCTAssertTrue(closeAgainError.localizedCaseInsensitiveContains("no offscreen document"),
+                          "Unexpected native close-when-none error: \(closeAgainError)")
+        case .unavailable:
+            XCTAssertEqual(dupError, "Only a single offscreen document may be created.")
+            XCTAssertEqual(closeAgainError, "No current offscreen document.")
+        }
     }
 
     // MARK: - 4. chrome.identity

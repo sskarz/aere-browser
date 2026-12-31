@@ -41,6 +41,16 @@ final class RemoteProjectView: FlippedDrawnView {
     enum PanelTab: Equatable { case threads, context }
 
     private(set) var shown: Shown?
+    private var selectionGeneration = 0
+    private weak var openSettingsCard: RemoteProjectSettingsCard?
+    private func invalidateOpenSettingsCardIfNeeded() {
+        guard let card = openSettingsCard else { return }
+        if !card.matches(machine: shown?.machine, project: shown?.project, link: link) {
+            selectionGeneration += 1
+            card.invalidate()
+            openSettingsCard = nil
+        }
+    }
     private(set) var panelTab: PanelTab = .threads
     let coordinator = RemoteChatView(isThread: false)
     let thread = RemoteChatView(isThread: true)
@@ -54,6 +64,7 @@ final class RemoteProjectView: FlippedDrawnView {
     let nameButton = ProjectHeaderTitleButton(identifier: "aere.remote.page.nameButton", label: "Project menu")
     private let nameLabel = NSTextField(labelWithString: "")
     let machineChip = RemoteMachineChip()
+    let needsYouPill = ProjectNeedsYouPill(frame: .zero)
     let usageButton = AgentInkwellButton(identifier: "aere.remote.page.usage")
     let threadUsageButton = AgentInkwellButton(identifier: "aere.remote.page.threadUsage")
     let panelShowButton = ProjectPanelToggleButton(identifier: "aere.remote.page.panelShow")
@@ -107,6 +118,8 @@ final class RemoteProjectView: FlippedDrawnView {
     var onLeave: (() -> Void)?
     /// Opens a remote artifact in its own tab (`machine`, `project`, `artifact`).
     var onOpenArtifactInTab: ((UUID, UUID, UUID) -> Void)?
+    /// Presents `RemoteProjectSettingsCard` in the host window's overlay.
+    var onPresentSettings: ((OverlayCardView) -> Void)?
 
     static let headerHeight: CGFloat = ProjectPageHeaderView.height
     static let panelWidth: CGFloat = ProjectThreadsPanel.snugWidth
@@ -163,8 +176,10 @@ final class RemoteProjectView: FlippedDrawnView {
         newThreadCard.onCancel = { [weak self] in self?.showsNewThread = false; self?.needsLayout = true }
         newThreadCard.onStart = { [weak self] kind, task in self?.startRemoteThread(kind, task: task) }
         contextView.onOpenArtifact = { [weak self] item in self?.openArtifact(item.id, title: item.title) }
+        contextView.onOpenSettings = { [weak self] section, writes in self?.presentProjectSettings(section: section, writes: writes) }
         contextView.onNotice = { [weak self] text in self?.onNotice?(text) }
         contextView.onSaved = { [weak self] text in self?.onCopied?(text) }
+        needsYouPill.onPress = { [weak self] in self?.needsYouPressed() }
         list.onOpen = { [weak self] id in self?.openThread(id) }
         list.onChip = { [weak self] chip in self?.chipPressed(chip) }
         list.onOpenArtifact = { [weak self] item in self?.openArtifact(item.id, title: item.title) }
@@ -231,7 +246,7 @@ final class RemoteProjectView: FlippedDrawnView {
             self.onHelp?(help, machine)
         }
         followThisMac()
-        [coordinator, list, contextView, newThreadCard, thread, banner, stamp, chatLogo, nameButton, nameLabel, machineChip, usageButton, worksChip, panelShowButton, threadWorksChip, threadUsageButton, threadMenuButton, threadsTab, contextTab, newThreadButton, expandButton, panelButton, machineIcon, folderButton, threadsButton, terminalButton, screenTab, terminalTab, zoomButton, displaysButton, controlButton, fullButton, backButton, threadLogo, threadLabel, terminal, artifactViewer].forEach(addSubview)
+        [coordinator, list, contextView, newThreadCard, thread, banner, stamp, chatLogo, nameButton, nameLabel, machineChip, needsYouPill, usageButton, worksChip, panelShowButton, threadWorksChip, threadUsageButton, threadMenuButton, threadsTab, contextTab, newThreadButton, expandButton, panelButton, machineIcon, folderButton, threadsButton, terminalButton, screenTab, terminalTab, zoomButton, displaysButton, controlButton, fullButton, backButton, threadLogo, threadLabel, terminal, artifactViewer].forEach(addSubview)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -239,7 +254,14 @@ final class RemoteProjectView: FlippedDrawnView {
     // MARK: What it shows
 
     func show(_ new: Shown?) {
-        if new?.project != shown?.project {
+        let changedTarget = new?.machine != shown?.machine
+            || new?.project != shown?.project
+            || new?.isPlain != shown?.isPlain
+            || new?.isMachine != shown?.isMachine
+        if changedTarget {
+            selectionGeneration += 1
+            openSettingsCard?.invalidate()
+            openSettingsCard = nil
             showsPanelInNarrow = false
             isPanelExpanded = false
             expandButton.glyph = .expand
@@ -265,6 +287,7 @@ final class RemoteProjectView: FlippedDrawnView {
     private var link: RemoteMachineLink? { shown.flatMap { RemoteMachines.shared.link($0.machine) } }
 
     func refresh() {
+        invalidateOpenSettingsCardIfNeeded()
         guard let shown else {
             coordinator.show(nil, link: nil)
             thread.show(nil, link: nil)
@@ -303,6 +326,7 @@ final class RemoteProjectView: FlippedDrawnView {
         list.showArtifacts(link?.artifacts[shown.project] ?? [])
         contextView.show(machine: shown.machine, project: shown.project, link: link)
         let waiting = project?.threads.filter { $0.group == "needsYou" }.count ?? 0
+        needsYouPill.count = waiting
         threadsButton.title = waiting > 0 ? "Threads \u{00B7} \(waiting) need you" : "Threads"
         banner.show(link: link, name: name, machine: machine)
         needsLayout = true
@@ -398,42 +422,99 @@ final class RemoteProjectView: FlippedDrawnView {
         needsDisplay = true
     }
 
+    func presentProjectSettings(section: ProjectSettingsCard.Section = .general, writes: Bool = false) {
+        guard let shown, !isAlone, let link else { return }
+        guard link.capabilities.macSharesAll else {
+            onNotice?("Update Aere on \(link.name) to view and edit project settings.")
+            return
+        }
+        openSettingsCard?.invalidate()
+        let expectedGen = selectionGeneration
+        let targetMachine = shown.machine
+        let targetProject = shown.project
+        let targetLinkID = ObjectIdentifier(link)
+        let card = RemoteProjectSettingsCard(project: targetProject, link: link, section: section, writes: writes)
+        card.isParentCurrent = { [weak self] in
+            guard let self else { return false }
+            return self.selectionGeneration == expectedGen
+                && self.shown?.machine == targetMachine
+                && self.shown?.project == targetProject
+                && self.link.map(ObjectIdentifier.init) == targetLinkID
+        }
+        card.onNotice = { [weak self] text in
+            guard let self, self.selectionGeneration == expectedGen else { return }
+            self.onNotice?(text)
+        }
+        card.onSaved = { [weak self] text in
+            guard let self, self.selectionGeneration == expectedGen else { return }
+            self.onCopied?(text)
+        }
+        openSettingsCard = card
+        onPresentSettings?(card)
+    }
+
+    @objc private func needsYouPressed() {
+        isPanelShown = true
+        showsPanelInNarrow = true
+        if panelTab != .threads { selectPanelTab(.threads) }
+        if let shown, let firstWaiting = link?.project(shown.project)?.threads.first(where: { $0.group == "needsYou" }) {
+            openThread(firstWaiting.id)
+        } else {
+            needsLayout = true
+            needsDisplay = true
+        }
+    }
+
     @objc private func projectMenuPressed() {
         guard let shown, let link, let project = link.project(shown.project) else { return }
+        let targetMachine = shown.machine
+        let targetProject = project.id
+        let targetLinkID = ObjectIdentifier(link)
+        let targetGen = selectionGeneration
+        func isCurrent() -> Bool {
+            self.selectionGeneration == targetGen
+                && self.shown?.machine == targetMachine
+                && self.shown?.project == targetProject
+                && self.link.map(ObjectIdentifier.init) == targetLinkID
+        }
+        func runProjectPress(_ make: @escaping (String) -> RemoteRequest, success: String? = nil) {
+            guard isCurrent(), link.isOn else { return }
+            link.press(make) { [weak self] problem in
+                guard let self, isCurrent() else { return }
+                if let problem { self.onNotice?(problem) } else if let success { self.onCopied?(success) }
+            }
+        }
+        let isOnline = link.isOn
         let menu = NSMenu()
-        menu.addAction("Project Settings", "aere.menu.remote.page.settings") { [weak self] in
-            self?.isPanelShown = true
-            self?.showsPanelInNarrow = true
-            self?.selectPanelTab(.context)
+        menu.autoenablesItems = false
+        menu.addAction("Project Settings\u{2026}", "aere.menu.remote.page.settings") { [weak self] in
+            guard let self, isCurrent() else { return }
+            self.presentProjectSettings(section: .general, writes: false)
         }
         let muted = project.isMuted == true
-        menu.addAction(muted ? "Unmute Notifications" : "Mute Notifications", "aere.menu.remote.page.mute") { [weak self] in
-            link.press({ .project(id: $0, .mute(project: project.id, !muted)) }) { problem in
-                if let problem { self?.onNotice?(problem) }
+        let muteItem = menu.addAction(muted ? "Unmute Notifications" : "Mute Notifications", "aere.menu.remote.page.mute") {
+            runProjectPress({ .project(id: $0, .mute(project: targetProject, !muted)) })
+        }
+        muteItem.isEnabled = isOnline
+        let renameItem = menu.addAction("Rename\u{2026}", "aere.menu.remote.page.rename") { [weak self] in
+            guard let self, isCurrent(), let window = self.window else { return }
+            RemoteSettings.askName("Rename \(project.name)", note: "On \(link.name).", name: project.name, in: window) { newName in
+                runProjectPress({ .project(id: $0, .rename(project: targetProject, name: newName)) })
             }
         }
-        menu.addAction("Rename\u{2026}", "aere.menu.remote.page.rename") { [weak self] in
-            guard let self, let window = self.window else { return }
-            RemoteSettings.askName("Rename \(project.name)", note: "It is called that on \(link.name) and on every device that opens it.", name: project.name, in: window) { newName in
-                link.press({ .project(id: $0, .rename(project: project.id, name: newName)) }) { problem in
-                    if let problem { self.onNotice?(problem) }
-                }
-            }
-        }
+        renameItem.isEnabled = isOnline
         menu.addItem(.separator())
-        menu.addAction("Archive", "aere.menu.remote.page.archive") { [weak self] in
-            link.press({ .project(id: $0, .archive(project: project.id)) }) { problem in
-                if let problem { self?.onNotice?(problem) } else { self?.onCopied?("Archived on \(link.name)") }
-            }
+        let archiveItem = menu.addAction("Archive", "aere.menu.remote.page.archive") {
+            runProjectPress({ .project(id: $0, .archive(project: targetProject)) }, success: "Archived on \(link.name)")
         }
-        menu.addAction("Remove Project\u{2026}", "aere.menu.remote.page.remove") { [weak self] in
-            guard let self else { return }
+        archiveItem.isEnabled = isOnline
+        let removeItem = menu.addAction("Remove Project\u{2026}", "aere.menu.remote.page.remove") { [weak self] in
+            guard let self, isCurrent() else { return }
             ItemDeleteConfirm.ask("Remove \(project.name)? Its chats go from \(link.name).", identifier: "aere.remote.page.removeConfirm", deleteTitle: "Remove", at: self.nameButton) {
-                link.press({ .project(id: $0, .remove(project: project.id)) }) { problem in
-                    if let problem { self.onNotice?(problem) }
-                }
+                runProjectPress({ .project(id: $0, .remove(project: targetProject)) })
             }
         }
+        removeItem.isEnabled = isOnline
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: nameButton.bounds.maxY + 4), in: nameButton)
     }
 
@@ -535,6 +616,8 @@ final class RemoteProjectView: FlippedDrawnView {
     /// Nobody sees this page any more, though it keeps its place: this Mac is locked, asleep or another person's, or the window was put away
     /// while agents work on.
     func closeUp() {
+        openSettingsCard?.invalidate()
+        openSettingsCard = nil
         leaveMachines()
         refresh()
     }
@@ -857,6 +940,14 @@ final class RemoteProjectView: FlippedDrawnView {
             let uw = usageButton.isCompact ? AgentInkwellButton.compactWidth : usageButton.preferredWidth
             let x = chatRight - 14 - (buttonWidth == 0 ? 0 : buttonWidth + 8) - uw
             usageButton.frame = NSRect(x: x, y: 16, width: uw, height: 24)
+            buttonWidth = chatRight - 16 - x
+        }
+        let showNeedsYou = showsChat && !isAlone && !isNarrow && needsYouPill.count > 0
+        needsYouPill.isHidden = !showNeedsYou
+        if showNeedsYou {
+            let pw = needsYouPill.preferredWidth
+            let x = chatRight - 14 - (buttonWidth == 0 ? 0 : buttonWidth + 8) - pw
+            needsYouPill.frame = NSRect(x: x, y: 15, width: pw, height: 26)
             buttonWidth = chatRight - 16 - x
         }
         let room = max(40, chatRight - 56 - 20 - buttonWidth)

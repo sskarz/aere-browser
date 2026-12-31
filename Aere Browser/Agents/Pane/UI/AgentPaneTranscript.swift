@@ -53,32 +53,71 @@ class AgentPaneRowView: FlippedView {
     /// Where in the row something is.
     var wordsRect: NSRect { bounds }
 
-    /// Briefly pulses a soft highlight over this row after jumping from a reply quote chip (respects Reduce Motion).
+    /// Briefly pulses the `a9` ink-wash highlight (soft wash + 3pt left edge bar, ~1.9s) over this row after jumping from a reply tether (respects Reduce Motion).
     func pulseHighlight() {
         wantsLayer = true
         guard let layer else { return }
-        let overlay = CALayer()
+        layer.sublayers?.removeAll { $0.name == "aere.replyHighlightWash" || $0.name == "aere.replyHighlightEdge" }
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        overlay.backgroundColor = AereTheme.Swatch.accent.resolved(dark: dark).withAlphaComponent(dark ? 0.16 : 0.10).cgColor
-        overlay.cornerRadius = 10
-        overlay.frame = bounds.insetBy(dx: -4, dy: -2)
-        overlay.opacity = 1
-        layer.addSublayer(overlay)
+        let accent = AereTheme.Swatch.accent.resolved(dark: dark)
+
+        let wash = CALayer()
+        wash.name = "aere.replyHighlightWash"
+        wash.backgroundColor = accent.withAlphaComponent(dark ? 0.12 : 0.085).cgColor
+        wash.cornerRadius = 8
+        wash.frame = bounds.insetBy(dx: -8, dy: -4)
+        wash.opacity = 1
+        layer.insertSublayer(wash, at: 0)
+
+        let edge = CALayer()
+        edge.name = "aere.replyHighlightEdge"
+        edge.backgroundColor = accent.withAlphaComponent(dark ? 0.72 : 0.65).cgColor
+        edge.cornerRadius = 1.5
+        edge.frame = CGRect(x: -8, y: 2, width: 3, height: max(8, bounds.height - 4))
+        edge.opacity = 1
+        layer.addSublayer(edge)
+
         if AereTheme.reduceMotion {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.9) {
-                overlay.removeFromSuperlayer()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                wash.removeFromSuperlayer()
+                edge.removeFromSuperlayer()
             }
             return
         }
+
+        let curve = CAMediaTimingFunction(controlPoints: 0.22, 1, 0.36, 1)
         CATransaction.begin()
-        CATransaction.setCompletionBlock { overlay.removeFromSuperlayer() }
-        let anim = CAKeyframeAnimation(keyPath: "opacity")
-        anim.values = [0.0, 1.0, 1.0, 0.0]
-        anim.keyTimes = [0.0, 0.12, 0.55, 1.0]
-        anim.duration = 1.1
-        anim.isRemovedOnCompletion = true
-        overlay.add(anim, forKey: "aere.replyHighlight")
-        overlay.opacity = 0
+        CATransaction.setCompletionBlock {
+            wash.removeFromSuperlayer()
+            edge.removeFromSuperlayer()
+        }
+
+        let washOpacity = CAKeyframeAnimation(keyPath: "opacity")
+        washOpacity.values = [0.0, 1.0, 1.0, 0.0]
+        washOpacity.keyTimes = [0.0, 0.12, 0.58, 1.0]
+        washOpacity.duration = 1.9
+        washOpacity.timingFunction = curve
+        washOpacity.isRemovedOnCompletion = true
+        wash.add(washOpacity, forKey: "aere.replyHighlight")
+        wash.opacity = 0
+
+        let edgeOpacity = CAKeyframeAnimation(keyPath: "opacity")
+        edgeOpacity.values = [0.0, 1.0, 1.0, 0.0]
+        edgeOpacity.keyTimes = [0.0, 0.12, 0.58, 1.0]
+        edgeOpacity.duration = 1.9
+        edgeOpacity.timingFunction = curve
+        edgeOpacity.isRemovedOnCompletion = true
+
+        let edgeScale = CAKeyframeAnimation(keyPath: "transform.scale.y")
+        edgeScale.values = [0.3, 1.0, 1.0, 0.95]
+        edgeScale.keyTimes = [0.0, 0.12, 0.58, 1.0]
+        edgeScale.duration = 1.9
+        edgeScale.timingFunction = curve
+        edgeScale.isRemovedOnCompletion = true
+
+        edge.add(edgeOpacity, forKey: "aere.replyHighlightEdgeOpacity")
+        edge.add(edgeScale, forKey: "aere.replyHighlightEdgeScale")
+        edge.opacity = 0
         CATransaction.commit()
     }
 
@@ -101,13 +140,42 @@ class AgentPaneRowView: FlippedView {
 }
 
 
-/// Compact clickable quote chip shown above a sent user message bubble when it replies to an earlier message (`a6` Option A).
+/// Option A · Ink Tether (`a9`): quiet 1-line plain-text excerpt with a delicate hand-drawn curved ink connector
+/// sitting above a sent user message bubble. Frameless, zero `"Replying to <name>:"` boilerplate.
 final class AgentPaneQuoteChipView: FlippedDrawnView {
     let reply: AgentMessageReply
-    private let textLabel = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 11.5), swatch: .inkSecondary, selectable: false)
+    private let textLabel = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 12, weight: .medium), swatch: .inkSecondary, selectable: false)
     var onPress: (() -> Void)?
-    private var isHovering = false { didSet { if isHovering != oldValue { needsDisplay = true } } }
+    /// Whether the referenced message still exists and is reachable in the transcript (`false` renders the trimmed state).
+    var isTargetAvailable: Bool {
+        didSet {
+            guard isTargetAvailable != oldValue else { return }
+            if !isTargetAvailable { isHovering = false }
+            updateAccessibility()
+            applyText()
+            window?.invalidateCursorRects(for: self)
+            needsLayout = true
+            needsDisplay = true
+        }
+    }
+    /// Mirrors the tether horizontally for rare agent-originated replies aligned on the left edge.
+    var alignsLeft = false {
+        didSet {
+            guard alignsLeft != oldValue else { return }
+            needsLayout = true
+            needsDisplay = true
+        }
+    }
+    private var isHovering = false {
+        didSet {
+            guard isHovering != oldValue else { return }
+            applyText()
+            needsLayout = true
+            needsDisplay = true
+        }
+    }
     private var trackingArea: NSTrackingArea?
+    private let accessibilityID: String
     var style = AgentPaneStyle.side {
         didSet {
             guard style.scale != oldValue.scale else { return }
@@ -117,51 +185,98 @@ final class AgentPaneQuoteChipView: FlippedDrawnView {
         }
     }
 
+    private var brandLogo: AgentBrandLogo? { AgentBrandLogo.forAgent(reply.speaker) }
+    private var arrowSize: NSSize { NSSize(width: style.room(24), height: style.room(25)) }
+    private var markSide: CGFloat { style.room(13) }
+    private var trailingInset: CGFloat { style.room(16) }
+    private let hoverSlack: CGFloat = 2
+
     init(reply: AgentMessageReply, identifier: String) {
         self.reply = reply.sanitized()
+        self.accessibilityID = identifier
+        self.isTargetAvailable = self.reply.isNavigable
         super.init(frame: .zero)
         textLabel.maximumNumberOfLines = 1
         textLabel.lineBreakMode = .byTruncatingTail
         addSubview(textLabel)
-        let safe = self.reply
-        ScribbleLabels.identify(self, identifier, label: "Replying to \(safe.speaker): \(safe.excerpt)")
-        setAccessibilityElement(true)
-        setAccessibilityRole(safe.isNavigable ? .button : .group)
-        setAccessibilityHelp(safe.isNavigable ? "Jump to referenced message" : nil)
+        updateAccessibility()
         applyText()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
+    private func updateAccessibility() {
+        let speaker = reply.speaker.isEmpty ? "message" : reply.speaker
+        let label = isTargetAvailable
+            ? "Replying to \(speaker): \(reply.excerpt)"
+            : "Replying to \(speaker): \(reply.excerpt), trimmed"
+        ScribbleLabels.identify(self, accessibilityID, label: label)
+        setAccessibilityElement(true)
+        setAccessibilityRole(isTargetAvailable ? .button : .group)
+        setAccessibilityHelp(isTargetAvailable ? "Jump to referenced message" : nil)
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyText()
+        needsDisplay = true
+    }
+
     private func applyText() {
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
         let attr = NSMutableAttributedString()
-        let speaker = reply.speaker.isEmpty ? "Message" : reply.speaker
-        attr.append(NSAttributedString(string: speaker + "  ", attributes: [
-            .font: AereTheme.nsBodyFont(size: style.sized(11), weight: .semibold),
-            .foregroundColor: AereTheme.Swatch.ink.nsColor,
-        ]))
+        let color: NSColor = if !isTargetAvailable {
+            AereTheme.Swatch.inkFaint.resolved(dark: dark)
+        } else if isHovering {
+            AereTheme.Swatch.ink.resolved(dark: dark)
+        } else {
+            AereTheme.Swatch.inkSecondary.resolved(dark: dark)
+        }
         attr.append(NSAttributedString(string: reply.excerpt, attributes: [
-            .font: AereTheme.nsBodyFont(size: style.sized(11)),
-            .foregroundColor: AereTheme.Swatch.inkSecondary.nsColor,
+            .font: AereTheme.nsBodyFont(size: style.sized(12), weight: .medium),
+            .foregroundColor: color,
         ]))
+        if !isTargetAvailable {
+            let baseItalic = AereTheme.nsBodyFont(size: style.sized(11))
+            let italicFont = NSFontManager.shared.convert(baseItalic, toHaveTrait: .italicFontMask)
+            attr.append(NSAttributedString(string: " \u{00B7} trimmed", attributes: [
+                .font: italicFont,
+                .foregroundColor: AereTheme.Swatch.inkFaint.resolved(dark: dark).withAlphaComponent(0.78),
+            ]))
+        }
         textLabel.attributedStringValue = attr
     }
 
     func preferredWidth(maxWidth: CGFloat) -> CGFloat {
-        let natural = ceil(textLabel.attributedStringValue.size().width) + 20
-        return min(maxWidth, max(80, natural))
+        let markWidth = brandLogo == nil ? 0 : (markSide + 5.5)
+        let textWidth = ceil(textLabel.attributedStringValue.size().width) + 6
+        let natural = hoverSlack + trailingInset + arrowSize.width + 6 + markWidth + textWidth
+        let minimum = min(maxWidth, trailingInset + arrowSize.width + 24)
+        return min(maxWidth, max(minimum, natural))
     }
 
-    var preferredHeight: CGFloat { style.room(22) }
+    var preferredHeight: CGFloat { style.room(25) }
 
     override func layout() {
         super.layout()
-        textLabel.frame = NSRect(x: 11, y: floor((bounds.height - style.room(15)) / 2), width: max(0, bounds.width - 18), height: style.room(15))
+        let textH = ceil(textLabel.attributedStringValue.size().height)
+        let arrowW = arrowSize.width
+        let markW = brandLogo == nil ? 0 : (markSide + 5.5)
+        let shiftX: CGFloat = (isHovering && isTargetAvailable && !AereTheme.reduceMotion) ? (alignsLeft ? 2 : -2) : 0
+        let textY = max(0, bounds.height - style.room(9) - textH)
+        let availableTextW = max(0, bounds.width - hoverSlack - trailingInset - arrowW - 6 - markW)
+        if alignsLeft {
+            let x = trailingInset + arrowW + 6 + markW + shiftX
+            textLabel.frame = NSRect(x: x, y: textY, width: availableTextW, height: textH)
+        } else {
+            let x = max(hoverSlack, bounds.width - trailingInset - arrowW - 6 - availableTextW) + shiftX
+            textLabel.frame = NSRect(x: x, y: textY, width: availableTextW, height: textH)
+        }
     }
 
     override func resetCursorRects() {
         super.resetCursorRects()
-        if reply.isNavigable { addCursorRect(bounds, cursor: .pointingHand) }
+        if isTargetAvailable { addCursorRect(bounds, cursor: .pointingHand) }
     }
 
     override func updateTrackingAreas() {
@@ -169,15 +284,15 @@ final class AgentPaneQuoteChipView: FlippedDrawnView {
         refreshHoverArea(&trackingArea, active: .activeInActiveApp)
     }
 
-    override func mouseEntered(with event: NSEvent) { if reply.isNavigable { isHovering = true } }
+    override func mouseEntered(with event: NSEvent) { if isTargetAvailable { isHovering = true } }
     override func mouseExited(with event: NSEvent) { isHovering = false }
     override func mouseDown(with event: NSEvent) {}
     override func mouseUp(with event: NSEvent) {
-        if reply.isNavigable, bounds.contains(convert(event.locationInWindow, from: nil)) { onPress?() }
+        if isTargetAvailable, bounds.contains(convert(event.locationInWindow, from: nil)) { onPress?() }
     }
 
     override func accessibilityPerformPress() -> Bool {
-        guard reply.isNavigable else { return false }
+        guard isTargetAvailable else { return false }
         onPress?()
         return true
     }
@@ -185,15 +300,85 @@ final class AgentPaneQuoteChipView: FlippedDrawnView {
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        let radius = min(7, bounds.height / 2)
-        let bg = CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
-        ctx.addPath(bg)
-        ctx.setFillColor((isHovering ? AereTheme.Swatch.hover : AereTheme.Swatch.field).cgColor(dark: dark))
-        ctx.fillPath()
-        let bar = CGRect(x: 4, y: 4.5, width: 2, height: max(4, bounds.height - 9))
-        ctx.addPath(CGPath(roundedRect: bar, cornerWidth: 1, cornerHeight: 1, transform: nil))
-        ctx.setFillColor(AereTheme.Swatch.accent.cgColor(dark: dark))
-        ctx.fillPath()
+        let hoverLift: CGFloat = (isHovering && isTargetAvailable && !AereTheme.reduceMotion) ? -1.5 : 0
+        let shiftX: CGFloat = (isHovering && isTargetAvailable && !AereTheme.reduceMotion) ? (alignsLeft ? 2 : -2) : 0
+        let arrowW = arrowSize.width
+        let arrowH = arrowSize.height
+        let textH = ceil(textLabel.attributedStringValue.size().height)
+
+        // Agent brand mark beside the excerpt (grayscale & muted when trimmed).
+        if let logo = brandLogo {
+            let side = markSide
+            let markY = max(0, bounds.height - style.room(9) - (textH + side) / 2)
+            let markX: CGFloat = alignsLeft
+                ? trailingInset + arrowW + 6 + shiftX
+                : max(0, textLabel.frame.minX - side - 5.5)
+            let logoRect = CGRect(x: markX, y: markY, width: side, height: side)
+            if isTargetAvailable {
+                ctx.saveGState()
+                ctx.setAlpha(0.9)
+                logo.draw(in: logoRect, ctx: ctx, dark: dark)
+                ctx.restoreGState()
+            } else {
+                ctx.saveGState()
+                let seed = AereTheme.seed(for: "aere.logo.\(logo.rawValue)") &+ 3
+                ctx.addPath(logo.path(in: logoRect, seed: seed))
+                let faint = AereTheme.Swatch.inkFaint.cgColor(dark: dark)
+                ctx.setFillColor(faint.copy(alpha: 0.45) ?? faint)
+                ctx.fillPath(using: .evenOdd)
+                ctx.restoreGState()
+            }
+        }
+
+        // Delicate hand-drawn curved ink connector (`a9` Option A, viewBox 24x25).
+        let sx = arrowW / 24
+        let sy = arrowH / 25
+        let originX: CGFloat = alignsLeft ? trailingInset : bounds.width - trailingInset - arrowW
+        let originY: CGFloat = bounds.height - arrowH + hoverLift
+
+        ctx.saveGState()
+        ctx.translateBy(x: originX, y: originY)
+        if alignsLeft {
+            ctx.translateBy(x: arrowW, y: 0)
+            ctx.scaleBy(x: -1, y: 1)
+        }
+
+        let curve = CGMutablePath()
+        curve.move(to: CGPoint(x: 2.2 * sx, y: 7.2 * sy))
+        curve.addCurve(
+            to: CGPoint(x: 18.2 * sx, y: 23.6 * sy),
+            control1: CGPoint(x: 12.2 * sx, y: 6.5 * sy),
+            control2: CGPoint(x: 17.8 * sx, y: 9.6 * sy)
+        )
+        ctx.addPath(curve)
+        ctx.setLineWidth(1.65)
+        ctx.setLineCap(.round)
+
+        if isTargetAvailable {
+            let strokeBase = isHovering
+                ? AereTheme.Swatch.accent.cgColor(dark: dark)
+                : AereTheme.Swatch.inkSecondary.cgColor(dark: dark)
+            let lineAlpha: CGFloat = isHovering ? 1.0 : 0.62
+            ctx.setStrokeColor(strokeBase.copy(alpha: lineAlpha) ?? strokeBase)
+            ctx.strokePath()
+
+            let tip = CGMutablePath()
+            tip.move(to: CGPoint(x: 5.6 * sx, y: 4.4 * sy))
+            tip.addLine(to: CGPoint(x: 1.8 * sx, y: 7.3 * sy))
+            tip.addLine(to: CGPoint(x: 5.3 * sx, y: 10.2 * sy))
+            ctx.addPath(tip)
+            ctx.setLineWidth(1.5)
+            ctx.setLineCap(.round)
+            ctx.setLineJoin(.round)
+            let tipAlpha: CGFloat = isHovering ? 1.0 : 0.65
+            ctx.setStrokeColor(strokeBase.copy(alpha: tipAlpha) ?? strokeBase)
+            ctx.strokePath()
+        } else {
+            ctx.setStrokeColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark))
+            ctx.setLineDash(phase: 0, lengths: [2.5, 3.5])
+            ctx.strokePath()
+        }
+        ctx.restoreGState()
     }
 }
 
@@ -251,7 +436,13 @@ final class AgentPaneReplyHoverButton: ScribbleDrawnButton {
 final class AgentPaneUserRow: AgentPaneRowView {
     private let text = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 13.5))
     private let context = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 12.5), swatch: .inkSecondary, selectable: false)
-    private var quoteChip: AgentPaneQuoteChipView?
+    private(set) var quoteChip: AgentPaneQuoteChipView?
+    /// Exposed for unit tests to verify raw reply prefix stripping in the visible bubble.
+    var shownBubbleText: String { text.stringValue }
+    /// Referenced entry ID when an ink tether is shown on this row.
+    var replyTargetID: Int? { quoteChip?.reply.messageID }
+    /// Updates whether the referenced entry is currently present/visible in the transcript.
+    func setTargetAvailable(_ available: Bool) { quoteChip?.isTargetAvailable = available }
     private lazy var replyButton = AgentPaneReplyHoverButton(identifier: "aere.agentPane.replyButton.\(entry.id)")
     private var hoverArea: NSTrackingArea?
     private var isRowHovered = false {
@@ -287,14 +478,22 @@ final class AgentPaneUserRow: AgentPaneRowView {
         apply()
     }
 
+    private func displayResolution(for raw: String) -> (reply: AgentMessageReply?, body: String) {
+        if entry.hasWireEnvelope {
+            return AgentMessageReply.resolveForDisplay(text: raw, replyTo: entry.replyTo)
+        }
+        guard let safe = entry.replyTo?.sanitized() else { return (nil, raw) }
+        return (safe.excerpt.isEmpty ? nil : safe, raw)
+    }
+
     private var canReply: Bool {
         guard case .user(let msg, _) = entry.kind else { return false }
-        return !AgentMessageReply.clean(entry.replyTo?.displayText(from: msg) ?? msg).isEmpty
+        return !AgentMessageReply.clean(displayResolution(for: msg).body).isEmpty
     }
 
     @objc private func replyPressed() {
         guard case .user(let msg, _) = entry.kind else { return }
-        let body = entry.replyTo?.displayText(from: msg) ?? msg
+        let body = displayResolution(for: msg).body
         let excerpt = AgentMessageReply.clean(body)
         guard !excerpt.isEmpty else { return }
         let speaker = entry.from.flatMap { isForwarded ? nil : AgentPaneChat.plainSource($0) } ?? "You"
@@ -352,25 +551,27 @@ final class AgentPaneUserRow: AgentPaneRowView {
         // (Play-test 2026-12-29) Of one from another project the words alone, and who wrote under them: Aere's line above it is long, and
         // is there for the agent.
         let outsider = entry.from.flatMap(ProjectOutsider.init)
-        let rawFull = outsider == nil ? AgentPaneChat.sentText(message, from: entry.from) : message
-        let full = entry.replyTo?.displayText(from: rawFull) ?? rawFull
-        let sanitizedReply = entry.replyTo?.sanitized()
+        let resolved = displayResolution(for: message)
+        let full = outsider == nil ? AgentPaneChat.sentText(resolved.body, from: entry.from) : resolved.body
+        let sanitizedReply = resolved.reply
         if quoteChip?.reply != sanitizedReply {
             quoteChip?.removeFromSuperview()
             quoteChip = nil
             if let reply = sanitizedReply, !reply.excerpt.isEmpty {
                 let chip = AgentPaneQuoteChipView(reply: reply, identifier: "aere.agentPane.quote.\(entry.id)")
                 chip.style = style
+                chip.alignsLeft = isFromAgent
                 if reply.isNavigable {
                     chip.onPress = { [weak self] in
                         (self?.enclosingScrollView as? AgentPaneTranscriptView)?.scrollToAndHighlight(messageID: reply.messageID)
                     }
                 }
-                addSubview(chip)
+                addSubview(chip, positioned: .above, relativeTo: text)
                 quoteChip = chip
             }
         } else {
             quoteChip?.style = style
+            quoteChip?.alignsLeft = isFromAgent
         }
         // (2026-12-17) A long message (a pasted terminal output, a log) shows its first lines and "Show all".
         // (Perf) Folded once per text: `apply` runs again on every update and memory change.
@@ -450,11 +651,14 @@ final class AgentPaneUserRow: AgentPaneRowView {
         return AgentPaneFileChip.flow(files, width: width * style.bubbleFraction, alignRight: true, origin: .zero, apply: false) + 6
     }
 
+    private var tetherOverlap: CGFloat { style.room(5) }
+
     override func height(forWidth width: CGFloat) -> CGFloat {
         let tw = textWidth(width)
         var h = filesHeight(width)
-        if let quoteChip { h += quoteChip.preferredHeight + 5 }
-        if !text.stringValue.isEmpty {
+        let hasBubble = !text.stringValue.isEmpty
+        if let quoteChip { h += quoteChip.preferredHeight + (hasBubble ? -tetherOverlap : 4) }
+        if hasBubble {
             h += 2 * style.bubblePad.height + Self.textHeight(text, width: tw) + (isLong ? moreHeight : 0)
         }
         if !context.isHidden { h += contextGap + contextHeight }
@@ -475,11 +679,13 @@ final class AgentPaneUserRow: AgentPaneRowView {
                                            apply: true)
             y = h + 6
         }
+        let hasBubble = !text.stringValue.isEmpty
         if let quoteChip {
-            let qw = quoteChip.preferredWidth(maxWidth: width * style.bubbleFraction)
+            let maxTetherWidth = max(0, width - (isFromAgent ? 0 : min(28, width * 0.15)))
+            let qw = min(width, quoteChip.preferredWidth(maxWidth: maxTetherWidth))
             let qh = quoteChip.preferredHeight
-            quoteChip.frame = NSRect(x: isFromAgent ? 0 : width - qw, y: y, width: qw, height: qh)
-            y += qh + 5
+            quoteChip.frame = NSRect(x: isFromAgent ? 0 : max(0, width - qw), y: y, width: qw, height: qh)
+            y += qh + (hasBubble ? -tetherOverlap : 4)
         }
         let tw = textWidth(width)
         let th = Self.textHeight(text, width: tw)
@@ -2079,6 +2285,7 @@ final class AgentPaneTranscriptView: NSScrollView {
         namePickUps(in: entries)
         let arrived = notesChanged ? layOutNotes(entries, width: width, from: known) : []
         if notesChanged || stepsChanged || order.count != rows.count { joinSteps() }
+        syncReplyTargets()
         place()
         if follow { scrollToBottom() } else if let held { keep(held) }
         guard !isReloading else { return follow }
@@ -2183,6 +2390,18 @@ final class AgentPaneTranscriptView: NSScrollView {
         if hasPickUps { namePickUps(in: rows.map(\.entry)) }
         if hasNotes { _ = layOutNotes(rows.map(\.entry), width: width, from: rows.count) }
         joinSteps()
+        syncReplyTargets()
+    }
+
+    /// Marks ink tethers as trimmed (non-navigable) whenever their target entry is absent or hidden.
+    private func syncReplyTargets() {
+        var visibleIDs = Set<Int>()
+        for row in rows where !row.isHidden { visibleIDs.insert(row.entry.id) }
+        for case let userRow as AgentPaneUserRow in rows {
+            if let targetID = userRow.replyTargetID {
+                userRow.setTargetAvailable(targetID >= 0 && visibleIDs.contains(targetID))
+            }
+        }
     }
 
     /// Gives each "Codex picks up" line that is made its agents.

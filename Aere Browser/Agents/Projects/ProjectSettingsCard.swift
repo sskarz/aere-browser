@@ -37,7 +37,7 @@ final class ProjectSettingsCard: ProjectPanelCard {
             }
         }
 
-        fileprivate var icon: SettingsIcon {
+        var icon: SettingsIcon {
             switch self {
             case .general: .gear
             case .memory: .note
@@ -47,7 +47,7 @@ final class ProjectSettingsCard: ProjectPanelCard {
             }
         }
 
-        fileprivate var tile: AereTheme.Swatch {
+        var tile: AereTheme.Swatch {
             switch self {
             case .general, .memory: .settingsTileInk
             case .kit, .folders: .settingsTileBlue
@@ -56,7 +56,7 @@ final class ProjectSettingsCard: ProjectPanelCard {
         }
 
         /// A little more room above it.
-        fileprivate var startsGroup: Bool { self == .kit || self == .allowed }
+        var startsGroup: Bool { self == .kit || self == .allowed }
     }
 
     /// Where a person was, for when they come back.

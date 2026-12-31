@@ -81,7 +81,8 @@ nonisolated enum ExtensionPackage {
 
     /// Unpacks `source` into a new folder under `root`. On failure nothing is left behind. (M15b) A .crx must be
     /// validly signed, and with `expectedCRXID` (a store install) signed as that extension.
-    static func install(from source: URL, into root: URL, expectedCRXID: String? = nil) throws -> Unpacked {
+    static func install(from source: URL, into root: URL, expectedCRXID: String? = nil,
+                        offscreenSupport: ExtensionManifestNormalizer.NativeOffscreenSupport = ExtensionManifestNormalizer.defaultNativeOffscreenSupport) throws -> Unpacked {
         let fileManager = FileManager.default
         try fileManager.createDirectory(at: root, withIntermediateDirectories: true)
         let folderName = UUID().uuidString
@@ -113,7 +114,11 @@ nonisolated enum ExtensionPackage {
             }
             let base = try manifestFolder(in: destination)
             let manifest = try parsedManifest(at: base.appendingPathComponent("manifest.json"))
-            try ExtensionManifestNormalizer.normalize(folder: base, replaceExisting: true)
+            try ExtensionManifestNormalizer.normalize(
+                folder: base,
+                replaceExisting: true,
+                offscreenSupport: offscreenSupport
+            )
             try writeVerifiedID(crxID, in: base)
             let relative = base.standardizedFileURL.path == destination.standardizedFileURL.path
                 ? folderName : "\(folderName)/\(base.lastPathComponent)"

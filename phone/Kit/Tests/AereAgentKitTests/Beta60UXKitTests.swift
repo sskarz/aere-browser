@@ -37,8 +37,10 @@ final class Beta60UXKitTests: XCTestCase {
         let reply = AgentMessageReply(messageID: 1, speaker: "You", excerpt: "Hi")
         var withReply = RemoteEntry(id: 2, kind: "user", text: "Follow-up")
         withReply.replyTo = reply
+        withReply.hasReplyEnvelope = false
         let decodedEntry = try JSONDecoder().decode(RemoteEntry.self, from: JSONEncoder().encode(withReply))
         XCTAssertEqual(decodedEntry.replyTo, reply)
+        XCTAssertEqual(decodedEntry.hasReplyEnvelope, false)
 
         let chat = UUID(), project = UUID()
         let request = RemoteRequest.send(id: "r1", project: project, chat: chat, text: "Follow-up", replyTo: reply)
@@ -130,5 +132,144 @@ final class Beta60UXKitTests: XCTestCase {
         XCTAssertTrue(PermissionHistory.shouldFold(cancelled, with: allowed))
         XCTAssertFalse(PermissionHistory.shouldFold(cardItem, with: allowed))
         XCTAssertFalse(PermissionHistory.shouldFold(allowed, with: cardItem))
+    }
+
+    // MARK: - a9 Option A · Ink Tether (Markdown Stripping & Fallback Prefix Extraction)
+
+    func testReplyCleanStripsMarkdownNoiseIntoPlainText() {
+        let md = """
+        ### Already shipped & live
+        - **Mac Beta 60** (build `2130`) is live.
+        - *iPhone* _Beta 60_ with ~~old~~ [a9 design](https://example.com/a_(b)) and ![shot](https://example.com/x.png)
+        1. Keep `pages` tabs
+        - [x] Done task
+        > Quoted **note**
+        ```swift
+        let x = 1
+        ```
+        ---
+        Math stays: 2 * 3 * 4 and snake_case_name
+        """
+        let cleaned = AgentMessageReply.clean(md, limit: 320, maxBytes: 640)
+        XCTAssertFalse(cleaned.contains("###"))
+        XCTAssertFalse(cleaned.contains("**"))
+        XCTAssertFalse(cleaned.contains("`"))
+        XCTAssertFalse(cleaned.contains("~~"))
+        XCTAssertFalse(cleaned.contains("https://"))
+        XCTAssertFalse(cleaned.contains("- [x]"))
+        XCTAssertTrue(cleaned.contains("Already shipped & live"))
+        XCTAssertTrue(cleaned.contains("Mac Beta 60 (build 2130) is live."))
+        XCTAssertTrue(cleaned.contains("iPhone Beta 60 with old a9 design and shot"))
+        XCTAssertTrue(cleaned.contains("Keep pages tabs"))
+        XCTAssertTrue(cleaned.contains("Done task"))
+        XCTAssertTrue(cleaned.contains("Quoted note"))
+        XCTAssertTrue(cleaned.contains("let x = 1"))
+        XCTAssertTrue(cleaned.contains("2 * 3 * 4"))
+        XCTAssertTrue(cleaned.contains("snake_case_name"))
+    }
+
+    func testReplyInitPreservesPlainExcerptWithoutAlteringSpeakerOrReStripping() {
+        let cleaned = AgentMessageReply.clean("### Here's **where** `everything` stands")
+        let reply = AgentMessageReply(
+            messageID: 12,
+            speaker: "1. Thread",
+            excerpt: cleaned
+        )
+        XCTAssertEqual(reply.speaker, "1. Thread")
+        XCTAssertEqual(reply.excerpt, "Here's where everything stands")
+        XCTAssertEqual(reply.sanitized(), reply)
+        XCTAssertEqual(AgentMessageReply.clean("###   \n---\n```swift\n```"), "")
+
+        // Literal punctuation inside inline code spans (triple-backtick single-line span and table-row pipe) must survive.
+        XCTAssertEqual(AgentMessageReply.clean("```x``` is literal"), "x is literal")
+        XCTAssertEqual(AgentMessageReply.clean("| col | `a|b` |"), "col a|b")
+        XCTAssertEqual(AgentMessageReply.clean("| col | a\\|b |"), "col a|b")
+        XCTAssertEqual(AgentMessageReply.clean("Keep `**name**` and \\*hello\\* literal"), "Keep **name** and *hello* literal")
+        let codeAndEscapes = AgentMessageReply.clean("Keep `**name**` and \\*hello\\* literal")
+        let stored = AgentMessageReply(messageID: 13, speaker: "Codex", excerpt: codeAndEscapes)
+        XCTAssertEqual(stored.excerpt, "Keep **name** and *hello* literal")
+        XCTAssertEqual(stored.sanitized().sanitized(), stored, "repeated sanitization must be strictly idempotent")
+    }
+
+    func testResolveForDisplayRequiresTrustedProvenanceAndHandlesLegacyPrefixes() {
+        let rawWire = "Replying to Antigravity:\n> ### Already shipped **Beta 60**\n\nYes, keep going!"
+
+        // With trusted metadata whose excerpt is already Markdown-stripped (drift from raw wire text).
+        let meta = AgentMessageReply(messageID: 9, speaker: "Antigravity", excerpt: "Already shipped Beta 60")
+        let withMeta = AgentMessageReply.resolveForDisplay(text: rawWire, replyTo: meta)
+        XCTAssertEqual(withMeta.reply, meta)
+        XCTAssertEqual(withMeta.reply?.isNavigable, true)
+        XCTAssertEqual(withMeta.body, "Yes, keep going!")
+
+        // Without trusted metadata: NEVER strip or fabricate a trimmed tether, even if text matches wire grammar!
+        let ambiguous = "Replying to your question:\n> What changed?\n\nHere is my answer."
+        let withoutMeta = AgentMessageReply.resolveForDisplay(text: ambiguous, replyTo: nil)
+        XCTAssertNil(withoutMeta.reply)
+        XCTAssertEqual(withoutMeta.body, ambiguous)
+        XCTAssertEqual(AgentMessageReply.displayText(from: ambiguous, replyTo: nil), ambiguous)
+        XCTAssertEqual(AgentMessageReply.resolveForDisplay(text: rawWire, replyTo: nil).body, rawWire)
+
+        // Legacy quote-only reply whose raw excerpt becomes empty after Markdown stripping (`> ---`) STILL strips cleanly.
+        let ruleWire = "Replying to Codex:\n> ---\n\nThanks"
+        let ruleMeta = AgentMessageReply(messageID: 4, speaker: "Codex", excerpt: "---")
+        let ruleResolved = AgentMessageReply.resolveForDisplay(text: ruleWire, replyTo: ruleMeta)
+        XCTAssertEqual(ruleResolved.body, "Thanks")
+        XCTAssertEqual(ruleResolved.reply?.excerpt, "---")
+
+        let emptyMeta = AgentMessageReply(messageID: 4, speaker: "Codex", excerpt: "")
+        let emptyResolved = AgentMessageReply.resolveForDisplay(text: ruleWire, replyTo: emptyMeta)
+        XCTAssertEqual(emptyResolved.body, "Thanks")
+        XCTAssertEqual(emptyResolved.reply?.excerpt, "---")
+
+        // CRLF + multi-line quote block + empty body with trusted metadata.
+        let crlfOnly = "Replying to Claude Code:\r\n> Line **one**\r\n> Line `two`"
+        let crlfMeta = AgentMessageReply(messageID: 7, speaker: "Claude Code", excerpt: "Line one Line two")
+        let parsedCRLF = AgentMessageReply.resolveForDisplay(text: crlfOnly, replyTo: crlfMeta)
+        XCTAssertEqual(parsedCRLF.reply?.speaker, "Claude Code")
+        XCTAssertEqual(parsedCRLF.reply?.excerpt, "Line one Line two")
+        XCTAssertEqual(parsedCRLF.body, "")
+
+        // Agent-facing formattedMessage must only strip exact quotePrefix, never heuristics.
+        let heuristicLike = "Replying to Antigravity:\n> Already\n\nBody"
+        XCTAssertTrue(meta.formattedMessage(heuristicLike).hasSuffix(heuristicLike))
+
+        // Arbitrary non-truncated prefix AND literal user-typed ellipsis must NOT match trusted metadata.
+        let nonTruncated = AgentMessageReply(messageID: 9, speaker: "Antigravity", excerpt: "Already")
+        XCTAssertEqual(AgentMessageReply.resolveForDisplay(text: rawWire, replyTo: nonTruncated).body, rawWire)
+
+        let fridayReply = AgentMessageReply(messageID: 5, speaker: "Codex", excerpt: "Build status for Friday")
+        let typedEllipsis = "Replying to Codex:\n> Build status\u{2026}\n\nMy actual answer"
+        XCTAssertEqual(AgentMessageReply.resolveForDisplay(text: typedEllipsis, replyTo: fridayReply).body, typedEllipsis)
+        XCTAssertEqual(fridayReply.displayText(from: typedEllipsis), typedEllipsis)
+    }
+
+    func testMarkdownStrippingIsLinearOnPathologicalInputs() {
+        let manyBrackets = String(repeating: "[", count: 10_000) + "tail"
+        let manyStars = String(repeating: " *a", count: 10_000)
+        let start = Date()
+        let outBrackets = AgentMessageReply.clean(manyBrackets)
+        let outStars = AgentMessageReply.clean(manyStars)
+        let elapsed = Date().timeIntervalSince(start)
+        XCTAssertFalse(outBrackets.isEmpty)
+        XCTAssertFalse(outStars.isEmpty)
+        XCTAssertLessThan(elapsed, 1.0, "bounded linear scanner must finish pathological inputs quickly (took \(elapsed)s)")
+    }
+
+    func testResolveForDisplayLeavesOrdinaryUserTextUntouched() {
+        let samples = [
+            "Replying to your email from yesterday, I think we should ship Friday.",
+            "Replying to your question:\n> What changed?\n\nHere is my answer.",
+            "Replying to the list:\n- item 1\n- item 2",
+            "> Quoted markdown line\n\nMy normal reply",
+            "Please summarize this:\nReplying to Alice:\n> hi\n\nthanks",
+            "Replying to Alice:\n> hi\nno blank separator here",
+            "Replying to: no newline",
+            "Just a normal message.",
+        ]
+        for sample in samples {
+            let resolved = AgentMessageReply.resolveForDisplay(text: sample, replyTo: nil)
+            XCTAssertNil(resolved.reply, "Must not invent a tether for ordinary text: \(sample)")
+            XCTAssertEqual(resolved.body, sample, "Must never strip ordinary text: \(sample)")
+        }
     }
 }
