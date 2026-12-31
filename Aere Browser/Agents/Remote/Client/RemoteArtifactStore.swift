@@ -79,8 +79,9 @@ final class RemoteArtifactStore {
     private(set) var lastProblem: [UUID: String] = [:]
     /// Artifacts waiting to be retried automatically once the remote Mac reconnects.
     private var pendingInfo: Set<UUID> = []
-    /// Artifacts observed in at least one remote inventory snapshot, so a stale snapshot never evicts a newly created `.here` artifact.
-    private var seenInInventory: Set<UUID> = []
+    /// Artifacts observed in the latest remote inventory snapshot per project, so a lagging snapshot never evicts a newly created `.here` artifact
+    /// and removed never-fetched IDs never accumulate unboundedly.
+    private var seenInInventory: [UUID: Set<UUID>] = [:]
     private var wasConnected = false
     /// Own design change IDs so an echo from the host does not reload the active canvas.
     private var ownChanges: Set<UUID> = []
@@ -211,7 +212,7 @@ final class RemoteArtifactStore {
 
     func shelfModel(for project: UUID) -> ArtifactShelfModel {
         let list = items(for: project)
-        seenInInventory.formUnion(list.map(\.id))
+        seenInInventory[project] = Set(list.map(\.id))
         guard !list.isEmpty else { return ArtifactShelfModel(projectID: project) }
         return ArtifactShelfModel(projectID: project, items: list.map { entry in
             ArtifactListItem(
@@ -251,7 +252,13 @@ final class RemoteArtifactStore {
                 let reply = await self.performFetch(RemoteArtifactAsk(id), in: project)
                 guard (self.refreshGenerations[id] ?? 0) == generation else { return }
                 let hadPicture = reply.picture != nil
+                let wasGone = self.gone.contains(id)
+                let wasMissing = self.missing.contains(id)
                 self.ingest(reply, for: id, in: project, postChange: false)
+                // Always publish existence transitions (e.g. `.gone` or `.missing`), even when no thumbnail bytes arrived.
+                if wasGone != self.gone.contains(id) || wasMissing != self.missing.contains(id) {
+                    NotificationCenter.default.post(name: Self.changed, object: self, userInfo: ["artifact": id, "project": project])
+                }
                 if hadPicture, self.thumbCache.object(forKey: id as NSUUID) != nil {
                     NotificationCenter.default.post(name: Self.thumbnailsChanged, object: self, userInfo: ["artifact": id, "project": project])
                 }
@@ -278,9 +285,11 @@ final class RemoteArtifactStore {
             for key in keys { fileCache.removeObject(forKey: key) }
         }
         if clearPlace {
-            places[id] = nil
+            if let oldPlace = places.removeValue(forKey: id) {
+                seenInInventory[oldPlace]?.remove(id)
+                if seenInInventory[oldPlace]?.isEmpty == true { seenInInventory[oldPlace] = nil }
+            }
             pendingInfo.remove(id)
-            seenInInventory.remove(id)
         }
     }
 
@@ -590,14 +599,15 @@ final class RemoteArtifactStore {
 
     private func handleProjectChanged(_ project: UUID) {
         let liveIDs = Set(items(for: project).map(\.id))
-        seenInInventory.formUnion(liveIDs)
-        // Only evict artifacts that were previously present in the remote inventory and later disappeared;
+        let previouslySeen = seenInInventory[project] ?? []
+        // Only evict artifacts that were previously present in this project's remote inventory and later disappeared;
         // a newly created artifact fetched via `.here` may briefly be absent from a lagging snapshot.
         let stale = places.compactMap { id, place -> UUID? in
-            guard place == project, !liveIDs.contains(id), seenInInventory.contains(id),
+            guard place == project, !liveIDs.contains(id), previouslySeen.contains(id),
                   inFlightInfo[id] == nil, inFlightThumbs[id] == nil else { return nil }
             return id
         }
+        seenInInventory[project] = liveIDs.isEmpty ? nil : liveIDs
         for id in stale { evict(artifact: id) }
         NotificationCenter.default.post(name: Self.changed, object: self, userInfo: ["project": project])
     }

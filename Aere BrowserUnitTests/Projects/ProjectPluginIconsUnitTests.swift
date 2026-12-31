@@ -393,10 +393,92 @@ final class ProjectPluginIconsUnitTests: AereUnitTestCase {
         XCTAssertEqual(ProjectAgentItems.preferredPicture(favFace, over: webFace), webFace)
         XCTAssertEqual(ProjectAgentItems.preferredPicture(favFace, over: fileFace), fileFace)
 
-        // Calling icon() on rejected/nil rows triggers zero network fetches.
+        // Calling icon() on rejected/nil rows triggers zero network fetches (no fixed sleep).
         XCTAssertNil(ProjectPluginIcons.icon(AgentPluginRowWords.look(.server(aside), in: .claude, board).picture.logo))
         XCTAssertNil(ProjectPluginIcons.icon(AgentPluginRowWords.look(.server(customGmail), in: .claude, board).picture.logo))
-        try await Task.sleep(for: .milliseconds(30))
+        await Task.yield()
+        await Task.yield()
         XCTAssertTrue(requested.isEmpty, "rejected stdio rows must trigger zero outbound requests, got \(requested)")
+
+        // Custom remote server on an approved host uses only its endpoint's domain, never the name-based favicon fallback.
+        let mismatchedRemote = AgentToolsServer(name: "Gmail", target: "https://mcp.cloudflare.com/mcp", isRemote: true, scope: .everywhere)
+        XCTAssertEqual(AgentPluginRowWords.look(.server(mismatchedRemote), in: .claude, board).picture.logo,
+                       ProjectPluginIcons.faviconLogo(forDomain: "cloudflare.com"))
+    }
+
+    func testPeerIPValidationHardStreamCapAndRasterOnlyFaviconDecoding() throws {
+        // Connected peer IP checks accept only public IPv4/IPv6 addresses.
+        for pub in ["8.8.8.8", "142.250.190.46", "2607:f8b0:4005:805::200e"] {
+            XCTAssertTrue(ProjectPluginIcons.isPublicPeerAddress(pub), pub)
+        }
+        for priv in ["127.0.0.1", "10.0.0.1", "172.16.0.1", "192.168.1.1", "169.254.169.254", "::1", "fe80::1", "fc00::1", "::ffff:127.0.0.1", "not-an-ip"] {
+            XCTAssertFalse(ProjectPluginIcons.isPublicPeerAddress(priv), priv)
+        }
+
+        // Streaming buffer rejects oversized chunks BEFORE appending and ignores further chunks after failure.
+        let fetcher = ProjectPluginIcons.PinnedIconFetcher(limit: 10)
+        XCTAssertTrue(fetcher.appendChunk(Data(repeating: 1, count: 6)))
+        XCTAssertEqual(fetcher.bufferedByteCountForTests, 6)
+        XCTAssertFalse(fetcher.appendChunk(Data(repeating: 2, count: 5)), "must reject before exceeding limit")
+        XCTAssertTrue(fetcher.hasFailedForTests)
+        XCTAssertEqual(fetcher.bufferedByteCountForTests, 0, "buffer cleared on overflow")
+        XCTAssertFalse(fetcher.appendChunk(Data(repeating: 3, count: 1)), "must ignore chunks after failure")
+        XCTAssertEqual(fetcher.bufferedByteCountForTests, 0)
+
+        // Peer rejection clears buffered data and blocks further appends.
+        let peerFetcher = ProjectPluginIcons.PinnedIconFetcher(limit: 64)
+        XCTAssertTrue(peerFetcher.appendChunk(Data(repeating: 1, count: 8)))
+        XCTAssertFalse(peerFetcher.recordPeerAddresses(["127.0.0.1"]))
+        XCTAssertEqual(peerFetcher.bufferedByteCountForTests, 0)
+        XCTAssertFalse(peerFetcher.appendChunk(Data(repeating: 2, count: 1)))
+
+        // Favicons stay strictly on the bounded ImageIO raster path on both fresh and cached reads.
+        let vector = svg("<rect width=\"24\" height=\"24\" fill=\"#d00\"/>")
+        let raster = try png(64)
+        XCTAssertNil(ProjectPluginIcons.made(vector, allowSVG: false))
+        XCTAssertNotNil(ProjectPluginIcons.made(raster, allowSVG: false))
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("favicon-raster-\(UUID().uuidString)", isDirectory: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let svgFile = dir.appendingPathComponent("cached-svg")
+        try vector.write(to: svgFile, options: .atomic)
+        XCTAssertNil(ProjectPluginIcons.readCachedIcon(from: svgFile, allowSVG: false))
+        XCTAssertFalse(ProjectPluginIcons.writeCachedIcon(vector, to: dir.appendingPathComponent("out-svg"), allowSVG: false))
+        let pngFile = dir.appendingPathComponent("out-png")
+        XCTAssertTrue(ProjectPluginIcons.writeCachedIcon(raster, to: pngFile, allowSVG: false))
+        XCTAssertNotNil(ProjectPluginIcons.readCachedIcon(from: pngFile, allowSVG: false))
+    }
+
+    func testBundledOnlyAntigravityCatalogAndSlugPrecedence() {
+        let sha = String(repeating: "b", count: 64)
+        let bundledOnly = Data("""
+        {
+          "extensions": {
+            "com.google.antigravity": {
+              "bundles": [{"name": "workspace", "members": ["alias-entry", "gmail"]}]
+            }
+          },
+          "plugins": [
+            {
+              "name": "alias-entry",
+              "displayName": "Gmail",
+              "logo": "https://www.gstatic.com/antigravity/plugins/alias/logo.png",
+              "source": {"type": "archive", "url": "https://www.gstatic.com/antigravity/plugins/alias.zip", "sha256": "\(sha)"}
+            },
+            {
+              "name": "gmail",
+              "displayName": "Google Mail",
+              "logo": "https://www.gstatic.com/antigravity/plugins/gmail/logo.png",
+              "source": {"type": "archive", "url": "https://www.gstatic.com/antigravity/plugins/gmail.zip", "sha256": "\(sha)"}
+            }
+          ]
+        }
+        """.utf8)
+        let reading = ProjectPluginCatalog.antigravityReading(bundledOnly)
+        XCTAssertNotNil(reading, "valid bundled-only catalog must not be treated as corrupt")
+        XCTAssertEqual(reading?.list, [])
+        XCTAssertEqual(reading?.bundledLogos["gmail"], "https://www.gstatic.com/antigravity/plugins/gmail/logo.png", "canonical slug beats earlier display alias")
+        XCTAssertNil(ProjectPluginCatalog.antigravityReading(Data("not json".utf8)))
+        XCTAssertNil(ProjectPluginCatalog.antigravityReading(Data("{}".utf8)))
     }
 }

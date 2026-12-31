@@ -197,22 +197,39 @@ nonisolated enum ProjectPluginCatalog {
 
     /// Logos from Antigravity's bundled plugins (Gmail, Google Docs, etc.) that are excluded from installable
     /// marketplace listings because they share Antigravity's own sign-in/runtime, keyed by normalized name.
-    /// Validated strictly with `ProjectPluginIcons.isWeb`.
+    /// Canonical slug keys take precedence over display-name aliases. Validated strictly with `ProjectPluginIcons.isWeb`.
     static func antigravityBundledLogos(_ data: Data) -> [String: String] {
         guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return [:] }
         let more = (object["extensions"] as? [String: Any])?["com.google.antigravity"] as? [String: Any]
         let bundled = Set((more?["bundles"] as? [[String: Any]] ?? []).flatMap { $0["members"] as? [String] ?? [] })
         guard !bundled.isEmpty else { return [:] }
-        var logos: [String: String] = [:]
-        for plugin in object["plugins"] as? [[String: Any]] ?? [] {
+        let entries = (object["plugins"] as? [[String: Any]] ?? []).compactMap { plugin -> (slug: String, displayName: String?, logo: String)? in
             guard let name = plugin["name"] as? String, bundled.contains(name),
-                  let logo = words(plugin["logo"]), ProjectPluginIcons.isWeb(logo) else { continue }
-            for raw in [name, words(plugin["displayName"]) ?? ""] where !raw.isEmpty {
-                let key = ProjectPluginIcons.normalizedName(raw)
-                if !key.isEmpty, logos[key] == nil { logos[key] = logo }
-            }
+                  let logo = words(plugin["logo"]), ProjectPluginIcons.isWeb(logo) else { return nil }
+            return (name, words(plugin["displayName"]), logo)
+        }
+        var logos: [String: String] = [:]
+        // First pass: canonical slugs always win.
+        for entry in entries {
+            let slugKey = ProjectPluginIcons.normalizedName(entry.slug)
+            if !slugKey.isEmpty, logos[slugKey] == nil { logos[slugKey] = entry.logo }
+        }
+        // Second pass: display-name aliases only fill unoccupied keys.
+        for entry in entries {
+            guard let displayName = entry.displayName else { continue }
+            let displayKey = ProjectPluginIcons.normalizedName(displayName)
+            if !displayKey.isEmpty, logos[displayKey] == nil { logos[displayKey] = entry.logo }
         }
         return logos
+    }
+
+    /// Parses an Antigravity marketplace file into installable listings plus bundled-entry logos.
+    /// Returns `nil` only for invalid JSON or payloads missing a `plugins` array — a valid catalog containing
+    /// only bundled plugins succeeds with an empty `list` and its harvested `bundledLogos`.
+    static func antigravityReading(_ data: Data) -> ProjectMarketplace.Reading? {
+        guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              object["plugins"] is [[String: Any]] else { return nil }
+        return .init(list: antigravityFile(data), bundledLogos: antigravityBundledLogos(data))
     }
 
     /// A marketplace file, as Claude Code and Codex write them (`.claude-plugin/marketplace.json`,

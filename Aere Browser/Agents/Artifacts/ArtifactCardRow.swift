@@ -18,8 +18,8 @@ import SwiftUI
 final class ArtifactCardRow: AgentPaneRowView {
     var onAction: ((AgentPaneCard, String) -> Void)?
     /// Test hooks for remote artifact cards rendered outside a `RemoteChatView` hierarchy.
-    var remoteStoreOverride: RemoteArtifactStore? { didSet { if remoteStoreOverride !== oldValue { refreshedMissingID = nil; apply() } } }
-    var remoteProjectOverride: UUID? { didSet { if remoteProjectOverride != oldValue { refreshedMissingID = nil; apply() } } }
+    var remoteStoreOverride: RemoteArtifactStore? { didSet { if remoteStoreOverride !== oldValue { apply() } } }
+    var remoteProjectOverride: UUID? { didSet { if remoteProjectOverride != oldValue { apply() } } }
 
     static let maxWidth: CGFloat = 520
     static let cardHeight: CGFloat = 88
@@ -40,8 +40,22 @@ final class ArtifactCardRow: AgentPaneRowView {
     private var picture: NSImage?
     private var pictureData: Data?
     private var pictureRect = NSRect.zero
-    /// Artifact ID for which a one-shot background `fetchInfo` refresh was already started when absent from cached remote inventory.
-    private var refreshedMissingID: UUID?
+    private struct ArtifactIdentity: Equatable {
+        var isRemote: Bool
+        var store: ObjectIdentifier?
+        var project: UUID?
+        var artifact: UUID?
+    }
+    private struct RefreshKey: Equatable {
+        var store: ObjectIdentifier
+        var project: UUID
+        var artifact: UUID
+    }
+    private var lastIdentity: ArtifactIdentity?
+    private var sawRemoteItem = false
+    /// Key for which a background `fetchInfo` refresh was already started when absent from cached remote inventory.
+    private var refreshedMissingKey: RefreshKey?
+    private var pendingRefreshTask: Task<Void, Never>?
 
     /// "making", "saved", "updated", "refused" or "deleted".
     private(set) var look = ""
@@ -91,10 +105,7 @@ final class ArtifactCardRow: AgentPaneRowView {
     override func update(_ entry: AgentPaneEntry) {
         let old = card
         super.update(entry)
-        if old != card {
-            refreshedMissingID = nil
-            apply()
-        }
+        if old != card { apply() }
     }
 
     override func restyle() {
@@ -126,6 +137,8 @@ final class ArtifactCardRow: AgentPaneRowView {
         if let noteArtifact, noteArtifact != id { return }
         if let noteProject, let activeRemoteProject, noteProject != activeRemoteProject { return }
         guard noteArtifact != nil || noteProject != nil else { return }
+        // Explicit host artifact-change events revalidate even if a prior eviction cleared cached state.
+        if noteArtifact == id { refreshedMissingKey = nil }
         apply()
     }
 
@@ -134,8 +147,24 @@ final class ArtifactCardRow: AgentPaneRowView {
         let remote = isRemoteCard
         let store = remote ? activeRemoteStore : nil
         let remoteProject = remote ? activeRemoteProject : nil
+        let identity = ArtifactIdentity(isRemote: remote, store: store.map(ObjectIdentifier.init), project: remoteProject, artifact: shown.artifact)
+        if identity != lastIdentity {
+            lastIdentity = identity
+            lastTitle = nil
+            sawRemoteItem = false
+            refreshedMissingKey = nil
+            pendingRefreshTask?.cancel()
+            pendingRefreshTask = nil
+        }
         let remoteItem = remote ? shown.artifact.flatMap { store?.item($0, in: remoteProject) } : nil
         let remoteInfo = remote ? shown.artifact.flatMap { store?.remoteInfo($0) } : nil
+        if remoteItem != nil {
+            sawRemoteItem = true
+        } else if sawRemoteItem, remoteInfo == nil {
+            // Artifact was previously in inventory and is now absent/evicted: allow revalidation.
+            sawRemoteItem = false
+            refreshedMissingKey = nil
+        }
         let live = remote ? nil : AereArtifacts.artifact(shown.artifact)
         // Remote cards never consult local `AereArtifacts.isGone`: show deleted only when the remote host confirms `.gone`.
         let isGone: Bool = {
@@ -149,15 +178,28 @@ final class ArtifactCardRow: AgentPaneRowView {
             lastTitle = name
         }
         let title = shown.state == .refused ? shown.title : lastTitle ?? shown.title
-        // Trigger a single background refresh when a newly created remote artifact is absent from cached inventory.
+        // Trigger a scoped background refresh when a newly created or evicted remote artifact is absent from cached inventory.
         if remote, !isGone, shown.state != .refused, let id = shown.artifact, let store, let remoteProject,
            remoteItem == nil, remoteInfo == nil, !store.isMissing(id), store.isConnected,
-           !store.isInfoInFlight(id), refreshedMissingID != id {
-            refreshedMissingID = id
-            Task { @MainActor [weak self, weak store] in
-                guard let store else { return }
-                _ = await store.fetchInfo(id, in: remoteProject, force: true)
-                guard self != nil else { return }
+           !store.isInfoInFlight(id) {
+            let key = RefreshKey(store: ObjectIdentifier(store), project: remoteProject, artifact: id)
+            if refreshedMissingKey != key {
+                refreshedMissingKey = key
+                pendingRefreshTask?.cancel()
+                pendingRefreshTask = Task { @MainActor [weak self, weak store] in
+                    guard !Task.isCancelled, let self, let store else { return }
+                    guard self.activeRemoteStore === store,
+                          self.activeRemoteProject == remoteProject,
+                          self.artifactCard?.artifact == id,
+                          self.artifactCard?.state != .refused,
+                          !store.isGone(id),
+                          !store.isMissing(id),
+                          store.item(id, in: remoteProject) == nil,
+                          store.remoteInfo(id) == nil,
+                          !store.isInfoInFlight(id) else { return }
+                    _ = await store.fetchInfo(id, in: remoteProject, force: true)
+                    if self.refreshedMissingKey == key { self.pendingRefreshTask = nil }
+                }
             }
         }
         look = isGone ? "deleted" : shown.state.rawValue

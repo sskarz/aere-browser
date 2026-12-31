@@ -605,4 +605,73 @@ final class RemoteArtifactStoreUnitTests: AereUnitTestCase {
         XCTAssertNil(store.remoteInfo(artifactID))
         XCTAssertFalse(store.isGone(artifactID))
     }
+
+    func testThumbnailFetchPublishingGoneUpdatesCardRowAndEvictionRevalidates() async throws {
+        let store = RemoteArtifactStore(machine: machine, machineName: "Mac mini")
+        let id = UUID()
+        var currentItems = [RemoteArtifactItem(id: id, number: 10, title: "Board", kind: "design", version: 1, by: "t3", chat: UUID(), changed: Date(), picture: 5)]
+        var fetchCalls = 0
+        store.itemsOverride = { [project] target in target == project ? currentItems : [] }
+        store.fetchOverride = { ask, _ in
+            guard ask.artifact == id, ask.part == nil else { return RemoteArtifact(.missing) }
+            fetchCalls += 1
+            return RemoteArtifact(.gone)
+        }
+
+        var wire = RemoteEntry(id: 10, kind: "card", text: "Artifact")
+        wire.card = #"{"id":"\#(UUID().uuidString)","kind":{"artifact":{"_0":{"artifact":"\#(id.uuidString)","by":"t3","handle":"a10","isFromThread":false,"isStorageFull":false,"kind":"design","note":"","state":"saved","title":"Board","version":1}}}}"#
+        let row = ArtifactCardRow(entry: RemoteIn.entry(wire))
+        let deleted = expectation(forNotification: RemoteArtifactStore.changed, object: store) { note in
+            (note.userInfo?["artifact"] as? UUID) == id && store.isGone(id)
+        }
+        row.remoteProjectOverride = project
+        row.remoteStoreOverride = store
+        await fulfillment(of: [deleted], timeout: 3)
+        XCTAssertEqual(row.look, "deleted")
+        XCTAssertEqual(fetchCalls, 1)
+
+        // Reuse row for a brand-new artifact without metadata: old title must not bleed through, and two rows
+        // scheduled for the same missing artifact must deduplicate to a single fetch.
+        let id2 = UUID()
+        currentItems = []
+        fetchCalls = 0
+        store.fetchOverride = { ask, _ in
+            guard ask.artifact == id2, ask.part == nil else { return RemoteArtifact(.missing) }
+            fetchCalls += 1
+            var reply = RemoteArtifact(.here)
+            reply.title = "Fresh Board"
+            reply.kind = "design"
+            reply.version = 1
+            reply.file = ArtifactDesign.file
+            reply.view = ArtifactRules.viewFile
+            return reply
+        }
+        var wire2 = RemoteEntry(id: 11, kind: "card", text: "Artifact")
+        wire2.card = #"{"id":"\#(UUID().uuidString)","kind":{"artifact":{"_0":{"artifact":"\#(id2.uuidString)","by":"t3","handle":"a11","isFromThread":false,"isStorageFull":false,"kind":"design","note":"","state":"saved","title":"Second Card","version":1}}}}"#
+        let entry2 = RemoteIn.entry(wire2)
+        let loaded = expectation(forNotification: RemoteArtifactStore.changed, object: store) { note in
+            (note.userInfo?["artifact"] as? UUID) == id2 && store.remoteInfo(id2)?.title == "Fresh Board"
+        }
+        let row2 = ArtifactCardRow(entry: entry2)
+        row.update(entry2)
+        row2.remoteProjectOverride = project
+        row2.remoteStoreOverride = store
+        await fulfillment(of: [loaded], timeout: 3)
+        XCTAssertEqual(fetchCalls, 1, "concurrently scheduled rows must deduplicate via store.isInfoInFlight")
+        XCTAssertEqual(row.look, "saved")
+        XCTAssertTrue(row.texts.contains("Fresh Board"))
+        XCTAssertFalse(row.texts.joined(separator: " ").contains("Board was deleted"))
+
+        // After appearing in inventory and being evicted, the row automatically revalidates without waiting for another event.
+        currentItems = [RemoteArtifactItem(id: id2, number: 11, title: "Fresh Board", kind: "design", version: 1, by: "t3", chat: UUID(), changed: Date(), picture: 0)]
+        store.handleProjectChangedForTests(project)
+        currentItems = []
+        let revalidated = expectation(forNotification: RemoteArtifactStore.changed, object: store) { note in
+            (note.userInfo?["artifact"] as? UUID) == id2 && store.remoteInfo(id2)?.title == "Fresh Board"
+        }
+        store.handleProjectChangedForTests(project)
+        XCTAssertNil(store.remoteInfo(id2), "evicted immediately when removed from inventory after prior presence")
+        await fulfillment(of: [revalidated], timeout: 3)
+        XCTAssertEqual(fetchCalls, 2)
+    }
 }

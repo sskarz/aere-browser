@@ -448,34 +448,37 @@ enum ProjectPluginIcons {
     }
 
     private static func read(_ logo: String) async -> Icon? {
-        guard isWeb(logo) || isFaviconWeb(logo) else {
+        let isFavicon = isFaviconWeb(logo)
+        guard isWeb(logo) || isFavicon else {
             return await AgentToolsFiles.offMain {
                 let url = URL(fileURLWithPath: logo)
                 guard let size = try? url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]), size.isRegularFile == true, size.fileSize ?? .max <= maxBytes else { return nil }
-                return (try? Data(contentsOf: url)).flatMap(made)
+                return (try? Data(contentsOf: url)).flatMap { made($0, allowSVG: true) }
             }
         }
+        let allowSVG = !isFavicon
         let file = await AgentToolsFiles.offMain { cacheFile(logo) }
-        if let file, let icon = await AgentToolsFiles.offMain({ readCachedIcon(from: file) }) { return icon }
+        if let file, let icon = await AgentToolsFiles.offMain({ readCachedIcon(from: file, allowSVG: allowSVG) }) { return icon }
         guard let url = URL(string: logo), let data = try? await fetch(url) else { return nil }
         return await AgentToolsFiles.offMain {
-            guard let icon = made(data) else { return nil }
+            guard let icon = made(data, allowSVG: allowSVG) else { return nil }
             if let file {
-                writeCachedIcon(data, to: file)
+                writeCachedIcon(data, to: file, allowSVG: allowSVG)
             }
             return icon
         }
     }
 
-    /// Reads a cached marketplace icon from `file`, dropping expired entries and renewing recency on valid hits.
-    nonisolated static func readCachedIcon(from file: URL, maxAge: TimeInterval = maxDiskAge, now: Date = Date()) -> Icon? {
+    /// Reads a cached marketplace or favicon icon from `file`, dropping expired entries and renewing recency on valid hits.
+    /// Pass `allowSVG: false` for favicons so cached bytes are restricted to the bounded ImageIO raster decoder.
+    nonisolated static func readCachedIcon(from file: URL, maxAge: TimeInterval = maxDiskAge, now: Date = Date(), allowSVG: Bool = true) -> Icon? {
         guard let values = try? file.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .contentModificationDateKey]),
               values.isRegularFile == true, (values.fileSize ?? .max) <= maxBytes else { return nil }
         if let modified = values.contentModificationDate, now.timeIntervalSince(modified) > maxAge {
             try? FileManager.default.removeItem(at: file)
             return nil
         }
-        guard let data = try? Data(contentsOf: file), let icon = made(data) else { return nil }
+        guard let data = try? Data(contentsOf: file), let icon = made(data, allowSVG: allowSVG) else { return nil }
         try? FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: file.path)
         return icon
     }
@@ -483,8 +486,8 @@ enum ProjectPluginIcons {
     /// Writes validated icon bytes atomically to `file` and enforces aggregate disk cache budgets.
     @discardableResult
     nonisolated static func writeCachedIcon(_ data: Data, to file: URL, maxFiles: Int = maxDiskFiles, maxTotalBytes: Int = maxDiskBytes,
-                                            maxAge: TimeInterval = maxDiskAge, now: Date = Date()) -> Bool {
-        guard data.count <= maxBytes, made(data) != nil else { return false }
+                                            maxAge: TimeInterval = maxDiskAge, now: Date = Date(), allowSVG: Bool = true) -> Bool {
+        guard data.count <= maxBytes, made(data, allowSVG: allowSVG) != nil else { return false }
         let dir = file.deletingLastPathComponent()
         do {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -535,6 +538,14 @@ enum ProjectPluginIcons {
         return URLSession(configuration: configuration)
     }()
 
+    /// True only when a connected peer IP literal classifies as a public IPv4 or IPv6 address.
+    nonisolated static func isPublicPeerAddress(_ address: String) -> Bool {
+        let trimmed = address.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        guard let parsed = LinkSafety.parseAddress(trimmed) else { return false }
+        if case .refused = LinkSafety.classify(parsed) { return false }
+        return true
+    }
+
     /// True only when a favicon request or redirect hop uses HTTPS on an exact host in `faviconRedirectHosts`,
     /// with no userinfo, no explicit port, and passing `LinkSafety` and `FilterListManager.isAllowedURL`.
     nonisolated static func isPermittedFaviconRedirect(_ url: URL) -> Bool {
@@ -547,9 +558,17 @@ enum ProjectPluginIcons {
         return true
     }
 
-    /// Cookie-free, HTTPS-only favicon fetcher enforcing `faviconRedirectHosts`, public IP checks,
-    /// redirect cap, HTTP 200, and byte limit on every single hop.
-    nonisolated private final class PinnedIconFetcher: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    /// Resolves `host` off the main actor via `LinkSafety.resolvesToPublicAddresses` (known DNS-rebinding window noted in `LinkSafety.swift`),
+    /// complemented by verifying `URLSessionTaskMetrics.remoteAddress` in `didFinishCollecting` before returning any bytes.
+    nonisolated static func resolvesToPublicFaviconHost(_ url: URL) -> Bool {
+        guard isPermittedFaviconRedirect(url), let host = url.host?.lowercased() else { return false }
+        return LinkSafety.resolvesToPublicAddresses(host)
+    }
+
+    /// Cookie-free, HTTPS-only favicon fetcher enforcing `faviconRedirectHosts`, pre-flight DNS public-address check,
+    /// connected peer IP verification in `didFinishCollecting` (per `LinkSafety.swift`), redirect cap, HTTP 200, and a strict
+    /// pre-append streaming byte limit on every hop.
+    nonisolated final class PinnedIconFetcher: NSObject, URLSessionDataDelegate, @unchecked Sendable {
         private let limit: Int
         private let maxRedirects: Int
         private let lock = NSLock()
@@ -564,8 +583,41 @@ enum ProjectPluginIcons {
             self.maxRedirects = maxRedirects
         }
 
+        var bufferedByteCountForTests: Int { lock.withLock { data.count } }
+        var hasFailedForTests: Bool { lock.withLock { failure != nil } }
+
+        /// Appends `chunk` only if no prior error occurred and `data.count + chunk.count <= limit` (checked before appending).
+        @discardableResult
+        func appendChunk(_ chunk: Data) -> Bool {
+            lock.withLock {
+                if failure != nil { return false }
+                if chunk.count > limit - data.count {
+                    failure = URLError(.dataLengthExceedsMaximum)
+                    data.removeAll(keepingCapacity: false)
+                    return false
+                }
+                data.append(chunk)
+                return true
+            }
+        }
+
+        /// Rejects any transaction whose reported peer IP is not public.
+        func recordPeerAddresses(_ addresses: [String]) -> Bool {
+            lock.withLock {
+                guard failure == nil else { return false }
+                for address in addresses where !ProjectPluginIcons.isPublicPeerAddress(address) {
+                    failure = URLError(.badURL)
+                    data.removeAll(keepingCapacity: false)
+                    return false
+                }
+                return true
+            }
+        }
+
         func run(_ request: URLRequest, session: URLSession) async throws -> Data {
             guard let url = request.url, ProjectPluginIcons.isPermittedFaviconRedirect(url) else { throw URLError(.unsupportedURL) }
+            let publicHost = await AgentToolsFiles.offMain { ProjectPluginIcons.resolvesToPublicFaviconHost(url) }
+            guard publicHost else { throw URLError(.badURL) }
             return try await withCheckedThrowingContinuation { continuation in
                 lock.withLock { self.continuation = continuation }
                 let task = session.dataTask(with: request)
@@ -578,15 +630,20 @@ enum ProjectPluginIcons {
                         willPerformHTTPRedirection response: HTTPURLResponse,
                         newRequest request: URLRequest,
                         completionHandler: @escaping (URLRequest?) -> Void) {
-            let allowed = lock.withLock { () -> Bool in
+            let candidate: URL? = lock.withLock {
+                guard failure == nil else { return nil }
                 redirects += 1
                 guard redirects <= maxRedirects, let target = request.url, ProjectPluginIcons.isPermittedFaviconRedirect(target) else {
                     failure = URLError(.badURL)
-                    return false
+                    return nil
                 }
-                return true
+                return target
             }
-            guard allowed else {
+            guard let candidate, ProjectPluginIcons.resolvesToPublicFaviconHost(candidate) else {
+                lock.withLock {
+                    if failure == nil { failure = URLError(.badURL) }
+                    data.removeAll(keepingCapacity: false)
+                }
                 completionHandler(nil)
                 task.cancel()
                 return
@@ -600,28 +657,35 @@ enum ProjectPluginIcons {
                         completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
             guard let http = response as? HTTPURLResponse, let url = http.url, ProjectPluginIcons.isPermittedFaviconRedirect(url),
                   http.statusCode == 200, http.expectedContentLength <= Int64(limit) else {
-                lock.withLock { failure = URLError(.badServerResponse) }
+                lock.withLock {
+                    if failure == nil { failure = URLError(.badServerResponse) }
+                    data.removeAll(keepingCapacity: false)
+                }
                 return completionHandler(.cancel)
             }
-            lock.withLock { statusCode = http.statusCode }
-            completionHandler(.allow)
+            let accepted = lock.withLock { () -> Bool in
+                guard failure == nil else { return false }
+                statusCode = http.statusCode
+                return true
+            }
+            completionHandler(accepted ? .allow : .cancel)
         }
 
         func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive chunk: Data) {
-            let over = lock.withLock { () -> Bool in
-                data.append(chunk)
-                if data.count > limit {
-                    failure = URLError(.dataLengthExceedsMaximum)
-                    return true
-                }
-                return false
-            }
-            if over { dataTask.cancel() }
+            if !appendChunk(chunk) { dataTask.cancel() }
+        }
+
+        func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
+            let peers = metrics.transactionMetrics.compactMap(\.remoteAddress)
+            _ = recordPeerAddresses(peers)
         }
 
         func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
             let outcome: (CheckedContinuation<Data, Error>?, Result<Data, Error>) = lock.withLock {
-                defer { continuation = nil }
+                defer {
+                    continuation = nil
+                    data.removeAll(keepingCapacity: false)
+                }
                 if let failure { return (continuation, .failure(failure)) }
                 if let error { return (continuation, .failure(error)) }
                 guard statusCode == 200, !data.isEmpty else { return (continuation, .failure(URLError(.badServerResponse))) }
@@ -662,7 +726,8 @@ enum ProjectPluginIcons {
     // MARK: Making it small
 
     /// The picture in `data`, no larger than it is ever drawn.
-    nonisolated static func made(_ data: Data) -> Icon? {
+    /// Pass `allowSVG: false` for favicons so untrusted responses and cached bytes stay strictly on the bounded ImageIO raster path.
+    nonisolated static func made(_ data: Data, allowSVG: Bool = true) -> Icon? {
         guard let context = makeContext() else { return nil }
         let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: side * 2,
                                         kCGImageSourceCreateThumbnailWithTransform: true]
@@ -675,8 +740,8 @@ enum ProjectPluginIcons {
                   let place = fittedRect(CGSize(width: image.width, height: image.height)) else { return nil }
             context.draw(image, in: place)
         } else {
-            // (Drawings: ImageIO doesn't read them. Nothing else is tried.)
-            guard String(decoding: data.prefix(4096), as: UTF8.self).contains("<svg"), let image = NSImage(data: data), image.isValid,
+            // (Drawings: ImageIO doesn't read them. Never entered for favicons.)
+            guard allowSVG, String(decoding: data.prefix(4096), as: UTF8.self).contains("<svg"), let image = NSImage(data: data), image.isValid,
                   let place = fittedRect(image.size) else { return nil }
             NSGraphicsContext.saveGraphicsState()
             NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
