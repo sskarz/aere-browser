@@ -708,7 +708,8 @@ final class TabRowView: ScribbleDrawnView, SidebarRenamableRow {
         apply(title: state.displayTitle, host: state.displayHost, loading: state.isLoading,
               crashed: state.isCrashed, hibernated: state.isHibernated)
         favicon = state.shownIcon
-        applySound(audible: state.isAudible, muted: state.isAudioMuted)
+        let isListening = ListenToPage.shared.speakingTabID == tab.id
+        applySound(audible: state.isAudible || isListening, muted: state.isAudioMuted)
         rawTitle = state.title
         updateUnreadBadge()
         currentURL = state.url
@@ -1422,7 +1423,8 @@ final class FavoriteTileView: ScribbleDrawnView, SidebarDraggable {
             self.favicon = state.shownIcon
             self.setAccessibilityLabel(title)
             self.toolTip = title
-            if self.muteButton.showSound(audible: state.isAudible, muted: state.isAudioMuted) { self.needsLayout = true }
+            let isListening = ListenToPage.shared.speakingTabID == self.tab.id
+            if self.muteButton.showSound(audible: state.isAudible || isListening, muted: state.isAudioMuted) { self.needsLayout = true }
             self.updateAccessibilityValue()
             // (2026-12-10) The count in the page's own title (not a tidied override), none in incognito.
             let count = self.tab.profile.isIncognito ? nil : UnreadCount.parse(title: state.title)
@@ -1437,7 +1439,8 @@ final class FavoriteTileView: ScribbleDrawnView, SidebarDraggable {
     /// "selected", "unread N" and "playing sound" / "muted" for VoiceOver (the tile is read as one button; its menu mutes).
     private func updateAccessibilityValue() {
         let unread = unreadBadge.text.isEmpty ? nil : "unread \(unreadBadge.text)"
-        let sound = tab.state.isAudioMuted ? "muted" : (tab.state.isAudible ? "playing sound" : nil)
+        let isListening = ListenToPage.shared.speakingTabID == tab.id
+        let sound = tab.state.isAudioMuted ? "muted" : (tab.state.isAudible || isListening ? "playing sound" : nil)
         let value = [isSelected ? "selected" : nil, unread, sound].compactMap { $0 }.joined(separator: ", ")
         if accessibilityValue() as? String != value { setAccessibilityValue(value) }
     }

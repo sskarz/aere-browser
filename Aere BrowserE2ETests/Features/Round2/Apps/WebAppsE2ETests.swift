@@ -510,6 +510,7 @@ final class WebAppsE2ETests: AereE2ETestCase {
             let rep = try XCTUnwrap(NSBitmapImageRep(data: after))
             let (r, g, b) = srgb(driver.srgbColor(in: rep, x: rep.pixelsWide / 2, y: rep.pixelsHigh / 2))
             XCTAssertTrue(g > 150 && r < 60 && b < 90, "The chosen green icon (\(r),\(g),\(b))")
+            XCTAssertNotNil(manage.rows.first { $0.id == app.id }?.iconView.image, "Row icon updates after async decode")
         }
 
         scenario("Show in Finder is recorded, never performed") {

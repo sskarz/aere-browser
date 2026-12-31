@@ -55,9 +55,6 @@ More decisions, row by row: [playtest/results.md](playtest/results.md) ("DECIDED
 - Passkeys: Apple's approval, asked for on 2026-12-09 ([roadmap.md](roadmap.md), "Requesting the passkey entitlement"). Settings says they don't work yet.
 
 **Engineering, checked in the code on 2026-12-24**
-- `PasswordHealth.healthMark` keeps an unsalted hash of a login's id in the defaults. Make it an HMAC with a key in the Keychain.
-- `WebAppCenter.iconImage(of:)` and `chooseIconFile()` read and decode pictures on the main thread.
-- Listen to Page: no speaker mark on the tab's row, though `speakingTabID` is there for it, and it looks for a closed tab every 0.25 s.
 - Text typed in a field inside a frame from another site can't be read, so it can be lost when the tab sleeps.
 - Tidy Titles and Tidy Tabs were never checked with titles that aren't English.
 - Noted on 2026-12-10, not looked at since: some agent tests keep a web view alive at teardown, so its data store stays "in use" until the test host exits; agents get only part of the text of YouTube, Amazon and Reddit pages ([m18-agent-monitor.md](features/m18-agent-monitor.md), "Real sites").

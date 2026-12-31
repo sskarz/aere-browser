@@ -62,7 +62,8 @@ final class ListenToPage {
     @ObservationIgnored private var generation = 0
     /// An utterance was handed to the synthesizer and has neither finished nor been stopped.
     @ObservationIgnored private var utteranceInFlight = false
-    @ObservationIgnored private var watchTimer: Timer?
+    @ObservationIgnored private var closeToken: UUID?
+    @ObservationIgnored private var windowCloseObserver: NSObjectProtocol?
     @ObservationIgnored private var muteLoop: ObservationLoop?
     @ObservationIgnored private var lastMuted = false
     /// The voice chosen per language (primary subtag).
@@ -122,7 +123,7 @@ final class ListenToPage {
         index = 0
         plan = nil
         showPlayer(in: browser)
-        watch(tab)
+        watch(tab, in: browser)
         mainThread += ContinuousClock.now - began
         let language = self.language
         let pageTitle = tab.state.title
@@ -247,8 +248,10 @@ final class ListenToPage {
         generation += 1
         if utteranceInFlight || status != .idle { synthesizer.stop() }
         utteranceInFlight = false
-        watchTimer?.invalidate()
-        watchTimer = nil
+        tab?.unwatchClose(closeToken)
+        closeToken = nil
+        if let windowCloseObserver { NotificationCenter.default.removeObserver(windowCloseObserver) }
+        windowCloseObserver = nil
         muteLoop?.cancel()
         muteLoop = nil
         player?.removeFromSuperview()
@@ -323,7 +326,7 @@ final class ListenToPage {
         return components.string
     }
 
-    private func watch(_ tab: WebKitTab) {
+    private func watch(_ tab: WebKitTab, in browser: BrowserWindowController) {
         lastMuted = tab.state.isAudioMuted
         isPausedByMute = lastMuted
         muteLoop = ObservationLoop { [weak self, weak tab] in
@@ -331,13 +334,31 @@ final class ListenToPage {
             let muted = tab.state.isAudioMuted
             Task { @MainActor [weak self] in self?.muteChanged(muted, for: tab) }
         }
-        // The engine has no tab-closed callback: a cheap check four times a second, only while a session exists.
-        watchTimer = Timer.scheduledTimer(withTimeInterval: Self.watchInterval, repeats: true) { _ in
-            MainActor.assumeIsolated { ListenToPage.shared.checkStillThere() }
+        closeToken = tab.watchClose { [weak self, weak tab] in
+            guard let self, let tab, tab === self.tab else { return }
+            self.stop(.tabClosed)
         }
+        if let window = browser.window {
+            windowCloseObserver = NotificationCenter.default.addObserver(
+                forName: NSWindow.willCloseNotification,
+                object: window,
+                queue: .main
+            ) { [weak self, weak browser] _ in
+                MainActor.assumeIsolated {
+                    guard let self, let browser else { return }
+                    self.browserWindowWillClose(browser)
+                }
+            }
+        }
+        if tab.isClosed { stop(.tabClosed) }
     }
 
-    static let watchInterval: TimeInterval = 0.25
+    /// Called by `BrowserWindowController.windowWillClose(_:)` and `NSWindow.willCloseNotification`: stops the session
+    /// immediately when its window closes (no polling timer).
+    func browserWindowWillClose(_ browser: BrowserWindowController) {
+        guard browser === self.browser, speakingTabID != nil else { return }
+        stop(.windowClosed)
+    }
 
     private func muteChanged(_ muted: Bool, for tab: WebKitTab) {
         guard tab === self.tab, muted != lastMuted else { return }
@@ -370,8 +391,8 @@ final class ListenToPage {
         player.place()
     }
 
-    /// The watch timer and the mute observation exist (tests: both are gone once a session ends).
-    var isWatching: Bool { watchTimer != nil || muteLoop != nil }
+    /// Event-driven lifecycle observers exist (tests: all are gone once a session ends, and no polling timer is used).
+    var isWatching: Bool { closeToken != nil || windowCloseObserver != nil || muteLoop != nil }
 
     // MARK: Player
 

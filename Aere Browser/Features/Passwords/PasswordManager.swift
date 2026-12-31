@@ -328,7 +328,7 @@ final class PasswordManager {
             case .gone: return fail(.gone)
             case .failed: return fail(.failed)
             }
-            if password.isEmpty { moveHealthMark(from: login.id, to: key, profileID: profileID) }
+            if password.isEmpty { await moveHealthMark(from: login.id, to: key, profileID: profileID) }
             record("edited \(origin)")
         } else {
             switch await backend.add(profileID: profileID, origin: origin, username: username, password: password) {
