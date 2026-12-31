@@ -211,6 +211,7 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
             MainActor.assumeIsolated {
                 guard let self, let link = self.link, sender == ObjectIdentifier(link) else { return }
                 for row in self.transcript.cardRows { row.refreshQuestionArtifact() }
+                self.refreshActiveQuestionArtifact()
             }
         })
         for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
@@ -1379,8 +1380,11 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
 
     private func refreshCard() {
         guard let state = shown?.state, let ask = state.ask, isOn else { return setCard(nil) }
-        // The same question keeps its card: the person may be in the middle of it.
-        guard card?.request.id != ask.id else { return }
+        // The same question keeps its card (draft, picks, expansion state); refresh only its linked artifact chip.
+        if card?.request.id == ask.id {
+            refreshActiveQuestionArtifact()
+            return
+        }
         let request = RemoteIn.ask(ask), id = ask.id
         let new: AgentPanePermissionCard
         if let change = request.question?.change {
@@ -1621,6 +1625,14 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
 
     private func questionArtifact(for question: AgentChatQuestion) -> AgentQuestionArtifact? {
         AgentQuestionReferences.linkedArtifact(for: question, in: questionArtifactCandidates(), fallbackID: sameTurnArtifactID())
+    }
+
+    private func refreshActiveQuestionArtifact() {
+        guard let active = card as? AgentPaneQuestionCard,
+              let ask = shown?.state.ask,
+              let question = ask.question,
+              active.request.id == ask.id else { return }
+        active.setLinkedArtifact(questionArtifact(for: question))
     }
 
     private func questionThreadTitle() -> String? {

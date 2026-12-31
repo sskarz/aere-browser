@@ -50,8 +50,8 @@ final class AgentPaneQuestionCard: AgentPanePermissionCard {
     private(set) var marked: Int?
     /// Answered: it only stands here until the form's next question comes (`AgentPaneController.showPermissionCard`).
     var isSettled = false
-    /// Option A linked artifact (nil when the question names none).
-    let linkedArtifact: AgentQuestionArtifact?
+    /// Option A linked artifact (nil when the question names none). Updated in place if host inventory changes.
+    private(set) var linkedArtifact: AgentQuestionArtifact?
     /// Origin thread title for the bottom footer bar (nil outside a thread / when omitted).
     let threadTitle: String?
     /// Clamp/expand state for verbose multi-line question text.
@@ -346,6 +346,24 @@ final class AgentPaneQuestionCard: AgentPanePermissionCard {
         guard isQuestionTruncated else { return }
         clampState.toggle()
         moreButton.apply(clampState)
+        needsLayout = true
+        superview?.needsLayout = true
+        onHeightChange?()
+    }
+
+    /// Updates the Option A artifact chip in place without disturbing picks, draft text, or expansion state.
+    func setLinkedArtifact(_ artifact: AgentQuestionArtifact?) {
+        guard artifact != linkedArtifact else { return }
+        linkedArtifact = artifact
+        artifactRow?.removeFromSuperview()
+        artifactRow = nil
+        if let artifact {
+            let row = AgentQuestionArtifactRow(artifact: artifact)
+            row.scale = style.scale
+            row.onOpen = { [weak self] id in self?.onOpenArtifact?(id) }
+            document.addSubview(row)
+            artifactRow = row
+        }
         needsLayout = true
         superview?.needsLayout = true
         onHeightChange?()

@@ -101,7 +101,8 @@ struct AskScreen: View {
                 if let change = shown.question?.change {
                     ChangeAskView(change: change, isOff: isOff, phase: phase, fits: fits, yes: approve, no: { answer(AgentChatQuestion.skipID, nil, as: AgentChatQuestion.skipID) })
                 } else if let question = shown.question {
-                    let linked = AgentQuestionReferences.linkedArtifact(for: question, in: link.artifacts(of: project))
+                    let fallbackID = AgentQuestionReferences.sameTurnArtifactID(in: link.chats[chat]?.entries ?? [])
+                    let linked = AgentQuestionReferences.linkedArtifact(for: question, in: link.artifacts(of: project), fallbackID: fallbackID)
                     QuestionView(question: question, options: shown.options, isOff: isOff, phase: phase, fits: fits,
                                  linkedArtifact: linked, threadTitle: questionThreadTitle,
                                  kept: link.answer(to: shown, in: chat), keep: { link.setAnswer(.init(picked: $0, words: $1), to: shown, in: chat) },

@@ -135,40 +135,64 @@ nonisolated public enum AgentQuestionReferences {
         return replace(urlPattern, in: withoutInline, with: " ")
     }
 
-    /// Strips CommonMark fenced code blocks (backtick or tilde, length >= 3, including unclosed fences to EOF)
-    /// and indented code blocks (lines starting with 4+ spaces or a tab after a blank line / start of text).
+    /// Strips CommonMark fenced code blocks (backtick or tilde, length >= 3, including unclosed fences to EOF
+    /// and fences nested inside blockquotes) and indented code blocks (4+ spaces or a tab after a blank line / start of container).
     private static func stripCodeBlocks(_ text: String) -> String {
         let lines = text.components(separatedBy: "\n")
         var output: [String] = []
         output.reserveCapacity(lines.count)
+        var openFenceDepth: Int?
         var openFenceChar: Character?
         var openFenceCount = 0
         var previousLineWasBlank = true
         var inIndentedCode = false
+        var lastQuoteDepth = 0
 
         for line in lines {
-            if let fenceChar = openFenceChar {
-                let trimmed = line.drop(while: { $0 == " " })
-                let leadingSpaces = line.prefix(while: { $0 == " " }).count
-                let runCount = trimmed.prefix(while: { $0 == fenceChar }).count
-                let rest = trimmed.dropFirst(runCount)
-                if leadingSpaces <= 3 && runCount >= openFenceCount && rest.allSatisfy({ $0 == " " || $0 == "\t" }) {
+            let (quoteDepth, content) = stripBlockquotePrefix(line)
+
+            if let fenceDepth = openFenceDepth, let fenceChar = openFenceChar {
+                if quoteDepth < fenceDepth {
+                    // Exiting the containing blockquote ends any fenced code block inside it.
+                    openFenceDepth = nil
                     openFenceChar = nil
                     openFenceCount = 0
+                    previousLineWasBlank = true
+                    inIndentedCode = false
+                } else {
+                    let leadingSpaces = content.prefix(while: { $0 == " " }).count
+                    let trimmed = content.dropFirst(leadingSpaces)
+                    let runCount = trimmed.prefix(while: { $0 == fenceChar }).count
+                    let rest = trimmed.dropFirst(runCount)
+                    if leadingSpaces <= 3 && runCount >= openFenceCount && rest.allSatisfy({ $0 == " " || $0 == "\t" }) {
+                        openFenceDepth = nil
+                        openFenceChar = nil
+                        openFenceCount = 0
+                    }
+                    output.append(" ")
+                    previousLineWasBlank = true
+                    inIndentedCode = false
+                    lastQuoteDepth = quoteDepth
+                    continue
                 }
-                output.append(" ")
-                previousLineWasBlank = true
-                inIndentedCode = false
-                continue
             }
 
-            let leadingSpaces = line.prefix(while: { $0 == " " }).count
-            let afterSpaces = line.dropFirst(leadingSpaces)
+            if quoteDepth != lastQuoteDepth {
+                inIndentedCode = false
+                if quoteDepth > lastQuoteDepth {
+                    previousLineWasBlank = true
+                }
+                lastQuoteDepth = quoteDepth
+            }
+
+            let leadingSpaces = content.prefix(while: { $0 == " " }).count
+            let afterSpaces = content.dropFirst(leadingSpaces)
             if leadingSpaces <= 3, let first = afterSpaces.first, first == "`" || first == "~" {
                 let runCount = afterSpaces.prefix(while: { $0 == first }).count
                 let info = afterSpaces.dropFirst(runCount)
                 let validFence = runCount >= 3 && (first != "`" || !info.contains("`"))
                 if validFence {
+                    openFenceDepth = quoteDepth
                     openFenceChar = first
                     openFenceCount = runCount
                     output.append(" ")
@@ -178,14 +202,14 @@ nonisolated public enum AgentQuestionReferences {
                 }
             }
 
-            let isBlank = line.allSatisfy({ $0 == " " || $0 == "\t" })
+            let isBlank = content.allSatisfy({ $0 == " " || $0 == "\t" })
             if isBlank {
                 output.append("")
                 previousLineWasBlank = true
                 continue
             }
 
-            let isIndented = line.hasPrefix("\t") || leadingSpaces >= 4
+            let isIndented = content.hasPrefix("\t") || leadingSpaces >= 4
             if isIndented && (previousLineWasBlank || inIndentedCode) {
                 output.append(" ")
                 inIndentedCode = true
@@ -195,9 +219,28 @@ nonisolated public enum AgentQuestionReferences {
 
             inIndentedCode = false
             previousLineWasBlank = false
-            output.append(line)
+            output.append(content)
         }
         return output.joined(separator: "\n")
+    }
+
+    /// Strips leading CommonMark blockquote markers (`>` with optional 0-3 leading spaces and 1 optional space after `>`).
+    private static func stripBlockquotePrefix(_ line: String) -> (depth: Int, content: String) {
+        var rest = Substring(line)
+        var depth = 0
+        while true {
+            let leadingSpaces = rest.prefix(while: { $0 == " " }).count
+            guard leadingSpaces <= 3 else { break }
+            let afterSpaces = rest.dropFirst(leadingSpaces)
+            guard afterSpaces.first == ">" else { break }
+            depth += 1
+            var afterMarker = afterSpaces.dropFirst()
+            if afterMarker.first == " " || afterMarker.first == "\t" {
+                afterMarker = afterMarker.dropFirst()
+            }
+            rest = afterMarker
+        }
+        return (depth, String(rest))
     }
 
     /// Delimiter-aware pass removing CommonMark multi-backtick code spans (e.g. `` ``foo ` a2`` ``)

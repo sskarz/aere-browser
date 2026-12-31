@@ -71,7 +71,8 @@ private struct NeedCard: View {
     private var newest: RemoteAsk? { link.chats[need.id]?.state.ask }
     private var linkedArtifact: AgentQuestionArtifact? {
         guard let question = ask?.question else { return nil }
-        return AgentQuestionReferences.linkedArtifact(for: question, in: link.artifacts(of: need.projectID))
+        let fallbackID = AgentQuestionReferences.sameTurnArtifactID(in: link.chats[need.id]?.entries ?? [])
+        return AgentQuestionReferences.linkedArtifact(for: question, in: link.artifacts(of: need.projectID), fallbackID: fallbackID)
     }
     private var threadFooterTitle: String? {
         guard need.isQuestion, ask?.question != nil else { return nil }

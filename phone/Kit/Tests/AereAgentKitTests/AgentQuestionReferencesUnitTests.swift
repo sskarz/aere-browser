@@ -62,6 +62,24 @@ final class AgentQuestionReferencesUnitTests: XCTestCase {
         // Unclosed fenced code block hides trailing handles.
         let unclosedFence = AgentChatQuestion(text: "Fix this?\n```swift\nlet v = a2", options: [.init(label: "Fix")])
         XCTAssertNil(AgentQuestionReferences.linkedArtifact(for: unclosedFence, in: all))
+
+        // Fenced code blocks nested inside blockquotes must NOT match matching inventory handles.
+        let quotedFence = AgentChatQuestion(text: "Is this right?\n> ```swift\n> let x = a2\n> ```", options: [.init(label: "Yes")])
+        XCTAssertNil(AgentQuestionReferences.linkedArtifact(for: quotedFence, in: all))
+
+        // Nested blockquote tilde fence must NOT match matching inventory handles.
+        let nestedQuotedFence = AgentChatQuestion(text: "Check:\n> > ~~~\n> > a3\n> > ~~~", options: [.init(label: "Yes")])
+        XCTAssertNil(AgentQuestionReferences.linkedArtifact(for: nestedQuotedFence, in: all))
+
+        // Quoted indented code block after a blank quoted line must NOT match.
+        let quotedIndented = AgentChatQuestion(text: "Check snippet:\n>\n>     let v = a2", options: [.init(label: "Yes")])
+        XCTAssertNil(AgentQuestionReferences.linkedArtifact(for: quotedIndented, in: all))
+
+        // Quoted prose outside the fence still matches, and exiting a blockquote closes an unclosed quoted fence.
+        let quotedProseAfterFence = AgentChatQuestion(text: "> ```\n> a1\n> ```\n> Check a2?", options: [.init(label: "Yes")])
+        XCTAssertEqual(AgentQuestionReferences.linkedArtifact(for: quotedProseAfterFence, in: all), a2)
+        let unclosedQuotedFence = AgentChatQuestion(text: "> ```\n> a1\nCan you review a2?", options: [.init(label: "Yes")])
+        XCTAssertEqual(AgentQuestionReferences.linkedArtifact(for: unclosedQuotedFence, in: all), a2)
     }
 
     func testLinkedArtifactMatchesExistingAndIgnoresMissing() {

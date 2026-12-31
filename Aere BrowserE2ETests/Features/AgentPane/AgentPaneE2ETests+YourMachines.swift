@@ -302,6 +302,72 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(remoteThread.needsLayout)
     }
 
+    /// Reverse arrival order: when the remote artifact inventory arrives or deletes an artifact AFTER the live question card
+    /// is already shown, the card updates its chip in place while preserving draft text and card identity.
+    func testARemoteQuestionCardUpdatesChipWhenInventoryArrivesAndRemoves() async throws {
+        let storage = FileManager.default.temporaryDirectory.appendingPathComponent("aere-remote-q-rev-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: storage, withIntermediateDirectories: true)
+        AereArtifacts.resetForTests()
+        AereArtifacts.storageOverride = storage
+        AgentPanePermissionCard.answerGuardDelay = 0
+        addTeardownBlock { @MainActor in
+            AgentPanePermissionCard.answerGuardDelay = 0.5
+            AereArtifacts.resetForTests()
+            AereArtifacts.storageOverride = nil
+            try? FileManager.default.removeItem(at: storage)
+        }
+        AereArtifacts.load(for: try browser.workspace)
+        await AereArtifacts.waitUntilLoaded()
+
+        let (_, controller, window, space, _, _) = try await machinesRig()
+        let started = await ProjectMCPTools.startThread(.claude, task: "[question] pick a library", in: space, byCoordinator: nil,
+                                                        owner: controller.agentPaneController)
+        guard case .success(let threadStarted) = started else { return XCTFail("thread didn't start: \(started)") }
+        let thread = threadStarted.chat
+        _ = await waitUntil(timeout: 8) { thread.pendingPermission?.question != nil }
+
+        let (machine, link) = try await addMachine()
+        controller.openRemoteProject(space, on: machine.id, thread: thread.projectKey)
+        window.layoutIfNeeded()
+        let remoteThread = controller.remotePage.thread
+        _ = await waitUntil(timeout: 5) { remoteThread.card is AgentPaneQuestionCard }
+        let card = try XCTUnwrap(remoteThread.card as? AgentPaneQuestionCard)
+        XCTAssertNil(card.artifactRow, "no artifact yet when question arrives first")
+
+        // Populate draft text on the live card before the inventory arrives.
+        card.otherField?.stringValue = "Keep my draft"
+
+        // Now create and save the same-turn artifact after the question card is already live.
+        let maker = try XCTUnwrap(ArtifactMCPTools.maker(of: thread))
+        let page = try await AereArtifacts.create(
+            title: "Late library notes",
+            kind: .page,
+            summary: "",
+            payload: ArtifactFiles.payload(content: "<!doctype html><h1>Late</h1>", kind: .page),
+            by: maker
+        )
+        ArtifactCardTicket(thread, tool: "create_artifact", arguments: ["title": page.title],
+                           card: ArtifactCard(state: .making, title: page.title, kind: page.kind))
+            .saved(page, version: 1, isUpdate: false, note: "")
+
+        let synced = await waitUntil(timeout: 5) {
+            (link.artifacts[space] ?? []).contains(where: { $0.id == page.id }) && card.artifactRow?.artifact.id == page.id
+        }
+        XCTAssertTrue(synced, "live card gained artifact chip when inventory arrived later")
+        XCTAssertTrue(remoteThread.card === card, "updated in place without replacing the live card")
+        XCTAssertEqual(card.otherField?.stringValue, "Keep my draft", "draft text preserved across chip arrival")
+
+        // Delete the artifact while the question card stays live.
+        AereArtifacts.hidden.insert(page.id)
+        NotificationCenter.default.post(name: AereArtifacts.changed, object: page.id)
+        let removed = await waitUntil(timeout: 5) {
+            !(link.artifacts[space] ?? []).contains(where: { $0.id == page.id }) && card.artifactRow == nil
+        }
+        XCTAssertTrue(removed, "live card removed stale artifact chip on deletion")
+        XCTAssertTrue(remoteThread.card === card, "updated in place on deletion")
+        XCTAssertEqual(card.otherField?.stringValue, "Keep my draft", "draft text preserved across chip removal")
+    }
+
     /// A turn that ended while nobody looked waits on both Macs until the person looks at it on one of them. A connection
     /// that comes back by itself is nobody looking.
     func testAFinishedTurnIsSeenFromTheOtherMac() async throws {
