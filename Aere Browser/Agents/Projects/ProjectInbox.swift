@@ -777,24 +777,32 @@ enum ProjectInbox {
         }
     }
 
-    /// Best-effort problem detection strictly for legacy string-only lines migrated from older files
-    /// (scans all `" Outcome: "` boundaries for a real `) failed.` / `) is stuck.` header so a thread
-    /// title containing `" Outcome: "` still classifies accurately).
+    /// Best-effort problem detection strictly for legacy string-only lines migrated from older files.
+    /// Skips `" Outcome: "` inside a thread title, and stops at the first recognized valid note header
+    /// (problem or non-problem) so outcome text can never turn a successful report into a failure.
     private static func isLegacyProblemLine(_ line: String) -> Bool {
         guard line.hasPrefix("- ") else { return false }
-        let problemSuffixes = [
-            ") failed.",
-            ") failed. It is waiting for the person to answer a question.",
-            ") is stuck.",
-            ") is stuck. It is waiting for the person to answer a question.",
+        let problemSuffixes = [") failed.", ") is stuck."]
+        let nonProblemSuffixes = [
+            ") reported.",
+            ") ended its turn.",
+            ") finished its turn without a report.",
+            ") ended its turn without a report; a command it started still runs in the background.",
+            ") ended its turn without a report; a command it started still runs in the background was stopped before it ended.",
+            ") showed its plan and the person declined it; it waits for the person.",
+            ") ended with changes nobody committed, kept in its copy.",
         ]
+        let waitingSuffix = " It is waiting for the person to answer a question."
         var searchStart = line.startIndex
         while let range = line.range(of: " Outcome: ", range: searchStart..<line.endIndex) {
-            let head = line[..<range.lowerBound]
+            let rawHead = line[..<range.lowerBound]
+            let head = rawHead.hasSuffix(waitingSuffix) ? rawHead.dropLast(waitingSuffix.count) : rawHead
             if problemSuffixes.contains(where: { head.hasSuffix($0) }) { return true }
+            if nonProblemSuffixes.contains(where: { head.hasSuffix($0) }) { return false }
             searchStart = range.upperBound
         }
-        return problemSuffixes.contains(where: { line.hasSuffix($0) })
+        let tail = line.hasSuffix(waitingSuffix) ? line.dropLast(waitingSuffix.count) : line[...]
+        return problemSuffixes.contains(where: { tail.hasSuffix($0) })
     }
 
     private static func noNotesWait(_ project: UUID) {

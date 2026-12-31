@@ -573,6 +573,29 @@ final class ProjectNoteLineUnitTests: AereUnitTestCase {
         ProjectInbox.loadNow()
         XCTAssertTrue(ProjectInbox.pendingHasProblem(in: legacyFailID), "legacy problem state survives structured save and reload")
 
+        // Mixed legacy batch: a successful report whose outcome contains `") failed. Outcome: "` must not inherit
+        // `isProblem` once the actual failed thread is deleted.
+        let legacyMixedID = UUID()
+        let legacyMixedSaved = ProjectInbox.Saved(
+            projectID: legacyMixedID,
+            notes: [
+                ProjectInbox.noteLine(thread: "t9 · Build Outcome: macOS", agent: "Codex", what: "failed", waits: false, outcome: "Exit 1"),
+                ProjectInbox.noteLine(thread: "t2 · Build", agent: "Codex", what: "reported", waits: false,
+                                      outcome: "Old attempt (worker) failed. Outcome: retry passed"),
+            ],
+            noteEntries: nil,
+            reports: [],
+            hasProblem: true
+        )
+        try encoder.encode(legacyMixedSaved).write(to: temp.appendingPathComponent("\(legacyMixedID.uuidString).json"))
+        ProjectSpaces.resetForTests()
+        ProjectInbox.loadNow()
+        XCTAssertTrue(ProjectInbox.pendingHasProblem(in: legacyMixedID))
+        ProjectInbox.forget(thread: UUID(), label: "t9", in: legacyMixedID)
+        XCTAssertEqual(ProjectInbox.waitingNotes(in: legacyMixedID).count, 1)
+        XCTAssertFalse(ProjectInbox.pendingHasProblem(in: legacyMixedID),
+                       "successful report with ') failed. Outcome: ' in outcome text must not keep problem flag")
+
         // Duplicate & clipped outcomes survive restart with persisted report IDs; rereading never drops the older one.
         let dupProject = AereProjects.create(name: "Dup", icon: .stamp(.star, .ink), folders: [], coordinator: nil, profileID: UUID())
         defer { if AereProjects.project(dupProject.id) != nil { AereProjects.delete(dupProject.id) } }
