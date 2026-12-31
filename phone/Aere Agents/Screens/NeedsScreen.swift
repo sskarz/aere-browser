@@ -67,7 +67,6 @@ private struct NeedCard: View {
     @State private var ask: RemoteAsk?
     private let app = AppModel.shared
     @Environment(\.dynamicTypeSize) private var textSize
-    @Environment(\.accessibilityReduceMotion) private var isCalm
 
     private var newest: RemoteAsk? { link.chats[need.id]?.state.ask }
     private var linkedArtifact: AgentQuestionArtifact? {
@@ -81,9 +80,6 @@ private struct NeedCard: View {
     }
     private var compactQuestionText: String {
         AgentQuestionText.compact(ask?.question?.text ?? (need.thread.line.isEmpty ? need.thread.title : need.thread.line))
-    }
-    private var canClampQuestion: Bool {
-        ask?.question != nil && AgentQuestionText.likelyWrapsPastTwoLines(compactQuestionText)
     }
 
     /// Few and short, and nothing else to say about them.
@@ -107,21 +103,24 @@ private struct NeedCard: View {
                             if let since = need.thread.since { TimelineView(.everyMinute) { _ in Text(PhoneText.ago(since)).font(.small).soft() }.opacity(isTicked ? 0 : 1) }
                         }
                     }
-                    title.multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+                    if ask?.question == nil {
+                        title.multilineTextAlignment(.leading).frame(maxWidth: .infinity, alignment: .leading)
+                    }
                 }
                 .contentShape(.rect)
             }
             .buttonStyle(.pressRow)
             .accessibilityHint(need.isQuestion ? "Shows exactly what it asks" : "Opens its chat")
-            if canClampQuestion {
-                Button(clamp.toggleTitle) {
-                    withAnimation(isCalm ? .fade : .easeInOut(duration: 0.18)) { clamp.toggle() }
-                }
-                .font(.caption.weight(.bold))
-                .foregroundStyle(Color.signal)
-                .buttonStyle(.press)
-                .padding(.top, 4)
-                .accessibilityLabel(clamp.toggleAccessibilityLabel)
+            if ask?.question != nil {
+                ClampedQuestionText(
+                    text: compactQuestionText,
+                    font: .headline,
+                    toggleFont: .caption.weight(.bold),
+                    resetID: ask?.id,
+                    onTextTap: { app.open(need) },
+                    clamp: $clamp
+                )
+                .padding(.top, 9)
             }
             if let linkedArtifact {
                 QuestionArtifactChip(artifact: linkedArtifact) {
@@ -159,6 +158,7 @@ private struct NeedCard: View {
             if let newest { ask = newest }
         }
         .animation(.fade, value: ask?.id)
+        .onChange(of: ask?.id) { clamp = AgentQuestionText.ClampState() }
         .task(id: ask?.id) {
             isReady = false
             try? await Task.sleep(for: .milliseconds(500))

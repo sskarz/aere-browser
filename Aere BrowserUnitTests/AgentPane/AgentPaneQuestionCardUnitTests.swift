@@ -133,7 +133,46 @@ final class AgentPaneQuestionCardUnitTests: AereUnitTestCase {
         XCTAssertTrue(actions.contains("openArtifact.\(sampleArtifact.id.uuidString)"))
     }
 
-    func testCoordinatorChangeQuestionHasNoDuplicateViewButton() {
+    func testStandaloneLongQuestionRetainsTrailingTextAfterExpansion() {
+        let filler = String(repeating: "Detailed migration context for standalone approval check. ", count: 25)
+        let marker = "END_MARKER_1600"
+        let full = filler + marker
+        XCTAssertGreaterThan(full.count, 1_200)
+        let question = AgentChatQuestion(text: full, options: [.init(label: "Approve"), .init(label: "Cancel")])
+        let card = AgentPaneQuestionCard(request: makeRequest(for: question), question: question, agentName: "Codex", logo: nil)
+        let width: CGFloat = 380
+        let collapsedHeight = card.height(forWidth: width)
+        card.frame = NSRect(x: 0, y: 0, width: width, height: collapsedHeight)
+        card.layoutSubtreeIfNeeded()
+
+        XCTAssertTrue(card.isQuestionTruncated)
+        XCTAssertTrue(card.questionText.hasSuffix(marker))
+        // Accessibility summary stays capped separately from displayed text.
+        XCTAssertFalse((card.accessibilityLabel() ?? "").contains(marker))
+
+        card.toggleQuestionExpanded()
+        let expandedHeight = card.height(forWidth: width)
+        XCTAssertGreaterThan(expandedHeight, collapsedHeight)
+        XCTAssertTrue(card.questionText.hasSuffix(marker))
+    }
+
+    func testCoordinatorMultiSelectQuestionUsesPrimaryFooterControl() {
+        let question = AgentChatQuestion(text: "Which targets should ship?", options: [.init(label: "Mac"), .init(label: "iPhone")], multiSelect: true)
+        let cardModel = AgentPaneCard(kind: .question(thread: UUID(), threadTitle: "t14 · Release", requestID: "req-ms", question: question, answer: nil))
+        let entry = AgentPaneEntry(id: 55, kind: .card(cardModel))
+        let row = AgentPaneCardRow(entry: entry)
+        row.frame = NSRect(x: 0, y: 0, width: 400, height: row.height(forWidth: 400))
+        row.layoutSubtreeIfNeeded()
+
+        let footers = row.subviews.compactMap { $0 as? AgentQuestionThreadFooter }
+        XCTAssertEqual(footers.count, 1)
+        XCTAssertEqual(footers.first?.viewButton.title, "Answer in thread ↗")
+        XCTAssertEqual(footers.first?.viewButton.isPrimary, true)
+        XCTAssertEqual(footers.first?.viewButton.identifier?.rawValue, "aere.card.55.view")
+        XCTAssertEqual(row.buttons.count, 0)
+    }
+
+    func testCoordinatorChangeQuestionHasSinglePrimaryFooter() {
         let change = AgentProjectChange(project: "Aere", instructions: .init(old: "a", new: "b"))
         let question = change.asked
         let cardModel = AgentPaneCard(kind: .question(thread: UUID(), threadTitle: "t12 · Settings", requestID: "req-2", question: question, answer: nil))
@@ -143,6 +182,11 @@ final class AgentPaneQuestionCardUnitTests: AereUnitTestCase {
         row.layoutSubtreeIfNeeded()
 
         XCTAssertNotNil(row.button(for: "view"))
-        XCTAssertTrue(row.subviews.compactMap { $0 as? AgentQuestionThreadFooter }.isEmpty)
+        let footers = row.subviews.compactMap { $0 as? AgentQuestionThreadFooter }
+        XCTAssertEqual(footers.count, 1)
+        XCTAssertEqual(footers.first?.viewButton.title, "View thread ↗")
+        XCTAssertEqual(footers.first?.viewButton.isPrimary, true)
+        XCTAssertEqual(footers.first?.viewButton.identifier?.rawValue, "aere.card.77.view")
+        XCTAssertEqual(row.buttons.count, 0)
     }
 }

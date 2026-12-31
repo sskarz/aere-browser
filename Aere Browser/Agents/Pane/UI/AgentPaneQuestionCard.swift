@@ -79,6 +79,8 @@ final class AgentPaneQuestionCard: AgentPanePermissionCard {
     private let scroll = AgentPaneInnerScrollView()
     private let document = AgentQuestionRowsView(frame: .zero)
 
+    /// The full compacted question text displayed by this card (untruncated for expansion).
+    var questionText: String { questionLabel.stringValue }
     /// The person's own answer, when the question takes one.
     var otherField: NSTextField? { ownAnswer?.field }
 
@@ -97,8 +99,11 @@ final class AgentPaneQuestionCard: AgentPanePermissionCard {
         super.init(request: request, agentName: agentName)
         focusRingType = .none
         let source = question.source.map { AgentAttentionCaption.singleLine($0, limit: 60) }
-        let text = AgentQuestionText.compact(AgentAttentionCaption.withoutMarks(String(question.text.prefix(1_200))))
-        var title = "\(source.map { "\($0) (a tool \(agentName) uses)" } ?? agentName) asks: \(AgentQuestionText.singleLine(text))"
+        // Keep the full compacted question text for display/measurement so `More…` reveals everything,
+        // including on standalone questions with no thread footer. Cap only the VoiceOver summary label.
+        let fullText = AgentQuestionText.compact(AgentAttentionCaption.withoutMarks(question.text))
+        let summaryText = AgentQuestionText.singleLine(String(fullText.prefix(1_200)))
+        var title = "\(source.map { "\($0) (a tool \(agentName) uses)" } ?? agentName) asks: \(summaryText)"
         if let position = question.position { title += " (\(position.index + 1) of \(position.count))" }
         ScribbleLabels.identify(self, "aere.agentPane.permissionCard", label: title)
         setAccessibilityValue(title)
@@ -106,14 +111,14 @@ final class AgentPaneQuestionCard: AgentPanePermissionCard {
         askerLabel.stringValue = "\(source ?? agentName) asks"
         let topic = [source == nil ? nil : "a tool \(agentName) uses", question.header.map { AgentAttentionCaption.singleLine($0, limit: 80) }]
             .compactMap { $0 }.joined(separator: " · ")
-        topicLabel.stringValue = topic == text ? "" : topic
+        topicLabel.stringValue = topic == fullText ? "" : topic
         positionLabel.stringValue = question.position.map { "\($0.index + 1) of \($0.count)" } ?? ""
         for label in [askerLabel, topicLabel, positionLabel, hintLabel] {
             label.maximumNumberOfLines = 1
             label.lineBreakMode = .byTruncatingTail
         }
         positionLabel.alignment = .center
-        questionLabel.stringValue = text
+        questionLabel.stringValue = fullText
         questionLabel.lineBreakMode = .byTruncatingTail
         moreButton.target = self
         moreButton.action = #selector(morePressed)

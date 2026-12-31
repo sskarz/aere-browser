@@ -20,16 +20,47 @@ final class AgentQuestionReferencesUnitTests: XCTestCase {
         let noisy = """
         Open https://a2.example/page and http://foo.com?id=a3 and www.a4.example.
         See file://a5/index.html and a6.html and a7.example.
-        Inline code `a8` and fenced:
+        Inline code `a8` and multi-backtick ``code ` with a20`` and ```nested ` `` a21```.
+        Markdown link destinations [layout](https://example.com/a22) and [doc](file:///tmp/a23/out.md).
         ```
         let x = a9
         ```
         ~~~
         a10
         ~~~
+
+            indented four spaces a24
+        \tindented tab a25
+
         Also ignore foo_a11, a12_bar, a13b, beta2, sha256, user@a14.com, /tmp/a15/out, #a16, key:a17, a0, a18-v1, a19/v2.
+
+        ```
+        unclosed fence a26
         """
         XCTAssertEqual(AgentQuestionReferences.artifactNumbers(in: noisy), [])
+    }
+
+    func testDelimiterAwareNegativeFixturesWithMatchingInventory() {
+        let all = [a1, a2, a3]
+
+        // Indented code blocks referencing existing inventory handles must NOT match.
+        let indented = AgentChatQuestion(text: "Which error happens?\n\n    check a2\n\tverify a3", options: [.init(label: "Retry")])
+        XCTAssertNil(AgentQuestionReferences.linkedArtifact(for: indented, in: all))
+        XCTAssertNil(AgentQuestionReferences.linkedArtifact(for: indented, in: all, fallbackID: a1.id))
+
+        // Multi-backtick span containing an embedded single backtick must hide matching inventory handle `a2`.
+        let multiBacktick = AgentChatQuestion(text: "Use ``label ` a2`` here?", options: [.init(label: "Yes")])
+        XCTAssertNil(AgentQuestionReferences.linkedArtifact(for: multiBacktick, in: all))
+
+        // Markdown link destination must be ignored, while link label text still matches.
+        let destOnly = AgentChatQuestion(text: "Inspect [the layout](https://example.com/a2)?", options: [.init(label: "OK")])
+        XCTAssertNil(AgentQuestionReferences.linkedArtifact(for: destOnly, in: all))
+        let labelMatches = AgentChatQuestion(text: "Compare [Review a3](https://example.com/a1)?", options: [.init(label: "OK")])
+        XCTAssertEqual(AgentQuestionReferences.linkedArtifact(for: labelMatches, in: all), a3)
+
+        // Unclosed fenced code block hides trailing handles.
+        let unclosedFence = AgentChatQuestion(text: "Fix this?\n```swift\nlet v = a2", options: [.init(label: "Fix")])
+        XCTAssertNil(AgentQuestionReferences.linkedArtifact(for: unclosedFence, in: all))
     }
 
     func testLinkedArtifactMatchesExistingAndIgnoresMissing() {
@@ -61,8 +92,8 @@ final class AgentQuestionReferencesUnitTests: XCTestCase {
         let fallbackUsed = AgentChatQuestion(text: "Ship this now?", options: [.init(label: "Yes"), .init(label: "No")])
         XCTAssertEqual(AgentQuestionReferences.linkedArtifact(for: fallbackUsed, in: all, fallbackID: a3.id), a3)
 
-        let nonExistentMentionUsesFallback = AgentChatQuestion(text: "Compare with a99?", options: [.init(label: "Yes")])
-        XCTAssertEqual(AgentQuestionReferences.linkedArtifact(for: nonExistentMentionUsesFallback, in: all, fallbackID: a3.id), a3)
+        let explicitMissingSuppressesFallback = AgentChatQuestion(text: "Compare with a99?", options: [.init(label: "Yes")])
+        XCTAssertNil(AgentQuestionReferences.linkedArtifact(for: explicitMissingSuppressesFallback, in: all, fallbackID: a3.id))
 
         let deletedFallbackIgnored = AgentChatQuestion(text: "Ship this?", options: [.init(label: "Yes")])
         XCTAssertNil(AgentQuestionReferences.linkedArtifact(for: deletedFallbackIgnored, in: all, fallbackID: UUID()))
@@ -108,5 +139,9 @@ final class AgentQuestionReferencesUnitTests: XCTestCase {
         XCTAssertNil(state.lineLimit)
         XCTAssertEqual(state.toggleTitle, "Less")
         XCTAssertEqual(state.toggleAccessibilityLabel, "Show less of the question")
+
+        XCTAssertTrue(AgentQuestionText.overflowsTwoLines(fullHeight: 68, clampedHeight: 44))
+        XCTAssertFalse(AgentQuestionText.overflowsTwoLines(fullHeight: 44.5, clampedHeight: 44))
+        XCTAssertFalse(AgentQuestionText.overflowsTwoLines(fullHeight: 44, clampedHeight: 0))
     }
 }

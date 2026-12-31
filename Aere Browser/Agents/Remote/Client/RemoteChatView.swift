@@ -167,6 +167,7 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
         transcript.onPreviewFile = { [weak self] attachment, chip in self?.previewRemoteFile(attachment, from: chip) }
         transcript.onCardAction = { [weak self] card, action in self?.pressed(card, action) }
         transcript.onCardWords = { [weak self] card, words in self?.press { id, chat in .card(id: id, chat: chat, card: card.id, action: nil, words: words) } }
+        transcript.questionArtifacts = { [weak self] in self?.questionArtifactCandidates() ?? [] }
         cue.isHidden = isThread
         cue.pen = { [weak self] in
             guard let self, !self.transcript.working.isHidden else { return nil }
@@ -203,6 +204,13 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
                 guard let self, let link = self.link, sender == ObjectIdentifier(link) else { return }
                 self.emitUsage()
                 if self.openMenuName == "usage" { self.reopenMenu("usage") }
+            }
+        })
+        observers.append(center.addObserver(forName: RemoteMachineLink.artifactsDidChange, object: nil, queue: .main) { [weak self] note in
+            let sender = note.object.map { ObjectIdentifier($0 as AnyObject) }
+            MainActor.assumeIsolated {
+                guard let self, let link = self.link, sender == ObjectIdentifier(link) else { return }
+                for row in self.transcript.cardRows { row.refreshQuestionArtifact() }
             }
         })
         for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
@@ -1383,10 +1391,28 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
             }
             new = asked
         } else if let question = request.question {
-            let asked = AgentPaneQuestionCard(request: request, question: question, agentName: state.agentName, logo: AgentBrandLogo.forAgent(state.agent))
+            let originProject = place?.project
+            let originChat = place?.chat
+            let linked = questionArtifact(for: question)
+            let originThread = questionThreadTitle()
+            let asked = AgentPaneQuestionCard(request: request, question: question, agentName: state.agentName,
+                                              logo: AgentBrandLogo.forAgent(state.agent),
+                                              linkedArtifact: linked,
+                                              threadTitle: originThread)
             asked.holdsTurn = ask.holdsTurn ?? true
             asked.onMove = { [weak self] way, _ in self?.answer(id) { press, chat in .move(id: press, chat: chat, request: id, back: way == .back) } }
             asked.onStop = { [weak self] in self?.stopPressed() }
+            asked.onOpenArtifact = { [weak self] artifactID in
+                self?.openQuestionArtifact(artifactID, in: originProject, fallbackTitle: linked?.title)
+            }
+            asked.onViewThread = { [weak self] in
+                guard let originChat else { return }
+                self?.openQuestionThread(originChat, in: originProject)
+            }
+            asked.onHeightChange = { [weak self] in
+                self?.needsLayout = true
+                self?.superview?.needsLayout = true
+            }
             asked.onWords = { [weak self] words in
                 self?.cue.answered(yes: true)
                 self?.answer(id) { press, chat in .answer(id: press, chat: chat, request: id, option: nil, words: words) }
@@ -1574,6 +1600,63 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
         press { id, chat in .stop(id: id, chat: chat) }
     }
 
+    private func questionArtifactCandidates() -> [AgentQuestionArtifact] {
+        guard let link, let project = place?.project else { return [] }
+        return (link.artifacts[project] ?? []).map {
+            AgentQuestionArtifact(id: $0.id, number: $0.number, title: $0.title, kind: $0.kind, version: $0.version)
+        }
+    }
+
+    private func sameTurnArtifactID() -> UUID? {
+        for entry in entries.reversed() {
+            if AgentPaneChat.startsTurn(entry) { return nil }
+            guard case .card(let row) = entry.kind,
+                  case .artifact(let artifact) = row.kind,
+                  artifact.state != .refused,
+                  let id = artifact.artifact else { continue }
+            return id
+        }
+        return nil
+    }
+
+    private func questionArtifact(for question: AgentChatQuestion) -> AgentQuestionArtifact? {
+        AgentQuestionReferences.linkedArtifact(for: question, in: questionArtifactCandidates(), fallbackID: sameTurnArtifactID())
+    }
+
+    private func questionThreadTitle() -> String? {
+        guard let place, let chatID = place.chat, !place.isCoordinator, !place.isPlain, let link else { return nil }
+        guard let thread = link.project(place.project)?.threads.first(where: { $0.id == chatID }) else { return nil }
+        let parts = [thread.label, thread.title]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    /// Revalidates artifact membership against the originating remote host and project before opening.
+    private func openQuestionArtifact(_ id: UUID, in originProject: UUID?, fallbackTitle: String?) {
+        guard let link, let originProject, place?.project == originProject,
+              let item = (link.artifacts[originProject] ?? []).first(where: { $0.id == id }) else {
+            onNotice?("That artifact isn\u{2019}t available here any more.")
+            return
+        }
+        if let onOpenArtifact {
+            onOpenArtifact(item.id, item.title.isEmpty ? fallbackTitle : item.title)
+        } else {
+            onNotice?("That is on \(link.name). Open it there.")
+        }
+    }
+
+    /// Revalidates thread membership against the originating remote host and project before navigating.
+    private func openQuestionThread(_ chatID: UUID, in originProject: UUID?) {
+        guard let link, let originProject, originProject != RemoteWire.noProject, place?.project == originProject,
+              let project = link.project(originProject),
+              project.threads.contains(where: { $0.id == chatID }) || project.coordinator?.id == chatID else {
+            onNotice?("That thread isn\u{2019}t available here any more.")
+            return
+        }
+        onOpenThread?(chatID)
+    }
+
     private func pressed(_ card: AgentPaneCard, _ action: String) {
         func open(_ thread: UUID?) { if let thread { onOpenThread?(thread) } }
         func send() { press { id, chat in .card(id: id, chat: chat, card: card.id, action: action, words: nil) } }
@@ -1581,7 +1664,13 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
         case .permission(let thread, _, _, _, _, _, _):
             ["allowOnce", "allowAlways", "deny"].contains(action) ? send() : open(thread)
         case .question(let thread, _, _, _, _):
-            action.hasPrefix("choice.") || action == AgentChatQuestion.skipID ? send() : open(thread)
+            if action.hasPrefix("openArtifact."), let artifactID = UUID(uuidString: String(action.dropFirst("openArtifact.".count))) {
+                openQuestionArtifact(artifactID, in: place?.project, fallbackTitle: nil)
+            } else if action.hasPrefix("choice.") || action == AgentChatQuestion.skipID {
+                send()
+            } else {
+                openQuestionThread(thread, in: place?.project)
+            }
         case .plan: send()
         case .projectServers: if action == "use" || action == "decline" { send() }
         case .projectChange: if action == RemoteCard.undo { send() }

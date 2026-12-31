@@ -363,7 +363,6 @@ private struct QuestionView: View {
     @ScaledMetric(relativeTo: .footnote) private var markSide = 28.0
     @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.verticalSizeClass) private var verticalSize
-    @Environment(\.accessibilityReduceMotion) private var isCalm
 
     private var hasAnswer: Bool { !picked.isEmpty || !ownWords.isEmpty }
     private var ownWords: String { words.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -371,7 +370,6 @@ private struct QuestionView: View {
     private var wordsCount: Bool { question.multiSelect || picked.isEmpty }
     private var isCompactHeight: Bool { verticalSize == .compact }
     private var displayText: String { AgentQuestionText.compact(question.text) }
-    private var canClamp: Bool { AgentQuestionText.likelyWrapsPastTwoLines(displayText) }
     private var typed: Binding<String> {
         Binding { words } set: { new in
             guard new != words else { return }
@@ -384,23 +382,14 @@ private struct QuestionView: View {
         WritingPage {
             VStack(alignment: .leading, spacing: 13) {
                 if let position = question.position { Text("\(position.index + 1) of \(position.count)").font(.small).soft().accessibilityLabel("Question \(position.index + 1) of \(position.count)") }
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(verbatim: displayText)
-                        .font(displayText.count < 90 ? .display : .title3.bold())
-                        .fontDesign(displayText.count < 90 ? .serif : .rounded)
-                        .lineLimit(canClamp ? clamp.lineLimit : nil)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityAddTraits(.isHeader)
-                    if canClamp {
-                        Button(clamp.toggleTitle) {
-                            withAnimation(isCalm ? .fade : .easeInOut(duration: 0.18)) { clamp.toggle() }
-                        }
-                        .font(.subheadline.weight(.bold))
-                        .foregroundStyle(Color.signal)
-                        .buttonStyle(.press)
-                        .accessibilityLabel(clamp.toggleAccessibilityLabel)
-                    }
-                }
+                ClampedQuestionText(
+                    text: displayText,
+                    font: displayText.count < 90 ? .display : .title3.bold(),
+                    fontDesign: displayText.count < 90 ? .serif : .rounded,
+                    toggleFont: .subheadline.weight(.bold),
+                    resetID: question.text,
+                    clamp: $clamp
+                )
                 if let source = question.source { Label("\(source) asks this, not the agent itself", systemImage: "exclamationmark.bubble").font(.subheadline).foregroundStyle(Color.signal) }
                 if let linkedArtifact, let openArtifact {
                     QuestionArtifactChip(artifact: linkedArtifact, isCompact: isCompactHeight) { openArtifact(linkedArtifact.id) }
@@ -531,6 +520,78 @@ struct AskBar<Content: View>: View {
             }
     }
     private static var fade: CGFloat { 22 }
+}
+
+/// Renders question text clamped to 2 lines when it actually overflows at the current width and Dynamic Type size,
+/// exposing a `More…` / `Less` toggle only when measured overflow exists (never relying on a character-count guess).
+struct ClampedQuestionText: View {
+    let text: String
+    let font: Font
+    var fontDesign: Font.Design?
+    var toggleFont: Font = .subheadline.weight(.bold)
+    var resetID: String?
+    var onTextTap: (() -> Void)?
+    @Binding var clamp: AgentQuestionText.ClampState
+    @State private var fullHeight: CGFloat = 0
+    @State private var clampedHeight: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var isCalm
+
+    private var overflows: Bool {
+        AgentQuestionText.overflowsTwoLines(fullHeight: Double(fullHeight), clampedHeight: Double(clampedHeight))
+    }
+
+    var body: some View {
+        let base = Text(verbatim: text)
+            .font(font)
+            .fontDesign(fontDesign)
+            .fixedSize(horizontal: false, vertical: true)
+
+        VStack(alignment: .leading, spacing: 4) {
+            Group {
+                if let onTextTap {
+                    base
+                        .lineLimit(clamp.isExpanded ? nil : AgentQuestionText.clampedLines)
+                        .contentShape(.rect)
+                        .onTapGesture(perform: onTextTap)
+                } else {
+                    base
+                        .lineLimit(clamp.isExpanded ? nil : AgentQuestionText.clampedLines)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(alignment: .topLeading) {
+                base
+                    .lineLimit(nil)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { fullHeight = $0 }
+                    .hidden()
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+            .background(alignment: .topLeading) {
+                base
+                    .lineLimit(AgentQuestionText.clampedLines)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { clampedHeight = $0 }
+                    .hidden()
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+            .accessibilityAddTraits(.isHeader)
+
+            if overflows {
+                Button(clamp.toggleTitle) {
+                    withAnimation(isCalm ? .fade : .easeInOut(duration: 0.18)) { clamp.toggle() }
+                }
+                .font(toggleFont)
+                .foregroundStyle(Color.signal)
+                .buttonStyle(.press)
+                .accessibilityLabel(clamp.toggleAccessibilityLabel)
+            }
+        }
+        .onChange(of: resetID) { clamp = AgentQuestionText.ClampState() }
+        .onChange(of: text) { clamp = AgentQuestionText.ClampState() }
+    }
 }
 
 /// Option A compact inline artifact chip (`a4` v4) shared by `AskScreen` and `NeedsScreen`.

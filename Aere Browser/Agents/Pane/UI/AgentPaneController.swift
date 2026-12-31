@@ -2602,8 +2602,16 @@ final class AgentPaneController {
                 guard let self, let chat, chat === self.chat else { return }
                 self.cancelTurn()
             }
+            let originProjectID = chat.projectSpaceID
+            let originProfileID = chat.profileID ?? originProjectID.flatMap(AereProjects.project)?.profileID ?? browser?.currentSpace.profileID
             asked.onOpenArtifact = { [weak self] id in
-                self?.browser?.openArtifact(id)
+                guard let self, let artifact = AereArtifacts.artifact(id),
+                      artifact.projectID == originProjectID,
+                      originProfileID == nil || artifact.profileID == originProfileID else {
+                    self?.browser?.rootView.pageNotice.show("That artifact isn\u{2019}t available here any more.", kind: .info)
+                    return
+                }
+                self.browser?.openArtifact(artifact.id)
             }
             asked.onViewThread = { [weak self, weak chat] in
                 guard let self, let chat else { return }

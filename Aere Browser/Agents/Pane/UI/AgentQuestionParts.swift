@@ -723,11 +723,12 @@ final class AgentQuestionArtifactRow: FlippedDrawnView {
     }
 }
 
-/// Right-aligned `View thread ↗` link button for `AgentQuestionThreadFooter`.
+/// Right-aligned `View thread ↗` link button (or primary pill for thread-only actions) for `AgentQuestionThreadFooter`.
 final class AgentQuestionViewThreadButton: ScribbleNSButton {
     var scale: CGFloat = 1 { didSet { if scale != oldValue { needsDisplay = true } } }
-    private var textFont: NSFont { AereTheme.nsBodyFont(size: 11.5 * scale, weight: .semibold) }
-    var preferredHeight: CGFloat { (22 * scale).rounded() }
+    var isPrimary = false { didSet { if isPrimary != oldValue { needsDisplay = true } } }
+    private var textFont: NSFont { AereTheme.nsBodyFont(size: 11.5 * scale, weight: isPrimary ? .bold : .semibold) }
+    var preferredHeight: CGFloat { (isPrimary ? 26 * scale : 22 * scale).rounded() }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -739,11 +740,27 @@ final class AgentQuestionViewThreadButton: ScribbleNSButton {
 
     override var intrinsicContentSize: NSSize {
         let size = (title as NSString).size(withAttributes: [.font: textFont])
-        return NSSize(width: ceil(size.width) + 6, height: preferredHeight)
+        return NSSize(width: ceil(size.width) + (isPrimary ? 20 : 6), height: preferredHeight)
     }
 
     override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        if isPrimary {
+            let radius = min(8, bounds.height / 2)
+            let fill: AereTheme.Swatch = isHighlighted || isHovering ? .inkHover : .ink
+            ctx.addPath(CGPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), cornerWidth: radius, cornerHeight: radius, transform: nil))
+            ctx.setFillColor(fill.cgColor(dark: dark))
+            ctx.fillPath()
+            let attributes: [NSAttributedString.Key: Any] = [
+                .font: textFont,
+                .foregroundColor: AereTheme.Swatch.onInk.resolved(dark: dark),
+            ]
+            let size = (title as NSString).size(withAttributes: attributes)
+            (title as NSString).draw(at: NSPoint(x: floor(bounds.midX - size.width / 2), y: floor(bounds.midY - size.height / 2)),
+                                     withAttributes: attributes)
+            return
+        }
         let text = NSMutableAttributedString(string: title, attributes: [
             .font: textFont,
             .foregroundColor: AereTheme.Swatch.ink.resolved(dark: dark),
@@ -777,14 +794,18 @@ final class AgentQuestionThreadFooter: FlippedDrawnView {
 
     private let fromLabel = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 11.5), swatch: .inkSecondary, selectable: false)
 
-    var preferredHeight: CGFloat { (28 * scale).rounded() }
+    var preferredHeight: CGFloat { (viewButton.isPrimary ? 34 * scale : 28 * scale).rounded() }
 
-    init(threadTitle: String, identifier: String = "aere.agentPane.question.viewThread") {
+    init(threadTitle: String, identifier: String = "aere.agentPane.question.viewThread",
+         actionTitle: String = "View thread ↗", isPrimary: Bool = false) {
         self.threadTitle = threadTitle
         super.init(frame: .zero)
         fromLabel.maximumNumberOfLines = 1
         fromLabel.lineBreakMode = .byTruncatingTail
-        ScribbleLabels.identify(viewButton, identifier, label: "View thread \(threadTitle)")
+        viewButton.title = actionTitle
+        viewButton.isPrimary = isPrimary
+        let spokenAction = actionTitle.replacingOccurrences(of: " ↗", with: "")
+        ScribbleLabels.identify(viewButton, identifier, label: "\(spokenAction) · \(threadTitle)")
         viewButton.target = self
         viewButton.action = #selector(viewPressed)
         [fromLabel, viewButton].forEach(addSubview)

@@ -211,19 +211,28 @@ final class AgentPaneCardRow: AgentPaneRowView {
                     ScribbleLabels.identify(skip, "aere.card.\(entry.id).skip", label: "Skip")
                     skip.refusesFirstResponder = true
                     addRow(skip, "skip")
-                } else if !ownWords {
-                    add(question.change == nil ? "Answer in thread" : "View thread", "view", primary: true)
                 }
             }
-            if !thread.isEmpty, !actions.contains("view") {
-                let footer = AgentQuestionThreadFooter(threadTitle: thread, identifier: "aere.card.\(entry.id).view")
+            let needsThreadOnlyAction = answer == nil && !oneChoice && !ownWords
+            if !thread.isEmpty {
+                let actionTitle = needsThreadOnlyAction
+                    ? (question.change == nil ? "Answer in thread ↗" : "View thread ↗")
+                    : "View thread ↗"
+                let footer = AgentQuestionThreadFooter(
+                    threadTitle: thread,
+                    identifier: "aere.card.\(entry.id).view",
+                    actionTitle: actionTitle,
+                    isPrimary: needsThreadOnlyAction
+                )
                 footer.onViewThread = { [weak self] in
                     guard let self, let card = self.card else { return }
                     self.onAction?(card, "view")
                 }
                 addSubview(footer)
                 threadFooter = footer
-            } else if !actions.contains("view"), answer != nil || oneChoice || ownWords {
+            } else if needsThreadOnlyAction {
+                add(question.change == nil ? "Answer in thread" : "View thread", "view", primary: true)
+            } else if answer != nil || oneChoice || ownWords {
                 add("View thread", "view")
             }
             value = answer == nil ? "waiting" : answer!
@@ -292,6 +301,27 @@ final class AgentPaneCardRow: AgentPaneRowView {
         }
         needsLayout = true
         needsDisplay = true
+        onHeightChange?()
+    }
+
+    /// Re-evaluates only the linked artifact chip (e.g. when a remote host pushes its artifact list after the row mounted).
+    func refreshQuestionArtifact() {
+        guard isQuestionCard, let card, case .question(_, _, _, let question, _) = card.kind else { return }
+        let linked = AgentQuestionReferences.linkedArtifact(for: question, in: questionArtifacts?() ?? [])
+        if linked == artifactRow?.artifact { return }
+        artifactRow?.removeFromSuperview()
+        artifactRow = nil
+        if let linked {
+            let chip = AgentQuestionArtifactRow(artifact: linked, identifier: "aere.card.\(entry.id).artifact")
+            chip.scale = style.scale
+            chip.onOpen = { [weak self] id in
+                guard let self, let card = self.card else { return }
+                self.onAction?(card, "openArtifact.\(id.uuidString)")
+            }
+            addSubview(chip)
+            artifactRow = chip
+        }
+        needsLayout = true
         onHeightChange?()
     }
 

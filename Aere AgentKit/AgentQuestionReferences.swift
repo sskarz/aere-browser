@@ -62,18 +62,13 @@ nonisolated public enum AgentQuestionReferences {
     private static let handlePattern = try! NSRegularExpression(
         pattern: #"(?<![\w#/.@\-:])[aA](\d{1,5})(?![\w\-/@])(?!\.\w)"#
     )
-    private static let fencedCodePattern = try! NSRegularExpression(
-        pattern: #"(?ms)^[ \t]*(```|~~~).*?^[ \t]*\1[^\n]*$"#
-    )
-    private static let inlineCodePattern = try! NSRegularExpression(
-        pattern: #"`[^`\n]+`"#
-    )
     private static let urlPattern = try! NSRegularExpression(
         pattern: #"(?i)\b(?:https?|file|aere-[a-z]+)://[^\s)\]>]+|\bmailto:[^\s)\]>]+|\bwww\.[^\s)\]>]+"#
     )
 
     /// Returns deduplicated artifact numbers referenced in `text` (in order of first appearance),
-    /// ignoring URLs, fenced code blocks, and inline code spans.
+    /// ignoring fenced/indented Markdown code blocks, multi-backtick inline code spans, Markdown link destinations,
+    /// and bare URLs.
     public static func artifactNumbers(in text: String) -> [Int] {
         guard !text.isEmpty, text.contains(where: { $0 == "a" || $0 == "A" }) else { return [] }
         let scrubbed = stripIgnoredSpans(text)
@@ -92,8 +87,10 @@ nonisolated public enum AgentQuestionReferences {
     }
 
     /// Resolves the best matching artifact for `question` from `artifacts`.
-    /// Priority: explicit mention in `question.text`, then `question.header`, then choice labels/details,
-    /// and finally `fallbackID` (e.g., an artifact created or updated earlier in the same turn) if it still exists.
+    /// Priority: explicit mention in `question.text`, then `question.header`, then choice labels/details.
+    /// `fallbackID` (e.g., an artifact created or updated earlier in the same turn) is ONLY used when the question
+    /// contains NO explicit candidate artifact handle anywhere in its text, header, or options — if the question
+    /// explicitly names a missing handle (like `a99`), fallback is suppressed instead of substituting an unrelated artifact.
     public static func linkedArtifact(
         for question: AgentChatQuestion,
         in artifacts: [AgentQuestionArtifact],
@@ -110,36 +107,174 @@ nonisolated public enum AgentQuestionReferences {
                 byNumber[item.number] = item
             }
         }
-        for number in artifactNumbers(in: question.text) {
+        let textHandles = artifactNumbers(in: question.text)
+        let headerHandles = question.header.map(artifactNumbers(in:)) ?? []
+        let optionHandles = question.options.flatMap { option in
+            artifactNumbers(in: option.label) + (option.detail.map(artifactNumbers(in:)) ?? [])
+        }
+        for number in textHandles {
             if let found = byNumber[number] { return found }
         }
-        if let header = question.header {
-            for number in artifactNumbers(in: header) {
-                if let found = byNumber[number] { return found }
-            }
+        for number in headerHandles {
+            if let found = byNumber[number] { return found }
         }
-        for option in question.options {
-            for number in artifactNumbers(in: option.label) {
-                if let found = byNumber[number] { return found }
-            }
-            if let detail = option.detail {
-                for number in artifactNumbers(in: detail) {
-                    if let found = byNumber[number] { return found }
-                }
-            }
+        for number in optionHandles {
+            if let found = byNumber[number] { return found }
         }
-        if let fallbackID, let fallback = byID[fallbackID] {
+        let hasExplicitCandidate = !textHandles.isEmpty || !headerHandles.isEmpty || !optionHandles.isEmpty
+        if !hasExplicitCandidate, let fallbackID, let fallback = byID[fallbackID] {
             return fallback
         }
         return nil
     }
 
     private static func stripIgnoredSpans(_ raw: String) -> String {
-        var text = raw.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
-        text = replace(fencedCodePattern, in: text, with: " ")
-        text = replace(inlineCodePattern, in: text, with: " ")
-        text = replace(urlPattern, in: text, with: " ")
-        return text
+        let normalized = raw.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+        let withoutBlocks = stripCodeBlocks(normalized)
+        let withoutInline = stripInlineCodeAndLinkDestinations(withoutBlocks)
+        return replace(urlPattern, in: withoutInline, with: " ")
+    }
+
+    /// Strips CommonMark fenced code blocks (backtick or tilde, length >= 3, including unclosed fences to EOF)
+    /// and indented code blocks (lines starting with 4+ spaces or a tab after a blank line / start of text).
+    private static func stripCodeBlocks(_ text: String) -> String {
+        let lines = text.components(separatedBy: "\n")
+        var output: [String] = []
+        output.reserveCapacity(lines.count)
+        var openFenceChar: Character?
+        var openFenceCount = 0
+        var previousLineWasBlank = true
+        var inIndentedCode = false
+
+        for line in lines {
+            if let fenceChar = openFenceChar {
+                let trimmed = line.drop(while: { $0 == " " })
+                let leadingSpaces = line.prefix(while: { $0 == " " }).count
+                let runCount = trimmed.prefix(while: { $0 == fenceChar }).count
+                let rest = trimmed.dropFirst(runCount)
+                if leadingSpaces <= 3 && runCount >= openFenceCount && rest.allSatisfy({ $0 == " " || $0 == "\t" }) {
+                    openFenceChar = nil
+                    openFenceCount = 0
+                }
+                output.append(" ")
+                previousLineWasBlank = true
+                inIndentedCode = false
+                continue
+            }
+
+            let leadingSpaces = line.prefix(while: { $0 == " " }).count
+            let afterSpaces = line.dropFirst(leadingSpaces)
+            if leadingSpaces <= 3, let first = afterSpaces.first, first == "`" || first == "~" {
+                let runCount = afterSpaces.prefix(while: { $0 == first }).count
+                let info = afterSpaces.dropFirst(runCount)
+                let validFence = runCount >= 3 && (first != "`" || !info.contains("`"))
+                if validFence {
+                    openFenceChar = first
+                    openFenceCount = runCount
+                    output.append(" ")
+                    previousLineWasBlank = true
+                    inIndentedCode = false
+                    continue
+                }
+            }
+
+            let isBlank = line.allSatisfy({ $0 == " " || $0 == "\t" })
+            if isBlank {
+                output.append("")
+                previousLineWasBlank = true
+                continue
+            }
+
+            let isIndented = line.hasPrefix("\t") || leadingSpaces >= 4
+            if isIndented && (previousLineWasBlank || inIndentedCode) {
+                output.append(" ")
+                inIndentedCode = true
+                previousLineWasBlank = false
+                continue
+            }
+
+            inIndentedCode = false
+            previousLineWasBlank = false
+            output.append(line)
+        }
+        return output.joined(separator: "\n")
+    }
+
+    /// Delimiter-aware pass removing CommonMark multi-backtick code spans (e.g. `` ``foo ` a2`` ``)
+    /// and Markdown link/image destinations (`[label](destination)` keeps `label`, drops `(destination)`).
+    private static func stripInlineCodeAndLinkDestinations(_ text: String) -> String {
+        let chars = Array(text)
+        let count = chars.count
+        var output = String()
+        output.reserveCapacity(count)
+        var i = 0
+
+        while i < count {
+            // Backtick code span: matches closing run of the EXACT same backtick length.
+            if chars[i] == "`" {
+                var openEnd = i
+                while openEnd < count && chars[openEnd] == "`" { openEnd += 1 }
+                let fenceLength = openEnd - i
+                var j = openEnd
+                var foundCloseEnd: Int?
+                while j < count {
+                    if chars[j] == "`" {
+                        var runEnd = j
+                        while runEnd < count && chars[runEnd] == "`" { runEnd += 1 }
+                        if runEnd - j == fenceLength {
+                            foundCloseEnd = runEnd
+                            break
+                        }
+                        j = runEnd
+                    } else {
+                        j += 1
+                    }
+                }
+                if let closeEnd = foundCloseEnd {
+                    output.append(" ")
+                    i = closeEnd
+                    continue
+                }
+                // Unmatched backtick run: keep verbatim.
+                output.append(contentsOf: chars[i..<openEnd])
+                i = openEnd
+                continue
+            }
+
+            // Markdown link/image destination `](...)`: handle balanced parentheses inside destination.
+            if chars[i] == "]", i + 1 < count, chars[i + 1] == "(" {
+                output.append("]")
+                var j = i + 2
+                var depth = 1
+                var escaped = false
+                while j < count && depth > 0 {
+                    let c = chars[j]
+                    if escaped {
+                        escaped = false
+                    } else if c == "\\" {
+                        escaped = true
+                    } else if c == "(" {
+                        depth += 1
+                    } else if c == ")" {
+                        depth -= 1
+                    } else if c == "\n" {
+                        break
+                    }
+                    j += 1
+                }
+                if depth == 0 {
+                    output.append(" ")
+                    i = j
+                    continue
+                }
+                i += 1
+                continue
+            }
+
+            output.append(chars[i])
+            i += 1
+        }
+        return output
     }
 
     private static func replace(_ regex: NSRegularExpression, in text: String, with template: String) -> String {
@@ -188,6 +323,11 @@ nonisolated public enum AgentQuestionText {
         guard !cleaned.isEmpty else { return false }
         if cleaned.contains("\n") { return true }
         return cleaned.count > limit
+    }
+
+    /// True when the measured full height exceeds the measured 2-line height beyond a small rounding tolerance.
+    public static func overflowsTwoLines(fullHeight: Double, clampedHeight: Double, tolerance: Double = 1.0) -> Bool {
+        clampedHeight > 0 && fullHeight > clampedHeight + tolerance
     }
 
     /// Pure expand/collapse state for a clamped question card.
