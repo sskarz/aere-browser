@@ -236,4 +236,19 @@ final class ArtifactRenderUnitTests: AereUnitTestCase {
         XCTAssertEqual(design.frames.first?.file, "screens/main.html")
         XCTAssertEqual(ArtifactRender.viewURL(UUID(), version: 1, kind: .page, entry: "screens/main.html").path, "/\(ArtifactRender.viewFile)")
     }
+
+    func testCanvasCSPAllowsOnlyOwnArtifactVersionOriginAndBlocksCDNs() {
+        let id = UUID()
+        let csp = ArtifactRules.canvasCSP(artifact: id, version: 3)
+        let origin = "\(ArtifactRules.scheme)://\(ArtifactRules.host(id, version: 3))"
+        XCTAssertTrue(csp.contains("script-src 'self' \(origin) 'unsafe-inline'"), csp)
+        XCTAssertTrue(csp.contains("style-src 'self' \(origin) 'unsafe-inline' aere-artifact://kit"), csp)
+        XCTAssertTrue(csp.contains("connect-src 'none'"), csp)
+        XCTAssertTrue(csp.contains("frame-src 'none'"), csp)
+        XCTAssertTrue(csp.contains("form-action 'none'"), csp)
+        XCTAssertTrue(csp.contains("base-uri 'self' \(origin)"), csp)
+        for forbidden in ["cdn.jsdelivr.net", "unpkg.com", "cdnjs.cloudflare.com", "fonts.googleapis.com", "fonts.gstatic.com"] {
+            XCTAssertFalse(csp.contains(forbidden), "canvasCSP must not allow \(forbidden)")
+        }
+    }
 }

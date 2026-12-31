@@ -119,7 +119,7 @@ final class ArtifactSchemeHandler: NSObject, WKURLSchemeHandler {
             let raw = ArtifactFiles.design(of: artifactID, version: version, storage: storage)
             let files = kind == .page ? ArtifactDesign.files(forPage: raw, entry: entry) : raw
             guard files[entry] != nil || raw[entry] != nil else { return nil }
-            return (withCSPMeta(Data(ArtifactRender.canvasHTML(files).utf8)), mime)
+            return (withCSPMeta(Data(ArtifactRender.canvasHTML(files).utf8), ArtifactRules.canvasCSP(artifact: artifactID, version: version)), mime)
         case ArtifactRender.viewFile:
             guard !kind.usesCanvas, let data = ArtifactFiles.data(artifactID, version: version, file: entry, storage: storage) else { return nil }
             // (The header has the wider rules: where there are two, only what both let through is.)
@@ -140,7 +140,11 @@ final class ArtifactSchemeHandler: NSObject, WKURLSchemeHandler {
     }
 
     private func respond(_ task: any WKURLSchemeTask, url: URL, data: Data, mime: String) {
-        guard let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ArtifactRules.headers(type: mime, bytes: data.count)) else {
+        var headers = ArtifactRules.headers(type: mime, bytes: data.count)
+        if kind.usesCanvas, url.path == "/\(ArtifactRender.viewFile)" {
+            headers["Content-Security-Policy"] = ArtifactRules.canvasCSP(artifact: artifactID, version: version)
+        }
+        guard let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: headers) else {
             return fail(task, url)
         }
         task.didReceive(response)

@@ -191,6 +191,20 @@ nonisolated public enum ArtifactRules {
         + "font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' data: blob:; "
         + "connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'"
 
+    /// For the unified canvas host page and its opaque-origin `srcdoc` interactive boards:
+    /// allows only this artifact version's own origin (plus inline styles/scripts and `data:`/`blob:`)
+    /// with NO external CDNs or network requests.
+    public static func canvasCSP(artifact: UUID, version: Int) -> String {
+        let origin = "\(scheme)://\(host(artifact, version: version))"
+        return "default-src 'none'; "
+            + "script-src 'self' \(origin) 'unsafe-inline'; "
+            + "style-src 'self' \(origin) 'unsafe-inline' aere-artifact://kit; "
+            + "font-src 'self' \(origin) data:; "
+            + "img-src 'self' \(origin) data: blob:; "
+            + "media-src 'self' \(origin) data: blob:; "
+            + "connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'self' \(origin)"
+    }
+
     /// For a doc, diagram or picture, whose page is all Aere's: no script stands in the page, and nothing comes from anywhere else.
     public static let ownCSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline' aere-artifact://kit; font-src 'self' data:; "
         + "img-src 'self' data: blob:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'"

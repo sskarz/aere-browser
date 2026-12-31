@@ -690,7 +690,7 @@ final class RemoteArtifactSchemeHandler: NSObject, WKURLSchemeHandler {
             }
             if kind == .page, let html = await store.fetchFile(artifactID, version: version, file: entry, in: place) {
                 let files = ArtifactDesign.files(forPage: [entry: html.data], entry: entry)
-                return (ArtifactSchemeHandler.withCSPMeta(Data(ArtifactRender.canvasHTML(files).utf8)), "text/html")
+                return (ArtifactSchemeHandler.withCSPMeta(Data(ArtifactRender.canvasHTML(files).utf8), ArtifactRules.canvasCSP(artifact: artifactID, version: version)), "text/html")
             }
             return nil
         }
@@ -703,6 +703,9 @@ final class RemoteArtifactSchemeHandler: NSObject, WKURLSchemeHandler {
     private func respond(_ task: any WKURLSchemeTask, url: URL, data: Data, mime: String, ownCSP: Bool) {
         var headers = ArtifactRules.headers(type: mime, bytes: data.count)
         if ownCSP { headers["Content-Security-Policy"] = ArtifactRules.ownCSP }
+        else if kind.usesCanvas, url.path == "/\(ArtifactRender.viewFile)" {
+            headers["Content-Security-Policy"] = ArtifactRules.canvasCSP(artifact: artifactID, version: version)
+        }
         guard let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: headers) else {
             task.didFailWithError(URLError(.cannotParseResponse))
             return
