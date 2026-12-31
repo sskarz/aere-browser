@@ -20,14 +20,7 @@ struct MacScreen: View {
     @State private var problem: String?
     /// What the switch was just set to, until that Mac says so.
     @State private var remembers: Bool?
-    @State private var pairingPicker: PairingAsk?
     @Environment(\.horizontalSizeClass) private var horizontalSize
-
-    private struct PairingAsk: Identifiable {
-        let role: String
-        let title: String
-        var id: String { role }
-    }
 
     var body: some View {
         let settings = link.shownSettings, trouble = link.troubleText
@@ -55,10 +48,12 @@ struct MacScreen: View {
                 .onInk()
                 .transition(.opacity)
             }
-            if let defaults = settings?.projectDefaults, !agents.isEmpty {
+            if link.hasProjectDefaults, let defaults = settings?.projectDefaults, !agents.isEmpty {
                 SettingsGroup(title: "Projects") {
-                    pairingRow(role: "coordinator", title: "Coordinator", defaults: defaults, settings: settings)
-                    pairingRow(role: "thread", title: "Threads", defaults: defaults, settings: settings)
+                    NavigationLink(value: SettingsPage.aiAgentsDefaults(mac: link.id)) {
+                        aiAgentsDefaultsSummary(defaults: defaults)
+                    }
+                    .buttonStyle(.pressRow)
                 }
                 .disabled(!link.isOn)
                 .transition(.opacity)
@@ -139,18 +134,6 @@ struct MacScreen: View {
         // (An older Aere there would never answer.)
         .task(id: link.isOn && link.update != nil && !link.isUpdating) { link.lookForUpdate() }
         .onChange(of: link.shownNotes?.isOn) { if link.shownNotes?.isOn == remembers { remembers = nil } }
-        .sheet(item: $pairingPicker) { ask in
-            ProjectPairingSheet(
-                title: ask.title,
-                role: ask.role,
-                agents: agents,
-                selected: settings?.projectDefaults?.agent(for: ask.role)
-            ) { chosen in
-                change(.defaultAgent(role: ask.role, agent: chosen))
-            }
-            .fontDesign(.rounded)
-            .tint(.ink)
-        }
         .tells($problem)
         .background {
             Color.clear.alert("Take \(link.name) off this iPhone?", isPresented: $asksToRemove) {
@@ -171,26 +154,15 @@ struct MacScreen: View {
 
     private var hasPlugins: Bool { link.pluginAgents?.isEmpty == false }
 
-    private func pairingRow(role: String, title: String, defaults: RemoteAgentSettings.ProjectDefaults, settings: RemoteAgentSettings?) -> some View {
-        let kind = defaults.resolvedAgent(for: role, fallback: agents.first?.kind)
-        let agentName = kind.flatMap { id in agents.first { $0.kind == id }?.name } ?? "Automatic"
-        let modelOption = kind.flatMap { settings?.agent($0)?.options.first { $0.kind == "model" } }
-        let modelPick = kind.flatMap { defaults.model(for: role, agent: $0) }
-        let choice = modelPick.flatMap { val in modelOption?.offered.first { $0.value == val } }
-        let baseName = choice.map { RemoteOption.short($0.name) } ?? agentName
-        let activeModel = modelPick ?? modelOption?.value
-        let effortLabel: String? = {
-            guard let kind, let activeModel, let modelOption,
-                  let saved = defaults.effort(for: role, agent: kind, model: activeModel),
-                  let live = liveEffort(for: activeModel, in: modelOption, allOptions: settings?.agent(kind)?.options ?? []) else { return nil }
-            return live.choices.first { $0.value == saved }?.name
-        }()
-        let display = effortLabel.map { "\(baseName) \u{00B7} \($0)" } ?? baseName
-        let isGo = choice.map(RemoteOption.isGoModel) ?? false
-        return Button { pairingPicker = PairingAsk(role: role, title: title) } label: {
-            ModelSummaryLine(title: title, value: display, isGo: isGo, agentKind: kind)
+    private func aiAgentsDefaultsSummary(defaults: RemoteAgentSettings.ProjectDefaults) -> some View {
+        let coord = defaults.resolvedAgent(for: "coordinator", fallback: agents.first?.kind)
+        let thread = defaults.resolvedAgent(for: "thread", fallback: agents.first?.kind)
+        let names = [coord, thread].compactMap { id in id.flatMap { kind in agents.first { $0.kind == kind }?.name } }
+        let uniqueNames: [String] = names.reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
+        let note = uniqueNames.isEmpty ? nil : uniqueNames.joined(separator: " \u{00B7} ")
+        return SettingsLine(name: "AI Agents", note: note) {
+            if let coord { AgentMark(kind: coord, side: 22) } else { PenMark(.gear, side: 20) }
         }
-        .buttonStyle(.pressRow)
     }
 
     private func agentTile(_ agent: RemoteAgent, settings: RemoteAgentSettings?) -> some View {
@@ -258,40 +230,6 @@ struct MacScreen: View {
             if why != nil || link.shownNotes?.isOn == on { remembers = nil }
             problem = why
         }
-    }
-}
-
-private struct ProjectPairingSheet: View {
-    let title: String
-    let role: String
-    let agents: [RemoteAgent]
-    let selected: String?
-    let onPick: (String?) -> Void
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            ScrollView {
-                SettingsGroup {
-                    SettingsChoice(name: role == "coordinator" ? "Automatic" : "Same as Coordinator", isPicked: selected == nil) { EmptyView() } action: {
-                        onPick(nil)
-                        dismiss()
-                    }
-                    ForEach(agents) { agent in
-                        SettingsChoice(name: agent.name, isPicked: selected == agent.kind) { AgentMark(kind: agent.kind, side: 22) } action: {
-                            onPick(agent.kind)
-                            dismiss()
-                        }
-                    }
-                }
-                .padding(18)
-            }
-            .onPaper()
-            .navigationTitle(title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-        }
-        .presentationDetents([.medium])
     }
 }
 

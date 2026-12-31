@@ -26,6 +26,7 @@ struct ArtifactScreen: View {
     /// Where a link that was pressed leads.
     @State private var leads: URL?
     @State private var isSharing = false
+    @State private var showsCoverage = false
     /// A design's frame that is tried.
     @State private var played: ArtifactPage?
     /// An older version the person looks at. Nil: the newest, also the next one. (`AppModel.pickedVersions` has it for the screen that comes after this one.)
@@ -56,13 +57,47 @@ struct ArtifactScreen: View {
             }
         }
         .overlay(alignment: .topTrailing) {
-            if !isGone, let currentCanvas, let design = currentCanvas.design {
-                CanvasModeToggle(mode: design.mode) { next in
-                    design.setMode(next)
+            if !isGone {
+                let shownAbout = about(one)
+                let shownVersion = shownAbout?.version
+                let shownStamp = shownVersion.flatMap { ver in
+                    one.about?.versions?.first(where: { $0.version == ver })?.stamp ?? (ver == one.about?.version ? one.about?.stamp : nil)
                 }
-                .padding(.top, canvasPages.count >= 2 ? 44 : 10)
-                .padding(.trailing, 14)
-                .transition(.opacity)
+                let coverage = shownVersion.flatMap { ver in
+                    one.about?.coverage.flatMap { cov in
+                        !cov.isComplete && cov.matches(version: ver, stamp: shownStamp, latestVersion: one.about?.version) ? cov : nil
+                    }
+                }
+                if currentCanvas != nil || coverage != nil {
+                    HStack(spacing: 8) {
+                        if let coverage {
+                            Button {
+                                showsCoverage = true
+                            } label: {
+                                Text(verbatim: coverage.pillText)
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 5)
+                                    .background(Color.card, in: Capsule())
+                                    .overlay { Capsule().strokeBorder(Color.line, lineWidth: 1) }
+                            }
+                            .buttonStyle(.press)
+                            .accessibilityLabel("Spec coverage \(coverage.matched) of \(coverage.total)")
+                            .popover(isPresented: $showsCoverage) {
+                                ArtifactCoverageChecklist(coverage: coverage)
+                            }
+                        }
+                        if let currentCanvas, let design = currentCanvas.design {
+                            CanvasModeToggle(mode: design.mode) { next in
+                                design.setMode(next)
+                            }
+                        }
+                    }
+                    .padding(.top, canvasPages.count >= 2 ? 44 : 10)
+                    .padding(.trailing, 14)
+                    .transition(.opacity)
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -222,6 +257,43 @@ struct ArtifactScreen: View {
             isSharing = false
             guard let data, app.share(data, named: PhoneArtifacts.fileName(one.about?.title ?? "", ending)) else { return app.editProblem = "It couldn\u{2019}t be shared." }
         }
+    }
+}
+
+struct ArtifactCoverageChecklist: View {
+    let coverage: RemoteArtifactCoverage
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                Text(verbatim: "\(coverage.kind.capitalized) spec · \(coverage.matched)/\(coverage.total)")
+                    .font(.subheadline.weight(.bold))
+                ForEach([("surfaces", "Surfaces"), ("modes", "Modes"), ("states", "States"), ("sections", "Sections")], id: \.0) { key, title in
+                    let groupItems = coverage.items.filter { $0.group == key }
+                    if !groupItems.isEmpty {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(verbatim: title.uppercased())
+                                .font(.caption2.weight(.semibold))
+                                .soft()
+                            ForEach(Array(groupItems.enumerated()), id: \.offset) { _, item in
+                                HStack(spacing: 8) {
+                                    Image(systemName: item.matched ? "checkmark.circle.fill" : "circle")
+                                        .font(.caption)
+                                        .foregroundStyle(item.matched ? Color.secondary : Color.accentColor)
+                                    Text(verbatim: item.name)
+                                        .font(.subheadline)
+                                        .foregroundStyle(item.matched ? .secondary : .primary)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(minWidth: 230, maxHeight: 420, alignment: .leading)
+        .presentationCompactAdaptation(.popover)
     }
 }
 

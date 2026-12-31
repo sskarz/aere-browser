@@ -355,6 +355,7 @@ struct GroupedModelPickerSheet: View {
     let option: RemoteOption
     let selected: String?
     var allowsAutomatic = false
+    var automaticTitle = "Automatic"
     let onPick: (String?) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var words = ""
@@ -383,7 +384,7 @@ struct GroupedModelPickerSheet: View {
                     }
                     LazyVStack(alignment: .leading, spacing: 0) {
                         if allowsAutomatic, wanted.isEmpty {
-                            SettingsChoice(name: "Automatic", isPicked: selected == nil) { EmptyView() } action: {
+                            SettingsChoice(name: automaticTitle, isPicked: selected == nil) { EmptyView() } action: {
                                 onPick(nil)
                                 dismiss()
                             }

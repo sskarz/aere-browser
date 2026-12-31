@@ -14,6 +14,8 @@ import SwiftUI
 /// What opens in `SettingsScreen`, and a project's notes (`MemorySheet`).
 enum SettingsPage: Hashable {
     case mac(UUID)
+    /// Global AI Agents Coordinator/Threads defaults (`a16` Option A).
+    case aiAgentsDefaults(mac: UUID)
     /// `RemoteAgent.kind`.
     case agent(mac: UUID, String)
     /// One of its options with many choices.
@@ -91,6 +93,7 @@ struct SettingsScreen: View {
         // (Taken off, on this page or by that Mac: there is nothing more to show of it.)
         switch page {
         case .mac(let mac): there(mac) { MacScreen(link: $0) { pages = [] } }
+        case .aiAgentsDefaults(let mac): there(mac) { AgentDefaultsScreen(link: $0) }
         case .agent(let mac, let kind): there(mac) { AgentSettingsScreen(link: $0, kind: kind) }
         case .option(let mac, let kind, let option): there(mac) { AgentOptionScreen(link: $0, kind: kind, option: option) }
         case .plugins(let mac): there(mac) { PluginsScreen(link: $0) }

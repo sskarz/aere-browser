@@ -27,11 +27,13 @@ struct ArtifactListItem: Equatable, Identifiable {
     var thumbnail = 0
     /// (Roomier project page) Its thread finished and wasn't looked at since: the card says "New".
     var isNew = false
+    /// Pinned as a living foundation (sorted first on the shelf, grid, and `list_artifacts`).
+    var isPinned = false
     /// "a4 pricing page", folded.
     private(set) var searchText: String
 
     init(id: UUID, number: Int, title: String, kind: ArtifactKind, version: Int, updatedAt: Date, chatKey: UUID, madeBy: String,
-         maker: String? = nil, thumbnail: Int = 0) {
+         maker: String? = nil, thumbnail: Int = 0, isPinned: Bool = false) {
         self.id = id
         self.number = number
         self.title = title
@@ -42,6 +44,7 @@ struct ArtifactListItem: Equatable, Identifiable {
         self.madeBy = madeBy
         self.maker = maker ?? "by \(madeBy)"
         self.thumbnail = thumbnail
+        self.isPinned = isPinned
         searchText = ProjectThreadsSearch.fold("a\(number) \(title)")
     }
 
@@ -49,7 +52,11 @@ struct ArtifactListItem: Equatable, Identifiable {
     var handle: String { "a\(number)" }
 
     /// What VoiceOver reads: "Artifact a4, Pricing page, page, version 3, by t3".
-    var spoken: String { "Artifact \(handle), \(title), \(kind.rawValue), version \(version), \(maker)" + (isNew ? ", new" : "") }
+    var spoken: String {
+        "Artifact \(handle), \(title), \(kind.rawValue), version \(version), \(maker)"
+            + (isPinned ? ", pinned" : "")
+            + (isNew ? ", new" : "")
+    }
 }
 
 struct ArtifactShelfModel: Equatable {
@@ -63,7 +70,8 @@ struct ArtifactShelfModel: Equatable {
     }
 
     static func newestFirst(_ a: ArtifactListItem, _ b: ArtifactListItem) -> Bool {
-        a.updatedAt != b.updatedAt ? a.updatedAt > b.updatedAt : a.number > b.number
+        if a.isPinned != b.isPinned { return a.isPinned }
+        return a.updatedAt != b.updatedAt ? a.updatedAt > b.updatedAt : a.number > b.number
     }
 
     var isEmpty: Bool { items.isEmpty }
@@ -122,7 +130,7 @@ struct ArtifactShelfModel: Equatable {
             ArtifactListItem(id: artifact.id, number: artifact.number, title: artifact.title, kind: artifact.kind,
                              version: artifact.latestVersion, updatedAt: artifact.updatedAt, chatKey: artifact.chatKey,
                              madeBy: artifact.madeBy, maker: ArtifactLook.maker(artifact, liveChats: live),
-                             thumbnail: ArtifactLook.thumbnailStamp(artifact))
+                             thumbnail: ArtifactLook.thumbnailStamp(artifact), isPinned: artifact.pinned)
         })
     }
 

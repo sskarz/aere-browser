@@ -38,7 +38,13 @@ enum ArtifactMCPTools {
         return artifactTools + (isThread ? [statusTool] : [])
     }
 
-    static func definitions(for id: AgentSessionID?) -> [[String: Any]] { names(for: id).map(definition) }
+    static func definitions(for id: AgentSessionID?) -> [[String: Any]] {
+        let includeOverride: Bool = {
+            guard let id, let chat = ProjectSpaces.chat(withSession: id), let projectID = chat.projectSpaceID else { return false }
+            return ArtifactSpecStore.load(for: projectID).spec.hasRequireOverride
+        }()
+        return names(for: id).map { definition($0, includeSpecOverride: includeOverride) }
+    }
 
     static func handles(_ name: String) -> Bool { artifactTools.contains(name) || name == statusTool }
 
@@ -47,45 +53,57 @@ enum ArtifactMCPTools {
     /// Every Aere chat's agent carries these six, so they stay small (`ArtifactToolsUnitTests` holds the total): only what
     /// a correct call needs. Longer guidance is in the aere-artifacts skill; limits come back as the refusal's sentence.
     static func definition(_ name: String) -> [String: Any] {
+        definition(name, includeSpecOverride: false)
+    }
+
+    /// `includeSpecOverride` adds optional `skip_spec_reason` only for projects that opt into `require_override` (0 extra
+    /// bytes for plain chats and projects without `require_override`).
+    static func definition(_ name: String, includeSpecOverride: Bool) -> [String: Any] {
         let string: [String: Any] = ["type": "string"]
+        let skip: [String: Any] = ["type": "string", "description": "Override reason for spec."]
         let artifact: [String: Any] = ["type": "string", "description": "Its id, e.g. a4."]
         let (description, input, readOnly): (String, [String: Any], Bool) = switch name {
         case "create_artifact":
-            ("Save something for the person to keep: design (HTML mockups/pages on canvas), slides, doc (Markdown), diagram (Mermaid/SVG) or image. "
-                + "Give `content` or `path` (inside your working folder), not both, or `based_on` (e.g. a13 or a13@v2) to copy/overlay; "
-                + "never for code changes. Details in aere-artifacts skill.",
-             ["type": "object",
-              "properties": [
-                "title": ["type": "string", "maxLength": ArtifactLimits.titleCharacters],
-                "kind": ["type": "string", "enum": ArtifactKind.allCases.map(\.rawValue)],
-                "content": ["type": "string", "description": "Not for images."],
-                "path": ["type": "string", "description": "File or folder inside working folder."],
-                "based_on": ["type": "string", "description": "Same-project id, e.g. a4 or a4@v2."],
-                "summary": string,
-                "open": ["type": "boolean", "description": "Only when asked to show now."],
-              ] as [String: Any],
-              "required": ["title", "kind"]], false)
+            {
+                var props: [String: Any] = [
+                    "title": ["type": "string", "maxLength": ArtifactLimits.titleCharacters],
+                    "kind": ["type": "string", "enum": ArtifactKind.allCases.map(\.rawValue)],
+                    "content": ["type": "string", "description": "Not for images."],
+                    "path": ["type": "string", "description": "File or folder inside working folder."],
+                    "based_on": ["type": "string", "description": "Same-project id, e.g. a4 or a4@v2."],
+                    "summary": string,
+                    "open": ["type": "boolean", "description": "Only when asked to show now."],
+                ]
+                if includeSpecOverride { props["skip_spec_reason"] = skip }
+                return ("Save something for the person to keep: design (HTML mockups/pages on canvas), slides, doc (Markdown), diagram (Mermaid/SVG) or image. "
+                    + "Give `content` or `path` (inside your working folder), not both, or `based_on` (e.g. a13 or a13@v2) to copy/overlay; "
+                    + "never for code changes. Details in aere-artifacts skill.",
+                    ["type": "object", "properties": props, "required": ["title", "kind"]], false)
+            }()
         case "update_artifact":
-            ("Replace an artifact's content with a new version. Give `content` or `path`, and a short `note` saying what changed.",
-             ["type": "object",
-              "properties": ["artifact": artifact, "content": string, "path": string,
-                             "file": ["type": "string", "description": "A frame or slide."],
-                             "title": string, "summary": string,
-                             "note": string] as [String: Any],
-              "required": ["artifact", "note"]], false)
+            {
+                var props: [String: Any] = ["artifact": artifact, "content": string, "path": string,
+                                            "file": ["type": "string", "description": "A frame or slide."],
+                                            "title": string, "summary": string, "note": string]
+                if includeSpecOverride { props["skip_spec_reason"] = skip }
+                return ("Replace an artifact's content with a new version. Give `content` or `path`, and a short `note` saying what changed.",
+                    ["type": "object", "properties": props, "required": ["artifact", "note"]], false)
+            }()
         case "edit_artifact":
-            ("Make small text changes to a design, slides, page, doc or diagram (use `file` for a frame, slide or design.json). "
-                + "Each `old_text` must appear exactly once. All apply or none do.",
-             ["type": "object",
-              "properties": [
-                "artifact": string,
-                "edits": ["type": "array", "maxItems": ArtifactLimits.maxEdits,
-                          "items": ["type": "object", "properties": ["old_text": string, "new_text": string],
-                                    "required": ["old_text", "new_text"]] as [String: Any]] as [String: Any],
-                "file": ["type": "string", "description": "Default: main file."],
-                "note": string,
-              ] as [String: Any],
-              "required": ["artifact", "edits", "note"]], false)
+            {
+                var props: [String: Any] = [
+                    "artifact": string,
+                    "edits": ["type": "array", "maxItems": ArtifactLimits.maxEdits,
+                              "items": ["type": "object", "properties": ["old_text": string, "new_text": string],
+                                        "required": ["old_text", "new_text"]] as [String: Any]] as [String: Any],
+                    "file": ["type": "string", "description": "Default: main file."],
+                    "note": string,
+                ]
+                if includeSpecOverride { props["skip_spec_reason"] = skip }
+                return ("Make small text changes to a design, slides, page, doc or diagram (use `file` for a frame, slide or design.json). "
+                    + "Each `old_text` must appear exactly once. All apply or none do.",
+                    ["type": "object", "properties": props, "required": ["artifact", "edits", "note"]], false)
+            }()
         case "list_artifacts":
             ("List your project's artifacts (outside a project: your own), newest first.",
              ["type": "object",
@@ -291,13 +309,25 @@ enum ArtifactMCPTools {
                 payload = try await self.payload(chat, kind, arguments)
             }
             try Task.checkCancellation()
+            let spec = maker.projectID.flatMap { ArtifactSpecStore.spec(for: $0, kind: kind) }
+            let skipReason = skipSpecReason(arguments)
+            let coverage = spec.map { ArtifactSpecEvaluator.evaluate($0, kind: kind, payload: payload) }
+            if let spec, spec.mode == .requireOverride, let coverage, !coverage.isComplete, skipReason == nil {
+                throw ArtifactRefusal(coverage.refusalText())
+            }
+            let overrideRecorded = spec?.mode == .requireOverride && coverage?.isComplete == false && skipReason != nil
+            let versionNote: String = {
+                guard overrideRecorded, let skipReason else { return "" }
+                return Self.createNoteWithSkip(skipReason)
+            }()
             let artifact = try await AereArtifacts.create(title: title, kind: kind, summary: arguments["summary"] as? String ?? "",
                                                           payload: payload, by: maker,
-                                                          basedOn: basedOn.map { ($0.artifact.id, $0.version.version) })
+                                                          basedOn: basedOn.map { ($0.artifact.id, $0.version.version) },
+                                                          note: versionNote)
             ArtifactDesignEdits.saved(artifact, version: 1, by: maker.chatKey, turn: chat.turnStartedAt)
-            ticket.saved(artifact, version: 1, isUpdate: false, note: "")
+            ticket.saved(artifact, version: 1, isUpdate: false, note: versionNote)
             let wantsOpen = arguments["open"] as? Bool ?? false
-            announce(chat, artifact, version: 1, isUpdate: false, note: "", open: wantsOpen)
+            announce(chat, artifact, version: 1, isUpdate: false, note: versionNote, open: wantsOpen)
             let size = ByteCountFormatter.string(fromByteCount: Int64(payload.bytes), countStyle: .file)
             let place = maker.projectID != nil ? "in the project's Artifacts" : "in Library › Artifacts"
             let origin = basedOn.map { ", based on \($0.artifact.handle) v\($0.version.version)" } ?? ""
@@ -310,6 +340,8 @@ enum ArtifactMCPTools {
                 said += "\nFiles:\n" + AgentBridgeFormat.untrusted(shown.joined(separator: "\n") + extra)
             }
             said += diagnostics(payload)
+            said += specFeedback(coverage, skipReason: overrideRecorded ? skipReason : nil, projectID: maker.projectID, profileID: maker.profileID,
+                                 excluding: artifact.id, isNew: true, basedOnHandle: basedOn?.artifact.handle)
             if kind.usesCanvas, !wantsOpen { _ = ArtifactCards.open(artifact.id, from: chat, byItself: true) }
             if wantsOpen, !ArtifactCards.open(artifact.id, from: chat) {
                 said += " It isn't opened beside the chat, because the person has something else in front; the card has Open."
@@ -318,6 +350,48 @@ enum ArtifactMCPTools {
         } catch {
             return refuse(chat, ticket, "create_artifact", name, error)
         }
+    }
+
+    private static func skipSpecReason(_ arguments: [String: Any]) -> String? {
+        guard let raw = arguments["skip_spec_reason"] as? String else { return nil }
+        let cleaned = AgentAttentionCaption.singleLine(raw, limit: 100)
+        return cleaned.isEmpty ? nil : cleaned
+    }
+
+    private static let maxSkipReasonInNote = 60
+
+    private static func createNoteWithSkip(_ reason: String) -> String {
+        let prefix = "Skipped spec: "
+        let room = max(1, min(maxSkipReasonInNote, ArtifactLimits.noteCharacters - prefix.count))
+        return prefix + AereArtifacts.clip(reason, room)
+    }
+
+    /// Reserves space for the override suffix so a long ordinary note never clips the audit reason away.
+    private static func noteWithSkip(_ note: String, reason: String) -> String {
+        let clippedReason = AereArtifacts.clip(reason, maxSkipReasonInNote)
+        let suffix = " (skipped spec: \(clippedReason))"
+        let room = max(0, ArtifactLimits.noteCharacters - suffix.count)
+        var base = AereArtifacts.clip(note, room)
+        while base.hasSuffix(suffix) {
+            base = AereArtifacts.clip(String(base.dropLast(suffix.count)), room)
+        }
+        return base + suffix
+    }
+
+    private static func specFeedback(_ coverage: ArtifactSpecCoverage?, skipReason: String?, projectID: UUID?, profileID: UUID,
+                                     excluding artifactID: UUID, isNew: Bool, basedOnHandle: String?) -> String {
+        let pinnedBase: String? = {
+            guard isNew, basedOnHandle == nil, let projectID else { return nil }
+            return AereArtifacts.list(projectID: projectID, profileID: profileID)
+                .first { $0.pinned && $0.id != artifactID }?.handle
+        }()
+        guard let coverage else { return "" }
+        var line = coverage.factualLine(basedOnHandle: isNew ? basedOnHandle : "existing", pinnedBase: pinnedBase)
+        if let skipReason, !coverage.isComplete {
+            line += (line.isEmpty ? "" : " ") + "Override recorded: \(safeDiagnosticToken(skipReason, limit: maxSkipReasonInNote))."
+        }
+        guard !line.isEmpty else { return "" }
+        return "\n" + AgentBridgeFormat.untrusted(line)
     }
 
     private static func safeDiagnosticToken(_ text: String, limit: Int = 80) -> String {
@@ -427,7 +501,9 @@ enum ArtifactMCPTools {
         if hasContent, let slip = await designSlip(artifact, file: file, isWhole: !isPage) { return error(slip) }
         if file != nil, !artifact.kind.isDesign { return error("file is only for a design's frames and for slides. Use edit_artifact, or give the whole folder with path.") }
         let turn = chat.turnStartedAt, into = ArtifactDesignEdits.version(of: artifact, in: maker.chatKey, turn: turn)
-        let whole = joined(note, artifact, into)
+        let spec = maker.projectID.flatMap { ArtifactSpecStore.spec(for: $0, kind: artifact.kind) }
+        let skipReason = skipSpecReason(arguments)
+        let baseWhole = joined(note, artifact, into)
         let ticket = ticket(chat, maker, "update_artifact", arguments, artifact)
         do {
             var payload = hasContent ? try await self.payload(chat, artifact.kind, arguments) : nil
@@ -436,17 +512,44 @@ enum ArtifactMCPTools {
                 await awaited(artifact, file)
             } else { nil }
             if let awaitedWidthless { payload?.widthless = awaitedWidthless }
+            let isFrameUpdate = artifact.kind.isDesign && payload != nil && (file != nil || isPage)
+            var directCoverage: ArtifactSpecCoverage?
+            var directWhole = baseWhole
+            if !isFrameUpdate, let payload, let spec {
+                let evaluated = ArtifactSpecEvaluator.evaluate(spec, kind: artifact.kind, payload: payload)
+                if spec.mode == .requireOverride, !evaluated.isComplete {
+                    guard let skipReason else { throw EditSlip(text: evaluated.refusalText()) }
+                    directWhole = Self.noteWithSkip(baseWhole, reason: skipReason)
+                }
+                directCoverage = evaluated
+            }
             let settledBox = OSAllocatedUnfairLock<ArtifactPayload?>(initialState: nil)
+            let frameCoverageBox = OSAllocatedUnfairLock<ArtifactSpecCoverage?>(initialState: nil)
+            let savedNoteBox = OSAllocatedUnfairLock<String>(initialState: directWhole)
             let done = if artifact.kind.isDesign, let payload, file != nil || isPage {
-                try await AereArtifacts.edit(artifact.id, note: whole, title: title, summary: summary, by: maker, into: into, check: {
+                try await AereArtifacts.edit(artifact.id, note: baseWhole, title: title, summary: summary, by: maker, into: into, check: {
                     if let why = await ArtifactDesignEdits.unseen(artifact, file: file, isPage: true, by: maker.chatKey) { throw EditSlip(text: why) }
+                }, noteFor: { _ in
+                    guard spec?.mode == .requireOverride,
+                          frameCoverageBox.withLock({ $0?.isComplete == false }),
+                          let skipReason else { return baseWhole }
+                    let finalNote = Self.noteWithSkip(baseWhole, reason: skipReason)
+                    savedNoteBox.withLock { $0 = finalNote }
+                    return finalNote
                 }) { old, _ in
                     let next = try frame(file, from: payload, in: old)
+                    if let spec {
+                        let evaluated = ArtifactSpecEvaluator.evaluate(spec, kind: artifact.kind, payload: next)
+                        if spec.mode == .requireOverride, !evaluated.isComplete, skipReason == nil {
+                            throw EditSlip(text: evaluated.refusalText())
+                        }
+                        frameCoverageBox.withLock { $0 = evaluated }
+                    }
                     settledBox.withLock { $0 = next }
                     return next
                 }
             } else {
-                try await AereArtifacts.update(artifact.id, payload: payload, note: whole, title: title, summary: summary, by: maker, into: into, check: {
+                try await AereArtifacts.update(artifact.id, payload: payload, note: directWhole, title: title, summary: summary, by: maker, into: into, check: {
                     if hasContent, let why = await ArtifactDesignEdits.unseen(artifact, by: maker.chatKey) { throw EditSlip(text: why) }
                 })
             }
@@ -459,15 +562,22 @@ enum ArtifactMCPTools {
             } else {
                 diag = payload.map(diagnostics) ?? ""
             }
+            let activeCoverage = isFrameUpdate ? frameCoverageBox.withLock({ $0 }) : directCoverage
+            let finalNote = savedNoteBox.withLock { $0 }
             switch done {
             case .unchanged(let current):
-                if current.title != artifact.title { return text("Renamed \(current.handle) to \"\(current.title)\" (still v\(current.latestVersion))." + (hasContent ? diag : "")) }
-                if current.summary != artifact.summary { return text("Saved \(current.handle)'s new summary (still v\(current.latestVersion))." + (hasContent ? diag : "")) }
-                return text("No change: \(current.handle) is already this (v\(current.latestVersion))." + diag)
+                let specLine = hasContent ? specFeedback(activeCoverage, skipReason: nil, projectID: maker.projectID,
+                                                         profileID: maker.profileID, excluding: artifact.id, isNew: false, basedOnHandle: nil) : ""
+                if current.title != artifact.title { return text("Renamed \(current.handle) to \"\(current.title)\" (still v\(current.latestVersion))." + (hasContent ? diag + specLine : "")) }
+                if current.summary != artifact.summary { return text("Saved \(current.handle)'s new summary (still v\(current.latestVersion))." + (hasContent ? diag + specLine : "")) }
+                return text("No change: \(current.handle) is already this (v\(current.latestVersion))." + diag + specLine)
             case .saved(let current, let version):
-                ticket.saved(current, version: version, isUpdate: true, note: whole, joins: into == version)
+                let overrideRecorded = spec?.mode == .requireOverride && activeCoverage?.isComplete == false && skipReason != nil
+                let specLine = hasContent ? specFeedback(activeCoverage, skipReason: overrideRecorded ? skipReason : nil, projectID: maker.projectID,
+                                                         profileID: maker.profileID, excluding: artifact.id, isNew: false, basedOnHandle: nil) : ""
+                ticket.saved(current, version: version, isUpdate: true, note: finalNote, joins: into == version)
                 announce(chat, current, version: version, isUpdate: true, note: note, open: false, began: began)
-                return text("Saved \(current.handle) · \"\(current.title)\" v\(version) (\(note)). The person's open views show it now." + diag)
+                return text("Saved \(current.handle) · \"\(current.title)\" v\(version) (\(note)). The person's open views show it now." + diag + specLine)
             }
         } catch let slip as EditSlip {
             return error(slip.text)
@@ -568,14 +678,27 @@ enum ArtifactMCPTools {
         }
         let given = (arguments["file"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         let turn = chat.turnStartedAt, into = ArtifactDesignEdits.version(of: artifact, in: maker.chatKey, turn: turn)
-        let isDesign = artifact.kind.isDesign, isSlides = artifact.kind == .slides, whole = joined(note, artifact, into)
+        let spec = maker.projectID.flatMap { ArtifactSpecStore.spec(for: $0, kind: artifact.kind) }
+        let skipReason = skipSpecReason(arguments)
+        let isDesign = artifact.kind.isDesign, isSlides = artifact.kind == .slides
+        let baseWhole = joined(note, artifact, into)
         // (The edits fit only what is there now, so nothing of the person's is lost. What they changed stays unread.)
         let ticket = ticket(chat, maker, "edit_artifact", arguments, artifact)
         let savedBox = OSAllocatedUnfairLock<ArtifactPayload?>(initialState: nil)
+        let coverageBox = OSAllocatedUnfairLock<ArtifactSpecCoverage?>(initialState: nil)
+        let savedNoteBox = OSAllocatedUnfairLock<String>(initialState: baseWhole)
         let isPage = artifact.kind == .page
+        let artifactKind = artifact.kind
         do {
             let (handle, changes) = (artifact.handle, edits)
-            let done = try await AereArtifacts.edit(artifact.id, note: whole, by: maker, into: into) { payload, latest in
+            let done = try await AereArtifacts.edit(artifact.id, note: baseWhole, by: maker, into: into, noteFor: { _ in
+                guard spec?.mode == .requireOverride,
+                      coverageBox.withLock({ $0?.isComplete == false }),
+                      let skipReason else { return baseWhole }
+                let finalNote = Self.noteWithSkip(baseWhole, reason: skipReason)
+                savedNoteBox.withLock { $0 = finalNote }
+                return finalNote
+            }) { payload, latest in
                 let file = given ?? latest.entry
                 let name = "\(handle) v\(latest.version)"
                 guard let text = payload.files[file].flatMap({ String(data: $0, encoding: .utf8) }) else {
@@ -583,26 +706,41 @@ enum ArtifactMCPTools {
                 }
                 var payload = payload
                 payload.files[file] = Data(try apply(changes, to: text, name: name).utf8)
+                let finalPayload: ArtifactPayload
                 if isDesign {
-                    let settled = try ArtifactFiles.settled(design: payload.files, isSlides: isSlides, missing: true)
-                    savedBox.withLock { $0 = settled }
-                    return settled
+                    finalPayload = try ArtifactFiles.settled(design: payload.files, isSlides: isSlides, missing: true)
+                } else {
+                    if isPage {
+                        payload.diagnostics = ArtifactFiles.htmlDiagnostics(files: payload.files)
+                    }
+                    finalPayload = payload
                 }
-                if isPage {
-                    payload.diagnostics = ArtifactFiles.htmlDiagnostics(files: payload.files)
+                if let spec {
+                    let evaluated = ArtifactSpecEvaluator.evaluate(spec, kind: artifactKind, payload: finalPayload)
+                    if spec.mode == .requireOverride, !evaluated.isComplete, skipReason == nil {
+                        throw EditSlip(text: evaluated.refusalText())
+                    }
+                    coverageBox.withLock { $0 = evaluated }
                 }
-                savedBox.withLock { $0 = payload }
-                return payload
+                savedBox.withLock { $0 = finalPayload }
+                return finalPayload
             }
             let diag = savedBox.withLock { $0 }.map(diagnostics) ?? ""
+            let activeCoverage = coverageBox.withLock { $0 }
+            let finalNote = savedNoteBox.withLock { $0 }
             switch done {
             case .unchanged(let current):
-                return text("No change: \(current.handle) is already this (v\(current.latestVersion))." + diag)
+                let specLine = specFeedback(activeCoverage, skipReason: nil, projectID: maker.projectID,
+                                            profileID: maker.profileID, excluding: artifact.id, isNew: false, basedOnHandle: nil)
+                return text("No change: \(current.handle) is already this (v\(current.latestVersion))." + diag + specLine)
             case .saved(let current, let version):
+                let overrideRecorded = spec?.mode == .requireOverride && activeCoverage?.isComplete == false && skipReason != nil
+                let specLine = specFeedback(activeCoverage, skipReason: overrideRecorded ? skipReason : nil, projectID: maker.projectID,
+                                            profileID: maker.profileID, excluding: artifact.id, isNew: false, basedOnHandle: nil)
                 ArtifactDesignEdits.saved(current, version: version, by: maker.chatKey, turn: turn)
-                ticket.saved(current, version: version, isUpdate: true, note: whole, joins: into == version)
+                ticket.saved(current, version: version, isUpdate: true, note: finalNote, joins: into == version)
                 announce(chat, current, version: version, isUpdate: true, note: note, open: false, began: began)
-                return text("Saved \(current.handle) v\(version) (\(edits.count) edit\(edits.count == 1 ? "" : "s"): \(note))." + diag)
+                return text("Saved \(current.handle) v\(version) (\(edits.count) edit\(edits.count == 1 ? "" : "s"): \(note))." + diag + specLine)
             }
         } catch let slip as EditSlip {
             return error(slip.text)
@@ -624,16 +762,21 @@ enum ArtifactMCPTools {
         }
         let last = min(50, max(1, (arguments["last"] as? NSNumber)?.intValue ?? 20))
         items = Array(items.prefix(last))
-        guard !items.isEmpty else { return text("No artifacts yet. Make one with create_artifact.") }
+        let header = ArtifactSpecStore.summaryLine(for: maker.projectID, profileID: maker.profileID)
+        let prefix = header.map { AgentBridgeFormat.untrusted($0) + "\n\n" } ?? ""
+        guard !items.isEmpty else { return text(prefix + "No artifacts yet. Make one with create_artifact.") }
         let lines = items.map { artifact -> String in
             let agent = AgentPaneAgentKind(rawValue: artifact.madeByAgent).map { AereAgent(kind: $0).displayName } ?? artifact.madeByAgent
-            var line = "\(artifact.handle) · \(artifact.title) · \(artifact.kind.rawValue) · v\(artifact.latestVersion) · by \(artifact.madeBy) (\(agent))"
+            let pinTag = artifact.pinned ? " · [pinned]" : ""
+            var line = "\(artifact.handle) · \(artifact.title)\(pinTag) · \(artifact.kind.rawValue) · v\(artifact.latestVersion) · by \(artifact.madeBy) (\(agent))"
                 + " · updated \(AgentsSideRowView.ago(artifact.updatedAt)) ago"
             if let lineage = AereArtifacts.lineage(of: artifact) { line += " · \(lineage)" }
             if !artifact.summary.isEmpty { line += " · \"\(artifact.summary)\"" }
             return line
         }
-        return text("\(items.count) artifact\(items.count == 1 ? "" : "s"), newest first:\n" + AgentBridgeFormat.untrusted(lines.joined(separator: "\n")))
+        let hasPinned = items.contains(where: \.pinned)
+        let heading = "\(items.count) artifact\(items.count == 1 ? "" : "s"), \(hasPinned ? "pinned first, then " : "")newest first:\n"
+        return text(prefix + heading + AgentBridgeFormat.untrusted(lines.joined(separator: "\n")))
     }
 
     private static func read(_ maker: ArtifactMaker, _ arguments: [String: Any]) async -> [String: Any] {

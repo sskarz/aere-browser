@@ -60,7 +60,7 @@ struct ArtifactCard: View {
                     .buttonStyle(.press)
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(item.title)
-                    .accessibilityValue([isNew ? "New" : nil, item.kind, "by \(item.by)", PhoneText.ago(item.changed)].compactMap { $0 }.joined(separator: ", "))
+                    .accessibilityValue([isNew ? "New" : nil, item.isPinned ? "Pinned" : nil, item.kind, "by \(item.by)", PhoneText.ago(item.changed)].compactMap { $0 }.joined(separator: ", "))
                     .accessibilityAddTraits(.isButton)
             }
         }
@@ -101,7 +101,23 @@ struct ArtifactCard: View {
         .background(Color.card)
         .clipShape(shape)
         .overlay { shape.strokeBorder(Color.line, lineWidth: 2) }
-        .overlay(alignment: .topLeading) { if isNew { NeedDot().padding(9).transition(.scale.combined(with: .opacity)) } }
+        .overlay(alignment: .topLeading) {
+            if isNew || item.isPinned {
+                HStack(spacing: 4) {
+                    if item.isPinned {
+                        Image(systemName: "pin.fill")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(Color.accentColor)
+                            .frame(width: 18, height: 18)
+                            .background(Color.card, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                            .overlay { RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Color.line, lineWidth: 1) }
+                    }
+                    if isNew { NeedDot() }
+                }
+                .padding(9)
+                .transition(.scale.combined(with: .opacity))
+            }
+        }
         .contentShape(shape)
     }
 
@@ -178,7 +194,9 @@ extension AppModel {
         let isCoordinators = link.project(project)?.coordinator?.id == now.chat, isChatThere = isCoordinators || link.thread(now.chat) != nil
         return (isChatThere ? [HoldAct(name: "Open Its Chat", icon: .chats) {
             if isCoordinators { self.show([.project(mac: link.id, project)]) } else if project == RemoteWire.noProject { self.show([.chat(mac: link.id, project: project, now.chat)]) } else { self.openThread(now.chat, of: project, on: link.id) }
-        }] : []) + [HoldAct(name: "Rename", icon: .pencil) { self.startNaming(Naming(chat: item.id, place: place), now.title) }]
+        }] : [])
+            + (link.pinsArtifacts ? [HoldAct(name: now.isPinned ? "Unpin" : "Pin", icon: .pin) { self.edit(artifact: item.id, of: project, .pin(!now.isPinned), on: link) }] : [])
+            + [HoldAct(name: "Rename", icon: .pencil) { self.startNaming(Naming(chat: item.id, place: place), now.title) }]
             + (link.setsUpProjects ? [HoldAct(name: "Duplicate", icon: .copy, ticks: true) { self.edit(artifact: item.id, of: project, .duplicate(as: UUID()), on: link) }] : []) + [
                 HoldAct(name: "Delete", icon: .bin, question: "Delete \u{201C}\(short(now.title))\u{201D} for good?") {
                     self.leave(artifact: item.id)

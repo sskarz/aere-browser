@@ -16,14 +16,38 @@ enum RemoteHostSettings {
         // One that is signed out offers nothing, but can be given a key.
         let signedOut = AgentPaneAgentKind.allCases.filter { kind in AgentPaneSignInMemory.signedOutInSettings.contains(kind) && !ready.contains { $0.kind == kind.rawValue } }
             .map { RemoteAgent(kind: $0.rawValue, name: AereAgent(kind: $0).displayName, isSignedOut: true) }
-        let readyKinds = ready.compactMap { AgentPaneAgentKind(rawValue: $0.kind) }
+        let readyKinds = ready.filter { $0.isSignedOut != true }.compactMap { AgentPaneAgentKind(rawValue: $0.kind) }
         let automaticCoordinator = ProjectModels.automaticCoordinator(readyKinds: readyKinds)?.rawValue
+        var resolvedModels: [String: String] = [:]
+        var roleEfforts: [String: RemoteOption] = [:]
+        for kind in readyKinds {
+            guard let modelOption = AgentPaneOptionsMemory.last(for: kind).first(where: \.isModel) else { continue }
+            for role in ProjectModelRole.allCases {
+                let slot = "\(role.rawValue).\(kind.rawValue)"
+                guard let modelValue = ProjectModels.effectiveModelValue(for: role, kind),
+                      !modelValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                      AgentPaneOptionsMemory.isValid(modelValue, for: modelOption) else { continue }
+                resolvedModels[slot] = modelValue
+                guard let effortOpt = AgentPaneOptionsMemory.effortOption(for: kind, model: modelValue),
+                      !effortOpt.choices.isEmpty else { continue }
+                let pick = ProjectModels.defaultEffort(role, kind, model: modelValue)
+                    .flatMap { AgentPaneOptionsMemory.isValid($0, for: effortOpt) ? $0 : nil } ?? ""
+                let choices = [RemoteOption.Choice(value: "", name: "Default")] + effortOpt.choices.map {
+                    RemoteOption.Choice(value: $0.value, name: $0.name,
+                                        line: $0.description.map { AgentAttentionCaption.singleLine($0, limit: 160) })
+                }
+                roleEfforts[slot] = RemoteOption(id: slot, name: effortOpt.name, kind: "thought_level",
+                                                 value: pick, choices: choices, line: modelValue)
+            }
+        }
         let defaults = RemoteAgentSettings.ProjectDefaults(
             coordinatorAgent: ProjectModels.defaultAgent(for: .coordinator)?.rawValue,
             threadAgent: ProjectModels.defaultAgent(for: .thread)?.rawValue,
             resolvedCoordinatorAgent: automaticCoordinator,
             models: ProjectModels.allDefaultPicks(),
-            efforts: ProjectModels.allDefaultEfforts()
+            efforts: ProjectModels.allDefaultEfforts(),
+            resolvedModels: resolvedModels,
+            roleEfforts: roleEfforts
         )
         return RemoteAgentSettings(agents: (ready + signedOut).map { agent in
             guard let kind = AgentPaneAgentKind(rawValue: agent.kind) else { return .init(kind: agent.kind, name: agent.name, options: []) }
@@ -55,8 +79,7 @@ enum RemoteHostSettings {
         case .defaultAgent(let role, let agent):
             guard let role = ProjectModelRole(rawValue: role) else { return notPossible }
             if let agent {
-                guard let kind = AgentPaneAgentKind(rawValue: agent),
-                      RemoteHostProjects.agents?.contains(where: { $0.kind == agent }) == true else { return notPossible }
+                guard let kind = AgentPaneAgentKind(rawValue: agent), isReady(agent) else { return notPossible }
                 ProjectModels.setDefaultAgent(kind, for: role)
             } else {
                 ProjectModels.setDefaultAgent(nil, for: role)
@@ -65,24 +88,33 @@ enum RemoteHostSettings {
             guard let role = ProjectModelRole(rawValue: role),
                   let kind = AgentPaneAgentKind(rawValue: agent) else { return notPossible }
             if let value {
+                guard isReady(agent) else { return notPossible }
                 guard let modelOption = AgentPaneOptionsMemory.last(for: kind).first(where: \.isModel),
                       AgentPaneOptionsMemory.isValid(value, for: modelOption) else {
                     return "\(AereAgent(kind: kind).displayName) doesn\u{2019}t offer that model any more."
                 }
                 ProjectModels.setDefaultPick(value, for: role, kind)
             } else {
+                // Always permit clearing stale saved defaults even if the harness is no longer ready.
                 ProjectModels.setDefaultPick(nil, for: role, kind)
             }
         case .defaultEffort(let role, let agent, let model, let value):
             guard let role = ProjectModelRole(rawValue: role),
                   let kind = AgentPaneAgentKind(rawValue: agent) else { return notPossible }
             if let value {
+                guard isReady(agent) else { return notPossible }
+                guard !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                      let modelOption = AgentPaneOptionsMemory.last(for: kind).first(where: \.isModel),
+                      AgentPaneOptionsMemory.isValid(model, for: modelOption) else {
+                    return "\(AereAgent(kind: kind).displayName) doesn\u{2019}t offer that model any more."
+                }
                 guard let effortOption = AgentPaneOptionsMemory.effortOption(for: kind, model: model),
                       AgentPaneOptionsMemory.isValid(value, for: effortOption) else {
                     return "\(AereAgent(kind: kind).displayName) doesn\u{2019}t offer that effort level for this model."
                 }
                 ProjectModels.setDefaultEffort(value, for: role, kind, model: model)
             } else {
+                // Always permit clearing stale saved effort entries even if the model/harness is no longer offered.
                 ProjectModels.setDefaultEffort(nil, for: role, kind, model: model)
             }
         }
@@ -92,6 +124,10 @@ enum RemoteHostSettings {
             connection.sayOptionsOfNewChats()
         }
         return nil
+    }
+
+    private static func isReady(_ agent: String) -> Bool {
+        RemoteHostProjects.agents?.contains(where: { $0.kind == agent && $0.isSignedOut != true }) == true
     }
 
     private static let notPossible = "That can\u{2019}t be set there."

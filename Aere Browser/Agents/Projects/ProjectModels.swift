@@ -348,13 +348,15 @@ enum ProjectModels {
         return short.isEmpty ? name : short
     }
 
-    /// The compact summary shown in Project ▸ General (`a2` Option A).
+    /// The compact summary shown in Project ▸ General (`a16` Option A).
     static func summary(for project: AereProject) -> ProjectModelsView.Summary {
         let isCustom = hasCustomModels(in: project.id)
-        let coord = agent(for: .coordinator, of: project).map { AereAgent(kind: $0).displayName }
-        let thread = agent(for: .thread, of: project).map { AereAgent(kind: $0).displayName }
-        let detail = [coord, thread].compactMap { $0 }.joined(separator: " \u{00B7} ")
-        return .init(isCustomized: isCustom, title: isCustom ? "Custom for this project" : "Using AI Agents defaults", detail: detail)
+        let coordKind = agent(for: .coordinator, of: project)
+        let threadKind = agent(for: .thread, of: project)
+        let kinds = [coordKind, threadKind].compactMap { $0 }
+        let detail = kinds.map { AereAgent(kind: $0).displayName }.joined(separator: " \u{00B7} ")
+        return .init(isCustomized: isCustom, title: isCustom ? "Custom for this project" : "Using AI Agents defaults",
+                     detail: detail, agentKinds: kinds)
     }
 
     /// The row for `role`, about `kind` (`agent(for:of:)`).
@@ -366,7 +368,7 @@ enum ProjectModels {
             // Never started here: the agent hasn't said which models it has.
             let shown = pick ?? global
             return .init(role: role, value: shown ?? (hasAutomatic(kind) ? "Automatic" : "\(agent)’s own"),
-                         detail: "\(agent) lists its models once it has started.")
+                         detail: "\(agent) lists its models once it has started.", agentKind: kind)
         }
         guard let value = model(for: role, kind, in: project, from: option) else {
             let fallbackModel = effectiveModelValue(for: role, kind, in: project) ?? option.currentValue
@@ -379,7 +381,7 @@ enum ProjectModels {
                          detail: pick.map { "\(agent) doesn’t offer \($0) any more." }
                              ?? global.map { "\(agent) doesn’t offer \($0) any more." }
                              ?? "The model your other \(agent) chats use.",
-                         effortTitle: effortTitle)
+                         effortTitle: effortTitle, agentKind: kind)
         }
         let detail = if let pick, pick != value {
             "Automatic. \(agent) doesn’t offer \(pick) any more."
@@ -397,6 +399,8 @@ enum ProjectModels {
         let effortTitle = effortOpt.map { opt in
             effortValue.flatMap { val in opt.choices.first { $0.value == val }?.name } ?? "Default"
         }
-        return .init(role: role, value: name(of: value, in: option), detail: detail, effortTitle: effortTitle)
+        let choice = option.choices.first { $0.value == value }
+        let isGo = choice.map { AgentChatConfigOption.isGoModel(value: $0.value, group: $0.group) } ?? AgentChatConfigOption.isGoModel(value: value)
+        return .init(role: role, value: name(of: value, in: option), detail: detail, effortTitle: effortTitle, agentKind: kind, isGo: isGo)
     }
 }
