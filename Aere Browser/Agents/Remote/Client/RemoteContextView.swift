@@ -548,7 +548,7 @@ private final class RemoteSwitchToggle: ScribbleToggle {
     @objc private func flipped() { onToggle(isOn) }
 }
 
-private final class RemoteKitTileView: FlippedDrawnView {
+final class RemoteKitTileView: FlippedDrawnView {
     private let name: String
     private let image: CGImage?
     private let isWhole: Bool
@@ -564,8 +564,10 @@ private final class RemoteKitTileView: FlippedDrawnView {
     override var intrinsicContentSize: NSSize { NSSize(width: 22, height: 22) }
 
     override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let dark = AereTheme.Swatch.isDark(effectiveAppearance), rect = bounds.insetBy(dx: 0.5, dy: 0.5)
+        let rect = bounds.insetBy(dx: 0.5, dy: 0.5)
+        guard ScribblePen.isFiniteRect(rect), rect.width > 0, rect.height > 0,
+              let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
         if let image {
             ProjectPluginPicture.draw(ctx, image: image, fillsTile: isWhole, in: rect, dark: dark)
         } else {
