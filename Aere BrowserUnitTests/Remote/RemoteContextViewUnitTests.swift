@@ -176,10 +176,12 @@ final class RemoteContextViewUnitTests: AereUnitTestCase {
         let freshSettings = RemoteProjectSettings(instructions: "From Mac B", most: 4_000, models: [])
         pendingA?(staleSettings)
         XCTAssertEqual(view.instructions.text, "", "Late reply from Mac A must not overwrite Mac B")
-        XCTAssertTrue(view.instructions.isHidden)
+        XCTAssertEqual(view.statusLine, "Loading project settings\u{2026}")
+        XCTAssertTrue(view.instructions.isHiddenOrHasHiddenAncestor)
 
         pendingB?(freshSettings)
         XCTAssertEqual(view.instructions.text, "From Mac B")
+        XCTAssertNil(view.statusLine)
         XCTAssertFalse(view.instructions.isHidden)
     }
 

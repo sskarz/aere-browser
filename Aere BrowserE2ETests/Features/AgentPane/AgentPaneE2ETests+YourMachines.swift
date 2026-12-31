@@ -4760,7 +4760,7 @@ extension AgentPaneE2ETests {
         let previousPresent = page.onPresentSettings
         defer { page.onPresentSettings = previousPresent }
         page.onPresentSettings = { presented = $0 }
-        XCTAssertTrue(page.contextView.settingsButton.accessibilityPerformPress())
+        page.contextView.settingsButton.performClick(nil)
         XCTAssertTrue(presented is RemoteProjectSettingsCard)
         (presented as? RemoteProjectSettingsCard)?.invalidate()
 
