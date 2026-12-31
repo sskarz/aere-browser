@@ -1470,10 +1470,10 @@ extension AgentPaneE2ETests {
         phone.ask(.answer(id: "old", chat: key, request: "perm-1", option: "allow", words: nil))
         _ = await waitUntil(timeout: 5) { phone.answer(to: "old") != nil }
         XCTAssertEqual(phone.answer(to: "old"), .some(RemoteHostActions.notWaiting))
-        // Nor does a rule for the whole project come from a phone.
-        phone.ask(.card(id: "always", chat: key, card: UUID(), action: "allowAlways", words: nil))
-        _ = await waitUntil(timeout: 5) { phone.answer(to: "always") != nil }
-        XCTAssertEqual(phone.answer(to: "always"), .some(RemotePhoneLimits.onlyOnTheMac))
+        // Nor does adding this folder's MCP servers come from a phone (`use`).
+        phone.ask(.card(id: "useServers", chat: key, card: UUID(), action: "use", words: nil))
+        _ = await waitUntil(timeout: 5) { phone.answer(to: "useServers") != nil }
+        XCTAssertEqual(phone.answer(to: "useServers"), .some(RemotePhoneLimits.onlyOnTheMac))
         XCTAssertNotNil(coordinator.pendingPermission)
 
         phone.ask(.answer(id: "once", chat: key, request: question.id, option: "allow", words: nil))
@@ -1497,7 +1497,7 @@ extension AgentPaneE2ETests {
         phone.connect(as: .mac)
         _ = await waitUntil(timeout: 5) { phone.isIn }
         XCTAssertTrue(phone.isIn, "no second question")
-        phone.ask(.card(id: "again", chat: key, card: UUID(), action: "allowAlways", words: nil))
+        phone.ask(.card(id: "again", chat: key, card: UUID(), action: "use", words: nil))
         _ = await waitUntil(timeout: 5) { phone.answer(to: "again") != nil }
         XCTAssertEqual(phone.answer(to: "again"), .some(RemotePhoneLimits.onlyOnTheMac))
         XCTAssertEqual(RemoteHost.shared.devices.map(\.isPhone), [true])

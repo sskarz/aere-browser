@@ -48,7 +48,9 @@ nonisolated struct ProjectShellPlace: Sendable {
         }
         guard let input = call.input ?? call.detail, input.utf8.count <= maxRead, let data = input.data(using: .utf8),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return true }
-        let value = object["command"] ?? object["cmd"]
+        let values = [object["command"], object["cmd"], object["CommandLine"]].compactMap { $0 }
+        guard values.count == 1 else { return true }
+        let value = values[0]
         guard let command = value as? String ?? (value as? [String])?.joined(separator: " ") else { return true }
         return leaves(command, folder: folder)
     }
