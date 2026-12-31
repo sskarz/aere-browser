@@ -118,7 +118,10 @@ enum ProjectAgentItems {
                         found.append(.init(group: group, name: words.name, picture: words.picture, owners: [.init(kind: kind, leftOut: part)]))
                         continue
                     }
-                    if case .plugin(_, .some) = words.picture, found[index].picture.logo == nil { found[index].picture = words.picture }
+                    if case .plugin(_, let newLogo?) = words.picture,
+                       found[index].picture.logo.map({ ProjectPluginIcons.isSite($0) && !ProjectPluginIcons.isSite(newLogo) }) ?? true {
+                        found[index].picture = words.picture
+                    }
                     // (An agent may have a plugin and a server of the same name: they go together.)
                     if let owner = found[index].owners.firstIndex(where: { $0.kind == kind }) {
                         let old = found[index].owners[owner].leftOut

@@ -32,7 +32,9 @@ enum AgentPluginRowWords {
         case .server(let server):
             look.name = ProjectPluginCatalog.title(item.name)
             look.line = server.scope == .account ? "From your Claude account" : "Added by you"
-            look.picture = namesake(look.name).map { .plugin(name: look.name, logo: $0) } ?? .glyph(.plug)
+            let logo = namesake(look.name)
+                ?? ProjectPluginIcons.siteLogo(forServerName: look.name, target: server.target, isRemote: server.isRemote, scope: server.scope)
+            look.picture = .plugin(name: look.name, logo: logo)
             if case .failed(let why) = server.status, look.isOn == true {
                 look.line = why.map { "Couldn’t connect: \($0)" } ?? "Couldn’t connect"
                 look.isProblem = true
@@ -44,7 +46,9 @@ enum AgentPluginRowWords {
         case .extra(let extra):
             look.line = firstSentence(extra.line)
             switch extra.kind {
-            case .app: (look.line, look.picture) = ("From ChatGPT", namesake(extra.name).map { .plugin(name: extra.name, logo: $0) } ?? .glyph(.plug))
+            case .app:
+                let logo = namesake(extra.name) ?? ProjectPluginIcons.siteLogo(forAppName: extra.name)
+                (look.line, look.picture) = ("From ChatGPT", .plugin(name: extra.name, logo: logo))
             case .command: look.picture = .glyph(.terminal)
             case .helper: look.picture = .glyph(.agent)
             case .instructions:
@@ -59,9 +63,15 @@ enum AgentPluginRowWords {
         return look
     }
 
-    /// The marketplaces' picture of a plugin with just this name.
-    private static func namesake(_ name: String) -> String? {
-        ProjectMarketplace.shared.listings.first { $0.logo != nil && $0.name.caseInsensitiveCompare(name) == .orderedSame }?.logo
+    /// The marketplaces' picture of a plugin with this name (exact match first, then normalized without MCP/server suffixes).
+    static func namesake(_ name: String, in listings: [ProjectPluginListing]? = nil) -> String? {
+        let pool = (listings ?? ProjectMarketplace.shared.listings).filter { $0.logo != nil }
+        if let exact = pool.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame })?.logo {
+            return exact
+        }
+        let key = ProjectPluginIcons.normalizedName(name)
+        guard !key.isEmpty else { return nil }
+        return pool.first { ProjectPluginIcons.normalizedName($0.name) == key }?.logo
     }
 
     /// A skill's description tells the agent when to use it, over many lines: its first sentence tells the person what it is.

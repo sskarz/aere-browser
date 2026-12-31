@@ -1076,4 +1076,81 @@ final class AgentPluginsBoardUnitTests: AereUnitTestCase {
         ProjectAgentItems.tidy(project.id, board)
         XCTAssertEqual(ProjectSharedTools.leftOut(for: .claude, in: project.id), .init(servers: ["Old", "claude.ai Gmail", "notes"], plugins: ["gone@m"]))
     }
+
+    func testNamesakeNormalizesMCPSuffixesAndPriority() {
+        func listing(_ name: String, logo: String) -> ProjectPluginListing {
+            ProjectPluginListing(id: name.lowercased(), name: name, logo: logo,
+                                 offers: [.init(market: .antigravity, source: .init(repo: "a/b"))])
+        }
+        let pool = [
+            listing("Cloudflare", logo: "https://www.gstatic.com/antigravity/cloudflare.png"),
+            listing("Google Drive", logo: "https://www.gstatic.com/antigravity/drive.png"),
+            listing("Exact Match MCP", logo: "https://www.gstatic.com/antigravity/exact-mcp.png"),
+            listing("Exact Match", logo: "https://www.gstatic.com/antigravity/exact.png"),
+        ]
+        XCTAssertEqual(AgentPluginRowWords.namesake("Cloudflare MCP", in: pool), "https://www.gstatic.com/antigravity/cloudflare.png")
+        XCTAssertEqual(AgentPluginRowWords.namesake("cloudflare-mcp-server", in: pool), "https://www.gstatic.com/antigravity/cloudflare.png")
+        XCTAssertEqual(AgentPluginRowWords.namesake("Google Drive Connector", in: pool), "https://www.gstatic.com/antigravity/drive.png")
+        XCTAssertNil(AgentPluginRowWords.namesake("Google Docs", in: pool))
+        XCTAssertEqual(AgentPluginRowWords.namesake("Exact Match MCP", in: pool), "https://www.gstatic.com/antigravity/exact-mcp.png", "exact beats normalized")
+        XCTAssertNil(AgentPluginRowWords.namesake("---", in: pool))
+    }
+
+    func testServerAndAppRowsResolveLogosAndMonogramFallback() async throws {
+        ProjectMarketplace.shared.resetForTests()
+        addTeardownBlock { MainActor.assumeIsolated { ProjectMarketplace.shared.resetForTests() } }
+        let cloudflareLogo = "https://www.gstatic.com/antigravity/cloudflare.png"
+        ProjectMarketplace.testLists = [
+            [ProjectPluginListing(id: "cloudflare", name: "Cloudflare", logo: cloudflareLogo,
+                                  offers: [.init(market: .antigravity, source: .init(repo: "a/b"))])],
+        ]
+        ProjectMarketplace.shared.load()
+
+        let gmail = AgentToolsServer(name: "claude.ai Gmail", target: "https://gmail.mcp.claude.com/mcp", isRemote: true, scope: .account, status: .connected)
+        let sheets = AgentToolsServer(name: "claude.ai Google Sheets", target: "", isRemote: true, scope: .account, status: .disabled)
+        let cloudflare = AgentToolsServer(name: "Cloudflare MCP", target: "https://mcp.cloudflare.com/mcp", isRemote: true, scope: .everywhere)
+        let acme = AgentToolsServer(name: "Acme Remote", target: "https://mcp.acme-tools.io/sse", isRemote: true, scope: .everywhere)
+        let unsafe = AgentToolsServer(name: "Linear", target: "http://192.168.1.5/mcp", isRemote: true, scope: .everywhere)
+        let stdio = AgentToolsServer(name: "Custom Local Tool", target: "node /tmp/local.js", isRemote: false, scope: .everywhere)
+        let chatApp = AgentExtra(kind: .app, key: "spotify", name: "Spotify", isOn: true)
+        let unknownApp = AgentExtra(kind: .app, key: "mystery", name: "Mystery App", isOn: true)
+        let board = board(Agent(.claude, AgentPluginSetup(extras: [chatApp, unknownApp]), list: [gmail, sheets, cloudflare, acme, unsafe, stdio]))
+
+        XCTAssertEqual(AgentPluginRowWords.look(.server(cloudflare), in: .claude, board).picture, .plugin(name: "Cloudflare MCP", logo: cloudflareLogo))
+        XCTAssertEqual(AgentPluginRowWords.look(.server(gmail), in: .claude, board).picture, .plugin(name: "Gmail", logo: "site:mail.google.com"))
+        XCTAssertEqual(AgentPluginRowWords.look(.server(sheets), in: .claude, board).picture, .plugin(name: "Google Sheets", logo: "site:sheets.google.com"))
+        XCTAssertEqual(AgentPluginRowWords.look(.server(acme), in: .claude, board).picture, .plugin(name: "Acme Remote", logo: "site:acme-tools.io"))
+        XCTAssertEqual(AgentPluginRowWords.look(.server(unsafe), in: .claude, board).picture, .plugin(name: "Linear", logo: nil), "unsafe URL gets monogram, not site icon")
+        let stdioFace = AgentPluginRowWords.look(.server(stdio), in: .claude, board).picture
+        XCTAssertEqual(stdioFace, .plugin(name: "Custom Local Tool", logo: nil), "local stdio falls back to monogram, not plug")
+        XCTAssertEqual(AgentPluginRowWords.look(.extra(chatApp), in: .codex, board).picture, .plugin(name: "Spotify", logo: "site:open.spotify.com"))
+        XCTAssertEqual(AgentPluginRowWords.look(.extra(unknownApp), in: .codex, board).picture, .plugin(name: "Mystery App", logo: nil))
+
+        // Remote/iPhone mapping carries .letter (with key for icons, without key for monogram), never .plug.
+        XCTAssertEqual(RemoteHostPlugins.picture(stdioFace), RemoteKitPicture(.letter))
+        XCTAssertEqual(RemoteHostPlugins.picture(.plugin(name: "Gmail", logo: "site:mail.google.com")).drawing, .letter)
+        XCTAssertNotNil(RemoteHostPlugins.picture(.plugin(name: "Gmail", logo: "site:mail.google.com")).key)
+    }
+
+    func testProjectAgentItemsPrefersMarketplaceLogoOverSiteIcon() async throws {
+        ProjectMarketplace.shared.resetForTests()
+        addTeardownBlock { MainActor.assumeIsolated { ProjectMarketplace.shared.resetForTests() } }
+        let marketLogo = "https://www.gstatic.com/antigravity/composio.png"
+        ProjectMarketplace.testLists = [
+            [ProjectPluginListing(id: "composio", name: "Composio", logo: marketLogo,
+                                  offers: [.init(market: .antigravity, source: .init(repo: "a/b"), slug: "composio")])],
+        ]
+        ProjectMarketplace.shared.load()
+
+        // First agent has a site-only server name, second agent has a marketplace plugin of the same name.
+        let claude = Agent(.claude, AgentPluginSetup(), own: ["Composio"],
+                           list: [AgentToolsServer(name: "Composio", target: "https://mcp.composio.dev/sse", isRemote: true, scope: .everywhere)])
+        let antigravity = Agent(.antigravity, AgentPluginSetup(plugins: [.init(id: "composio")]))
+        let agents: [AgentPaneAgentKind: Agent] = [.claude: claude, .antigravity: antigravity]
+        let board = AgentPluginsBoard(plugins: { agents[$0] }, tools: { agents[$0] })
+        for kind in agents.keys { board.load(kind); await board.settled(kind) }
+
+        let item = try XCTUnwrap(ProjectAgentItems.look(board).items.first { $0.id == "plugin/composio" })
+        XCTAssertEqual(item.picture, .plugin(name: "Composio", logo: marketLogo))
+    }
 }
