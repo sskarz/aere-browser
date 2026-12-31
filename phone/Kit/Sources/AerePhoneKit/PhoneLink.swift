@@ -264,10 +264,10 @@ public final class PhoneLink: Identifiable {
         var isName: Bool { if case .rename = what { true } else { false } }
     }
     @ObservationIgnored private var editCount = 0
-    /// Changes of designs that wait for this Mac, by the artifact (persisted across app termination by `PhoneMacs`).
-    @ObservationIgnored private var keptChanges: [UUID: KeptDesignChange] = [:]
+    /// Changes of designs that wait for this Mac, by the artifact as a FIFO queue (persisted across app termination by `PhoneMacs`).
+    @ObservationIgnored private var keptChanges: [UUID: [KeptDesignChange]] = [:]
     @ObservationIgnored private var sendingKept: Set<UUID> = []
-    @ObservationIgnored var onKeptChanges: (() -> Void)?
+    @ObservationIgnored var onKeptChanges: ((_ urgent: Bool) -> Void)?
     /// Of artifacts, on their way.
     private var artifactEdits: [(artifact: UUID, what: RemoteArtifactEdit, number: Int)] = []
     /// That Mac lets a phone open what its agents made.
@@ -558,16 +558,16 @@ public final class PhoneLink: Identifiable {
             draft.problem = draft.problem ?? Self.unsureOfNote
             return draft
         }
-        for (artifact, entry) in old.keptChanges {
-            let merged = keptChanges[artifact].map { entry.change.then($0.change) } ?? entry.change
-            if merged.bytes <= RemoteDesignEdit.Change.maxBytes {
-                keptChanges[artifact] = KeptDesignChange(mac: id, artifact: artifact, project: entry.project, change: merged, updatedAt: max(keptChanges[artifact]?.updatedAt ?? .distantPast, entry.updatedAt))
-            } else if entry.change.bytes <= RemoteDesignEdit.Change.maxBytes {
-                keptChanges[artifact] = KeptDesignChange(mac: id, artifact: artifact, project: entry.project, change: entry.change, updatedAt: entry.updatedAt)
+        var mergedAny = false
+        for (artifact, entries) in old.keptChanges {
+            for entry in entries {
+                if enqueueKept(entry.change, of: artifact, in: entry.project, updatedAt: entry.updatedAt) {
+                    mergedAny = true
+                }
             }
         }
         old.keptChanges = [:]
-        if !keptChanges.isEmpty { onKeptChanges?() }
+        if mergedAny { onKeptChanges?(true) }
         mac.alertKey = old.mac.alertKey
         old.mac.alertKey = nil
     }
@@ -1267,19 +1267,33 @@ public final class PhoneLink: Identifiable {
         return problem
     }
 
-    /// Offline design edits persisted for this Mac.
-    var allKeptChanges: [KeptDesignChange] { Array(keptChanges.values) }
+    /// Offline design edits persisted for this Mac (FIFO order per artifact).
+    var allKeptChanges: [KeptDesignChange] { keptChanges.values.flatMap { $0 } }
+
+    /// Coalesces `change` into the tail of `artifact`'s queue when under `maxBytes`, or appends a separate queued item
+    /// so an earlier unacknowledged edit is never silently overwritten.
+    @discardableResult
+    private func enqueueKept(_ change: RemoteDesignEdit.Change, of artifact: UUID, in project: UUID, updatedAt: Date = Date(), forceFresh: Bool = false) -> Bool {
+        guard change.bytes <= RemoteDesignEdit.Change.maxBytes else { return false }
+        var queue = keptChanges[artifact] ?? []
+        if let last = queue.last, last.project == project, !sendingKept.contains(artifact) || queue.count > 1 {
+            let merged = last.change.then(change)
+            if merged.bytes <= RemoteDesignEdit.Change.maxBytes {
+                queue[queue.count - 1] = KeptDesignChange(mac: id, artifact: artifact, project: project, change: merged, updatedAt: max(last.updatedAt, updatedAt))
+                keptChanges[artifact] = queue
+                return true
+            }
+        }
+        queue.append(KeptDesignChange(mac: id, artifact: artifact, project: project, change: forceFresh ? change.again : change, updatedAt: updatedAt))
+        keptChanges[artifact] = queue
+        return true
+    }
 
     func restoreKeptChanges(_ items: [KeptDesignChange]) {
         var changed = false
-        for item in items where item.mac == id && item.change.bytes <= RemoteDesignEdit.Change.maxBytes {
-            if let existing = keptChanges[item.artifact] {
-                let merged = item.change.then(existing.change)
-                if merged.bytes <= RemoteDesignEdit.Change.maxBytes {
-                    keptChanges[item.artifact] = KeptDesignChange(mac: id, artifact: item.artifact, project: existing.project, change: merged, updatedAt: max(existing.updatedAt, item.updatedAt))
-                }
-            } else {
-                keptChanges[item.artifact] = item
+        for item in items.sorted(by: { $0.updatedAt < $1.updatedAt }) where item.mac == id && item.change.bytes <= RemoteDesignEdit.Change.maxBytes {
+            if keptChanges[item.artifact]?.contains(where: { $0.change.id == item.change.id }) == true { continue }
+            if enqueueKept(item.change, of: item.artifact, in: item.project, updatedAt: item.updatedAt) {
                 changed = true
             }
         }
@@ -1288,37 +1302,37 @@ public final class PhoneLink: Identifiable {
 
     /// What was changed on a design whose screen went before this Mac had it.
     func keep(_ change: RemoteDesignEdit.Change, of artifact: UUID, in project: UUID) {
-        let merged = keptChanges[artifact]?.change.then(change) ?? change.again
-        if merged.bytes <= RemoteDesignEdit.Change.maxBytes {
-            keptChanges[artifact] = KeptDesignChange(mac: id, artifact: artifact, project: project, change: merged)
-            onKeptChanges?()
-        } else if change.bytes <= RemoteDesignEdit.Change.maxBytes {
-            keptChanges[artifact] = KeptDesignChange(mac: id, artifact: artifact, project: project, change: change.again)
-            onKeptChanges?()
+        if enqueueKept(change, of: artifact, in: project, forceFresh: true) {
+            onKeptChanges?(false)
         }
         if isOn { sendKept() }
     }
 
     private func sendKept() {
         guard isOn else { return }
-        for (artifact, entry) in keptChanges where !sendingKept.contains(artifact) {
+        for (artifact, queue) in keptChanges where !sendingKept.contains(artifact) {
+            guard let head = queue.first else { continue }
             sendingKept.insert(artifact)
-            let sent = entry.change
+            let sent = head.change
             Task { [weak self] in
                 guard let self else { return }
-                let problem = await self.edit(artifact: artifact, of: entry.project, .design(.change(sent)))
+                let problem = await self.edit(artifact: artifact, of: head.project, .design(.change(sent)))
                 self.sendingKept.remove(artifact)
+                guard var current = self.keptChanges[artifact], current.first?.change.id == sent.id else {
+                    if self.isOn, self.keptChanges[artifact]?.isEmpty == false { self.sendKept() }
+                    return
+                }
                 if problem == nil {
-                    // Only clear once the Mac acknowledged it; a newer edit made while sending stays persisted and goes next.
-                    if self.keptChanges[artifact]?.change.id == sent.id {
-                        self.keptChanges[artifact] = nil
-                        self.onKeptChanges?()
-                    } else if self.isOn {
-                        self.sendKept()
-                    }
-                } else if self.keptChanges[artifact]?.change.id == sent.id {
-                    self.keptChanges[artifact]?.change = sent.again
-                    self.onKeptChanges?()
+                    // Only remove once the Mac acknowledged it; remaining queued edits follow in FIFO order.
+                    current.removeFirst()
+                    self.keptChanges[artifact] = current.isEmpty ? nil : current
+                    self.onKeptChanges?(false)
+                    if self.isOn, !current.isEmpty { self.sendKept() }
+                } else {
+                    // Next try gets a fresh id and `on: ""` so the Mac joins it cleanly.
+                    current[0].change = sent.again
+                    self.keptChanges[artifact] = current
+                    self.onKeptChanges?(false)
                 }
             }
         }

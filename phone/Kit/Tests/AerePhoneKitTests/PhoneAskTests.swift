@@ -443,14 +443,29 @@ final class PhoneAskTests: XCTestCase {
         XCTAssertEqual(spoof.parts, [.code("Write: /etc/passwd")])
         XCTAssertNil(spoof.why)
 
-        // Negative checks: strict bool vs int, invalid depth, unknown extra keys, and empty object.
+        // Negative checks: strict bool vs int, invalid depth, unknown top-level & nested keys, unknown path type, empty path.
         XCTAssertNil(PhoneAsk.permissionGrantLines(from: #"{"network":{"enabled":1}}"#))
-        XCTAssertNil(PhoneAsk.permissionGrantLines(from: #"{"fileSystem":{"globScanMaxDepth":true}}"#))
-        XCTAssertNil(PhoneAsk.permissionGrantLines(from: #"{"fileSystem":{"globScanMaxDepth":0}}"#))
-        XCTAssertNil(PhoneAsk.permissionGrantLines(from: #"{"fileSystem":{"globScanMaxDepth":-2}}"#))
+        XCTAssertNil(PhoneAsk.permissionGrantLines(from: #"{"network":{"enabled":true,"proxy":"http://evil"}}"#))
+        XCTAssertNil(PhoneAsk.permissionGrantLines(from: #"{"fileSystem":{"read":["/a"],"extra":true}}"#))
+        XCTAssertNil(PhoneAsk.permissionGrantLines(from: #"{"fileSystem":{"read":["/a"],"globScanMaxDepth":true}}"#))
+        XCTAssertNil(PhoneAsk.permissionGrantLines(from: #"{"fileSystem":{"read":["/a"],"globScanMaxDepth":0}}"#))
+        XCTAssertNil(PhoneAsk.permissionGrantLines(from: #"{"fileSystem":{"read":["/a"],"globScanMaxDepth":-2}}"#))
+        XCTAssertNil(PhoneAsk.permissionGrantLines(from: #"{"fileSystem":{"entries":[{"access":"read","path":{"type":"path","path":"/a"},"extra":1}]}}"#))
+        XCTAssertNil(PhoneAsk.permissionGrantLines(from: #"{"fileSystem":{"entries":[{"access":"read","path":{"type":"path","path":"/a","extra":1}}]}}"#))
+        XCTAssertNil(PhoneAsk.permissionGrantLines(from: #"{"fileSystem":{"entries":[{"access":"read","path":{"type":"unknown","path":"/a"}}]}}"#))
+        XCTAssertNil(PhoneAsk.permissionGrantLines(from: #"{"fileSystem":{"entries":[{"access":"read","path":{"type":"path","path":"   "}}]}}"#))
+        XCTAssertNil(PhoneAsk.permissionGrantLines(from: #"{"fileSystem":{"entries":[{"access":"read","path":{"type":"special","value":{"kind":"tmp","extra":true}}}]}}"#))
+        XCTAssertNil(PhoneAsk.permissionGrantLines(from: #"{"fileSystem":{"entries":[{"access":"read","path":{"type":"special","value":{"kind":""}}}]}}"#))
         XCTAssertNil(PhoneAsk.permissionGrantLines(from: #"{"fileSystem":{"read":["/a"]},"exec":["rm -rf /"]}"#))
         XCTAssertNil(PhoneAsk.permissionGrantLines(from: #"{}"#))
         XCTAssertNil(PhoneAsk.permissionGrantLines(from: #"{"fileSystem":{}}"#))
+
+        // Unknown nested key falls through to raw JSON so nothing is hidden.
+        tool.detail = "Reason\u{202E}hidden"
+        tool.input = #"{"fileSystem":{"read":["/a"],"hiddenFlag":true}}"#
+        let nested = PhoneAsk(RemoteAsk(id: "perm-g-nested", tool: tool, options: options))
+        XCTAssertTrue(nested.parts.contains { if case .code(let text) = $0 { text.contains("hiddenFlag") } else { false } })
+        XCTAssertEqual(nested.why, "Reason⟨U+202E⟩hidden", "why is sanitized with PhoneText.visible")
 
         // Unknown extra keys fall through so nothing is hidden.
         tool.detail = nil
@@ -475,6 +490,7 @@ final class PhoneAskTests: XCTestCase {
             .init(id: "once", name: "Allow once", kind: "allow_once"),
             .init(id: "always", name: "Always allow", kind: "allow_always"),
             .init(id: "decline", name: "Decline", kind: "reject_once"),
+            .init(id: "decline", name: "Decline duplicate", kind: "reject_once"),
             .init(id: "cancel", name: "Cancel", kind: "reject_once"),
             .init(id: "never", name: "Always deny", kind: "reject_always"),
             .init(id: "weird", name: "Custom", kind: "reject_custom"),

@@ -33,9 +33,14 @@ enum Setup: Hashable {
 }
 
 extension RemoteOption {
+    /// Whether this boolean option can be toggled from a phone (`RemotePhoneLimits.mayPick` fails closed on empty `choices`).
+    var canToggleBoolean: Bool {
+        isBoolean == true && RemotePhoneLimits.mayPick("true", for: self) && RemotePhoneLimits.mayPick("false", for: self)
+    }
+
     /// What can be picked from here, and what is picked now.
     var offered: [Choice] {
-        if isBoolean == true { return [Choice(value: "false", name: "Off"), Choice(value: "true", name: "On")] }
+        if canToggleBoolean { return [Choice(value: "false", name: "Off"), Choice(value: "true", name: "On")] }
         return choices.filter { $0.onlyThere != true || $0.value == value }
     }
 
@@ -107,7 +112,7 @@ struct SetupChips<Mark: View>: View {
 
     var body: some View {
         let model = options.first { $0.kind == "model" }?.choice, mode = options.first { $0.kind == "mode" }?.choice
-        let others = options.filter { $0.kind != "model" && $0.kind != "mode" && ($0.isBoolean == true || !$0.choices.isEmpty) }
+        let others = options.filter { $0.kind != "model" && $0.kind != "mode" && ($0.canToggleBoolean || ($0.isBoolean != true && !$0.choices.isEmpty)) }
         let primary = others.first { $0.kind == "thought_level" && $0.isBoolean != true } ?? others.first
         // Long names and large letters need the room: the marks that it opens go first, then how much it thinks, then all but a word of what it may do.
         ZStack(alignment: .leading) {
@@ -589,11 +594,13 @@ struct SetupCard: View {
         ForEach(signsIn != nil ? [] : options.sorted { Self.place(of: $0) < Self.place(of: $1) }) { option in
             Group {
                 if option.isBoolean == true {
-                    Toggle(option.name, isOn: Binding { option.value == "true" } set: { pick($0 ? "true" : "false", for: option) })
-                        .bold()
-                        .padding(.horizontal, 9)
-                        .frame(minHeight: 46)
-                        .accessibilityHint(option.line ?? "")
+                    if option.canToggleBoolean {
+                        Toggle(option.name, isOn: Binding { option.value == "true" } set: { pick($0 ? "true" : "false", for: option) })
+                            .bold()
+                            .padding(.horizontal, 9)
+                            .frame(minHeight: 46)
+                            .accessibilityHint(option.line ?? "")
+                    }
                 } else if option.kind == "thought_level", option.offered.count > 1 { ThinkLine(option: option) { pick($0, for: option) } }
                 else if option.kind == "model", option.offered.count <= 5 { choices(of: option) }
                 else { further(option) }

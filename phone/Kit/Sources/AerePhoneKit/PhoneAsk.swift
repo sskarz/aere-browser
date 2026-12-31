@@ -80,7 +80,9 @@ public struct PhoneAsk: Equatable, Sendable {
         isHeld = ask.isHeld == true
         isCut = tool.isCut == true || !hasWholePlan
         if tool.plan != nil { verb = "go ahead with its plan" }
-        why = (!reason.isEmpty ? reason : tool.summary ?? input?["description"] as? String).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 }
+        why = (!reason.isEmpty ? reason : tool.summary ?? input?["description"] as? String)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .flatMap { $0.isEmpty ? nil : PhoneText.visible($0) }
 
         // The page says where the chat works.
         if ask.isHere == true { input?["cwd"] = nil }
@@ -136,7 +138,9 @@ public struct PhoneAsk: Equatable, Sendable {
         let usable = ask.options.filter { RemotePhoneLimits.mayAnswer(kind: $0.kind) }
         let once = usable.filter { $0.kind == "allow_once" }, lasting = takesLasting ? usable.filter { $0.kind == "allow_always" } : []
         allow = isCut ? [] : ask.tool.plan != nil ? usable.filter { once.contains($0) || lasting.contains($0) } : once + lasting
-        denyOptions = usable.filter { $0.kind == "reject_once" } + usable.filter { $0.kind == "reject_always" }
+        var seenDeny = Set<String>()
+        denyOptions = (usable.filter { $0.kind == "reject_once" } + usable.filter { $0.kind == "reject_always" })
+            .filter { seenDeny.insert($0.id).inserted }
         hasMoreOnTheMac = isCut || ask.options.contains { option in
             (option.kind.hasPrefix("allow") && !once.contains(option) && !lasting.contains(option))
                 || (option.kind.hasPrefix("reject") && !denyOptions.contains(option))
@@ -171,11 +175,54 @@ public struct PhoneAsk: Equatable, Sendable {
         var fileSystem: FileSystem?
     }
 
+    /// Validates every nested key set so unknown fields can never be silently hidden behind the formatted view.
+    private static func hasOnlyKnownGrantKeys(_ dict: [String: Any]) -> Bool {
+        guard !dict.isEmpty, Set(dict.keys).isSubset(of: ["fileSystem", "network"]) else { return false }
+        if let rawNetwork = dict["network"] {
+            guard let network = rawNetwork as? [String: Any],
+                  Set(network.keys).isSubset(of: ["enabled"]) else { return false }
+        }
+        if let rawFS = dict["fileSystem"] {
+            guard let fs = rawFS as? [String: Any],
+                  Set(fs.keys).isSubset(of: ["read", "write", "entries", "globScanMaxDepth"]) else { return false }
+            if let rawEntries = fs["entries"] {
+                guard let entries = rawEntries as? [[String: Any]] else { return false }
+                for entry in entries {
+                    guard Set(entry.keys).isSubset(of: ["access", "path"]),
+                          let access = entry["access"] as? String,
+                          !access.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                          let path = entry["path"] as? [String: Any],
+                          let type = path["type"] as? String else { return false }
+                    switch type {
+                    case "path":
+                        guard Set(path.keys).isSubset(of: ["type", "path"]),
+                              let value = path["path"] as? String,
+                              !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+                    case "glob_pattern":
+                        guard Set(path.keys).isSubset(of: ["type", "pattern"]),
+                              let value = path["pattern"] as? String,
+                              !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+                    case "special":
+                        guard Set(path.keys).isSubset(of: ["type", "value"]),
+                              let value = path["value"] as? [String: Any],
+                              Set(value.keys).isSubset(of: ["kind", "subpath"]),
+                              let kind = value["kind"] as? String,
+                              !kind.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+                        if let subpath = value["subpath"], !(subpath is String) { return false }
+                    default:
+                        return false
+                    }
+                }
+            }
+        }
+        return true
+    }
+
     /// Formats a Codex `item/permissions/requestApproval` grant profile (`fileSystem` / `network`) in full.
-    /// Returns `nil` if any other key is present so unknown fields are never hidden.
+    /// Returns `nil` if any unknown key, unknown path type, empty path, or invalid `globScanMaxDepth` is present
+    /// so `PhoneAsk` falls back to showing the full raw JSON.
     static func permissionGrantLines(from raw: String) -> String? {
-        guard let dict = RemoteAskText.object(raw), !dict.isEmpty,
-              Set(dict.keys).isSubset(of: ["fileSystem", "network"]),
+        guard let dict = RemoteAskText.object(raw), hasOnlyKnownGrantKeys(dict),
               let data = raw.data(using: .utf8),
               let grant = try? JSONDecoder().decode(PermissionGrant.self, from: data) else { return nil }
         var lines: [String] = []
@@ -184,24 +231,31 @@ public struct PhoneAsk: Equatable, Sendable {
             for path in fs.read ?? [] { lines.append("Read: \(PhoneText.visible(path))") }
             for path in fs.write ?? [] { lines.append("Write: \(PhoneText.visible(path))") }
             for entry in fs.entries ?? [] {
-                let access = PhoneText.visible(entry.access ?? "access")
-                lines.append("Entry (\(access)): \(PhoneText.visible(formatEntryPath(entry.path)))")
+                guard let access = entry.access, let formatted = formatEntryPath(entry.path) else { return nil }
+                lines.append("Entry (\(PhoneText.visible(access))): \(PhoneText.visible(formatted))")
             }
-            if let depth = fs.globScanMaxDepth, depth >= 1 { lines.append("Glob scan max depth: \(depth)") }
+            if let depth = fs.globScanMaxDepth {
+                guard depth >= 1 else { return nil }
+                lines.append("Glob scan max depth: \(depth)")
+            }
         }
         return lines.isEmpty ? nil : lines.joined(separator: "\n")
     }
 
-    private static func formatEntryPath(_ path: PermissionGrant.FileSystem.Entry.EntryPath?) -> String {
-        guard let path else { return "" }
+    private static func formatEntryPath(_ path: PermissionGrant.FileSystem.Entry.EntryPath?) -> String? {
+        guard let path else { return nil }
         switch path.type {
-        case "path": return path.path ?? ""
-        case "glob_pattern": return path.pattern ?? ""
+        case "path":
+            guard let value = path.path, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            return value
+        case "glob_pattern":
+            guard let value = path.pattern, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            return value
         case "special":
-            guard let kind = path.value?.kind else { return "" }
+            guard let kind = path.value?.kind, !kind.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
             if let subpath = path.value?.subpath, !subpath.isEmpty { return "\(kind): \(subpath)" }
             return kind
-        default: return ""
+        default: return nil
         }
     }
 

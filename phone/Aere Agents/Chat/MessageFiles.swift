@@ -440,7 +440,8 @@ struct SentPictures: View {
             ForEach(files) { file in
                 Button {
                     Keyboard.putAway()
-                    preview = copies.url(of: file)
+                    let url = copies.url(of: file)
+                    if FileManager.default.fileExists(atPath: url.path) { preview = url }
                 } label: {
                     ZStack {
                         Color.codeBack

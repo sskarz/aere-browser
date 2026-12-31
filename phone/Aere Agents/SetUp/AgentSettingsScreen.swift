@@ -63,9 +63,11 @@ struct AgentSettingsScreen: View {
 
     @ViewBuilder private func use(_ option: RemoteOption) -> some View {
         if option.isBoolean == true {
-            Toggle(option.name, isOn: Binding { option.value == "true" } set: { set($0 ? "true" : "false", for: option) })
-                .bold().frame(minHeight: 50)
-                .accessibilityHint(option.line ?? "")
+            if option.canToggleBoolean {
+                Toggle(option.name, isOn: Binding { option.value == "true" } set: { set($0 ? "true" : "false", for: option) })
+                    .bold().frame(minHeight: 50)
+                    .accessibilityHint(option.line ?? "")
+            }
         } else if option.kind == "thought_level", option.offered.count > 1 {
             ThinkLine(option: option) { set($0, for: option) }.padding(.horizontal, -9)
         } else if option.kind == "model", option.offered.count <= 6 {
