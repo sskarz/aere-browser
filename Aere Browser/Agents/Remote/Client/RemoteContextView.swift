@@ -94,10 +94,18 @@ enum RemoteContextFormatting {
         let primaryThreadOpt = threadOpts.first
         let extras = Array(threadOpts.dropFirst())
 
+        func agentKind(for option: RemoteOption?) -> AgentPaneAgentKind? {
+            guard let id = option?.id, let dot = id.firstIndex(of: ".") else { return nil }
+            let raw = String(id[id.index(after: dot)...])
+            return AgentPaneAgentKind(rawValue: raw)
+        }
+
         func row(role: ProjectModelRole, option: RemoteOption) -> ProjectModelsView.Row {
             let effort = settings.modelEfforts?[option.id].map(effortTitle)
+            let isGo = option.choice.map(RemoteOption.isGoModel) ?? false
             return ProjectModelsView.Row(role: role, value: modelOptionTitle(option),
-                                         detail: modelOptionDetail(option), effortTitle: effort)
+                                         detail: modelOptionDetail(option), effortTitle: effort,
+                                         agentKind: agentKind(for: option), isGo: isGo)
         }
 
         var rows: [ProjectModelsView.Row] = []
@@ -120,10 +128,12 @@ enum RemoteContextFormatting {
         let detail = [agentName(for: coordinatorOpt), agentName(for: primaryThreadOpt)]
             .compactMap { $0 }
             .joined(separator: " \u{00B7} ")
+        let summaryKinds = [agentKind(for: coordinatorOpt), agentKind(for: primaryThreadOpt)].compactMap { $0 }
         let summary = ProjectModelsView.Summary(
             isCustomized: isCustomized,
             title: isCustomized ? "Custom for this project" : "Using AI Agents defaults",
-            detail: detail
+            detail: detail,
+            agentKinds: summaryKinds
         )
         return ModelsLayout(summary: summary, rows: rows, coordinatorOption: coordinatorOpt,
                             threadOption: primaryThreadOpt, extras: extras)
@@ -1207,6 +1217,11 @@ final class RemoteProjectSettingsCard: ProjectPanelCard {
             if !layout.extras.isEmpty {
                 extraModelsGroup.setBlocks(layout.extras.enumerated().map { index, option in
                     var controls: [NSView] = []
+                    if option.choice.map(RemoteOption.isGoModel) == true {
+                        let goBadge = ProjectModelsView.GoBadgeView()
+                        goBadge.isHidden = false
+                        controls.append(goBadge)
+                    }
                     let modelPicker = ScribbleMenuButton.flat(identifier: "aere.remote.projectSettings.extraModel.\(index)",
                                                               title: RemoteContextFormatting.modelOptionTitle(option))
                     modelPicker.usePopUpLook()
@@ -1221,7 +1236,13 @@ final class RemoteProjectSettingsCard: ProjectPanelCard {
                         effortPicker.menuProvider = { [weak self] in self?.effortMenu(for: effort, identifier: "aere.remote.projectSettings.extraEffort.\(index)") ?? NSMenu() }
                         controls.append(effortPicker)
                     }
-                    return SettingsRowView(rowID: "aere.remote.projectSettings.extraModel.\(index)", label: option.name, controls: controls)
+                    let extraLogo: NSView? = {
+                        guard let dot = option.id.firstIndex(of: ".") else { return nil }
+                        let raw = String(option.id[option.id.index(after: dot)...])
+                        guard let kind = AgentPaneAgentKind(rawValue: raw) else { return nil }
+                        return AgentBrandLogoView(logo: AereAgent(kind: kind).logo, size: 22)
+                    }()
+                    return SettingsRowView(rowID: "aere.remote.projectSettings.extraModel.\(index)", label: option.name, controls: controls, leading: extraLogo)
                 })
             }
         } else {

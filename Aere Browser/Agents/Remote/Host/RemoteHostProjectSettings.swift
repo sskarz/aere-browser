@@ -104,7 +104,11 @@ enum RemoteHostProjectSettings {
             if value.isEmpty {
                 ProjectModels.useEffort(nil, for: role, kind, model: model, in: id)
             } else {
-                guard let effortOpt = AgentPaneOptionsMemory.effortOption(for: kind, model: model),
+                guard RemoteHostProjects.agents?.contains(where: { $0.kind == kind.rawValue && $0.isSignedOut != true }) == true,
+                      !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                      let modelOption = AgentPaneOptionsMemory.last(for: kind).first(where: \.isModel),
+                      AgentPaneOptionsMemory.isValid(model, for: modelOption),
+                      let effortOpt = AgentPaneOptionsMemory.effortOption(for: kind, model: model),
                       AgentPaneOptionsMemory.isValid(value, for: effortOpt) else {
                     return "That effort level isn\u{2019}t offered for this model."
                 }
@@ -241,7 +245,7 @@ enum RemoteHostProjectSettings {
     private static func models(of project: AereProject) -> [RemoteOption] {
         let ready = RemoteHostProjects.ready.map(\.kind)
         guard let main = ProjectModels.agent(of: project) ?? ready.first else { return [] }
-        let used = ProjectModels.pickedThreadAgent(in: project.id) ?? main
+        let used = ProjectModels.threadAgent(of: project) ?? main
         return ([(ProjectModelRole.coordinator, main), (.thread, used)] + ready.filter { $0 != used }.map { (.thread, $0) }).compactMap { role, kind in
             option(role, kind, in: project.id, name: role == .coordinator || kind == used ? role.title : "\(AereAgent(kind: kind).displayName) threads")
         }
@@ -250,8 +254,8 @@ enum RemoteHostProjectSettings {
     /// Nil: its agent hasn't said yet which models it has.
     private static func option(_ role: ProjectModelRole, _ kind: AgentPaneAgentKind, in project: UUID, name: String) -> RemoteOption? {
         guard let option = AgentPaneOptionsMemory.last(for: kind).first(where: \.isModel) else {
-            // (The one picked for threads all the same: that it is theirs is to be seen.)
-            guard role == .thread, ProjectModels.pickedThreadAgent(in: project) == kind else { return nil }
+            // (The one used for threads all the same — picked or global default — so its row is visible.)
+            guard role == .thread, let owner = AereProjects.project(project), ProjectModels.threadAgent(of: owner) == kind else { return nil }
             return RemoteOption(id: "\(role.rawValue).\(kind.rawValue)", name: name, kind: "model", value: "", choices: [itsOwn(kind, now: nil)])
         }
         let itself = ProjectModels.automatic(role, kind, from: option).map { ProjectModels.name(of: $0, in: option) }
