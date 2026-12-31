@@ -41,6 +41,9 @@ enum RemoteHostActions {
             if waiting.question?.change != nil, option != AgentChatQuestion.skipID { return changeElsewhere }
             if let option {
                 if option == RemoteAsk.alwaysInProjectID {
+                    guard !waiting.options.contains(where: { $0.id == RemoteAsk.alwaysInProjectID }) else {
+                        return isPhone ? RemotePhoneLimits.onlyOnTheMac : notWaiting
+                    }
                     return answerAlwaysInProject(requestID: request, in: chat, isPhone: isPhone)
                 }
                 guard let picked = waiting.options.first(where: { $0.id == option }) else { return notWaiting }
@@ -336,6 +339,7 @@ enum RemoteHostActions {
         guard request.question == nil, request.toolCall.plan == nil,
               !request.toolCall.isInputCut, !request.toolCall.areChangesCut,
               !request.isHeld, request.machine == nil,
+              !request.options.contains(where: { $0.id == RemoteAsk.alwaysInProjectID }),
               let project = chat.projectSpaceID,
               let rule = ProjectCoordinator.rule(for: request, in: chat),
               ProjectCoordinator.wouldHold(request, in: chat) else { return false }

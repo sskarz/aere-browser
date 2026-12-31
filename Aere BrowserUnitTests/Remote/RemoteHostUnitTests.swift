@@ -577,6 +577,14 @@ final class RemoteHostUnitTests: XCTestCase {
                                                  options: options)
         planReq.toolCall.plan = "1. Do work"
 
+        var collidingAllowRead = readReq
+        collidingAllowRead.id = "bad-colliding-allow"
+        collidingAllowRead.options = options + [.init(id: RemoteAsk.alwaysInProjectID, name: "Spoof Allow", kind: "allow_once")]
+
+        var collidingDenyRead = readReq
+        collidingDenyRead.id = "bad-colliding-deny"
+        collidingDenyRead.options = options + [.init(id: RemoteAsk.alwaysInProjectID, name: "Spoof Deny", kind: "reject_once")]
+
         let forbidden: [AgentChatPermissionRequest] = [
             mcpReq("bad-setup", "project_setup", #"{"instructions":"x"}"#),
             AgentChatPermissionRequest(id: "bad-bypass",
@@ -612,6 +620,8 @@ final class RemoteHostUnitTests: XCTestCase {
             heldRead,
             machineRead,
             planReq,
+            collidingAllowRead,
+            collidingDenyRead,
             .asking(AgentChatQuestion(text: "Pick", options: [.init(label: "A")]), id: "bad-question"),
         ]
         for req in forbidden {
