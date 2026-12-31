@@ -977,9 +977,47 @@ extension AgentPaneUnitTests {
         XCTAssertEqual(button.text, "15%")
         XCTAssertEqual(button.accessibilityValue() as? String, "15% full")
 
-        // Empty usage hides the button.
+        // Empty usage hides the button and clears any scheduled reset refresh.
         button.show(nil)
         XCTAssertFalse(button.hasUsage)
         XCTAssertTrue(button.isHidden)
+        XCTAssertNil(button.scheduledResetDate)
+
+        // Idle local header schedules a refresh for the earliest future reset and clears an expired red limit.
+        let fiveReset = now.addingTimeInterval(120)
+        let weekReset = now.addingTimeInterval(3 * 86_400)
+        var expiringLocal = AgentChatUsage()
+        expiringLocal.pools = [AgentChatUsage.Pool(id: "plan", label: "Plan", meters: [
+            AgentChatUsage.Meter(id: "five_hour", label: "5-hour limit", usedPercent: 97, resetsAt: fiveReset, status: "exceeded"),
+            AgentChatUsage.Meter(id: "seven_day", label: "Weekly limit", usedPercent: 40, resetsAt: weekReset),
+        ])]
+        button.show(expiringLocal, now: now)
+        XCTAssertEqual(button.indicator.primaryTone, .out)
+        XCTAssertEqual(button.scheduledResetDate, fiveReset)
+        button.refreshForReset(now: fiveReset.addingTimeInterval(1))
+        XCTAssertEqual(button.indicator.outerRing, .init(fraction: 0, tone: .calm))
+        XCTAssertEqual(button.indicator.innerRing, .init(fraction: 0.40, tone: .calm))
+        XCTAssertEqual(button.indicator.primaryTone, .calm)
+        XCTAssertEqual(button.scheduledResetDate, weekReset)
+        button.refreshForReset(now: weekReset.addingTimeInterval(1))
+        XCTAssertEqual(button.indicator.innerRing, .init(fraction: 0, tone: .calm))
+        XCTAssertNil(button.scheduledResetDate)
+
+        // Idle remote header follows the same reset scheduling and clears expired limits.
+        let remoteExpiring = RemoteUsage(agent: "codex", limits: [
+            .init(id: "codex", name: "Plan", meters: [
+                .init(id: "primary", name: "5-hour limit", used: 0.96, resetsAt: fiveReset, isReached: true),
+                .init(id: "secondary", name: "Weekly limit", used: 0.35, resetsAt: weekReset),
+            ]),
+        ])
+        button.show(remote: remoteChat, limits: remoteExpiring, now: now)
+        XCTAssertEqual(button.indicator.primaryTone, .out)
+        XCTAssertEqual(button.scheduledResetDate, fiveReset)
+        button.refreshForReset(now: fiveReset.addingTimeInterval(1))
+        XCTAssertEqual(button.indicator.outerRing, .init(fraction: 0, tone: .calm))
+        XCTAssertEqual(button.indicator.primaryTone, .calm)
+        XCTAssertEqual(button.scheduledResetDate, weekReset)
+        button.show(nil)
+        XCTAssertNil(button.scheduledResetDate)
     }
 }

@@ -350,19 +350,21 @@ nonisolated public struct RemoteUsageIndicator: Equatable, Sendable {
 
         for group in limits {
             for meter in group.meters {
+                // Never synthesize a numeric ring for a text-only allowance (expired or not).
+                guard meter.used != nil || meter.isReached == true else { continue }
                 let over = meter.isOver(now)
-                let rawFraction: Double?
+                let fraction: Double
+                let reached: Bool
                 if over {
-                    rawFraction = 0
+                    fraction = 0
+                    reached = false
                 } else if let used = meter.used {
-                    rawFraction = clamp(used)
-                } else if meter.isReached == true {
-                    rawFraction = 1
+                    fraction = clamp(used)
+                    reached = meter.isReached == true
                 } else {
-                    rawFraction = nil
+                    fraction = 1
+                    reached = true
                 }
-                guard let fraction = rawFraction else { continue }
-                let reached = !over && meter.isReached == true
                 let classified = classify(id: meter.id, name: meter.name)
                 let candidate = Window(kind: classified.kind, label: meter.name, shortLabel: classified.shortLabel, fraction: fraction, isReached: reached)
                 switch candidate.kind {
@@ -374,15 +376,36 @@ nonisolated public struct RemoteUsageIndicator: Equatable, Sendable {
         }
 
         if let outer = fiveHour, let inner = weekly {
+            // Promote another percentage allowance (e.g. monthly) only when it is warning/exhausted and tighter than both twin windows.
+            let tightestTwin = urgencyKey(inner) > urgencyKey(outer) ? urgencyKey(inner) : urgencyKey(outer)
+            if let other, other.tone != .calm, urgencyKey(other) > tightestTwin {
+                return RemoteUsageIndicator(mode: .single(other))
+            }
             return RemoteUsageIndicator(mode: .dual(outer: outer, inner: inner))
         }
-        if let single = fiveHour ?? weekly ?? other {
-            return RemoteUsageIndicator(mode: .single(single))
+        if let main = fiveHour ?? weekly {
+            if let other, other.tone != .calm, urgencyKey(other) > urgencyKey(main) {
+                return RemoteUsageIndicator(mode: .single(other))
+            }
+            return RemoteUsageIndicator(mode: .single(main))
+        }
+        if let other {
+            return RemoteUsageIndicator(mode: .single(other))
         }
         if let contextFraction {
             return RemoteUsageIndicator(mode: .context(fraction: clamp(contextFraction)))
         }
         return RemoteUsageIndicator(mode: .none)
+    }
+
+    /// Earliest future reset time among percentage/reached plan meters after `now` (for scheduling idle header refreshes).
+    public static func nextReset(in limits: [RemoteUsage.Limits], after now: Date) -> Date? {
+        limits.lazy
+            .flatMap(\.meters)
+            .filter { $0.used != nil || $0.isReached == true }
+            .compactMap(\.resetsAt)
+            .filter { $0 > now }
+            .min()
     }
 
     public var isDual: Bool {
@@ -414,7 +437,7 @@ nonisolated public struct RemoteUsageIndicator: Equatable, Sendable {
     /// Whether the numeric readout switches from the outer 5-hour window to the inner weekly window.
     public static func showsInnerAsPrimary(outer: Window, inner: Window) -> Bool {
         guard inner.tone != .calm else { return false }
-        return (inner.tone, inner.fraction) > (outer.tone, outer.fraction)
+        return urgencyKey(inner) > urgencyKey(outer)
     }
 
     public var primaryFraction: Double? {
@@ -480,11 +503,13 @@ nonisolated public struct RemoteUsageIndicator: Equatable, Sendable {
         return first.uppercased() + text.dropFirst()
     }
 
+    private static func urgencyKey(_ window: Window) -> (RemoteUsageText.Tone, Int, Double) {
+        (window.tone, window.isReached ? 1 : 0, window.fraction)
+    }
+
     private static func tightest(_ current: Window?, _ candidate: Window) -> Window {
         guard let current else { return candidate }
-        let currentKey = (current.tone, current.isReached ? 1 : 0, current.fraction)
-        let candidateKey = (candidate.tone, candidate.isReached ? 1 : 0, candidate.fraction)
-        return candidateKey > currentKey ? candidate : current
+        return urgencyKey(candidate) > urgencyKey(current) ? candidate : current
     }
 
     private static func classify(id: String, name: String) -> (kind: Window.Kind, shortLabel: String) {

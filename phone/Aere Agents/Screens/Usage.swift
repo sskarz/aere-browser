@@ -229,7 +229,7 @@ struct UsageOfChat: View {
                         HStack(alignment: .top, spacing: 0) {
                             ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
                                 if index > 0 { Rectangle().fill(Color.line).frame(width: 1).padding(.horizontal, 10) }
-                                MeterLine(name: row.name, line: row.meter.line(time.date), note: row.meter.resets(time.date),
+                                MeterLine(name: row.qualifiedName, line: row.meter.line(time.date), note: row.meter.resets(time.date),
                                           used: row.meter.used.map { row.meter.isOver(time.date) ? 0 : $0 }, tone: row.meter.tone(time.date))
                                     .frame(maxWidth: .infinity, alignment: .leading)
                             }

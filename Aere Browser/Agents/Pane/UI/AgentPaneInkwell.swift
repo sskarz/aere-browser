@@ -41,20 +41,81 @@ final class AgentInkwellButton: FlippedDrawnView {
     /// The agent reported something to show (the header that holds the ring hides it otherwise).
     private(set) var hasUsage = false
 
+    private enum Source {
+        case none
+        case local(AgentChatUsage)
+        case remote(usage: RemoteUsage?, limits: RemoteUsage?)
+    }
+
+    private var source: Source = .none
+    private var resetTimer: Timer?
+    /// Earliest upcoming meter reset time for which a refresh is currently scheduled (exposed for tests).
+    private(set) var scheduledResetDate: Date?
+
+    isolated deinit {
+        resetTimer?.invalidate()
+        resetTimer = nil
+    }
+
     /// Shows `usage` (nil or nothing worth showing: the ring hides).
     func show(_ usage: AgentChatUsage?, now: Date = Date()) {
-        let shows = usage.map { AgentInkwell.hasSomethingToShow($0) } ?? false
-        let next = shows ? usage.map { AgentInkwell.indicator($0, now: now) } ?? RemoteUsageIndicator(mode: .none) : RemoteUsageIndicator(mode: .none)
-        let nextContext = shows ? usage?.contextFraction : nil
-        apply(shows: shows, indicator: next, contextFraction: nextContext)
+        source = usage.map(Source.local) ?? .none
+        recompute(at: now)
     }
 
     /// Shows remote usage from another Mac (`RemoteUsage`).
     func show(remote usage: RemoteUsage?, limits: RemoteUsage?, now: Date = Date()) {
-        let shows = AgentInkwell.hasSomethingToShow(remote: usage, limits: limits)
-        let next = shows ? AgentInkwell.indicator(remote: usage, limits: limits, now: now) : RemoteUsageIndicator(mode: .none)
-        let nextContext = shows ? usage?.full : nil
+        source = .remote(usage: usage, limits: limits)
+        recompute(at: now)
+    }
+
+    /// Re-evaluates the indicator and schedules the next reset refresh (called automatically by `resetTimer`).
+    func refreshForReset(now: Date = Date()) {
+        recompute(at: now)
+    }
+
+    private func recompute(at now: Date) {
+        let shows: Bool
+        let next: RemoteUsageIndicator
+        let nextContext: Double?
+        let nextReset: Date?
+
+        switch source {
+        case .none:
+            shows = false
+            next = RemoteUsageIndicator(mode: .none)
+            nextContext = nil
+            nextReset = nil
+        case .local(let usage):
+            shows = AgentInkwell.hasSomethingToShow(usage)
+            let limits = AgentInkwell.remoteLimits(usage)
+            next = shows ? RemoteUsageIndicator.make(limits: limits, contextFraction: usage.contextFraction, now: now) : RemoteUsageIndicator(mode: .none)
+            nextContext = shows ? usage.contextFraction : nil
+            nextReset = shows ? RemoteUsageIndicator.nextReset(in: limits, after: now) : nil
+        case .remote(let usage, let limits):
+            shows = AgentInkwell.hasSomethingToShow(remote: usage, limits: limits)
+            let groups = limits?.limits ?? []
+            next = shows ? RemoteUsageIndicator.make(limits: groups, contextFraction: usage?.full, now: now) : RemoteUsageIndicator(mode: .none)
+            nextContext = shows ? usage?.full : nil
+            nextReset = shows ? RemoteUsageIndicator.nextReset(in: groups, after: now) : nil
+        }
+
+        scheduleReset(nextReset, now: now)
         apply(shows: shows, indicator: next, contextFraction: nextContext)
+    }
+
+    private func scheduleReset(_ date: Date?, now: Date) {
+        resetTimer?.invalidate()
+        resetTimer = nil
+        scheduledResetDate = date
+        guard let date else { return }
+        // Clamp to 30 days so Timer interval stays bounded; if it fires early, recompute reschedules the remainder.
+        let delay = max(0.05, min(date.timeIntervalSince(now) + 0.05, 86_400 * 30))
+        let timer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshForReset() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        resetTimer = timer
     }
 
     private func apply(shows: Bool, indicator next: RemoteUsageIndicator, contextFraction nextContext: Double?) {
