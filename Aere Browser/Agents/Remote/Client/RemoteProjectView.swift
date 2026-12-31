@@ -1384,7 +1384,7 @@ final class RemoteThreadList: FlippedView, NSTextFieldDelegate {
                             alert.messageText = pinned ? "Couldn’t Unpin Artifact" : "Couldn’t Pin Artifact"
                             alert.informativeText = problem
                             alert.addButton(withTitle: "OK")
-                            if let window = self.window { alert.beginSheetModal(for: window) } else { alert.runModal() }
+                            if let window = self.window { alert.beginSheetModal(for: window, completionHandler: nil) } else { alert.runModal() }
                         }
                     }
                 }
