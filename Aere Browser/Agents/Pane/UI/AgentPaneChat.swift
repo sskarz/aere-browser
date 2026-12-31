@@ -2853,7 +2853,7 @@ final class AgentPaneChat {
             agentInfo = info
             noteWhatItStartedFrom(before)
             AgentChatRemoval.noteAgent(choice.kind, deletesSessions: info.canDeleteSessions)
-            let server = try launcher.mcpServer(for: handle.id, of: client)
+            let server = try launcher.mcpServer(for: handle.id, of: client, kind: choice.kind)
             var options = AgentChatSessionOptions(mcpServer: server, projectFolder: nil, model: model)
             options.additionalDirectories = workplace.foldersToTell
             options.addedFolders = foldersThere
@@ -2877,6 +2877,7 @@ final class AgentPaneChat {
                         let folder = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
                         return AgentWorkplaceMemory.isFolder(path) || AgentChatResumeFolder.isAereChatFolder(folder) ? path : nil
                     } ?? workplace.workingFolder?.path
+                    Self.keepWorkingFolder(for: cwd, workplace: workplace, in: &options)
                     id = try await withoutSlowTools(&options) { try await client.loadSession(resume.id, cwd: cwd, options: $0) }
                     // Only now: when it can't be loaded, the chat's key is the new session's.
                     keepKey(of: resume.id)
@@ -4946,7 +4947,8 @@ final class AgentPaneChat {
             if tool == ProjectMemoryTool.name { return "checking Aere's memory" }
             return AgentPanePermissionText.aereToolArguments[tool] != nil ? "working with the project" : "using the browser"
         }
-        if title.hasPrefix("aere.") || title.contains("mcp__aere") { return "using the browser" }
+        let aerePrefixes = ["aere.", "aere/", "aere:", "aere_chat.", "aere_chat/", "aere_chat:", "mcp__aere__", "mcp__aere_chat__", "mcp_aere_"]
+        if aerePrefixes.contains(where: title.hasPrefix) { return "using the browser" }
         if call.kind == "execute" || call.kind.isEmpty || call.kind == "other", isAereCommand(title) { return "using the browser" }
         switch call.kind {
         case "read": return title.contains("page") ? "reading the page" : "reading files"
@@ -5145,7 +5147,7 @@ final class AgentPaneChat {
             }
             // (PR 4) Something the person said this project's threads may do without asking: answered at once, said once.
             if let option = ProjectCoordinator.standingAnswer(for: request, in: self), let client {
-                appendEntry(.notice(text: "Allowed without asking (you said this project's threads may: \(ProjectCoordinator.kindName(ProjectCoordinator.rule(for: request, in: self) ?? request.toolCall.kind))): \(AgentAttentionCaption.singleLine(request.toolCall.title, limit: 120))",
+                appendEntry(.notice(text: "Allowed without asking (you said this project may: \(ProjectCoordinator.kindName(ProjectCoordinator.rule(for: request, in: self) ?? request.toolCall.kind))): \(AgentAttentionCaption.singleLine(request.toolCall.title, limit: 120))",
                                     isProblem: false))
                 Task { await client.respond(to: request.id, with: .selected(optionID: option)) }
                 return
@@ -6204,7 +6206,7 @@ final class AgentPaneChat {
                 guard self.phase == .starting else { return }
                 self.agentInfo = info
                 self.noteWhatItStartedFrom(before)
-                let server = try launcher.mcpServer(for: sessionID, of: client)
+                let server = try launcher.mcpServer(for: sessionID, of: client, kind: self.choice.kind)
                 var options = AgentChatSessionOptions(mcpServer: server, projectFolder: nil, model: self.model)
                 options.additionalDirectories = self.workplace.foldersToTell
                 options.addedFolders = self.foldersThere
@@ -6216,6 +6218,7 @@ final class AgentPaneChat {
                 self.isWaking = true
                 self.historyLoadedSeen = false
                 let cwd = self.sessionCwd
+                Self.keepWorkingFolder(for: cwd, workplace: self.workplace, in: &options)
                 _ = try await self.withoutSlowTools(&options) { try await client.loadSession(agentSessionID, cwd: cwd, options: $0) }
                 guard self.phase == .starting else { return }
                 self.foldersWereGiven(options.addedFolders, isReopened: true)
@@ -6585,6 +6588,15 @@ final class AgentPaneChat {
             }
             return id
         }
+    }
+
+    /// When reopening or waking a session whose saved `cwd` still exists elsewhere (e.g. a coordinator's first folder
+    /// was removed or reordered), keep the chat's current `workingFolder` in `additionalDirectories`.
+    static func keepWorkingFolder(for cwd: String?, workplace: AgentChatWorkplace, in options: inout AgentChatSessionOptions) {
+        guard let cwd, let working = workplace.workingFolder,
+              URL(fileURLWithPath: cwd, isDirectory: true).resolvingSymlinksInPath().standardizedFileURL.path
+                  != working.resolvingSymlinksInPath().standardizedFileURL.path else { return }
+        options.additionalDirectories.append(working)
     }
 
     private func failWake(_ text: String) {

@@ -642,7 +642,15 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 5) { thread.phase == .ready && thread.entries.filter { if case .agent(let t) = $0.kind { t.contains("Answer: allow") } else { false } }.count >= 2 }
         XCTAssertNil(thread.pendingPermission)
         XCTAssertTrue(thread.entries.contains { if case .notice(let text, _) = $0.kind { text.hasPrefix("Allowed without asking") } else { false } })
-        XCTAssertNil(ProjectCoordinator.standingAnswer(for: request, in: coordinator), "the coordinator's own questions are always asked")
+        // Standing project rules apply equally to coordinators and threads when the person wrote last.
+        let coordExpected = coordinator.latestMessageIsThePersons ? "allow" : nil
+        XCTAssertEqual(ProjectCoordinator.standingAnswer(for: request, in: coordinator), coordExpected)
+        if coordExpected == nil {
+            coordinator.restoredEntries = [(kind: .user(text: "run it", context: nil), from: nil, note: nil, typed: nil, folds: false)]
+            coordinator.showSavedEntries(drawn: false)
+            XCTAssertEqual(ProjectCoordinator.standingAnswer(for: request, in: coordinator), "allow",
+                           "once the person wrote last, standing project rules apply to the coordinator too")
+        }
         // (Agent experience PR A) What threads may do without asking is listed in the project's settings, each with its ×.
         XCTAssertNil(try XCTUnwrap(controller.projectMenu(space.id)).item(withIdentifier: "aere.menu.project.allowed"), "not in the menu")
         let context = showProjectSettings(controller, window, at: .allowed)
