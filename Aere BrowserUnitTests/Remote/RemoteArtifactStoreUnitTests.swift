@@ -329,4 +329,68 @@ final class RemoteArtifactStoreUnitTests: AereUnitTestCase {
         _ = await store.fetchFile(artifactID, version: 1, file: "index.html", stamp: "s1", in: project)
         XCTAssertEqual(fileFetches, 2, "cached file entries must be evicted on host-initiated deletion")
     }
+
+    func testOlderHostLegacyCanvasWrapperWithBaseUriNoneIsUpgraded() async throws {
+        let store = RemoteArtifactStore(machine: machine, machineName: "Older Mac")
+        let legacyView = Data("""
+        <!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; base-uri 'none'"></head><body></body></html>
+        """.utf8)
+        let designJSON = Data(#"{"frames":[{"id":"m","name":"Main","file":"screens/main.html","width":1280,"x":0,"y":0}]}"#.utf8)
+        let nestedHTML = Data(#"<link rel="stylesheet" href="app.css"><p>Nested</p>"#.utf8)
+        let stateData = try JSONEncoder().encode(RemoteDesignState(["design.json": designJSON, "screens/main.html": nestedHTML]))
+        store.fetchOverride = { ask, _ in
+            guard let part = ask.part else { return RemoteArtifact(.missing) }
+            var reply = RemoteArtifact(.here)
+            reply.stamp = "old-v1"
+            if part.file == ArtifactRules.designFile {
+                reply.part = RemoteArtifact.Part(from: 0, total: stateData.count, type: "application/json", data: stateData)
+                return reply
+            }
+            if part.file == ArtifactRender.viewFile {
+                reply.part = RemoteArtifact.Part(from: 0, total: legacyView.count, type: "text/html", data: legacyView)
+                return reply
+            }
+            return RemoteArtifact(.missing)
+        }
+
+        // Preferred path synthesizes a trusted local canvas wrapper from typed design state.
+        let resolved = await RemoteArtifactSchemeHandler.resolveCanvasHTML(artifactID: artifactID, version: 1, kind: .design, entry: ArtifactDesign.file, place: project, store: store)
+        let html = String(decoding: try XCTUnwrap(resolved), as: UTF8.self)
+        let origin = "\(ArtifactRules.scheme)://\(ArtifactRules.host(artifactID, version: 1))"
+        XCTAssertTrue(html.contains("base-uri 'self' \(origin)"), html)
+        XCTAssertFalse(html.contains("base-uri 'none'"), html)
+        XCTAssertFalse(html.contains("cdn.jsdelivr.net"), html)
+        XCTAssertTrue(html.contains("screens/main.html"), html)
+
+        // Fallback path (no typed design state available) still upgrades the legacy wrapper meta CSP.
+        store.fetchOverride = { ask, _ in
+            guard let part = ask.part, part.file == ArtifactRender.viewFile else { return RemoteArtifact(.missing) }
+            var reply = RemoteArtifact(.here)
+            reply.stamp = "old-v1"
+            reply.part = RemoteArtifact.Part(from: 0, total: legacyView.count, type: "text/html", data: legacyView)
+            return reply
+        }
+        let fallback = await RemoteArtifactSchemeHandler.resolveCanvasHTML(artifactID: artifactID, version: 1, kind: .design, entry: ArtifactDesign.file, place: project, store: store)
+        let fallbackHTML = String(decoding: try XCTUnwrap(fallback), as: UTF8.self)
+        XCTAssertTrue(fallbackHTML.contains("base-uri 'self' \(origin)"), fallbackHTML)
+        XCTAssertFalse(fallbackHTML.contains("base-uri 'none'"), fallbackHTML)
+        XCTAssertFalse(fallbackHTML.contains("cdn.jsdelivr.net"), fallbackHTML)
+    }
+
+    func testFileCacheEvictionDelegateCleansUpKeyIndex() async throws {
+        let store = RemoteArtifactStore(machine: machine, machineName: "Mac mini")
+        let body = Data("<h1>Evict me</h1>".utf8)
+        store.fetchOverride = { ask, _ in
+            guard ask.part != nil else { return RemoteArtifact(.missing) }
+            var reply = RemoteArtifact(.here)
+            reply.stamp = "ev1"
+            reply.part = RemoteArtifact.Part(from: 0, total: body.count, type: "text/html", data: body)
+            return reply
+        }
+        _ = await store.fetchFile(artifactID, version: 1, file: "index.html", stamp: "ev1", in: project)
+        XCTAssertEqual(store.fileCacheKeyCount(for: artifactID), 1)
+        store.removeAllCachedFilesForTests()
+        let cleaned = await waitUntil(timeout: 3) { store.fileCacheKeyCount(for: self.artifactID) == 0 }
+        XCTAssertTrue(cleaned, "NSCacheDelegate eviction must clear stale file-cache keys")
+    }
 }

@@ -205,6 +205,29 @@ nonisolated public enum ArtifactRules {
             + "connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'self' \(origin)"
     }
 
+    /// Upgrades a canvas `.aere-view.html` wrapper received from an older host whose `<meta>` CSP
+    /// carries `base-uri 'none'` or CDN sources so nested board `<base>` assets work cross-version.
+    /// Only inspects the document head (before `<script` / `<body`), leaving `#aere-state` untouched.
+    public static func upgradingCanvasHTML(_ data: Data, artifact: UUID, version: Int) -> Data {
+        let html = String(decoding: data, as: UTF8.self)
+        let replacement = "<meta http-equiv=\"Content-Security-Policy\" content=\"\(canvasCSP(artifact: artifact, version: version))\">"
+        let lower = html.lowercased()
+        let headEnd = [lower.range(of: "</head>")?.lowerBound, lower.range(of: "<script")?.lowerBound, lower.range(of: "<body")?.lowerBound]
+            .compactMap { $0 }.min() ?? html.endIndex
+        let head = html[..<headEnd]
+        if let meta = head.range(of: #"<meta\b[^>]*http-equiv\s*=\s*["']?content-security-policy["']?[^>]*>"#, options: [.regularExpression, .caseInsensitive]) {
+            var updated = html
+            updated.replaceSubrange(meta, with: replacement)
+            return Data(updated.utf8)
+        }
+        if let doctype = head.range(of: #"^\s*(?:<!--[\s\S]*?-->\s*)*<!doctype[^>]*>"#, options: [.regularExpression, .caseInsensitive]) {
+            var updated = html
+            updated.insert(contentsOf: replacement, at: doctype.upperBound)
+            return Data(updated.utf8)
+        }
+        return Data((replacement + html).utf8)
+    }
+
     /// For a doc, diagram or picture, whose page is all Aere's: no script stands in the page, and nothing comes from anywhere else.
     public static let ownCSP = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline' aere-artifact://kit; font-src 'self' data:; "
         + "img-src 'self' data: blob:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'"

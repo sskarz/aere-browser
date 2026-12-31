@@ -104,14 +104,28 @@ final class RemoteArtifactStore {
         return cache
     }()
 
-    private final class CachedFile {
+    private final class CachedFile: NSObject, Sendable {
         let data: Data
         let mime: String
         let stamp: String?
-        init(_ data: Data, _ mime: String, _ stamp: String?) {
+        let artifactID: UUID
+        let key: String
+        init(_ data: Data, _ mime: String, _ stamp: String?, artifactID: UUID, key: String) {
             self.data = data
             self.mime = mime
             self.stamp = stamp
+            self.artifactID = artifactID
+            self.key = key
+        }
+    }
+    private final class FileCacheDelegate: NSObject, NSCacheDelegate {
+        weak var store: RemoteArtifactStore?
+        nonisolated func cache(_ cache: NSCache<AnyObject, AnyObject>, willEvictObject obj: Any) {
+            guard let entry = obj as? CachedFile else { return }
+            let (id, key) = (entry.artifactID, entry.key as NSString)
+            Task { @MainActor [weak self] in
+                self?.store?.fileCacheDidEvict(artifactID: id, key: key)
+            }
         }
     }
     private let fileCache: NSCache<NSString, CachedFile> = {
@@ -119,6 +133,7 @@ final class RemoteArtifactStore {
         cache.totalCostLimit = 32 * 1024 * 1024
         return cache
     }()
+    private let fileCacheDelegate = FileCacheDelegate()
     private var fileCacheKeys: [UUID: Set<NSString>] = [:]
 
     /// Test hook: overrides network calls when unit-testing without a real `RemoteMachineLink`.
@@ -133,6 +148,8 @@ final class RemoteArtifactStore {
         self.machine = link.id
         self.machineName = link.name
         self.wasConnected = link.isOn
+        fileCacheDelegate.store = self
+        fileCache.delegate = fileCacheDelegate
         observer = NotificationCenter.default.addObserver(forName: RemoteMachineLink.artifactsDidChange, object: link, queue: .main) { [weak self] note in
             let project = note.userInfo?["project"] as? UUID
             let artifact = note.userInfo?["artifact"] as? UUID
@@ -152,6 +169,8 @@ final class RemoteArtifactStore {
         self.machine = machine
         self.machineName = machineName
         self.wasConnected = false
+        fileCacheDelegate.store = self
+        fileCache.delegate = fileCacheDelegate
     }
 
     isolated deinit {
@@ -241,6 +260,18 @@ final class RemoteArtifactStore {
             pendingInfo.remove(id)
         }
     }
+
+    func fileCacheDidEvict(artifactID id: UUID, key: NSString) {
+        // Guard against removing a key that was re-inserted before this async callback ran.
+        guard fileCache.object(forKey: key) == nil else { return }
+        fileCacheKeys[id]?.remove(key)
+        if fileCacheKeys[id]?.isEmpty == true { fileCacheKeys[id] = nil }
+    }
+
+    /// Test helper: count of tracked file-cache keys for `id`.
+    func fileCacheKeyCount(for id: UUID) -> Int { fileCacheKeys[id]?.count ?? 0 }
+    /// Test helper: removes all cached files via `NSCache` so eviction delegate cleanup can be verified.
+    func removeAllCachedFilesForTests() { fileCache.removeAllObjects() }
 
     // MARK: Display models for ArtifactViewerView
 
@@ -433,10 +464,11 @@ final class RemoteArtifactStore {
             mime = part.type
             buffer.append(part.data)
             if buffer.count >= part.total {
-                let stored = CachedFile(buffer, mime, currentStamp)
-                let finalKey = "\(id)|\(version)|\(currentStamp ?? knownStamp ?? "")|\(file)" as NSString
-                fileCache.setObject(stored, forKey: finalKey, cost: buffer.count)
-                fileCacheKeys[id, default: []].insert(finalKey)
+                let finalKey = "\(id)|\(version)|\(currentStamp ?? knownStamp ?? "")|\(file)"
+                let finalNSKey = finalKey as NSString
+                let stored = CachedFile(buffer, mime, currentStamp, artifactID: id, key: finalKey)
+                fileCache.setObject(stored, forKey: finalNSKey, cost: buffer.count)
+                fileCacheKeys[id, default: []].insert(finalNSKey)
                 return (buffer, mime, currentStamp)
             }
             guard !part.data.isEmpty else { return nil }
@@ -663,6 +695,27 @@ final class RemoteArtifactSchemeHandler: NSObject, WKURLSchemeHandler {
         return true
     }
 
+    /// Produces a trusted canvas wrapper carrying `ArtifactRules.canvasCSP` for any remote host version.
+    /// Prefers typed `RemoteDesignState` (synthesizing the wrapper locally); if unavailable, upgrades the
+    /// host's `.aere-view.html` `<meta>` CSP in place so legacy `base-uri 'none'` never blocks nested `<base>`.
+    static func resolveCanvasHTML(artifactID: UUID, version: Int, kind: ArtifactKind, entry: String, place: UUID, store: RemoteArtifactStore) async -> Data? {
+        let csp = ArtifactRules.canvasCSP(artifact: artifactID, version: version)
+        if let state = await store.fetchDesignState(artifactID, version: version, kind: kind, entry: entry, in: place)?.state {
+            var files: [String: Data] = [:]
+            if !state.design.isEmpty { files[ArtifactDesign.file] = Data(state.design.utf8) }
+            for (name, content) in state.files where ArtifactDesign.isFile(name) {
+                files[name] = Data(content.utf8)
+            }
+            if !files.isEmpty {
+                return ArtifactSchemeHandler.withCSPMeta(Data(ArtifactRender.canvasHTML(files).utf8), csp)
+            }
+        }
+        if let found = await store.fetchFile(artifactID, version: version, file: ArtifactRender.viewFile, in: place) {
+            return ArtifactRules.upgradingCanvasHTML(found.data, artifact: artifactID, version: version)
+        }
+        return nil
+    }
+
     private static func localAsset(for file: String) -> (data: Data, mime: String)? {
         let mime = ArtifactSchemeHandler.mime(for: file)
         switch file {
@@ -684,13 +737,10 @@ final class RemoteArtifactSchemeHandler: NSObject, WKURLSchemeHandler {
             return nil
         }
         if path == ArtifactRender.viewFile, kind.usesCanvas {
-            // Try host-served view first, then synthesize locally for older hosts serving legacy `.page`.
-            if let found = await store.fetchFile(artifactID, version: version, file: path, in: place) {
-                return (found.data, found.mime)
-            }
-            if kind == .page, let html = await store.fetchFile(artifactID, version: version, file: entry, in: place) {
-                let files = ArtifactDesign.files(forPage: [entry: html.data], entry: entry)
-                return (ArtifactSchemeHandler.withCSPMeta(Data(ArtifactRender.canvasHTML(files).utf8), ArtifactRules.canvasCSP(artifact: artifactID, version: version)), "text/html")
+            // Always build the client's trusted local canvas wrapper from typed design state so an older
+            // host serving a stale `.aere-view.html` with `base-uri 'none'` cannot break nested assets.
+            if let resolved = await Self.resolveCanvasHTML(artifactID: artifactID, version: version, kind: kind, entry: entry, place: place, store: store) {
+                return (resolved, "text/html")
             }
             return nil
         }

@@ -133,7 +133,11 @@ extension AgentPaneE2ETests {
             Data(":root{--accent:\(accent)}body{margin:0;padding:32px;font:16px/1.4 -apple-system,sans-serif;background:#faf8f4;color:#171717}.pill{display:inline-block;padding:8px 14px;border-radius:999px;border:1.5px solid #171717;background:var(--accent);color:#fff;font-weight:600;cursor:pointer}.state{margin-top:18px;padding:18px;border-radius:12px;border:1.5px solid #171717;background:#fff}".utf8)
         }
         func script(_ label: String) -> Data {
-            Data("document.getElementById('status').textContent='\(label) · nested asset loaded';document.getElementById('btn').onclick=function(){this.textContent='Live JS clicked ✓';};".utf8)
+            Data("""
+            document.getElementById('status').textContent='\(label) · nested asset loaded';
+            document.getElementById('btn').onclick=function(){this.textContent='Live JS clicked ✓';};
+            try{window.parent.postMessage({type:'aere-test-nested',label:'\(label)',status:document.getElementById('status').textContent,color:getComputedStyle(document.getElementById('btn')).backgroundColor},'*');}catch(e){}
+            """.utf8)
         }
         let files: [String: Data] = [
             "design.json": Data(designJSON.utf8),
@@ -182,24 +186,44 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(macSrcdoc.contains("connect-src 'none'"), "interactive CSP must block fetch/XHR/WebSocket")
         await paneSnapshot(window, "artifact-design-pages-mac")
 
+        // Install a test-only message listener before switching tabs so we observe real nested JS + CSS execution.
+        _ = try? await viewer.surface.webView?.evaluateJavaScript("window.__nestedMsgs = []; addEventListener('message', (e) => { if (e.data && e.data.type === 'aere-test-nested') window.__nestedMsgs.push(e.data); }); 1")
+
         viewer.selectDesignPage("iPhone")
         XCTAssertEqual(viewer.activeDesignPage, "iPhone")
         var phoneReady = false
         var phoneSrcdoc = ""
+        var phoneNestedMsg: [String: Any]?
         for _ in 0..<80 {
-            let info = try? await viewer.surface.webView?.evaluateJavaScript("(() => { const m = document.querySelector('.fr[data-frame=\"mac\"]'), p = document.querySelector('.fr[data-frame=\"iphone\"]'), f = p?.querySelector('iframe'); return { macAway: !!m?.classList.contains('away'), phoneShown: !!p && !p.classList.contains('away'), sandbox: f?.getAttribute('sandbox') || '', loaded: f?.dataset.aereLoaded || '', srcdoc: f?.srcdoc || '' }; })()") as? [String: Any]
+            let info = try? await viewer.surface.webView?.evaluateJavaScript("(() => { const m = document.querySelector('.fr[data-frame=\"mac\"]'), p = document.querySelector('.fr[data-frame=\"iphone\"]'), f = p?.querySelector('iframe'); return { macAway: !!m?.classList.contains('away'), phoneShown: !!p && !p.classList.contains('away'), sandbox: f?.getAttribute('sandbox') || '', loaded: f?.dataset.aereLoaded || '', srcdoc: f?.srcdoc || '', msgs: window.__nestedMsgs || [] }; })()") as? [String: Any]
+            let msgs = info?["msgs"] as? [[String: Any]] ?? []
             if (info?["macAway"] as? Bool) == true
                 && (info?["phoneShown"] as? Bool) == true
                 && (info?["sandbox"] as? String) == "allow-scripts"
-                && (info?["loaded"] as? String) == "1" {
+                && (info?["loaded"] as? String) == "1",
+               let match = msgs.first(where: { ($0["label"] as? String) == "iPhone" }) {
                 phoneSrcdoc = info?["srcdoc"] as? String ?? ""
+                phoneNestedMsg = match
                 phoneReady = true
                 break
             }
             try? await Task.sleep(for: .milliseconds(100))
         }
-        XCTAssertTrue(phoneReady, "iPhone nested frame must commit and fire load without fixed sleep")
+        XCTAssertTrue(phoneReady, "iPhone nested frame must execute nested JS and report computed CSS without fixed sleep")
         XCTAssertTrue(phoneSrcdoc.contains("/screens/iphone.html"), "iPhone nested board must keep its own base URL")
+        XCTAssertEqual(phoneNestedMsg?["status"] as? String, "iPhone · nested asset loaded")
+        XCTAssertEqual(phoneNestedMsg?["color"] as? String, "rgb(22, 163, 74)", "nested screens/iphone.css must apply inside srcdoc")
         await paneSnapshot(window, "artifact-design-pages-iphone")
+
+        // In Edit mode, also confirm Mac's nested stylesheet applied directly via contentDocument.
+        viewer.selectDesignPage("Mac")
+        viewer.setCanvasMode(.edit)
+        var macCSSColor = ""
+        for _ in 0..<80 {
+            let color = try? await viewer.surface.webView?.evaluateJavaScript("(() => { const f = document.querySelector('.fr[data-frame=\"mac\"] iframe'), btn = f?.contentDocument?.getElementById('btn'); return btn ? getComputedStyle(btn).backgroundColor : ''; })()") as? String
+            if color == "rgb(37, 99, 235)" { macCSSColor = color ?? ""; break }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        XCTAssertEqual(macCSSColor, "rgb(37, 99, 235)", "nested screens/mac.css must apply in Edit mode")
     }
 }

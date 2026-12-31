@@ -456,13 +456,16 @@ extension ArtifactPage: WKURLSchemeHandler {
             files[key] = nil
             if url == self.url, let file { design?.begins(from: file) }
             var headers = file.map { ArtifactRules.headers(type: $0.type, bytes: $0.data.count) } ?? ["Content-Type": "text/plain", "Content-Security-Policy": ArtifactRules.csp]
-            if design != nil, !isPlayed, url == self.url, file != nil {
+            var body = file?.data ?? Data()
+            if design != nil, !isPlayed, ArtifactRules.usesCanvas(about.kind), url == self.url, let file {
+                body = ArtifactRules.upgradingCanvasHTML(file.data, artifact: artifact.id, version: version)
                 headers["Content-Security-Policy"] = ArtifactRules.canvasCSP(artifact: artifact.id, version: version)
+                headers["Content-Length"] = String(body.count)
             }
             guard let answer = HTTPURLResponse(url: url, statusCode: file == nil ? 404 : 200, httpVersion: "HTTP/1.1", headerFields: headers) else { return task.didFailWithError(URLError(.badServerResponse)) }
             if file == nil, url == self.url { isBroken = true }
             task.didReceive(answer)
-            task.didReceive(file?.data ?? Data())
+            task.didReceive(body)
             task.didFinish()
         }
     }

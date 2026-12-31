@@ -29,6 +29,7 @@ extension AgentPaneE2ETests {
     Document.prototype.elementFromPoint = () => { saw.push('asked'); return null; };
     window.aereComments = { at: () => ({ what: 'heading', text: 'forged' }), watch: () => [] };
     try { webkit.messageHandlers.aereComments.postMessage([1, [0, 0, 9, 9]]); saw.push('reached'); } catch {}
+    try { webkit.messageHandlers.aereCanvas.postMessage({ mode: 'edit', tool: 'select', changed: { design: '{}', files: { 'index.html': 'PWNED' } }, steps: 1 }); } catch {}
     addEventListener('scroll', (e) => e.stopImmediatePropagation(), true);
     </script></body></html>
     """
@@ -147,8 +148,11 @@ extension AgentPaneE2ETests {
         for forbiddenHost in ["cdn.jsdelivr.net", "unpkg.com", "cdnjs.cloudflare.com", "fonts.googleapis.com", "fonts.gstatic.com"] {
             XCTAssertFalse(interactSrcdoc.contains(forbiddenHost), "interactive CSP must not allow \(forbiddenHost)")
         }
-        // Native bridge messages from child iframes are ignored; artifact remains at v1.
+        // Active canvas bridge must ignore subframe messages (isMainFrame == false): mode stays Interact, version stays 1, content unchanged.
+        XCTAssertEqual(viewer.canvasMode, .interact)
         XCTAssertEqual(AereArtifacts.artifact(rig.artifact.id)?.latestVersion, 1)
+        let storedHTML = String(decoding: ArtifactFiles.data(rig.artifact.id, version: 1, file: "index.html", storage: AereArtifacts.storage) ?? Data(), as: UTF8.self)
+        XCTAssertFalse(storedHTML.contains("PWNED"))
 
         // Edit mode pauses scripts cleanly (allow-same-origin ONLY, no allow-scripts).
         viewer.setCanvasMode(.edit)

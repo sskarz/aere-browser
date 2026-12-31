@@ -251,4 +251,17 @@ final class ArtifactRenderUnitTests: AereUnitTestCase {
             XCTAssertFalse(csp.contains(forbidden), "canvasCSP must not allow \(forbidden)")
         }
     }
+
+    func testUpgradingCanvasHTMLReplacesLegacyMetaCSPWithoutTouchingState() {
+        let id = UUID()
+        let legacy = Data("""
+        <!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; base-uri 'none'"></head>
+        <body><script type="application/json" id="aere-state">{"design":"base-uri 'none'","files":{"screens/a.html":"\\u003cmeta http-equiv=\\"Content-Security-Policy\\" content=\\"base-uri 'none'\\">"}}</script></body></html>
+        """.utf8)
+        let upgraded = String(decoding: ArtifactRules.upgradingCanvasHTML(legacy, artifact: id, version: 2), as: UTF8.self)
+        let expectedOrigin = "\(ArtifactRules.scheme)://\(ArtifactRules.host(id, version: 2))"
+        XCTAssertTrue(upgraded.contains("base-uri 'self' \(expectedOrigin)"), upgraded)
+        XCTAssertFalse(upgraded.contains("https://cdn.jsdelivr.net"), upgraded)
+        XCTAssertTrue(upgraded.contains(#"{"design":"base-uri 'none'"#), "state JSON must remain untouched")
+    }
 }
