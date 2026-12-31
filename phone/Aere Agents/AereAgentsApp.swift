@@ -16,7 +16,10 @@ import UIKit
 struct AereAgentsApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     private let app = AppModel.shared
+    @AppStorage(PhoneAppearance.storageKey) private var appearanceRaw = PhoneAppearance.system.rawValue
     @Environment(\.scenePhase) private var phase
+
+    private var appearance: PhoneAppearance { PhoneAppearance(rawValue: appearanceRaw) ?? .system }
 
     var body: some Scene {
         WindowGroup {
@@ -29,6 +32,7 @@ struct AereAgentsApp: App {
                 .fontDesign(.rounded)
                 .tint(.signal)
                 .hasTextSteps()
+                .preferredColorScheme(appearance.colorScheme)
         }
         .commands { SettingsKey() }
         .onChange(of: phase, initial: true) { _, phase in
@@ -43,8 +47,11 @@ struct AereAgentsApp: App {
 
 struct RootView: View {
     private let app = AppModel.shared
+    @AppStorage(PhoneAppearance.storageKey) private var appearanceRaw = PhoneAppearance.system.rawValue
     @Environment(\.accessibilityReduceMotion) private var isCalm
     @Environment(\.stripRoom) private var stripRoom
+
+    private var appearance: PhoneAppearance { PhoneAppearance(rawValue: appearanceRaw) ?? .system }
 
     var body: some View {
         @Bindable var app = app
@@ -77,7 +84,18 @@ struct RootView: View {
                 }
                 .fontDesign(.rounded)
                 .tint(.signal)
+                .preferredColorScheme(appearance.colorScheme)
             }
+    }
+}
+
+extension PhoneAppearance {
+    var colorScheme: ColorScheme? {
+        switch self {
+        case .system: nil
+        case .light: .light
+        case .dark: .dark
+        }
     }
 }
 

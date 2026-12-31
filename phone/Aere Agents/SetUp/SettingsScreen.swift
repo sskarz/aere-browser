@@ -48,6 +48,10 @@ struct SettingsScreen: View {
                 if links.count > 1, !alerting.isEmpty {
                     SettingsGroup(title: "Notifications") { ForEach(alerting) { AlertSwitch(link: $0, isNamed: true).padding(.vertical, 10) } }
                 }
+                VStack(alignment: .leading, spacing: 9) {
+                    Text("Appearance").font(.system(.subheadline, design: .rounded, weight: .heavy)).soft().padding(.leading, 6).accessibilityAddTraits(.isHeader)
+                    AppearancePicker()
+                }
                 SettingsGroup(title: "Your Macs") {
                     ForEach(links) { link in
                         NavigationLink(value: SettingsPage.mac(link.id)) {
@@ -221,6 +225,59 @@ extension View {
         // (Behind it, so that only the question's button is in ink.)
         background {
             Color.clear.alert("That didn\u{2019}t work", isPresented: Binding { problem.wrappedValue != nil } set: { if !$0 { problem.wrappedValue = nil } }) { Button("OK") {} } message: { Text(verbatim: problem.wrappedValue ?? "") }.inkQuestion()
+        }
+    }
+}
+
+private struct AppearancePicker: View {
+    @AppStorage(PhoneAppearance.storageKey) private var raw = PhoneAppearance.system.rawValue
+    @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.accessibilityReduceMotion) private var isCalm
+    @Namespace private var blot
+
+    private var picked: PhoneAppearance { PhoneAppearance(rawValue: raw) ?? .system }
+
+    var body: some View {
+        if textSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(PhoneAppearance.allCases) { option in
+                    if option != PhoneAppearance.allCases.first { Rectangle().fill(Color.line).frame(height: 1.5) }
+                    SettingsChoice(name: option.title, isPicked: picked == option) { EmptyView() } action: {
+                        raw = option.rawValue
+                    }
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 3)
+            .onInk()
+        } else {
+            HStack(spacing: 0) {
+                ForEach(PhoneAppearance.allCases) { option in
+                    let isPicked = picked == option
+                    Button {
+                        withAnimation(Feel.panel.moving(isCalm) ?? .fade) { raw = option.rawValue }
+                    } label: {
+                        Text(option.title)
+                            .font(.system(.subheadline, design: .rounded, weight: isPicked ? .heavy : .semibold))
+                            .foregroundStyle(isPicked ? Color.card : .ink)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .background {
+                                if isPicked {
+                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        .fill(Color.ink)
+                                        .matchedGeometryEffect(id: "appearance", in: blot)
+                                }
+                            }
+                            .contentShape(.rect)
+                    }
+                    .buttonStyle(.press)
+                    .accessibilityLabel(option.title)
+                    .accessibilityAddTraits(isPicked ? .isSelected : [])
+                }
+            }
+            .padding(4)
+            .onInk(corner: 16, shadow: 3)
+            .accessibilityElement(children: .contain)
         }
     }
 }
