@@ -420,14 +420,26 @@ enum ProjectChatStore {
 @MainActor
 enum ProjectCoordinator {
     static let allowedKey = "aere.projects.allowedWithoutAsking"
+    /// Rules granted from a phone/remote device that must recheck resolved project/thread roots on every reuse.
+    static let phoneScopedAllowedKey = "aere.projects.phoneScopedAllowed"
 
     /// A deleted project's settings: its "without asking" rules and its models.
     static func forget(_ projectID: UUID) {
-        for key in [allowedKey, ProjectModels.key] {
+        for key in [allowedKey, phoneScopedAllowedKey, ProjectModels.key, ProjectModels.effortsKey] {
             guard var all = AereSettings.shared.defaults.dictionary(forKey: key), all[projectID.uuidString] != nil else { continue }
             all[projectID.uuidString] = nil
             AereSettings.shared.defaults.set(all, forKey: key)
         }
+    }
+
+    static func phoneScopedRules(in projectID: UUID) -> Set<String> {
+        Set((AereSettings.shared.defaults.dictionary(forKey: phoneScopedAllowedKey)?[projectID.uuidString] as? [String]) ?? [])
+    }
+
+    private static func setPhoneScopedRules(_ set: Set<String>, in projectID: UUID) {
+        var all = AereSettings.shared.defaults.dictionary(forKey: phoneScopedAllowedKey) ?? [:]
+        all[projectID.uuidString] = set.isEmpty ? nil : Array(set)
+        AereSettings.shared.defaults.set(all, forKey: phoneScopedAllowedKey)
     }
 
     // MARK: Allowed without asking (the project's settings)
@@ -518,7 +530,36 @@ enum ProjectCoordinator {
         return command
     }
 
-    /// True when `call` is one of Aere's own safe project tools (never `project_setup`, never cross-project
+    /// Whether `path` resolves inside one of `project`'s folders or `chat`'s own working folder.
+    static func isFolderInProject(_ path: String, chat: AgentPaneChat, project: UUID) -> Bool {
+        guard path.hasPrefix("/"), !path.split(separator: "/").contains("..") else { return false }
+        var folders = (AereProjects.project(project)?.folders ?? []).map(\.path)
+        if let own = chat.sessionWorkingFolder ?? chat.workplace.workingFolder?.path { folders.append(own) }
+        let roots = projectRoots(folders)
+        guard !roots.isEmpty else { return false }
+        return isCovered(resolved(path), by: roots, protectingConfig: false)
+    }
+
+    /// Whether `call`'s effective command folder (structured `cwd`, leading `cd <abs>` named folder, or `chat`'s
+    /// working folder) resolves inside `project`'s folders or `chat`'s own working folder.
+    static func isCommandInProject(_ call: AgentChatToolCall, in chat: AgentPaneChat, project: UUID) -> Bool {
+        guard let command = command(of: call) else { return false }
+        if let cut = command.range(of: folderSeparator) {
+            let cmdText = String(command[..<cut.lowerBound])
+            let cwd = String(command[cut.upperBound...])
+            guard isFolderInProject(cwd, chat: chat, project: project) else { return false }
+            if let named = ProjectShellPlace.startFolder(of: cmdText),
+               !isFolderInProject(named, chat: chat, project: project) { return false }
+            return true
+        }
+        if let named = ProjectShellPlace.startFolder(of: command) {
+            return isFolderInProject(named, chat: chat, project: project)
+        }
+        guard let folder = chat.sessionWorkingFolder ?? chat.workplace.workingFolder?.path else { return false }
+        return isFolderInProject(folder, chat: chat, project: project)
+    }
+
+    /// Whether `call` is one of Aere's own safe project tools (never `project_setup`, never cross-project
     /// `message_thread(project:)`, never `resolve_thread(stop: true)`, never spoofed shell commands or external MCP servers).
     private static func isSafeProjectTool(_ call: AgentChatToolCall) -> Bool {
         guard let parsed = AgentPanePermissionText.aereToolCall(call), safeProjectTools.contains(parsed.tool) else { return false }
@@ -564,9 +605,14 @@ enum ProjectCoordinator {
         return nil
     }
 
-    /// `place`: where it was in the list (Undo).
-    static func allow(_ kind: String, in projectID: UUID, at place: Int? = nil) {
+    /// `place`: where it was in the list (Undo). `phoneScoped`: records that the rule must recheck resolved project/thread roots on reuse.
+    static func allow(_ kind: String, in projectID: UUID, at place: Int? = nil, phoneScoped: Bool = false) {
         guard isValidRule(kind) else { return }
+        if phoneScoped {
+            var scoped = phoneScopedRules(in: projectID)
+            scoped.insert(kind)
+            setPhoneScopedRules(scoped, in: projectID)
+        }
         var list = allowedKinds(in: projectID)
         guard !list.contains(kind) else { return }
         list.insert(kind, at: min(place ?? list.count, list.count))
@@ -574,6 +620,8 @@ enum ProjectCoordinator {
     }
 
     static func revoke(_ kind: String, in projectID: UUID) {
+        var scoped = phoneScopedRules(in: projectID)
+        if scoped.remove(kind) != nil { setPhoneScopedRules(scoped, in: projectID) }
         setAllowed(allowedKinds(in: projectID).filter { $0 != kind }, in: projectID)
     }
 
@@ -626,7 +674,12 @@ enum ProjectCoordinator {
         // (PR 97 review) A rule holds only while the chat works on the person's own words (its latest message is
         // theirs, not an agent's). (SEC-C6) Command rules too, not only kind rules.
         guard chat.latestMessageIsThePersons else { return nil }
-        if !rule.hasPrefix("execute:") {
+        if rule.hasPrefix("execute:") {
+            // Phone-created command rules retain the original path spelling and recheck resolved project/thread roots on every reuse.
+            if phoneScopedRules(in: project).contains(rule) {
+                guard isCommandInProject(request.toolCall, in: chat, project: project) else { return nil }
+            }
+        } else {
             // A kind rule also only for files inside the project's folders or the thread's own.
             guard touchesOnlyProjectFiles(request.toolCall, chat: chat, project: project) else { return nil }
         }
@@ -802,7 +855,7 @@ enum ProjectCoordinator {
                 thread: thread.projectKey, threadTitle: threadLabel(thread), requestID: request.id,
                 tool: needsYouTool(request.toolCall),
                 toolKind: request.machine != nil ? RemoteHostCard.machineKind : request.isHeld ? RemoteHostCard.heldKind : request.toolCall.plan == nil ? request.toolCall.kind : RemoteHostCard.planKind,
-                offersAlways: wouldHold(request, in: thread), answer: nil))
+                offersAlways: RemoteHostActions.mayOfferAlwaysInProject(request, in: thread), answer: nil))
             permissionCards[cardKey(thread, request.id)] = (coordinator.projectKey, card.id)
             coordinator.appendCard(card)
         }
@@ -870,15 +923,16 @@ enum ProjectCoordinator {
     }
 
     /// Saves the project rule (if it still holds) and answers `allow_once` on `chat`'s waiting request.
+    /// `phoneScoped`: marks the rule so `standingAnswer` rechecks resolved project/thread roots on every reuse.
     @discardableResult
-    static func allowInProject(requestID: String, in chat: AgentPaneChat) -> Bool {
+    static func allowInProject(requestID: String, in chat: AgentPaneChat, phoneScoped: Bool = false) -> Bool {
         guard let request = chat.permissionQueue.first(where: { $0.id == requestID }),
               chat.pendingPermission?.id == requestID,
               request.toolCall.plan == nil, !request.isHeld, request.machine == nil,
               let project = chat.projectSpaceID,
               let option = request.options.first(where: { $0.kind == "allow_once" }) else { return false }
         if let rule = rule(for: request, in: chat), wouldHold(request, in: chat) {
-            allow(rule, in: project)
+            allow(rule, in: project, phoneScoped: phoneScoped)
             answers[cardKey(chat, requestID)] = "Always allowed in this project"
         }
         chat.answerPermission(requestID: requestID, optionID: option.id)

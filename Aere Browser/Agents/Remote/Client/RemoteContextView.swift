@@ -257,7 +257,7 @@ final class RemoteContextView: FlippedDrawnView, NSTextViewDelegate {
                 let note = SettingsText.note([part.kind.capitalized, part.line].filter { !$0.isEmpty }.joined(separator: " \u{00B7} "))
                 if part.isProblem == true { note.textColor = AereTheme.Swatch.accent.nsColor }
                 return SettingsRowView(rowID: "aere.remote.context.part.\(index)", label: part.name, notes: [note], controls: [toggle, remove],
-                                       leading: kitIcon(part.picture, link: link))
+                                       leading: kitIcon(part.picture, name: part.name, link: link))
             }
             groups.append(SettingsGroupView("Only in this project", partRows))
         }
@@ -275,7 +275,7 @@ final class RemoteContextView: FlippedDrawnView, NSTextViewDelegate {
                 let agentsText = item.agents.map { AgentPaneAgentKind(rawValue: $0).map { AereAgent(kind: $0).displayName } ?? $0 }.joined(separator: ", ")
                 let note = SettingsText.note([item.group.rawValue.capitalized, agentsText].filter { !$0.isEmpty }.joined(separator: " \u{00B7} "))
                 return SettingsRowView(rowID: "aere.remote.context.agentItem.\(index)", label: item.name, notes: [note], controls: controls,
-                                       leading: kitIcon(item.picture, link: link))
+                                       leading: kitIcon(item.picture, name: item.name, link: link))
             }
             groups.append(SettingsGroupView("From your agents", itemRows))
         }
@@ -387,13 +387,14 @@ final class RemoteContextView: FlippedDrawnView, NSTextViewDelegate {
         return block
     }
 
-    private func kitIcon(_ picture: RemoteKitPicture?, link: RemoteMachineLink) -> NSView? {
+    private func kitIcon(_ picture: RemoteKitPicture?, name: String, link: RemoteMachineLink) -> NSView? {
         guard let picture else { return nil }
-        if let key = picture.key, let found = link.kitPictures[key] {
-            let imageView = RemoteKitImageView(frame: NSRect(x: 0, y: 0, width: 22, height: 22))
-            imageView.image = found.image
-            imageView.imageScaling = .scaleProportionallyUpOrDown
-            return imageView
+        if let key = picture.key, let found = link.kitPictures[key],
+           let cgImage = found.image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+            return RemoteKitTileView(name: name, image: cgImage, isWhole: found.isWhole)
+        }
+        if picture.drawing == .letter {
+            return RemoteKitTileView(name: name, image: nil, isWhole: false)
         }
         let glyph: ScribbleGlyph = switch picture.drawing {
         case .skill: .reader
@@ -547,8 +548,32 @@ private final class RemoteSwitchToggle: ScribbleToggle {
     @objc private func flipped() { onToggle(isOn) }
 }
 
-private final class RemoteKitImageView: NSImageView {
+final class RemoteKitTileView: FlippedDrawnView {
+    private let name: String
+    private let image: CGImage?
+    private let isWhole: Bool
+
+    init(name: String, image: CGImage?, isWhole: Bool) {
+        self.name = name
+        self.image = image
+        self.isWhole = isWhole
+        super.init(frame: NSRect(x: 0, y: 0, width: 22, height: 22))
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
     override var intrinsicContentSize: NSSize { NSSize(width: 22, height: 22) }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let rect = bounds.insetBy(dx: 0.5, dy: 0.5)
+        guard ScribblePen.isFiniteRect(rect), rect.width > 0, rect.height > 0,
+              let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        if let image {
+            ProjectPluginPicture.draw(ctx, image: image, fillsTile: isWhole, in: rect, dark: dark)
+        } else {
+            ProjectPluginPicture.draw(ctx, name, logo: nil, in: rect, dark: dark)
+        }
+    }
 }
 
 final class RemoteGlyphIconView: FlippedDrawnView {

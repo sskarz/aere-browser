@@ -191,20 +191,57 @@ final class ArtifactViewerUnitTests: AereUnitTestCase {
         XCTAssertEqual(ProjectDeskView.viewerWidth(desk: 1_000, window: 700), 1_000)
     }
 
-    func testPageWidthSwitchShowsOnlyForANarrowPage() async throws {
+    func testPageWidthSwitchShowsOnlyWhilePlaying() async throws {
         let artifact = try await make()
         let view = viewer()
         view.show(artifact.id)
-        XCTAssertTrue(view.offersWidths)
+        XCTAssertTrue(view.isCanvas, "legacy pages open on the unified canvas")
+        XCTAssertFalse(view.offersWidths, "Edit mode uses the canvas zoom/fit")
+        view.playing = "index.html"
+        view.refreshBar()
+        XCTAssertTrue(view.offersWidths, "Play mode offers viewport widths")
         view.setPageWidth(.desktop)
         XCTAssertEqual(view.surface.layoutWidth, 1_280)
-        view.setFrameSize(NSSize(width: 1_300, height: 600))
+        view.endPlay()
         XCTAssertFalse(view.offersWidths)
-        XCTAssertNil(view.surface.layoutWidth, "wide enough: its own width again")
         let doc = try await make("# Hi", kind: .doc)
         view.setFrameSize(NSSize(width: 700, height: 600))
         view.show(doc.id)
         XCTAssertFalse(view.offersWidths)
+        view.close()
+    }
+
+    func testUnifiedPageCanvasModeToggle() async throws {
+        let page = try await make("<meta name=\"viewport\" content=\"width=390\"><h1>Hi</h1>", kind: .page)
+        let view = viewer()
+        view.show(page.id)
+        view.layoutSubtreeIfNeeded()
+        XCTAssertTrue(view.isCanvas)
+        XCTAssertFalse(view.modeToggle.isHidden)
+        XCTAssertTrue(view.playButton.isHidden, "slides use playButton; pages and designs use Interact/Edit/Comment toggle")
+        XCTAssertEqual(view.canvasMode, .interact, "boards open interactive by default")
+        XCTAssertEqual(view.modeToggle.mode, .interact)
+        view.setCanvasMode(.edit)
+        XCTAssertEqual(view.canvasMode, .edit)
+        XCTAssertEqual(view.modeToggle.mode, .edit)
+        view.setCanvasMode(.comment)
+        XCTAssertEqual(view.canvasMode, .comment)
+        XCTAssertEqual(view.modeToggle.mode, .comment)
+        XCTAssertTrue(view.pageTabsView.isHidden, "single-page designs hide page tabs")
+
+        view.designPages = ["Mac", "iPhone", "Rust"]
+        view.activeDesignPage = "Mac"
+        view.refreshBar()
+        view.layoutSubtreeIfNeeded()
+        XCTAssertFalse(view.pageTabsView.isHidden, "designs with >= 2 pages show page tabs")
+        view.selectDesignPage("iPhone")
+        XCTAssertEqual(view.activeDesignPage, "iPhone")
+
+        let slides = try await make("<h1>Slide 1</h1>", kind: .slides, title: "Deck")
+        view.show(slides.id)
+        view.layoutSubtreeIfNeeded()
+        XCTAssertTrue(view.modeToggle.isHidden)
+        XCTAssertFalse(view.playButton.isHidden)
         view.close()
     }
 

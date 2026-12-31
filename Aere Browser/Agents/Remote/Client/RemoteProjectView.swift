@@ -46,6 +46,8 @@ final class RemoteProjectView: FlippedDrawnView {
     let thread = RemoteChatView(isThread: true)
     let list = RemoteThreadList(frame: .zero)
     let contextView = RemoteContextView(frame: .zero)
+    let artifactViewer = ArtifactViewerView(place: .besideChat)
+    private(set) var isArtifactOpen = false
     let newThreadCard = ProjectNewThreadCard(frame: .zero)
     let banner = RemoteBannerView(frame: .zero)
     private let stamp = ProjectIconView(frame: .zero)
@@ -103,6 +105,8 @@ final class RemoteProjectView: FlippedDrawnView {
     var onContinue: ((UUID, UUID, RemoteAgent) -> Void)?
     /// The page has nothing to show and goes.
     var onLeave: (() -> Void)?
+    /// Opens a remote artifact in its own tab (`machine`, `project`, `artifact`).
+    var onOpenArtifactInTab: ((UUID, UUID, UUID) -> Void)?
 
     static let headerHeight: CGFloat = ProjectPageHeaderView.height
     static let panelWidth: CGFloat = ProjectThreadsPanel.snugWidth
@@ -164,8 +168,26 @@ final class RemoteProjectView: FlippedDrawnView {
         list.onOpen = { [weak self] id in self?.openThread(id) }
         list.onChip = { [weak self] chip in self?.chipPressed(chip) }
         list.onOpenArtifact = { [weak self] item in self?.openArtifact(item.id, title: item.title) }
+        list.onOpenArtifactInTab = { [weak self] item in
+            guard let self, let shown = self.shown else { return }
+            let place = shown.isPlain ? (shown.thread ?? RemoteWire.noProject) : shown.project
+            self.onOpenArtifactInTab?(shown.machine, place, item.id)
+        }
         list.onNewThread = { [weak self] in self?.newThreadPressed() }
         list.rowMenu = { [weak self] thread in self?.threadMenu(for: thread) }
+        artifactViewer.isHidden = true
+        artifactViewer.topBarHeight = Self.headerHeight
+        artifactViewer.onClose = { [weak self] in self?.closeArtifactViewer() }
+        artifactViewer.onOpenInTab = { [weak self] id in
+            guard let self, let shown = self.shown else { return }
+            let place = shown.isPlain ? (shown.thread ?? RemoteWire.noProject) : shown.project
+            self.onOpenArtifactInTab?(shown.machine, place, id)
+        }
+        artifactViewer.onRemoteOpenLink = { [weak self] url in self?.onOpenLink?(url) }
+        artifactViewer.onRemoteNotice = { [weak self] text, kind in
+            if kind == .saved { self?.onCopied?(text) } else { self?.onNotice?(text) }
+        }
+        artifactViewer.onRemoteDeleted = { [weak self] in self?.closeArtifactViewer() }
         for chat in [coordinator, thread] {
             chat.onOpenThread = { [weak self] id in self?.openThread(id) }
             let works = chat === thread ? threadWorksChip : worksChip
@@ -209,7 +231,7 @@ final class RemoteProjectView: FlippedDrawnView {
             self.onHelp?(help, machine)
         }
         followThisMac()
-        [coordinator, list, contextView, newThreadCard, thread, banner, stamp, chatLogo, nameButton, nameLabel, machineChip, usageButton, worksChip, panelShowButton, threadWorksChip, threadUsageButton, threadMenuButton, threadsTab, contextTab, newThreadButton, expandButton, panelButton, machineIcon, folderButton, threadsButton, terminalButton, screenTab, terminalTab, zoomButton, displaysButton, controlButton, fullButton, backButton, threadLogo, threadLabel, terminal].forEach(addSubview)
+        [coordinator, list, contextView, newThreadCard, thread, banner, stamp, chatLogo, nameButton, nameLabel, machineChip, usageButton, worksChip, panelShowButton, threadWorksChip, threadUsageButton, threadMenuButton, threadsTab, contextTab, newThreadButton, expandButton, panelButton, machineIcon, folderButton, threadsButton, terminalButton, screenTab, terminalTab, zoomButton, displaysButton, controlButton, fullButton, backButton, threadLogo, threadLabel, terminal, artifactViewer].forEach(addSubview)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -225,6 +247,7 @@ final class RemoteProjectView: FlippedDrawnView {
             expandButton.setAccessibilityLabel("Fill the page")
             panelTab = .threads
             showsNewThread = false
+            closeArtifactViewer()
         }
         if new?.isNew == true, new?.thread != shown?.thread, let machine = new?.machine {
             coordinator.folder = nil
@@ -276,6 +299,7 @@ final class RemoteProjectView: FlippedDrawnView {
         contextTab.isSelected = panelTab == .context
         list.canStartThread = link?.isOn == true
         list.show(project?.threads ?? [])
+        list.bindArtifacts(store: link.map(RemoteArtifactStore.store(for:)), project: shown.project)
         list.showArtifacts(link?.artifacts[shown.project] ?? [])
         contextView.show(machine: shown.machine, project: shown.project, link: link)
         let waiting = project?.threads.filter { $0.group == "needsYou" }.count ?? 0
@@ -333,11 +357,23 @@ final class RemoteProjectView: FlippedDrawnView {
     }
 
     private func openArtifact(_ id: UUID, title: String?) {
-        guard let window, let link, let shown else { return }
+        guard let link, let shown else { return }
         let place = shown.isPlain ? (shown.thread ?? RemoteWire.noProject) : shown.project
-        RemoteArtifactSheet.show(artifact: id, title: title, in: place, link: link, over: window,
-                                 onOpenLink: { [weak self] url in self?.onOpenLink?(url) },
-                                 onNotice: { [weak self] text in self?.onNotice?(text) })
+        let store = RemoteArtifactStore.store(for: link)
+        isArtifactOpen = true
+        artifactViewer.isHidden = false
+        artifactViewer.showRemote(id, in: place, store: store)
+        needsLayout = true
+        needsDisplay = true
+    }
+
+    func closeArtifactViewer() {
+        guard isArtifactOpen else { return }
+        isArtifactOpen = false
+        artifactViewer.isHidden = true
+        artifactViewer.surface.close()
+        needsLayout = true
+        needsDisplay = true
     }
 
     @objc private func expandPressed() {
@@ -644,6 +680,7 @@ final class RemoteProjectView: FlippedDrawnView {
         coordinator.show(.init(machine: shown.machine, project: shown.project, chat: shown.thread, isCoordinator: false, isNew: shown.isNew, goesOnFrom: shown.goesOnFrom), link: link)
         thread.show(nil, link: nil)
         list.show([])
+        list.bindArtifacts(store: nil, project: RemoteWire.noProject)
         list.showArtifacts([])
         contextView.show(machine: nil, project: nil, link: nil)
         folderButton.title = coordinator.folder?.name ?? "No Folder"
@@ -720,6 +757,12 @@ final class RemoteProjectView: FlippedDrawnView {
 
     /// Esc, ⌘[: the innermost thing closes. False: nothing was open.
     func back() -> Bool {
+        if isArtifactOpen {
+            if artifactViewer.playing != nil { artifactViewer.endPlay(); return true }
+            if artifactViewer.isRenaming { artifactViewer.endRename(commit: false); return true }
+            closeArtifactViewer()
+            return true
+        }
         if isAlone { return false }
         if shown?.thread != nil { openThread(nil); return true }
         if isNarrow, showsPanelInNarrow { threadsPressed(); return true }
@@ -809,7 +852,9 @@ final class RemoteProjectView: FlippedDrawnView {
         let showUsage = showsChat && !isMachine && usageButton.hasUsage
         usageButton.isHidden = !showUsage
         if showUsage {
-            let uw = usageButton.preferredWidth
+            let roomBeforeUsage = chatRight - 14 - (buttonWidth == 0 ? 0 : buttonWidth + 8) - 54 - 20
+            usageButton.isCompact = roomBeforeUsage - usageButton.preferredWidth < 180
+            let uw = usageButton.isCompact ? AgentInkwellButton.compactWidth : usageButton.preferredWidth
             let x = chatRight - 14 - (buttonWidth == 0 ? 0 : buttonWidth + 8) - uw
             usageButton.frame = NSRect(x: x, y: 16, width: uw, height: 24)
             buttonWidth = chatRight - 16 - x
@@ -887,7 +932,8 @@ final class RemoteProjectView: FlippedDrawnView {
                 rightEdge -= 32
             }
             if !threadUsageButton.isHidden {
-                let uw = threadUsageButton.preferredWidth
+                threadUsageButton.isCompact = rightEdge - x - threadUsageButton.preferredWidth < 140
+                let uw = threadUsageButton.isCompact ? AgentInkwellButton.compactWidth : threadUsageButton.preferredWidth
                 threadUsageButton.frame = NSRect(x: rightEdge - uw, y: 16, width: uw, height: 24)
                 rightEdge -= uw + 6
             }
@@ -904,6 +950,14 @@ final class RemoteProjectView: FlippedDrawnView {
             let h = newThreadCard.preferredHeight
             newThreadCard.frame = NSRect(x: panelX + 12, y: panelTop + 8, width: max(120, bounds.width - panelX - 24), height: h)
             panelTop += h + 12
+        }
+        let viewerWidth = isArtifactOpen && !isMachine ? ProjectDeskView.viewerWidth(desk: bounds.width, window: window?.frame.width ?? bounds.width) : 0
+        let viewerCoversChat = isArtifactOpen && viewerWidth >= bounds.width - 1
+        artifactViewer.isHidden = !isArtifactOpen || isMachine
+        if !artifactViewer.isHidden {
+            artifactViewer.coversChat = viewerCoversChat
+            artifactViewer.topBarHeight = Self.headerHeight
+            artifactViewer.frame = NSRect(x: bounds.width - viewerWidth, y: 0, width: viewerWidth, height: bounds.height)
         }
         let panel = NSRect(x: panelX, y: panelTop, width: bounds.width - panelX, height: max(0, bounds.height - panelTop))
         list.frame = panel
@@ -972,25 +1026,34 @@ final class RemoteMachineChip: FlippedDrawnView {
     }
 }
 
-/// The threads of a project on another Mac: the threads panel's own headings, search, artifacts and rows, to look at, manage and open.
+/// The threads of a project on another Mac: the threads panel's own headings, search, real `ArtifactShelfView` / grid and rows, to look at, manage and open.
 final class RemoteThreadList: FlippedView, NSTextFieldDelegate {
     private let searchBox = ProjectSearchBox(frame: .zero)
     let filterButton = ProjectFilterButton(identifier: "aere.remote.page.filter", label: "Filter threads")
+    let shelf = ArtifactShelfView(frame: .zero)
+    let gridHeader = ArtifactGridHeaderView()
+    let gridFilterBar = ArtifactGridFilterBar()
     private let scroll = NSScrollView()
     private let document = FlippedView()
     private let emptyView = ProjectThreadsEmptyView()
     private let noMatchView = ProjectThreadsNoMatchView()
     private(set) var rows: [ProjectThreadsRowView] = []
+    private(set) var showsGrid = false
+    private var gridFilters = ArtifactGridFilters()
+    private var gridRows: [ArtifactGridRowView] = []
     private var headings: [ProjectThreadsHeadingView] = []
-    private var artifactButtons: [NSButton] = []
     private var threads: [RemoteThread] = []
     private var artifacts: [RemoteArtifactItem] = []
+    private var shelfModel = ArtifactShelfModel()
+    private var remoteStore: RemoteArtifactStore?
+    private var remoteProjectID: UUID = RemoteWire.noProject
+    private var thumbObserver: NSObjectProtocol?
     private var query = ""
     private var filter: ProjectThreadsModel.Filter = .everything
     private var folded: Set<ProjectThreadsModel.Group> = [.resolved]
     /// The person folded or unfolded Resolved.
     private var choseResolved = false
-    /// Headings and rows from top to bottom.
+    /// Headings, shelf, grid rows and thread rows from top to bottom.
     private var pieces: [NSView] = []
     /// The questions whose ring was drawn already.
     private var ringed: Set<String> = []
@@ -998,6 +1061,7 @@ final class RemoteThreadList: FlippedView, NSTextFieldDelegate {
     var onOpen: ((UUID) -> Void)?
     var onChip: ((ProjectThreadsRowView.Chip) -> Void)?
     var onOpenArtifact: ((RemoteArtifactItem) -> Void)?
+    var onOpenArtifactInTab: ((RemoteArtifactItem) -> Void)?
     var onNewThread: (() -> Void)?
     var rowMenu: ((RemoteThread) -> NSMenu?)?
 
@@ -1010,6 +1074,28 @@ final class RemoteThreadList: FlippedView, NSTextFieldDelegate {
             guard let self else { return }
             self.filterMenu().popUp(positioning: nil, at: NSPoint(x: 0, y: view.bounds.maxY + 4), in: view)
         }
+        shelf.onOpen = { [weak self] id in self?.openArtifact(id: id) }
+        shelf.menuProvider = { [weak self] id, card in self?.artifactMenu(for: id, card: card) }
+        shelf.imageProvider = { [weak self] id in self?.artifactImage(for: id) }
+        shelf.onAll = { [weak self] in
+            guard let self else { return }
+            self.showsGrid = true
+            self.gridFilters = ArtifactGridFilters()
+            self.rebuild()
+        }
+        shelf.onFold = { [weak self] in
+            guard let self, self.query.isEmpty else { return }
+            let next = !ArtifactShelfModel.isFolded(self.remoteProjectID)
+            ArtifactShelfModel.setFolded(next, for: self.remoteProjectID)
+            self.rebuild()
+        }
+        gridHeader.backButton.onPress = { [weak self] in
+            guard let self else { return }
+            self.showsGrid = false
+            self.rebuild()
+        }
+        gridFilterBar.kindChip.onPress = { [weak self] view in self?.popKindMenu(from: view) }
+        gridFilterBar.makerChip.onPress = { [weak self] view in self?.popMakerMenu(from: view) }
         emptyView.onNewThread = { [weak self] in self?.onNewThread?() }
         noMatchView.onClear = { [weak self] in self?.clearSearchAndFilter() }
         scroll.drawsBackground = false
@@ -1017,10 +1103,93 @@ final class RemoteThreadList: FlippedView, NSTextFieldDelegate {
         scroll.autohidesScrollers = true
         scroll.borderType = .noBorder
         scroll.documentView = document
-        [searchBox, filterButton, scroll, emptyView, noMatchView].forEach(addSubview)
+        [searchBox, filterButton, gridHeader, gridFilterBar, scroll, emptyView, noMatchView].forEach(addSubview)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    isolated deinit {
+        thumbObserver.map(NotificationCenter.default.removeObserver)
+    }
+
+    func bindArtifacts(store: RemoteArtifactStore?, project: UUID) {
+        remoteProjectID = project
+        guard remoteStore !== store else { return }
+        thumbObserver.map(NotificationCenter.default.removeObserver)
+        remoteStore = store
+        thumbObserver = store.map { store in
+            NotificationCenter.default.addObserver(forName: RemoteArtifactStore.thumbnailsChanged, object: store, queue: .main) { [weak self] note in
+                let changedProject = note.userInfo?["project"] as? UUID
+                MainActor.assumeIsolated {
+                    guard let self, changedProject == nil || changedProject == self.remoteProjectID else { return }
+                    self.shelf.refreshCards()
+                    self.gridRows.forEach { $0.cards.forEach { $0.needsDisplay = true } }
+                }
+            }
+        }
+    }
+
+    private func artifactImage(for id: UUID) -> NSImage? {
+        remoteStore?.picture(for: id, in: remoteProjectID)
+    }
+
+    private func openArtifact(id: UUID) {
+        guard let item = artifacts.first(where: { $0.id == id }) else { return }
+        onOpenArtifact?(item)
+    }
+
+    private func artifactMenu(for id: UUID, card: NSView) -> NSMenu? {
+        guard let item = artifacts.first(where: { $0.id == id }) else { return nil }
+        let menu = NSMenu()
+        menu.addAction("Open", "aere.menu.remote.artifact.open") { [weak self] in self?.onOpenArtifact?(item) }
+        menu.addAction("Open in Tab", "aere.menu.remote.artifact.openInTab") { [weak self] in self?.onOpenArtifactInTab?(item) }
+        if let store = remoteStore {
+            menu.addItem(.separator())
+            menu.addAction("Rename\u{2026}", "aere.menu.remote.artifact.rename") { [weak self] in
+                guard let self, let window = self.window else { return }
+                RemoteSettings.askName("Rename Artifact", note: "It is called that on \(store.machineName).", name: item.title, in: window) { newName in
+                    Task { @MainActor in _ = await store.rename(id, to: newName, in: self.remoteProjectID) }
+                }
+            }
+            menu.addAction("Delete Artifact\u{2026}", "aere.menu.remote.artifact.delete") { [weak self] in
+                guard let self, let window = self.window else { return }
+                let alert = NSAlert()
+                alert.messageText = "Delete \u{201C}\(item.title)\u{201D}?"
+                alert.informativeText = "It and all of its versions are removed from \(store.machineName)."
+                alert.addButton(withTitle: "Delete")
+                alert.addButton(withTitle: "Cancel")
+                alert.alertStyle = .warning
+                alert.beginSheetModal(for: window) { response in
+                    if response == .alertFirstButtonReturn {
+                        Task { @MainActor in _ = await store.delete(id, in: self.remoteProjectID) }
+                    }
+                }
+            }
+        }
+        return menu
+    }
+
+    private func popKindMenu(from view: NSView) {
+        let menu = NSMenu()
+        menu.addAction("All", "aere.menu.artifacts.kind.all") { [weak self] in self?.gridFilters.kind = nil; self?.rebuild() }.state = gridFilters.kind == nil ? .on : .off
+        menu.addItem(.separator())
+        for kind in ArtifactKind.allCases {
+            menu.addAction(kind.label, "aere.menu.artifacts.kind.\(kind.rawValue)") { [weak self] in self?.gridFilters.kind = kind; self?.rebuild() }
+                .state = gridFilters.kind == kind ? .on : .off
+        }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: view.bounds.maxY + 4), in: view)
+    }
+
+    private func popMakerMenu(from view: NSView) {
+        let menu = NSMenu()
+        menu.addAction("Anyone", "aere.menu.artifacts.madeBy.all") { [weak self] in self?.gridFilters.madeBy = nil; self?.rebuild() }.state = gridFilters.madeBy == nil ? .on : .off
+        menu.addItem(.separator())
+        for maker in shelfModel.makers {
+            menu.addAction(maker, "aere.menu.artifacts.madeBy.\(maker)") { [weak self] in self?.gridFilters.madeBy = maker; self?.rebuild() }
+                .state = gridFilters.madeBy == maker ? .on : .off
+        }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: view.bounds.maxY + 4), in: view)
+    }
 
     func show(_ threads: [RemoteThread]) {
         guard threads != self.threads || pieces.isEmpty else { return }
@@ -1029,8 +1198,24 @@ final class RemoteThreadList: FlippedView, NSTextFieldDelegate {
     }
 
     func showArtifacts(_ items: [RemoteArtifactItem]) {
-        guard items != artifacts else { return }
+        let nextModel = ArtifactShelfModel(projectID: remoteProjectID, items: items.map { entry in
+            ArtifactListItem(
+                id: entry.id,
+                number: entry.number,
+                title: entry.title,
+                kind: ArtifactKind(rawValue: entry.kind) ?? .page,
+                version: entry.version,
+                updatedAt: entry.changed,
+                chatKey: entry.chat,
+                madeBy: entry.by,
+                maker: entry.by.isEmpty ? "on \(remoteStore?.machineName ?? "other Mac")" : "by \(entry.by)",
+                thumbnail: entry.picture
+            )
+        })
+        guard items != artifacts || nextModel != shelfModel else { return }
         artifacts = items
+        shelfModel = nextModel
+        if items.isEmpty { showsGrid = false }
         rebuild()
     }
 
@@ -1081,25 +1266,43 @@ final class RemoteThreadList: FlippedView, NSTextFieldDelegate {
     private func rebuild() {
         pieces.forEach { $0.removeFromSuperview() }
         pieces = []
-        artifactButtons.forEach { $0.removeFromSuperview() }
-        artifactButtons = []
         var oldRows = rows
+        var oldGridRows = gridRows
         rows = []
+        gridRows = []
         headings = []
 
-        if !artifacts.isEmpty && query.isEmpty && filter == .everything {
-            let heading = ScribbleLabels.body("Artifacts", size: 11.5, swatch: .inkSecondary, weight: .semibold)
-            pieces.append(heading)
-            for (index, item) in artifacts.prefix(8).enumerated() {
-                let button = RemoteListArtifactButton(item: item, identifier: "aere.remote.page.artifact.\(index)") { [weak self] in
-                    self?.onOpenArtifact?(item)
-                }
-                artifactButtons.append(button)
-                pieces.append(button)
+        if showsGrid {
+            let found = shelfModel.matching(query, kind: gridFilters.kind, madeBy: gridFilters.madeBy)
+            gridHeader.show(count: found.count, bytes: 0)
+            gridFilterBar.show(gridFilters)
+            for index in stride(from: 0, to: found.count, by: ArtifactGridRowView.columns) {
+                let slice = Array(found[index..<min(index + ArtifactGridRowView.columns, found.count)])
+                let row = oldGridRows.popLast() ?? ArtifactGridRowView()
+                row.configure(slice, query: query, imageProvider: { [weak self] id in self?.artifactImage(for: id) },
+                              onOpen: { [weak self] id in self?.openArtifact(id: id) },
+                              menu: { [weak self] id, card in self?.artifactMenu(for: id, card: card) })
+                gridRows.append(row)
+                pieces.append(row)
             }
+            pieces.forEach(document.addSubview)
+            emptyView.isHidden = true
+            let isFiltered = !query.isEmpty || !gridFilters.isEmpty
+            noMatchView.isHidden = !found.isEmpty || !isFiltered
+            if isFiltered { noMatchView.show(query.isEmpty ? "this filter" : query) }
+            needsLayout = true
+            return
         }
 
         let needle = query.lowercased()
+        let matchingArtifacts = shelfModel.matching(query)
+        let showsShelf = !matchingArtifacts.isEmpty && filter == .everything
+        if showsShelf {
+            let foldedShelf = ArtifactShelfModel.isFolded(remoteProjectID)
+            shelf.show(ArtifactShelfState(items: matchingArtifacts, isFolded: foldedShelf, madeBy: nil, query: query))
+            pieces.append(shelf)
+        }
+
         let artifactChats = Set(artifacts.map(\.chat))
         let filtered = threads.filter { thread in
             switch filter {
@@ -1151,8 +1354,8 @@ final class RemoteThreadList: FlippedView, NSTextFieldDelegate {
         }
         pieces.forEach(document.addSubview)
         let isFiltered = !needle.isEmpty || filter != .everything
-        emptyView.isHidden = !shown.isEmpty || isFiltered || !artifacts.isEmpty
-        noMatchView.isHidden = !shown.isEmpty || !isFiltered
+        emptyView.isHidden = !shown.isEmpty || isFiltered || showsShelf
+        noMatchView.isHidden = !shown.isEmpty || !isFiltered || showsShelf
         if isFiltered { noMatchView.show(needle.isEmpty ? "this filter" : query) }
         needsLayout = true
     }
@@ -1162,50 +1365,45 @@ final class RemoteThreadList: FlippedView, NSTextFieldDelegate {
         let pad: CGFloat = 12
         let side = ProjectFilterButton.side
         let searchHeight = ProjectSearchBox.height
-        let searchTop = 12 + searchHeight + 4
-        searchBox.frame = NSRect(x: pad, y: 12, width: max(60, bounds.width - 2 * pad - side - 2), height: searchHeight)
-        filterButton.frame = NSRect(x: searchBox.frame.maxX + 8, y: searchBox.frame.midY - side / 2, width: side, height: side)
-        scroll.frame = NSRect(x: 0, y: searchTop, width: bounds.width, height: max(0, bounds.height - searchTop))
+        gridHeader.isHidden = !showsGrid
+        gridFilterBar.isHidden = !showsGrid
+        filterButton.isHidden = showsGrid
+        var top: CGFloat = 12
+        if showsGrid {
+            gridHeader.frame = NSRect(x: pad, y: top, width: max(60, bounds.width - 2 * pad), height: ArtifactGridHeaderView.height)
+            top += ArtifactGridHeaderView.height + 8
+        }
+        searchBox.frame = NSRect(x: pad, y: top, width: max(60, bounds.width - 2 * pad - (showsGrid ? 0 : side + 2)), height: searchHeight)
+        if !showsGrid {
+            filterButton.frame = NSRect(x: searchBox.frame.maxX + 8, y: searchBox.frame.midY - side / 2, width: side, height: side)
+        }
+        top += searchHeight + 4
+        if showsGrid {
+            top += 4
+            gridFilterBar.frame = NSRect(x: pad, y: top, width: max(60, bounds.width - 2 * pad), height: ArtifactGridFilterBar.height)
+            top += ArtifactGridFilterBar.height + 8
+        }
+        scroll.frame = NSRect(x: 0, y: top, width: bounds.width, height: max(0, bounds.height - top))
         let width = scroll.contentSize.width
         var y: CGFloat = 6
         for piece in pieces {
             let height: CGFloat
             if let row = piece as? ProjectThreadsRowView {
                 height = ProjectThreadsRowView.height(for: row.row, width: width)
-            } else if piece is RemoteListArtifactButton {
-                height = 28
-            } else if piece is NSTextField {
-                height = 22
+            } else if piece is ArtifactShelfView {
+                height = ArtifactShelfView.height(for: shelf.state)
+            } else if piece is ArtifactGridRowView {
+                height = ArtifactGridRowView.height(width: width)
             } else {
                 height = ProjectThreadsHeadingView.height
             }
-            piece.frame = NSRect(x: piece is NSTextField || piece is RemoteListArtifactButton ? 12 : 0, y: y,
-                                 width: piece is NSTextField || piece is RemoteListArtifactButton ? max(40, width - 24) : width, height: height)
+            piece.frame = NSRect(x: 0, y: y, width: width, height: height)
             y += height
         }
         document.frame = NSRect(x: 0, y: 0, width: width, height: max(y + 12, scroll.contentSize.height))
-        emptyView.frame = NSRect(x: 0, y: searchTop + 16, width: bounds.width, height: 140)
-        noMatchView.frame = NSRect(x: 0, y: searchTop + 28, width: bounds.width, height: 120)
+        emptyView.frame = NSRect(x: 0, y: top + 16, width: bounds.width, height: 140)
+        noMatchView.frame = NSRect(x: 0, y: top + 28, width: bounds.width, height: 120)
     }
-}
-
-private final class RemoteListArtifactButton: NSButton {
-    private let onPress: () -> Void
-    init(item: RemoteArtifactItem, identifier: String, onPress: @escaping () -> Void) {
-        self.onPress = onPress
-        super.init(frame: .zero)
-        isBordered = false
-        alignment = .left
-        font = AereTheme.nsBodyFont(size: 12.5, weight: .medium)
-        contentTintColor = AereTheme.Swatch.ink.nsColor
-        title = "a\(item.number) \u{00B7} \(item.title)"
-        lineBreakMode = .byTruncatingTail
-        target = self
-        action = #selector(pressed)
-        ScribbleLabels.identify(self, identifier, label: title)
-    }
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-    @objc private func pressed() { onPress() }
 }
 
 /// "Mac mini isn't reachable · This is how it looked at 4:12 PM."

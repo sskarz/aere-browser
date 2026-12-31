@@ -242,6 +242,11 @@ nonisolated public enum RemoteProjectChange: Codable, Equatable, Sendable {
     case instruct(project: UUID, String, before: String)
     /// (The same) One of the models it uses: a `RemoteOption.id` of `RemoteProjectSettings.models`, and one of its choices.
     case model(project: UUID, option: String, value: String)
+    /// Sets a project's effort override for `option` (a `RemoteOption.id` in `RemoteProjectSettings.models`) on `model`.
+    /// Empty `value` clears the override back to the AI Agents default / harness default.
+    case modelEffort(project: UUID, option: String, model: String, value: String)
+    /// Clears all per-project model overrides so the project uses global AI Agents defaults again.
+    case resetModels(project: UUID)
     /// (Only where `RemoteProjectSettings.agentsMay` is said, and so for the next) Whether its agents may change it: a `RemoteProjectSettings.AgentsMay`.
     case agentsMay(project: UUID, String)
     /// Undoes one of `RemoteProjectSettings.changes`, or puts it back.
@@ -346,14 +351,21 @@ nonisolated public struct RemoteOption: Codable, Equatable, Sendable, Identifiab
         public var onlyThere: Bool?
         /// A model: what pays for it, where that Mac knows.
         public var pay: AgentPay?
+        /// Per-model effort choices advertised live by the harness. Nil: not reported per model; empty: explicitly unsupported.
+        public var supportedEfforts: [AgentModelEffort]?
+        /// Harness-reported default effort value for this model choice (when provided).
+        public var defaultEffort: String?
         public var id: String { value }
-        public init(value: String, name: String, line: String? = nil, group: String? = nil, onlyThere: Bool? = nil, pay: AgentPay? = nil) {
+        public init(value: String, name: String, line: String? = nil, group: String? = nil, onlyThere: Bool? = nil, pay: AgentPay? = nil,
+                    supportedEfforts: [AgentModelEffort]? = nil, defaultEffort: String? = nil) {
             self.value = value
             self.name = name
             self.line = line
             self.group = group
             self.onlyThere = onlyThere
             self.pay = pay
+            self.supportedEfforts = supportedEfforts
+            self.defaultEffort = defaultEffort
         }
     }
     public var id: String
@@ -386,9 +398,61 @@ nonisolated public struct RemoteOption: Codable, Equatable, Sendable, Identifiab
     }
 
     public var choice: Choice? { choices.first { $0.value == value } }
+    public var isEffort: Bool {
+        isBoolean != true && (kind == "thought_level" || kind == "reasoning_effort"
+            || ["thought_level", "reasoning_effort", "effort"].contains(id.lowercased()))
+    }
     public func takes(_ value: String) -> Bool {
         if isBoolean == true { return value == "true" || value == "false" }
         return choices.contains { $0.value == value }
+    }
+
+    public struct MenuGroup: Equatable, Sendable {
+        public var title: String?
+        public var isGo: Bool
+        public var choices: [Choice]
+        public init(title: String?, isGo: Bool, choices: [Choice]) {
+            self.title = title
+            self.isGo = isGo
+            self.choices = choices
+        }
+    }
+
+    public static func isGoModel(_ choice: Choice) -> Bool {
+        AgentModelMenuOrdering.isGoModel(value: choice.value, group: choice.group)
+    }
+
+    /// Groups choices for iOS menus/sheets with **`OpenCode Go`** above **`Free`**.
+    public func menuGroups(of choices: [Choice]) -> [MenuGroup] {
+        var order: [String] = []
+        var byKey: [String: (title: String?, choices: [Choice])] = [:]
+        for choice in choices {
+            var title = choice.group?.trimmingCharacters(in: .whitespacesAndNewlines)
+            if title?.isEmpty == true { title = nil }
+            if title == nil {
+                if Self.isGoModel(choice) {
+                    title = "OpenCode Go"
+                } else if choice.pay?.kind == "free" {
+                    title = "Free"
+                }
+            }
+            let key = title?.lowercased() ?? ""
+            if byKey[key] == nil {
+                order.append(key)
+                byKey[key] = (title, [])
+            }
+            byKey[key]?.choices.append(choice)
+        }
+        let sorted = order.enumerated().sorted { lhs, rhs in
+            let leftRank = AgentModelMenuOrdering.rank(byKey[lhs.element]?.title)
+            let rightRank = AgentModelMenuOrdering.rank(byKey[rhs.element]?.title)
+            return leftRank == rightRank ? lhs.offset < rhs.offset : leftRank < rightRank
+        }
+        return sorted.compactMap { _, key in
+            guard let entry = byKey[key], !entry.choices.isEmpty else { return nil }
+            let isGo = entry.title?.localizedCaseInsensitiveCompare("OpenCode Go") == .orderedSame
+            return MenuGroup(title: entry.title, isGo: isGo, choices: entry.choices)
+        }
     }
 }
 
@@ -1117,6 +1181,9 @@ nonisolated extension RemoteTool: AgentStepSaid {
 
 /// A question that waits on the person: a permission, or the agent's own question.
 nonisolated public struct RemoteAsk: Codable, Equatable, Sendable, Identifiable {
+    /// Option id sent in `.answer` for "Always allow in this project" (matches `AgentPanePermissionCard`).
+    public static let alwaysInProjectID = "aere.alwaysInProject"
+
     public struct Option: Codable, Equatable, Sendable {
         public var id: String
         public var name: String
@@ -1141,6 +1208,8 @@ nonisolated public struct RemoteAsk: Codable, Equatable, Sendable, Identifiable 
     public var isHere: Bool?
     /// That Aere asks whether the chat may work on this machine (`AgentChatPermissionRequest.machine`).
     public var machine: String?
+    /// True when this permission qualifies for "Always allow in this project" (`ProjectCoordinator.wouldHold`).
+    public var offersAlways: Bool?
 
     public init(id: String, tool: RemoteTool, options: [Option], question: AgentChatQuestion? = nil, form: String? = nil) {
         self.form = form

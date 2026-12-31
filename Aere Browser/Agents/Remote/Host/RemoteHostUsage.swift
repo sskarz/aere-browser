@@ -68,7 +68,9 @@ enum RemoteHostUsage {
     // MARK: Asking
 
     private static func shouldAsk(_ kind: AgentPaneAgentKind) -> Bool {
-        guard !asking.contains(kind), !AgentPaneSignInMemory.signedOutInSettings.contains(kind) else { return false }
+        guard !asking.contains(kind),
+              !AgentPaneSignInMemory.signedOutInSettings.contains(kind),
+              !RemoteHostOptions.explicitlySignedOut.contains(kind) else { return false }
         // Antigravity keeps a file of every session it opens. A little less than the phone's five minutes: its next question would come too early.
         let wait: TimeInterval = (kind == .antigravity ? 900 : 300) - 60
         return [known[kind]?.at, askedAt[kind]].compactMap { $0 }.max().map { Date().timeIntervalSince($0) >= wait } ?? true
@@ -100,9 +102,13 @@ enum RemoteHostUsage {
     }
 
     private static func ask(_ choice: AgentPaneAgentChoice, profile: UUID) async {
+        guard !AgentPaneSignInMemory.signedOutInSettings.contains(choice.kind),
+              !RemoteHostOptions.explicitlySignedOut.contains(choice.kind) else { return }
         if choice.kind == .opencode { return await askOpenCode() }
         // It is being started for what it offers: never twice at once.
         while RemoteHostOptions.open.contains(choice.kind) { try? await Task.sleep(for: .milliseconds(200)) }
+        guard !AgentPaneSignInMemory.signedOutInSettings.contains(choice.kind),
+              !RemoteHostOptions.explicitlySignedOut.contains(choice.kind) else { return }
         let start = Date()
         askedAt[choice.kind] = start
         let chat = await RemoteHostOptions.startUnseen(choice, profile: profile)

@@ -28,6 +28,8 @@ final class ArtifactCardView: PressableRowView {
     private(set) var query = ""
     var onOpen: ((UUID) -> Void)?
     var menuProvider: ((UUID, NSView) -> NSMenu?)?
+    /// Custom thumbnail lookup (used for remote Mac artifacts); nil falls back to local `AereArtifacts`.
+    var imageProvider: ((UUID) -> NSImage?)?
     /// The red "v4" mark of a card an agent just updated.
     var tick: String? {
         didSet {
@@ -111,7 +113,7 @@ final class ArtifactCardView: PressableRowView {
     private func drawPicture(_ item: ArtifactListItem, in rect: CGRect, ctx: CGContext, dark: Bool, seed: Int) {
         ctx.setFillColor((style == .shelf ? AereTheme.Swatch.field : AereTheme.Swatch.paper).cgColor(dark: dark))
         ctx.fill(rect)
-        if let image = AereArtifacts.artifact(item.id).flatMap(ArtifactLook.picture) {
+        if let image = imageProvider?(item.id) ?? (imageProvider == nil ? AereArtifacts.artifact(item.id).flatMap(ArtifactLook.picture) : nil) {
             ctx.saveGState()
             ctx.clip(to: rect)
             ArtifactLook.fill(rect, with: image)
@@ -236,6 +238,10 @@ final class ArtifactShelfView: FlippedDrawnView {
 
     var onOpen: ((UUID) -> Void)?
     var menuProvider: ((UUID, NSView) -> NSMenu?)?
+    /// Custom thumbnail lookup (used for remote Mac artifacts); nil falls back to local `AereArtifacts`.
+    var imageProvider: ((UUID) -> NSImage?)? {
+        didSet { cards.values.forEach { $0.imageProvider = imageProvider; $0.needsDisplay = true } }
+    }
     var onFold: (() -> Void)?
     var onAll: (() -> Void)?
     var onShowAll: (() -> Void)?
@@ -276,6 +282,9 @@ final class ArtifactShelfView: FlippedDrawnView {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    /// Redraws visible cards (e.g. when remote thumbnails finish loading).
+    func refreshCards() { cards.values.forEach { $0.needsDisplay = true } }
 
     /// The cards that have views, left to right (tests and VoiceOver).
     var shownCards: [ArtifactCardView] { cards.values.sorted { $0.frame.minX < $1.frame.minX } }
@@ -403,6 +412,7 @@ final class ArtifactShelfView: FlippedDrawnView {
         let card = ArtifactCardView(style: .shelf)
         card.onOpen = { [weak self] id in self?.onOpen?(id) }
         card.menuProvider = { [weak self] id, card in self?.menuProvider?(id, card) }
+        card.imageProvider = imageProvider
         cards[id] = card
         strip.addSubview(card)
         return card

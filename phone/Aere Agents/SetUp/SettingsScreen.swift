@@ -29,7 +29,9 @@ struct SettingsScreen: View {
     private let app = AppModel.shared
     @Environment(\.dismiss) private var dismiss
     @State private var pages = Self.first
+    @State private var selectedMac: UUID?
     @State private var deleted = DeletedNote()
+    @Environment(\.horizontalSizeClass) private var horizontalSize
     /// Where it starts, for pictures (`AppModel.show`).
     static var first: [SettingsPage] = []
 
@@ -38,50 +40,103 @@ struct SettingsScreen: View {
     private var alerting: [PhoneLink] { links.filter { $0.hasAlerts || $0.canAlert != nil } }
 
     var body: some View {
+        Group {
+            if horizontalSize == .regular {
+                splitBody
+            } else {
+                compactBody
+            }
+        }
+        .onAppear {
+            if selectedMac == nil { selectedMac = links.first?.id }
+        }
+    }
+
+    private var compactBody: some View {
         NavigationStack(path: $pages) {
-            SettingsPaper(title: "Settings") {
-                SettingsGroup(title: "This iPhone") {
-                    OwnerSwitch().padding(.vertical, 10)
-                    if links.contains(where: { $0.hasScreen || $0.hasTerminal }) { OwnerSwitch(isForMacs: true).padding(.vertical, 10) }
-                    if links.count == 1 { ForEach(alerting) { AlertSwitch(link: $0).padding(.vertical, 10) } }
+            rootPaper(showsNavigationLinks: true)
+                .motion(value: links.map(\.id))
+                .motion(value: alerting.map(\.id))
+                .motion(value: links.contains(where: { $0.hasScreen || $0.hasTerminal }))
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+                .navigationDestination(for: SettingsPage.self) { destination($0) }
+        }
+    }
+
+    /// Duo Opened Landscape / wide regular-width 2-pane split layout (`d.html` frame 5).
+    private var splitBody: some View {
+        NavigationSplitView {
+            rootPaper(showsNavigationLinks: false)
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        } detail: {
+            NavigationStack(path: $pages) {
+                if let active = links.first(where: { $0.id == selectedMac }) ?? links.first {
+                    MacScreen(link: active) {
+                        selectedMac = nil
+                        pages = []
+                    }
+                    .navigationDestination(for: SettingsPage.self) { destination($0) }
+                } else {
+                    SettingsPaper(title: "Settings") {
+                        Text("Connect a Mac to manage its agents.")
+                            .soft()
+                            .frame(maxWidth: .infinity, minHeight: 120)
+                    }
                 }
-                if links.count > 1, !alerting.isEmpty {
-                    SettingsGroup(title: "Notifications") { ForEach(alerting) { AlertSwitch(link: $0, isNamed: true).padding(.vertical, 10) } }
-                }
-                VStack(alignment: .leading, spacing: 9) {
-                    Text("Appearance").font(.system(.subheadline, design: .rounded, weight: .heavy)).soft().padding(.leading, 6).accessibilityAddTraits(.isHeader)
-                    AppearancePicker()
-                }
-                SettingsGroup(title: "Your Macs") {
-                    ForEach(links) { link in
+            }
+        }
+    }
+
+    @ViewBuilder private func destination(_ page: SettingsPage) -> some View {
+        // (Taken off, on this page or by that Mac: there is nothing more to show of it.)
+        switch page {
+        case .mac(let mac): there(mac) { MacScreen(link: $0) { pages = [] } }
+        case .agent(let mac, let kind): there(mac) { AgentSettingsScreen(link: $0, kind: kind) }
+        case .option(let mac, let kind, let option): there(mac) { AgentOptionScreen(link: $0, kind: kind, option: option) }
+        case .plugins(let mac): there(mac) { PluginsScreen(link: $0) }
+        case .notes(let mac): there(mac) { NotesScreen(link: $0, deleted: deleted, pages: $pages) }
+        case .note(let mac, let draft, let by): there(mac) { NoteScreen(link: $0, deleted: deleted, draft: draft, by: by) }
+        }
+    }
+
+    private func rootPaper(showsNavigationLinks: Bool) -> some View {
+        SettingsPaper(title: "Settings") {
+            SettingsGroup(title: "This iPhone") {
+                OwnerSwitch().padding(.vertical, 10)
+                if links.contains(where: { $0.hasScreen || $0.hasTerminal }) { OwnerSwitch(isForMacs: true).padding(.vertical, 10) }
+                if links.count == 1 { ForEach(alerting) { AlertSwitch(link: $0).padding(.vertical, 10) } }
+            }
+            if links.count > 1, !alerting.isEmpty {
+                SettingsGroup(title: "Notifications") { ForEach(alerting) { AlertSwitch(link: $0, isNamed: true).padding(.vertical, 10) } }
+            }
+            VStack(alignment: .leading, spacing: 9) {
+                Text("Appearance").font(.system(.subheadline, design: .rounded, weight: .heavy)).soft().padding(.leading, 6).accessibilityAddTraits(.isHeader)
+                AppearancePicker()
+            }
+            SettingsGroup(title: "Your Macs") {
+                ForEach(links) { link in
+                    if showsNavigationLinks {
                         NavigationLink(value: SettingsPage.mac(link.id)) {
                             SettingsLine(name: link.name, note: link.stateText, isWorking: link.isComing, needsLook: link.troubleText != nil || link.hasUpdateToShow || link.isWaiting) { MacMark(link: link, side: 28, hasLamp: false) }
                         }
                         .buttonStyle(.pressRow)
+                    } else {
+                        Button {
+                            selectedMac = link.id
+                            pages = []
+                        } label: {
+                            SettingsLine(name: link.name, note: link.stateText, isWorking: link.isComing, needsLook: link.troubleText != nil || link.hasUpdateToShow || link.isWaiting, leads: false) { MacMark(link: link, side: 28, hasLamp: false) }
+                        }
+                        .buttonStyle(.pressRow)
                     }
-                    Button { connect() } label: { SettingsLine(name: app.demo == nil ? "Connect Another Mac" : "Connect Your Mac", leads: false) { PenMark(.plus, side: 20) } }.buttonStyle(.pressRow)
                 }
-                VStack(alignment: .leading, spacing: 6) {
-                    if app.demo == nil { Text("Lost this iPhone? Take it off in Aere on each Mac: Settings, Your Machines.").font(.subheadline).soft() }
-                    Text("Aere Agents \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") (\(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""))").font(.caption).soft()
-                }
-                .padding(.horizontal, 6)
+                Button { connect() } label: { SettingsLine(name: app.demo == nil ? "Connect Another Mac" : "Connect Your Mac", leads: false) { PenMark(.plus, side: 20) } }.buttonStyle(.pressRow)
             }
-            .motion(value: links.map(\.id))
-            .motion(value: alerting.map(\.id))
-            .motion(value: links.contains(where: { $0.hasScreen || $0.hasTerminal }))
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-            .navigationDestination(for: SettingsPage.self) { page in
-                // (Taken off, on this page or by that Mac: there is nothing more to show of it.)
-                switch page {
-                case .mac(let mac): there(mac) { MacScreen(link: $0) { pages = [] } }
-                case .agent(let mac, let kind): there(mac) { AgentSettingsScreen(link: $0, kind: kind) }
-                case .option(let mac, let kind, let option): there(mac) { AgentOptionScreen(link: $0, kind: kind, option: option) }
-                case .plugins(let mac): there(mac) { PluginsScreen(link: $0) }
-                case .notes(let mac): there(mac) { NotesScreen(link: $0, deleted: deleted, pages: $pages) }
-                case .note(let mac, let draft, let by): there(mac) { NoteScreen(link: $0, deleted: deleted, draft: draft, by: by) }
-                }
+            VStack(alignment: .leading, spacing: 6) {
+                if app.demo == nil { Text("Lost this iPhone? Take it off in Aere on each Mac: Settings, Your Machines.").font(.subheadline).soft() }
+                Text("Aere Agents \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") (\(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""))").font(.caption).soft()
             }
+            .padding(.horizontal, 6)
         }
     }
 

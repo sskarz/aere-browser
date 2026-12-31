@@ -1470,10 +1470,10 @@ extension AgentPaneE2ETests {
         phone.ask(.answer(id: "old", chat: key, request: "perm-1", option: "allow", words: nil))
         _ = await waitUntil(timeout: 5) { phone.answer(to: "old") != nil }
         XCTAssertEqual(phone.answer(to: "old"), .some(RemoteHostActions.notWaiting))
-        // Nor does a rule for the whole project come from a phone.
-        phone.ask(.card(id: "always", chat: key, card: UUID(), action: "allowAlways", words: nil))
-        _ = await waitUntil(timeout: 5) { phone.answer(to: "always") != nil }
-        XCTAssertEqual(phone.answer(to: "always"), .some(RemotePhoneLimits.onlyOnTheMac))
+        // Nor does adding this folder's MCP servers come from a phone (`use`).
+        phone.ask(.card(id: "useServers", chat: key, card: UUID(), action: "use", words: nil))
+        _ = await waitUntil(timeout: 5) { phone.answer(to: "useServers") != nil }
+        XCTAssertEqual(phone.answer(to: "useServers"), .some(RemotePhoneLimits.onlyOnTheMac))
         XCTAssertNotNil(coordinator.pendingPermission)
 
         phone.ask(.answer(id: "once", chat: key, request: question.id, option: "allow", words: nil))
@@ -1497,7 +1497,7 @@ extension AgentPaneE2ETests {
         phone.connect(as: .mac)
         _ = await waitUntil(timeout: 5) { phone.isIn }
         XCTAssertTrue(phone.isIn, "no second question")
-        phone.ask(.card(id: "again", chat: key, card: UUID(), action: "allowAlways", words: nil))
+        phone.ask(.card(id: "again", chat: key, card: UUID(), action: "use", words: nil))
         _ = await waitUntil(timeout: 5) { phone.answer(to: "again") != nil }
         XCTAssertEqual(phone.answer(to: "again"), .some(RemotePhoneLimits.onlyOnTheMac))
         XCTAssertEqual(RemoteHost.shared.devices.map(\.isPhone), [true])
@@ -1507,6 +1507,199 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 5) { phone.answer(to: "after") != nil }
         XCTAssertFalse(RemoteHost.shared.connections.contains { $0.offersBrowser })
         XCTAssertEqual(RemoteHostBrowsers.shared.macs, [])
+    }
+
+    /// Exercises real `.answer` and `.card` wire routes from a simulated phone for eligible and refused
+    /// "Always allow in this project" requests (cut input, external cwd/named folder, stale IDs, and
+    /// mismatched project cards). Oversized projection is verified in `RemoteHostUnitTests`.
+    func testPhoneAlwaysAllowWireRoutesEnforceEligibilityAndSafety() async throws {
+        let (rig, controller, _, space, coordinator, _) = try await machinesRig()
+        let phone = Phone()
+        phone.connect()
+        _ = await waitUntil(timeout: 5) { RemoteHost.shared.asking != nil && phone.code != nil }
+        let code = try XCTUnwrap(phone.code)
+        XCTAssertNil(RemoteHost.shared.answer(allow: true, code: code))
+        _ = await waitUntil(timeout: 5) { !phone.projects.isEmpty }
+        let coordKey = coordinator.projectKey
+        let coordClient = try XCTUnwrap(rig.launcher.clients.first)
+        let outsideDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("aere-e2e-outside-\(UUID().uuidString)", isDirectory: true)
+            .standardizedFileURL
+        try FileManager.default.createDirectory(at: outsideDir, withIntermediateDirectories: true)
+        let otherProject = AereProjects.create(name: "Other",
+                                               icon: .stamp(ProjectStamp.allCases[0], ProjectStampColor.allCases[0]),
+                                               folders: [], coordinator: .claude,
+                                               profileID: controller.currentSpace.profileID)
+        addTeardownBlock {
+            try? FileManager.default.removeItem(at: outsideDir)
+            MainActor.assumeIsolated {
+                ProjectCoordinator.forget(space)
+                ProjectCoordinator.forget(otherProject.id)
+                AereProjects.delete(otherProject.id)
+            }
+        }
+        let options: [AgentChatPermissionRequest.Option] = [
+            .init(id: "allow", name: "Allow once", kind: "allow_once"),
+            .init(id: "reject", name: "Reject", kind: "reject_once"),
+        ]
+        phone.ask(.watch(chat: coordKey, have: nil, most: 10))
+
+        // 1. Eligible `[ask always]` via `.answer(option: RemoteAsk.alwaysInProjectID)` saves the rule and answers `allow`.
+        XCTAssertTrue(coordinator.send("[ask always]", context: [], contextNames: nil))
+        _ = await waitUntil(timeout: 5) { coordinator.pendingPermission != nil && phone.chatNow?.state.ask != nil }
+        let eligibleAsk = try XCTUnwrap(phone.chatNow?.state.ask)
+        XCTAssertEqual(eligibleAsk.offersAlways, true)
+        phone.ask(.answer(id: "ans-ok", chat: coordKey, request: eligibleAsk.id, option: RemoteAsk.alwaysInProjectID, words: nil))
+        _ = await waitUntil(timeout: 5) { phone.answer(to: "ans-ok") != nil && coordinator.pendingPermission == nil }
+        XCTAssertEqual(phone.answer(to: "ans-ok"), .some(nil))
+        XCTAssertTrue(coordClient.recordedPermissions.contains { $0.id == eligibleAsk.id && $0.answer == .selected(optionID: "allow") })
+        let savedCoordRules = ProjectCoordinator.allowedKinds(in: space)
+        XCTAssertTrue(savedCoordRules.contains { $0.hasPrefix("execute:ls -la") }, "\(savedCoordRules)")
+        ProjectCoordinator.forget(space)
+        _ = await waitUntil(timeout: 5) { !coordinator.isBusy }
+
+        // 2. Keep coordinator running with `[slow]` to test refused `.answer` requests at the wire boundary.
+        XCTAssertTrue(coordinator.send("[slow]", context: [], contextNames: nil))
+        _ = await waitUntil(timeout: 5) { coordinator.phase == .running }
+        let beforeAnswerCount = coordClient.recordedPermissions.count
+
+        // 2a. Cut permission input via `.answer`: not offered, refused, stays pending, no rule, no harness reply.
+        let cutReq = AgentChatPermissionRequest(id: "ans-cut",
+                                                toolCall: AgentChatToolCall(id: "tc", title: "Run `ls`", kind: "execute", status: .pending,
+                                                                            detail: #"{"command":"ls -la"}"#),
+                                                options: options)
+        var cutCopy = cutReq
+        cutCopy.toolCall.isInputCut = true
+        coordinator.handle(.permissionRequest(cutCopy))
+        _ = await waitUntil(timeout: 5) { phone.chatNow?.state.ask?.id == "ans-cut" }
+        XCTAssertNil(phone.chatNow?.state.ask?.offersAlways)
+        phone.ask(.answer(id: "req-cut", chat: coordKey, request: "ans-cut", option: RemoteAsk.alwaysInProjectID, words: nil))
+        _ = await waitUntil(timeout: 5) { phone.answer(to: "req-cut") != nil }
+        XCTAssertEqual(phone.answer(to: "req-cut"), .some(RemotePhoneLimits.onlyOnTheMac))
+        XCTAssertEqual(coordinator.pendingPermission?.id, "ans-cut")
+        XCTAssertEqual(coordClient.recordedPermissions.count, beforeAnswerCount)
+        XCTAssertEqual(ProjectCoordinator.allowedKinds(in: space), [])
+
+        // 2b. Stale request ID via `.answer` returns `notWaiting` and changes nothing.
+        phone.ask(.answer(id: "req-stale", chat: coordKey, request: "stale-id", option: RemoteAsk.alwaysInProjectID, words: nil))
+        _ = await waitUntil(timeout: 5) { phone.answer(to: "req-stale") != nil }
+        XCTAssertEqual(phone.answer(to: "req-stale"), .some(RemoteHostActions.notWaiting))
+        XCTAssertEqual(coordinator.pendingPermission?.id, "ans-cut")
+        XCTAssertEqual(coordClient.recordedPermissions.count, beforeAnswerCount)
+        coordinator.answerPermission(requestID: "ans-cut", optionID: "reject")
+        _ = await waitUntil(timeout: 5) { coordinator.pendingPermission == nil && coordClient.recordedPermissions.contains { $0.id == "ans-cut" } }
+
+        // 2c. External cwd via `.answer`: not offered, refused, stays pending, no rule, no harness reply.
+        let extCount = coordClient.recordedPermissions.count
+        let extReq = AgentChatPermissionRequest(id: "ans-ext",
+                                                toolCall: AgentChatToolCall(id: "te", title: "Run `ls`", kind: "execute", status: .pending,
+                                                                            detail: "{\"command\":\"ls\",\"cwd\":\"\(outsideDir.path)\"}"),
+                                                options: options)
+        coordinator.handle(.permissionRequest(extReq))
+        _ = await waitUntil(timeout: 5) { phone.chatNow?.state.ask?.id == "ans-ext" }
+        XCTAssertNil(phone.chatNow?.state.ask?.offersAlways)
+        phone.ask(.answer(id: "req-ext", chat: coordKey, request: "ans-ext", option: RemoteAsk.alwaysInProjectID, words: nil))
+        _ = await waitUntil(timeout: 5) { phone.answer(to: "req-ext") != nil }
+        XCTAssertEqual(phone.answer(to: "req-ext"), .some(RemotePhoneLimits.onlyOnTheMac))
+        XCTAssertEqual(coordinator.pendingPermission?.id, "ans-ext")
+        XCTAssertEqual(coordClient.recordedPermissions.count, extCount)
+        XCTAssertEqual(ProjectCoordinator.allowedKinds(in: space), [])
+        coordinator.answerPermission(requestID: "ans-ext", optionID: "reject")
+        _ = await waitUntil(timeout: 5) { coordinator.pendingPermission == nil && coordClient.recordedPermissions.contains { $0.id == "ans-ext" } }
+
+        // 3. Start a thread and exercise `.card(action: "allowAlways")` for eligible and refused cases.
+        let started = try await ProjectMCPTools.startThread(.claude, task: "[slow] Work", in: space, byCoordinator: nil,
+                                                            owner: controller.agentPaneController).get()
+        let thread = started.chat
+        let threadKey = thread.projectKey
+        _ = await waitUntil(timeout: 5) { thread.phase == .running }
+        let threadClient = try XCTUnwrap(rig.launcher.clients.last)
+
+        func addCard(for targetThread: UUID, requestID: String, tool: String) -> UUID {
+            let card = AgentPaneCard(kind: .permission(thread: targetThread, threadTitle: "t1", requestID: requestID,
+                                                       tool: tool, toolKind: "execute", offersAlways: true, answer: nil))
+            coordinator.appendCard(card)
+            return card.id
+        }
+
+        // 3a. Cut permission via `.card`: refused, stays pending, no rule, no harness reply.
+        let cardCutCount = threadClient.recordedPermissions.count
+        var threadCut = cutReq
+        threadCut.id = "card-cut"
+        threadCut.toolCall.isInputCut = true
+        thread.handle(.permissionRequest(threadCut))
+        _ = await waitUntil(timeout: 5) { thread.pendingPermission?.id == "card-cut" }
+        let cutCardID = addCard(for: threadKey, requestID: "card-cut", tool: "Run `ls`")
+        phone.ask(.card(id: "c-cut", chat: coordKey, card: cutCardID, action: "allowAlways", words: nil))
+        _ = await waitUntil(timeout: 5) { phone.answer(to: "c-cut") != nil }
+        XCTAssertEqual(phone.answer(to: "c-cut"), .some(RemotePhoneLimits.onlyOnTheMac))
+        XCTAssertEqual(thread.pendingPermission?.id, "card-cut")
+        XCTAssertEqual(threadClient.recordedPermissions.count, cardCutCount)
+        XCTAssertEqual(ProjectCoordinator.allowedKinds(in: space), [])
+
+        // 3b. Stale request ID via `.card` returns `notWaiting` and changes nothing.
+        let staleCardID = addCard(for: threadKey, requestID: "stale-card", tool: "Run `ls`")
+        phone.ask(.card(id: "c-stale", chat: coordKey, card: staleCardID, action: "allowAlways", words: nil))
+        _ = await waitUntil(timeout: 5) { phone.answer(to: "c-stale") != nil }
+        XCTAssertEqual(phone.answer(to: "c-stale"), .some(RemoteHostActions.notWaiting))
+        XCTAssertEqual(thread.pendingPermission?.id, "card-cut")
+        XCTAssertEqual(threadClient.recordedPermissions.count, cardCutCount)
+        thread.answerPermission(requestID: "card-cut", optionID: "reject")
+        _ = await waitUntil(timeout: 5) { thread.pendingPermission == nil && threadClient.recordedPermissions.contains { $0.id == "card-cut" } }
+
+        // 3c. External named folder via `.card`: refused, stays pending, no rule, no harness reply.
+        let cardExtCount = threadClient.recordedPermissions.count
+        let namedExt = AgentChatPermissionRequest(id: "card-ext",
+                                                  toolCall: AgentChatToolCall(id: "tne", title: "cd outside && ls", kind: "execute", status: .pending,
+                                                                              detail: "{\"command\":\"cd \(outsideDir.path) && ls\"}"),
+                                                  options: options)
+        thread.handle(.permissionRequest(namedExt))
+        _ = await waitUntil(timeout: 5) { thread.pendingPermission?.id == "card-ext" }
+        let extCardID = addCard(for: threadKey, requestID: "card-ext", tool: "cd outside && ls")
+        phone.ask(.card(id: "c-ext", chat: coordKey, card: extCardID, action: "allowAlways", words: nil))
+        _ = await waitUntil(timeout: 5) { phone.answer(to: "c-ext") != nil }
+        XCTAssertEqual(phone.answer(to: "c-ext"), .some(RemotePhoneLimits.onlyOnTheMac))
+        XCTAssertEqual(thread.pendingPermission?.id, "card-ext")
+        XCTAssertEqual(threadClient.recordedPermissions.count, cardExtCount)
+        XCTAssertEqual(ProjectCoordinator.allowedKinds(in: space), [])
+        thread.answerPermission(requestID: "card-ext", optionID: "reject")
+        _ = await waitUntil(timeout: 5) { thread.pendingPermission == nil && threadClient.recordedPermissions.contains { $0.id == "card-ext" } }
+
+        // 3d. Mismatched project card pointing at a thread in another project is refused.
+        let otherStarted = try await ProjectMCPTools.startThread(.claude, task: "[slow] Other", in: otherProject.id,
+                                                                 byCoordinator: nil, owner: controller.agentPaneController).get()
+        let otherThread = otherStarted.chat
+        _ = await waitUntil(timeout: 5) { otherThread.phase == .running }
+        let otherClient = try XCTUnwrap(rig.launcher.clients.last)
+        let otherReq = AgentChatPermissionRequest(id: "other-ok",
+                                                  toolCall: AgentChatToolCall(id: "to", title: "Run `pwd`", kind: "execute", status: .pending,
+                                                                              detail: #"{"command":"pwd"}"#),
+                                                  options: options)
+        otherThread.handle(.permissionRequest(otherReq))
+        _ = await waitUntil(timeout: 5) { otherThread.pendingPermission?.id == "other-ok" }
+        let otherCount = otherClient.recordedPermissions.count
+        let wrongCardID = addCard(for: otherThread.projectKey, requestID: "other-ok", tool: "Run `pwd`")
+        phone.ask(.card(id: "c-mismatch", chat: coordKey, card: wrongCardID, action: "allowAlways", words: nil))
+        _ = await waitUntil(timeout: 5) { phone.answer(to: "c-mismatch") != nil }
+        XCTAssertEqual(phone.answer(to: "c-mismatch"), .some(RemotePhoneLimits.onlyOnTheMac))
+        XCTAssertEqual(otherThread.pendingPermission?.id, "other-ok")
+        XCTAssertEqual(otherClient.recordedPermissions.count, otherCount)
+        XCTAssertEqual(ProjectCoordinator.allowedKinds(in: space), [])
+        XCTAssertEqual(ProjectCoordinator.allowedKinds(in: otherProject.id), [])
+
+        // 3e. Eligible thread request via `.card`: saves rule and answers `allow` to the harness.
+        let threadOk = AgentChatPermissionRequest(id: "card-ok",
+                                                  toolCall: AgentChatToolCall(id: "tok", title: "Run `pwd`", kind: "execute", status: .pending,
+                                                                              detail: #"{"command":"pwd"}"#),
+                                                  options: options)
+        thread.handle(.permissionRequest(threadOk))
+        _ = await waitUntil(timeout: 5) { thread.pendingPermission?.id == "card-ok" }
+        let okCardID = addCard(for: threadKey, requestID: "card-ok", tool: "Run `pwd`")
+        phone.ask(.card(id: "c-ok", chat: coordKey, card: okCardID, action: "allowAlways", words: nil))
+        _ = await waitUntil(timeout: 5) { phone.answer(to: "c-ok") != nil && thread.pendingPermission == nil }
+        XCTAssertEqual(phone.answer(to: "c-ok"), .some(nil))
+        XCTAssertTrue(threadClient.recordedPermissions.contains { $0.id == "card-ok" && $0.answer == .selected(optionID: "allow") })
+        XCTAssertTrue(ProjectCoordinator.allowedKinds(in: space).contains { $0.hasPrefix("execute:pwd") })
     }
 
     /// The yes was to one kind of device: another kind is asked about like a new one.
@@ -3092,6 +3285,155 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(panes.chats.count, held)
     }
 
+    func testMidProbeInvalidationDropsStaleResultAndQueuesReplacement() async throws {
+        let (rig, _, _, _, _, _) = try await machinesRig()
+        rig.launcher.choiceList = [.init(kind: .opencode, displayName: "OpenCode", isAvailable: true, unavailableReason: nil, models: [])]
+        let oldOptions = [
+            AgentChatConfigOption(id: "model", name: "Model", category: "model", currentValue: "opencode/free-old", choices: [
+                .init(value: "opencode/free-old", name: "Old Free"),
+            ]),
+        ]
+        let newOptions = [
+            AgentChatConfigOption(id: "model", name: "Model", category: "model", currentValue: "opencode-go/new-model", choices: [
+                .init(value: "opencode-go/new-model", name: "New Go"),
+            ]),
+        ]
+        rig.launcher.optionsByKind[.opencode] = oldOptions
+        rig.launcher.holdsStart = true
+        AgentPaneOptionsMemory.clear()
+        RemoteHostOptions.asksInTests = true
+        addTeardownBlock { @MainActor in
+            AgentPaneOptionsMemory.clear()
+            RemoteHostOptions.resetForTests()
+        }
+
+        let before = rig.launcher.clients.count
+        _ = try await allowedPhone()
+        _ = await waitUntil(timeout: 5) { rig.launcher.clients.count == before + 1 }
+        let staleClient = rig.launcher.clients.last!
+
+        // Account changes while the first probe is suspended: invalidate cache & queue replacement.
+        rig.launcher.optionsByKind[.opencode] = newOptions
+        rig.launcher.holdsStart = false
+        RemoteHostOptions.signInsChanged(for: .opencode)
+
+        // Release the suspended pre-invalidation probe: its old model list must be dropped, then replacement runs.
+        staleClient.releaseStart()
+        _ = await waitUntil(timeout: 8) {
+            rig.launcher.clients.count >= before + 2
+                && AgentPaneOptionsMemory.last(for: .opencode).first?.choices.first?.value == "opencode-go/new-model"
+        }
+        XCTAssertEqual(rig.launcher.clients.count, before + 2, "replacement probe ran after suspended probe drained")
+        XCTAssertEqual(AgentPaneOptionsMemory.last(for: .opencode).first?.choices.map(\.value), ["opencode-go/new-model"])
+    }
+
+    func testInvalidationDuringPayWaitPreservesReplacementProbeOwnership() async throws {
+        let (rig, _, _, _, _, _) = try await machinesRig()
+        rig.launcher.choiceList = [.init(kind: .claude, displayName: "Claude Code", isAvailable: true, unavailableReason: nil, models: [])]
+        let oldOptions = [
+            AgentChatConfigOption(id: "model", name: "Model", category: "model", currentValue: "old-model", choices: [
+                .init(value: "old-model", name: "Old Model"),
+            ]),
+            AgentChatConfigOption(id: "mode", name: "Mode", category: "mode", currentValue: "default", choices: [
+                .init(value: "default", name: "Ask"),
+            ]),
+        ]
+        let newOptions = [
+            AgentChatConfigOption(id: "model", name: "Model", category: "model", currentValue: "new-model", choices: [
+                .init(value: "new-model", name: "New Model"),
+            ]),
+            AgentChatConfigOption(id: "mode", name: "Mode", category: "mode", currentValue: "default", choices: [
+                .init(value: "default", name: "Ask"),
+            ]),
+        ]
+        rig.launcher.optionsByKind[.claude] = oldOptions
+        AgentPaneOptionsMemory.clear()
+        RemoteHostOptions.asksInTests = true
+        addTeardownBlock { @MainActor in
+            AgentPaneOptionsMemory.clear()
+            RemoteHostOptions.resetForTests()
+        }
+
+        let before = rig.launcher.clients.count
+        _ = try await allowedPhone()
+        // Wait until first probe has published options (`asking` cleared) while still waiting for pay (`open` still held).
+        _ = await waitUntil(timeout: 5) {
+            rig.launcher.clients.count == before + 1
+                && !RemoteHostOptions.asking.contains(.claude)
+                && RemoteHostOptions.open.contains(.claude)
+        }
+        XCTAssertTrue(RemoteHostOptions.open.contains(.claude), "reservation stays open during pay wait")
+
+        // Invalidate during the pay wait: replacement must queue and run after the old probe closes.
+        rig.launcher.optionsByKind[.claude] = newOptions
+        RemoteHostOptions.signInsChanged(for: .claude)
+        _ = await waitUntil(timeout: 8) {
+            rig.launcher.clients.count >= before + 2
+                && AgentPaneOptionsMemory.last(for: .claude).first?.choices.first?.value == "new-model"
+                && !RemoteHostOptions.open.contains(.claude)
+        }
+        XCTAssertEqual(rig.launcher.clients.count, before + 2)
+        XCTAssertEqual(AgentPaneOptionsMemory.last(for: .claude).first?.choices.map(\.value), ["new-model"])
+    }
+
+    func testExplicitSignOutBlocksPhoneDiscoveryAndAsyncPrep() async throws {
+        let (rig, _, _, _, _, _) = try await machinesRig()
+        rig.launcher.choiceList = [.init(kind: .codex, displayName: "Codex", isAvailable: true, unavailableReason: nil, models: [])]
+        rig.launcher.optionsByKind[.codex] = FakePaneChatClient.sampleOptions
+        AgentPaneOptionsMemory.clear()
+        RemoteHostOptions.asksInTests = true
+        RemoteHostOptions.markExplicitSignOut(.codex, true)
+        addTeardownBlock { @MainActor in
+            AgentPaneOptionsMemory.clear()
+            RemoteHostOptions.resetForTests()
+        }
+
+        let before = rig.launcher.clients.count
+        _ = try await allowedPhone()
+        try? await Task.sleep(for: .milliseconds(250))
+        XCTAssertEqual(rig.launcher.clients.count, before, "phone discovery skips explicitly signed-out agent")
+
+        // Trigger sign-in reprobe, then explicitly sign out immediately during async preparation: no probe launches.
+        RemoteHostOptions.signInsChanged(for: .codex)
+        RemoteHostOptions.markExplicitSignOut(.codex, true)
+        try? await Task.sleep(for: .milliseconds(250))
+        XCTAssertEqual(rig.launcher.clients.count, before, "sign-out during async prep cancels probe launch")
+    }
+
+    func testUsageProbeHeldBehindModelProbeSkipsAfterExplicitSignOut() async throws {
+        let (rig, _, _, _, _, _) = try await machinesRig()
+        rig.launcher.choiceList = [.init(kind: .claude, displayName: "Claude Code", isAvailable: true, unavailableReason: nil, models: [])]
+        rig.launcher.optionsByKind[.claude] = FakePaneChatClient.sampleOptions
+        rig.launcher.holdsStart = true
+        AgentPaneOptionsMemory.clear()
+        RemoteHostOptions.asksInTests = true
+        RemoteHostUsage.asksInTests = true
+        addTeardownBlock { @MainActor in
+            AgentPaneOptionsMemory.clear()
+            RemoteHostOptions.resetForTests()
+            RemoteHostUsage.resetForTests()
+        }
+
+        let before = rig.launcher.clients.count
+        _ = try await allowedPhone()
+        _ = await waitUntil(timeout: 5) {
+            rig.launcher.clients.count == before + 1 && RemoteHostOptions.open.contains(.claude)
+        }
+        let modelProbe = rig.launcher.clients.last!
+
+        // Enqueue a usage probe while the model probe is open, then explicitly sign out during the wait.
+        let usageTask = Task { await RemoteHostUsage.askAgents() }
+        try? await Task.sleep(for: .milliseconds(100))
+        RemoteHostOptions.markExplicitSignOut(.claude, true)
+
+        // Release the model probe: the queued usage probe must NOT launch a second unseen chat.
+        rig.launcher.holdsStart = false
+        modelProbe.releaseStart()
+        await usageTask.value
+        try? await Task.sleep(for: .milliseconds(250))
+        XCTAssertEqual(rig.launcher.clients.count, before + 1, "queued usage probe skipped after explicit sign-out")
+    }
+
     /// (Media in chats) A phone gets what the chat names and nothing else, and a website is asked only after a press.
     func testThePhoneGetsTheChatsPicturesAndNothingElse() async throws {
         let (_, _, _, _, coordinator, _) = try await machinesRig()
@@ -3201,7 +3543,7 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(cards.map(\.artifact), [page.id, doc.id])
 
         let about = await ask(page.id)
-        XCTAssertEqual([about?.title, about?.kind, about?.view, about?.file], ["Garden plan", "page", "index.html", "index.html"])
+        XCTAssertEqual([about?.title, about?.kind, about?.view, about?.file], ["Garden plan", "page", ArtifactRender.viewFile, "index.html"])
         XCTAssertEqual(about?.version, 1)
         XCTAssertEqual(about?.isAlone, true)
         var whole = Data()
@@ -4267,11 +4609,22 @@ extension AgentPaneE2ETests {
             for child in view.subviews { found.append(contentsOf: collectGlyphIcons(in: child)) }
             return found
         }
+        func collectKitTiles(in view: NSView) -> [RemoteKitTileView] {
+            var found: [RemoteKitTileView] = []
+            if let tile = view as? RemoteKitTileView { found.append(tile) }
+            for child in view.subviews { found.append(contentsOf: collectKitTiles(in: child)) }
+            return found
+        }
         let icons = collectGlyphIcons(in: page.contextView)
-        XCTAssertEqual(icons.count, 6)
+        XCTAssertEqual(icons.count, 5)
         for icon in icons {
             XCTAssertEqual(icon.frame.size, NSSize(width: 20, height: 20))
             XCTAssertFalse(icon.bounds.insetBy(dx: 2, dy: 2).isNull)
+        }
+        let tiles = collectKitTiles(in: page.contextView)
+        XCTAssertEqual(tiles.count, 1)
+        for tile in tiles {
+            XCTAssertEqual(tile.frame.size, NSSize(width: 22, height: 22))
         }
         // Also verify real AppKit caching display of the Context view succeeds cleanly.
         let rep = try XCTUnwrap(page.contextView.bitmapImageRepForCachingDisplay(in: page.contextView.bounds))

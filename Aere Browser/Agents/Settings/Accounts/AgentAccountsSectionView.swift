@@ -336,7 +336,10 @@ final class AgentAccountsSectionView: NSView {
             let problem = await AgentCredentials.shared.signOutOfCodex()
             guard let self else { return }
             row.signingOut = false
-            if let problem { self.setProblem(problem, for: row) } else { self.codexLookup = .state(.signedOut) }
+            if let problem { self.setProblem(problem, for: row) } else {
+                self.codexLookup = .state(.signedOut)
+                RemoteHostOptions.markExplicitSignOut(.codex, true)
+            }
             self.refresh(forceCodex: true)
             self.apply(row)
         }

@@ -52,7 +52,8 @@ enum ArtifactDesignEdits {
             let (payload, changed) = try await Task.detached(priority: .userInitiated) {
                 let old = try ArtifactFiles.payload(of: id, version: latest.version, entry: latest.entry, storage: storage)
                 let files = isDoc ? typed(change.design, base: base, in: old) : ArtifactDesign.applying(change, base: base, to: old.files)
-                return (ArtifactPayload(files: files, entry: isDoc ? latest.entry : ArtifactDesign.file), different(old.files, files))
+                let entry = artifact.kind.isDesign ? ArtifactDesign.file : latest.entry
+                return (ArtifactPayload(files: files, entry: entry), different(old.files, files))
             }.value
             let isAlone = latest.sha256 == known
             let count = max(0, sitting?.steps ?? 0) + steps
@@ -86,13 +87,13 @@ enum ArtifactDesignEdits {
 
     /// The version this turn of the chat's already made of the design (nil: none yet, or not a design).
     static func version(of artifact: AereArtifact, in chat: UUID, turn began: Date?) -> Int? {
-        guard artifact.kind.isDesign, let turn = turns[artifact.id], turn.chat == chat, turn.began == began else { return nil }
+        guard artifact.kind.usesCanvas, let turn = turns[artifact.id], turn.chat == chat, turn.began == began else { return nil }
         return turn.version
     }
 
     /// Its agent is at it in this very turn.
     static func isBeingDrawn(_ artifact: AereArtifact) -> Bool {
-        guard artifact.kind.isDesign, let chat = ProjectSpaces.allChats.first(where: { $0.projectKey == artifact.chatKey }), chat.isBusy else { return false }
+        guard artifact.kind.usesCanvas, let chat = ProjectSpaces.allChats.first(where: { $0.projectKey == artifact.chatKey }), chat.isBusy else { return false }
         return version(of: artifact, in: artifact.chatKey, turn: chat.turnStartedAt) == artifact.latestVersion
     }
 
@@ -103,7 +104,7 @@ enum ArtifactDesignEdits {
     }
 
     static func saved(_ artifact: AereArtifact, version: Int, by chat: UUID, turn began: Date?) {
-        guard artifact.kind.isDesign else { return }
+        guard artifact.kind.usesCanvas else { return }
         if let began { turns[artifact.id] = (chat, began, version) }
     }
 

@@ -41,8 +41,8 @@ final class ArtifactSurfaceView: NSView, WKNavigationDelegate, WKUIDelegate {
     private(set) var playing: String?
     /// The canvas on screen; nil where there is none.
     private(set) var canvas: ArtifactCanvas?
-    /// The canvas of a design or slides, which has a zoom of its own (a doc one types in has none).
-    var design: ArtifactCanvas? { handler?.kind.isDesign == true ? canvas : nil }
+    /// The canvas of a design, slides, or unified page, which has a zoom of its own (a doc one types in has none).
+    var design: ArtifactCanvas? { currentKind.usesCanvas ? canvas : nil }
     /// Where the canvas before was, and what was picked there: the new one begins with it.
     private(set) var carried: Any?
     /// The width the page is laid out at, scaled down to fit (nil: the view's own width).
@@ -59,6 +59,14 @@ final class ArtifactSurfaceView: NSView, WKNavigationDelegate, WKUIDelegate {
     var fillsWidth = false
 
     private var handler: ArtifactSchemeHandler?
+    private var remoteHandler: RemoteArtifactSchemeHandler?
+    private var remoteStore: RemoteArtifactStore?
+    private var remotePlace: UUID?
+    private var remoteRow: AereArtifactVersion?
+    private var remoteKind: ArtifactKind?
+    private var currentKind: ArtifactKind { handler?.kind ?? remoteHandler?.kind ?? .page }
+    private var currentViewURL: URL? { handler?.viewURL ?? remoteHandler?.viewURL }
+    private func playedFile(_ url: URL?) -> String? { handler?.played(url) ?? remoteHandler?.played(url) }
     private var errors: [String] = []
     /// The version shown before, kept on top until the new one has loaded (no flash of paper on a live update).
     private var previous: WKWebView?
@@ -72,34 +80,56 @@ final class ArtifactSurfaceView: NSView, WKNavigationDelegate, WKUIDelegate {
     override var isFlipped: Bool { true }
 
     /// Shows `version` (nil: the latest). `keepingScroll`: where the shown version was scrolled to is kept.
-    /// `playing`: a design's frame, as the real page it is.
+    /// `playing`: a design's or page's frame, as the real page it is.
     func show(_ id: UUID, version: Int?, keepingScroll: Bool = false, playing file: String? = nil) {
         guard let artifact = AereArtifacts.artifact(id), let row = AereArtifacts.version(version ?? artifact.latestVersion, of: id) else { return }
+        remoteStore = nil
+        remotePlace = nil
+        remoteRow = nil
+        remoteKind = nil
+        beginShow(id: id, title: artifact.title, kind: artifact.kind, row: row, keepingScroll: keepingScroll, playing: file, remote: nil, place: nil)
+    }
+
+    /// Shows one version of a remote Mac's artifact in the same sandboxed canvas/viewer pipeline.
+    func showRemote(_ id: UUID, title: String, kind: ArtifactKind, row: AereArtifactVersion, store: RemoteArtifactStore, place: UUID,
+                    keepingScroll: Bool = false, playing file: String? = nil) {
+        remoteStore = store
+        remotePlace = place
+        remoteRow = row
+        remoteKind = kind
+        beginShow(id: id, title: title, kind: kind, row: row, keepingScroll: keepingScroll, playing: file, remote: store, place: place)
+    }
+
+    private func beginShow(id: UUID, title: String, kind: ArtifactKind, row: AereArtifactVersion, keepingScroll: Bool, playing file: String?,
+                           remote: RemoteArtifactStore?, place: UUID?) {
         let keeps = keepingScroll && artifactID == id
         loading += 1
         let round = loading
         nextPage = file
         if !keeps { carried = nil }
-        guard keeps, let old = webView else { return load(artifact, row, replacing: nil, scroll: nil) }
+        guard keeps, let old = webView else {
+            return load(id: id, title: title, kind: kind, row: row, replacing: nil, scroll: nil, remote: remote, place: place)
+        }
         if let canvas {
             // (What was changed on it a moment ago is said first.)
             canvas.call("aereCanvas.flush(); return aereCanvas.view()") { [weak self] view in
                 guard let self, round == self.loading else { return }
                 self.carried = view ?? self.carried
-                self.startAfterScroll(round, artifact, row, old, nil)
+                self.startAfterScroll(round, id: id, title: title, kind: kind, row: row, old: old, at: nil, remote: remote, place: place)
             }
         } else {
             old.evaluateJavaScript("[scrollX, scrollY]", in: nil, in: ArtifactPageWatcher.world) { [weak self] result in
                 let at = (try? result.get()) as? [Double]
                 // (From Play back to the canvas: that has a place of its own.)
                 let isSame = (file != nil) == (self?.playing != nil)
-                self?.startAfterScroll(round, artifact, row, old, at.flatMap { $0.count == 2 && isSame ? CGPoint(x: $0[0], y: $0[1]) : nil })
+                self?.startAfterScroll(round, id: id, title: title, kind: kind, row: row, old: old,
+                                       at: at.flatMap { $0.count == 2 && isSame ? CGPoint(x: $0[0], y: $0[1]) : nil }, remote: remote, place: place)
             }
         }
         // A page stuck in a loop never answers: go on without its place.
         Task { @MainActor [weak self] in
             try? await Task.sleep(for: .milliseconds(500))
-            self?.startAfterScroll(round, artifact, row, old, nil)
+            self?.startAfterScroll(round, id: id, title: title, kind: kind, row: row, old: old, at: nil, remote: remote, place: place)
         }
     }
 
@@ -112,13 +142,15 @@ final class ArtifactSurfaceView: NSView, WKNavigationDelegate, WKUIDelegate {
     }
 
     private var started = 0
-    private func startAfterScroll(_ round: Int, _ artifact: AereArtifact, _ row: AereArtifactVersion, _ old: WKWebView, _ at: CGPoint?) {
+    private func startAfterScroll(_ round: Int, id: UUID, title: String, kind: ArtifactKind, row: AereArtifactVersion, old: WKWebView, at: CGPoint?,
+                                  remote: RemoteArtifactStore?, place: UUID?) {
         guard round == loading, started != round else { return }
         started = round
-        load(artifact, row, replacing: old, scroll: at)
+        load(id: id, title: title, kind: kind, row: row, replacing: old, scroll: at, remote: remote, place: place)
     }
 
-    private func load(_ artifact: AereArtifact, _ row: AereArtifactVersion, replacing old: WKWebView?, scroll at: CGPoint?) {
+    private func load(id: UUID, title: String, kind: ArtifactKind, row: AereArtifactVersion, replacing old: WKWebView?, scroll at: CGPoint?,
+                      remote: RemoteArtifactStore?, place: UUID?) {
         dropPrevious()
         if let old {
             (previous, previousCanvas) = (old, canvas)
@@ -127,14 +159,28 @@ final class ArtifactSurfaceView: NSView, WKNavigationDelegate, WKUIDelegate {
         }
         canvas = nil
         scroll = at
-        artifactID = artifact.id
+        artifactID = id
         shownVersion = row.version
         shownHash = row.sha256
-        playing = artifact.kind.isDesign ? nextPage : nil
+        playing = kind.usesCanvas ? nextPage : nil
         errors = []
-        ArtifactPageErrors.begin(artifact.id, version: row.version)
-        let handler = ArtifactSchemeHandler(artifactID: artifact.id, version: row.version, kind: artifact.kind, entry: row.entry, page: playing)
-        let configuration = ArtifactWebView.configuration(handler)
+        if remote == nil { ArtifactPageErrors.begin(id, version: row.version) }
+        let configuration: WKWebViewConfiguration
+        let viewURL: URL
+        if let remote, let place {
+            let remoteHandler = RemoteArtifactSchemeHandler(artifactID: id, version: row.version, place: place, store: remote,
+                                                            kind: kind, entry: row.entry, page: playing, ownOnly: !kind.usesCanvas)
+            self.handler = nil
+            self.remoteHandler = remoteHandler
+            configuration = ArtifactWebView.configuration(remoteHandler)
+            viewURL = remoteHandler.viewURL
+        } else {
+            let handler = ArtifactSchemeHandler(artifactID: id, version: row.version, kind: kind, entry: row.entry, page: playing)
+            self.remoteHandler = nil
+            self.handler = handler
+            configuration = ArtifactWebView.configuration(handler)
+            viewURL = handler.viewURL
+        }
         let view = ArtifactPageView(frame: bounds, configuration: configuration)
         ArtifactPageWatcher.install(in: configuration.userContentController, error: { [weak self, weak view] text in
             guard let self, let view, view === self.webView else { return }
@@ -143,12 +189,12 @@ final class ArtifactSurfaceView: NSView, WKNavigationDelegate, WKUIDelegate {
             guard let self, let view, view === self.webView else { return }
             self.trustedClick = (url, Date())
         }, goes: { [weak self, weak view] url in
-            guard let self, let view, view === self.webView, self.handler?.played(url) != nil else { return }
+            guard let self, let view, view === self.webView, self.playedFile(url) != nil else { return }
             view.load(URLRequest(url: url))
         })
-        if artifact.kind.isTypedIn, playing == nil {
+        if kind.isTypedIn, playing == nil {
             // The canvas (and a doc's page) is Aere's own page, and no script of the design's runs in it: this is no door for what an agent made.
-            let canvas = ArtifactCanvas(row, view: view)
+            let canvas = ArtifactCanvas(row, view: view, remote: remote, remotePlace: place, remoteKind: kind)
             canvas.heard = { [weak self, weak canvas] message in
                 guard let self, let canvas, canvas === self.canvas else { return }
                 self.onCanvas?(canvas, message)
@@ -163,15 +209,14 @@ final class ArtifactSurfaceView: NSView, WKNavigationDelegate, WKUIDelegate {
         }
         view.navigationDelegate = self
         view.uiDelegate = self
-        view.allowsMagnification = artifact.kind != .page && !artifact.kind.isDesign
+        view.allowsMagnification = !kind.usesCanvas
         view.allowsLinkPreview = false
-        ScribbleLabels.identify(view, "aere.artifact.surface", label: artifact.title)
-        self.handler = handler
+        ScribbleLabels.identify(view, "aere.artifact.surface", label: title)
         webView = view
         addSubview(view, positioned: .below, relativeTo: old)
         needsLayout = true
         onWebView?(view)
-        ArtifactWebView.load(handler.viewURL, in: view)
+        ArtifactWebView.load(viewURL, in: view)
         if old != nil {
             // A page that never finishes loading still replaces the old version.
             let round = loading
@@ -235,7 +280,7 @@ final class ArtifactSurfaceView: NSView, WKNavigationDelegate, WKUIDelegate {
         dropPrevious()
         leave(webView, canvas)
         canvas = nil
-        (webView, handler, artifactID, shownVersion, shownHash, playing, scroll) = (nil, nil, nil, nil, nil, nil, nil)
+        (webView, handler, remoteHandler, remoteStore, remotePlace, remoteRow, remoteKind, artifactID, shownVersion, shownHash, playing, scroll) = (nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
         carried = nil
         errors = []
     }
@@ -274,7 +319,10 @@ final class ArtifactSurfaceView: NSView, WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
-        if webView === self.webView, let handler, ArtifactWebView.allows(action, handler: handler) { return decisionHandler(.allow) }
+        if webView === self.webView,
+           ArtifactWebView.allows(action, viewURL: currentViewURL, played: { playedFile($0) }, allowsSrcdoc: canvas != nil && currentKind.usesCanvas) {
+            return decisionHandler(.allow)
+        }
         decisionHandler(.cancel)
         if action.navigationType == .linkActivated, webView === self.webView { follow(action.request.url, in: webView) }
     }
@@ -295,7 +343,7 @@ final class ArtifactSurfaceView: NSView, WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-        if webView === self.webView, let file = handler?.played(webView.url) { onPlayed?(file) }
+        if webView === self.webView, let file = playedFile(webView.url) { onPlayed?(file) }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -316,6 +364,9 @@ final class ArtifactSurfaceView: NSView, WKNavigationDelegate, WKUIDelegate {
         restarts = restarts.filter { Date().timeIntervalSince($0) < 60 }
         if canvas != nil, let artifactID, restarts.count < 3 {
             restarts.append(Date())
+            if let remoteStore, let remotePlace, let remoteRow, let remoteKind {
+                return showRemote(artifactID, title: remoteStore.artifactModel(artifactID)?.title ?? "Artifact", kind: remoteKind, row: remoteRow, store: remoteStore, place: remotePlace)
+            }
             return show(artifactID, version: shownVersion)
         }
         note("The page stopped (it used too much memory or crashed).")

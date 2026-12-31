@@ -139,13 +139,14 @@ extension BrowserWindowController {
             guard let self, let id = self.openProjectID else { return }
             let before = ProjectCoordinator.allowedKinds(in: id)
             guard before.contains(kind) else { return }
+            let wasPhoneScoped = ProjectCoordinator.phoneScopedRules(in: id).contains(kind)
             self.removedRules[id, default: .init()].note(kind, in: before)
             ProjectCoordinator.revoke(kind, in: id)
             self.refreshProjectDesk()
             ItemUndoToast.show("Agents ask again: \(ProjectCoordinator.kindName(kind))", in: self.window, failure: "The project is gone") { [weak self] in
                 guard AereProjects.project(id) != nil else { return false }
                 let now = ProjectCoordinator.allowedKinds(in: id)
-                ProjectCoordinator.allow(kind, in: id, at: self?.removedRules[id]?.place(of: kind, in: now))
+                ProjectCoordinator.allow(kind, in: id, at: self?.removedRules[id]?.place(of: kind, in: now), phoneScoped: wasPhoneScoped)
                 self?.refreshProjectDesk()
                 return true
             }
@@ -256,6 +257,7 @@ extension BrowserWindowController {
                      missing: missing,
                      folderDates: ProjectFolderPresence.dates.filter { date in project.folders.contains { $0.path == date.key } },
                      models: projectModelRows(for: project),
+                     modelSummary: ProjectModels.summary(for: project),
                      allowed: ProjectCoordinator.allowedKinds(in: project.id).map { .init(kind: $0, name: ProjectCoordinator.kindName($0)) },
                      agentsMay: ProjectChanges.rule(in: project.id), changes: ProjectChanges.listed(in: project.id),
                      about: about, isArchived: project.isArchived,
