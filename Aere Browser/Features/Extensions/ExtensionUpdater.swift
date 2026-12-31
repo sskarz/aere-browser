@@ -175,16 +175,14 @@ final class ExtensionUpdater {
         }
 
         func checkAll(profileIDs: [UUID],
-                      run: @escaping @MainActor (UUID) async -> ProfileCheckOutcome) async -> ProfileCheckOutcome {
+                      run: @escaping @MainActor (UUID) async -> ProfileCheckOutcome,
+                      onFinish: (@MainActor (ProfileCheckOutcome) -> Void)? = nil) async -> ProfileCheckOutcome {
             let generation = self.generation
+            let begin = onBeginOperation
+            let end = onEndOperation
             activeAllCheckCount += 1
             syncCheckingState()
-            defer {
-                if self.generation == generation {
-                    activeAllCheckCount = max(0, activeAllCheckCount - 1)
-                    syncCheckingState()
-                }
-            }
+            begin?()
             var total = ProfileCheckOutcome()
             for profileID in profileIDs {
                 if Task.isCancelled { break }
@@ -198,6 +196,13 @@ final class ExtensionUpdater {
                     total.firstError = outcome.firstError
                 }
             }
+            if self.generation == generation {
+                activeAllCheckCount = max(0, activeAllCheckCount - 1)
+                // Record the combined outcome and clear `isChecking` before `end()` posts the UI reload notification.
+                onFinish?(total)
+                syncCheckingState()
+            }
+            end?()
             return total
         }
 
@@ -288,11 +293,12 @@ final class ExtensionUpdater {
         let profileIDs = (manager.workspace?.extensions.records ?? []).compactMap { record -> UUID? in
             seen.insert(record.profileID).inserted ? record.profileID : nil
         }
-        let outcome = await checkCoordinator.checkAll(profileIDs: profileIDs) { [weak self, weak manager] profileID in
+        let outcome = await checkCoordinator.checkAll(profileIDs: profileIDs, run: { [weak self, weak manager] profileID in
             guard let self, let manager else { return ProfileCheckOutcome() }
             return await self.performProfileCheck(profileID: profileID, manager: manager)
-        }
-        recordOutcome(outcome)
+        }, onFinish: { [weak self] outcome in
+            self?.recordOutcome(outcome)
+        })
         return outcome.result
     }
 

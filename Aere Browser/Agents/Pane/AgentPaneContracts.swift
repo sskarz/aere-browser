@@ -103,6 +103,12 @@ protocol AgentPaneLaunching: AnyObject {
 }
 
 extension AgentPaneLaunching {
+    /// Aere's MCP server entry named for `kind` (Antigravity uses `"aere_chat"` so it doesn't collide with global `"aere"`).
+    func mcpServer(for sessionID: AgentSessionID, of client: (any AgentChatClient)?, kind: AgentPaneAgentKind) throws -> AgentChatMCPServer {
+        var server = try mcpServer(for: sessionID, of: client)
+        server.name = AgentPaneLauncher.mcpServerName(for: kind)
+        return server
+    }
     func makeClient(for kind: AgentPaneAgentKind, model: String?, projectFolder: URL?, profileID: UUID?,
                     kit: ProjectChatKit) throws -> any AgentChatClient {
         try makeClient(for: kind, model: model, projectFolder: projectFolder, profileID: profileID)

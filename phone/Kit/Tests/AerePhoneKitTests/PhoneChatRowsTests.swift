@@ -345,11 +345,20 @@ final class PhoneChatRowsTests: XCTestCase {
         // Antigravity.
         var tool = RemoteTool(id: "1", title: "MCP Tool message_thread", kind: "execute", status: "completed")
         for arguments in [#"{"text":"Hi"}"#, #""{\"text\":\"Hi\"}""#] {
-            tool.detail = #"{"ServerName":"aere_5bf1d3d7","ToolName":"message_thread","Arguments":"# + arguments + "}"
-            XCTAssertEqual(PhoneText.opened(tool), .init(line: "Aere: message a thread", handedOn: "Hi"), arguments)
+            for server in ["aere_5bf1d3d7", "aere_chat"] {
+                tool.detail = #"{"ServerName":"\#(server)","ToolName":"message_thread","Arguments":"# + arguments + "}"
+                XCTAssertEqual(PhoneText.opened(tool), .init(line: "Aere: message a thread", handedOn: "Hi"), "\(server) \(arguments)")
+            }
         }
-        tool.detail = tool.detail?.replacingOccurrences(of: "aere_5bf1d3d7", with: "aerial")
-        XCTAssertNil(PhoneText.opened(tool).handedOn)
+        for badServer in ["aerial", "aere_", "aere_chat_evil"] {
+            tool.detail = #"{"ServerName":"\#(badServer)","ToolName":"message_thread","Arguments":{"text":"Hi"}}"#
+            XCTAssertNil(PhoneText.opened(tool).handedOn, badServer)
+        }
+        for title in ["mcp__aere_chat__message_thread", "mcp_aere_chat_message_thread", "aere_chat.message_thread", "aere_chat/message_thread", "aere_chat_message_thread", "aere_chat: message_thread"] {
+            var prefixed = RemoteTool(id: "1", title: title, kind: "other", status: "completed")
+            (prefixed.detail, prefixed.line) = (#"{"thread":"t2","text":"Hi"}"#, title)
+            XCTAssertEqual(PhoneText.opened(prefixed), .init(line: "Aere: message a thread", handedOn: "Hi"), title)
+        }
         // A project's name may have the dot that parts the line.
         tool = RemoteTool(id: "1", title: "aere.message_thread", kind: "mcp", status: "completed")
         (tool.detail, tool.line) = (#"{"text":"Hi there"}"#, "Aere: message the project \u{201C}Shop \u{00B7} EU\u{201D} \u{00B7} Hi there")

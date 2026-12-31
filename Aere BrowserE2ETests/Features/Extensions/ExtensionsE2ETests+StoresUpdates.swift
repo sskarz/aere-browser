@@ -1868,4 +1868,70 @@ extension ExtensionsE2ETests {
         }
         XCTAssertTrue(buttonText, "B's button should return to Add to Aere, not Try Again")
     }
+
+    /// `checkForUpdatesAll()` must record its summary and clear `isCheckingForUpdates` before its final
+    /// `didChangeNotification`, so an open Extensions card updates to the final summary instead of staying on
+    /// "Checking for updates…".
+    func testCheckForUpdatesAllUpdatesCardStatusAfterFinishing() async throws {
+        let scratch = try makeScratchDirectory("check-all-status")
+        defer { try? FileManager.default.removeItem(at: scratch) }
+
+        _ = relaunchSession(storageID: nil, arguments: ["-AppleInterfaceStyle", "Light"])
+        let browser = try self.browser
+        let window = try mainWindow(of: browser)
+        let manager = try extensionManager
+        let profileID = browser.currentSpace.profileID
+
+        let key = CRXFixtureWriter.Key.newECDSA()
+        let crxID = key.extensionID
+        let v1 = CRXFixtureWriter.make(
+            zip: try su_zipData(in: scratch, files: su_extensionFiles(name: "All Status", version: "1.0",
+                                                                     markerKey: "allStatus", markerValue: "1.0")),
+            signers: [key]
+        )
+        fixtureServer.registerRoute("/check-all/v1.crx") { _ in
+            .init(contentType: "application/x-chrome-extension", body: v1)
+        }
+        fixtureServer.registerRoute("/check-all/omaha") { _ in
+            let xml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <gupdate><app appid="\(crxID)"><updatecheck status="noupdate" /></app></gupdate>
+            """
+            return .init(contentType: "application/xml", body: Data(xml.utf8))
+        }
+        manager.storeDownloadTemplate = fixtureURL("/check-all/v1.crx").absoluteString + "?id=%s"
+        manager.omahaUpdateTemplate = fixtureURL("/check-all/omaha").absoluteString
+
+        manager.installFromStore(crxID, profileID: profileID, presenter: browser)
+        await answerExtensionPermission(allow: true, in: window)
+        try await waitForExtensionsIdle()
+
+        try runCommand("extensions", in: browser)
+        let cardUp = await waitUntil(timeout: 5) {
+            self.driver.findView(identifier: "aere.extensionsManager", in: window) != nil
+        }
+        XCTAssertTrue(cardUp)
+
+        var lastNotifiedState: (checking: Bool, idle: Bool, summary: String?)?
+        let token = NotificationCenter.default.addObserver(
+            forName: ExtensionManager.didChangeNotification,
+            object: manager,
+            queue: .main
+        ) { _ in
+            MainActor.assumeIsolated {
+                lastNotifiedState = (manager.updater.isCheckingForUpdates, manager.isIdle,
+                                     manager.updater.lastUpdateCheckSummary)
+            }
+        }
+        defer { NotificationCenter.default.removeObserver(token) }
+
+        let result = await manager.updater.checkForUpdatesAll()
+        XCTAssertEqual(result, .init(checkedCount: 1, updatedCount: 0, failedCount: 0))
+        XCTAssertEqual(lastNotifiedState?.checking, false, "Final didChangeNotification must see checking == false")
+        XCTAssertEqual(lastNotifiedState?.idle, true, "Final didChangeNotification must see manager.isIdle")
+        XCTAssertEqual(lastNotifiedState?.summary, "All extensions are up to date.")
+        XCTAssertEqual(driver.elementLabel(identifier: "aere.extensionUpdateStatus", in: window),
+                       "All extensions are up to date.")
+        try await waitForExtensionsIdle()
+    }
 }

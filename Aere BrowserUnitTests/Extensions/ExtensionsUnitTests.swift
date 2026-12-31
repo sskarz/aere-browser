@@ -134,9 +134,69 @@ final class ExtensionsUnitTests: AereUnitTestCase {
         XCTAssertEqual(outcomeAll, .init(result: .init(checkedCount: 3, updatedCount: 1, failedCount: 1), firstError: "A failed"))
         XCTAssertFalse(coordinator.isChecking)
         XCTAssertEqual(beginCount, endCount)
-        XCTAssertEqual(beginCount, 3)
+        XCTAssertEqual(beginCount, 4)
         XCTAssertEqual(checkingTransitions.first, true)
         XCTAssertEqual(checkingTransitions.last, false)
+    }
+
+    /// `checkAll` must decrement `activeAllCheckCount`, record its combined outcome, and clear `isChecking` before
+    /// firing its final `onEndOperation` callback (which posts `didChangeNotification` to refresh the Extensions card).
+    func testCheckAllRecordsOutcomeAndClearsCheckingBeforeFinalEndOperation() async {
+        struct Snapshot: Equatable {
+            var isChecking: Bool
+            var inFlightOperations: Int
+            var recordedOutcome: ExtensionUpdater.ProfileCheckOutcome?
+        }
+
+        var beginCount = 0
+        var endCount = 0
+        var recorded: ExtensionUpdater.ProfileCheckOutcome?
+        var endSnapshots: [Snapshot] = []
+        var coordinator: ExtensionUpdater.ProfileCheckCoordinator!
+        coordinator = ExtensionUpdater.ProfileCheckCoordinator(
+            onBeginOperation: { beginCount += 1 },
+            onEndOperation: {
+                endCount += 1
+                endSnapshots.append(Snapshot(
+                    isChecking: coordinator.isChecking,
+                    inFlightOperations: beginCount - endCount,
+                    recordedOutcome: recorded
+                ))
+            }
+        )
+
+        let profileA = UUID()
+        let profileB = UUID()
+        let total = await coordinator.checkAll(profileIDs: [profileA, profileB], run: { pid in
+            if pid == profileA {
+                return .init(result: .init(checkedCount: 1, updatedCount: 1, failedCount: 0), firstError: nil)
+            }
+            return .init(result: .init(checkedCount: 2, updatedCount: 0, failedCount: 1), firstError: "B failed")
+        }, onFinish: { outcome in
+            recorded = outcome
+        })
+
+        let expected = ExtensionUpdater.ProfileCheckOutcome(
+            result: .init(checkedCount: 3, updatedCount: 1, failedCount: 1),
+            firstError: "B failed"
+        )
+        XCTAssertEqual(total, expected)
+        XCTAssertEqual(beginCount, 3)
+        XCTAssertEqual(endCount, 3)
+        XCTAssertEqual(endSnapshots.last, Snapshot(isChecking: false, inFlightOperations: 0, recordedOutcome: expected),
+                       "Final end notification must see isChecking == false, idle ops, and the combined outcome")
+
+        // Empty profile list still emits a balanced begin/finish/end sequence so an open card never hangs.
+        recorded = nil
+        endSnapshots.removeAll()
+        let emptyTotal = await coordinator.checkAll(profileIDs: [], run: { _ in
+            XCTFail("No profiles to run")
+            return .init()
+        }, onFinish: { outcome in
+            recorded = outcome
+        })
+        XCTAssertEqual(emptyTotal, .init())
+        XCTAssertEqual(endSnapshots, [Snapshot(isChecking: false, inFlightOperations: 0, recordedOutcome: .init())])
     }
 
     /// A cancelled store install has no error of its own and must report `idle`, never a stale error from another install.
