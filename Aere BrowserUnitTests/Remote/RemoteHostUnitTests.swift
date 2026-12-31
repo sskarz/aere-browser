@@ -688,7 +688,17 @@ final class RemoteHostUnitTests: XCTestCase {
                      "retargeted named-folder symlink must not auto-approve outside project roots")
         XCTAssertFalse(RemoteHostActions.mayOfferAlwaysInProject(retargetNamedReq, in: retargetNamedChat))
 
-        // Revoking removes the rule from phoneScopedRules as well.
+        // Revoking removes the rule from phoneScopedRules; Undo restores both the rule and its phone-scoped restriction.
+        let wasPhoneScoped = ProjectCoordinator.phoneScopedRules(in: project.id).contains(cwdRule)
+        XCTAssertTrue(wasPhoneScoped)
+        ProjectCoordinator.revoke(cwdRule, in: project.id)
+        XCTAssertFalse(ProjectCoordinator.allowedKinds(in: project.id).contains(cwdRule))
+        XCTAssertFalse(ProjectCoordinator.phoneScopedRules(in: project.id).contains(cwdRule))
+        ProjectCoordinator.allow(cwdRule, in: project.id, at: 0, phoneScoped: wasPhoneScoped)
+        XCTAssertTrue(ProjectCoordinator.allowedKinds(in: project.id).contains(cwdRule))
+        XCTAssertTrue(ProjectCoordinator.phoneScopedRules(in: project.id).contains(cwdRule))
+        XCTAssertNil(ProjectCoordinator.standingAnswer(for: retargetCwdReq, in: retargetCwdChat),
+                     "restored phone-scoped rule must still refuse reuse after symlink retarget")
         ProjectCoordinator.revoke(cwdRule, in: project.id)
         XCTAssertFalse(ProjectCoordinator.phoneScopedRules(in: project.id).contains(cwdRule))
     }
