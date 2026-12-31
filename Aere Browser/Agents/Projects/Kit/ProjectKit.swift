@@ -429,12 +429,24 @@ enum ProjectKit {
         var signIn: [String: String] = [:]
     }
 
-    static func giveBackKeys(_ taken: TakenKeys, of id: UUID, in project: UUID) async {
-        guard tool(id, in: project) != nil else { return }
-        if !taken.keys.isEmpty { await keys.save(taken.keys, of: id, project: project) }
-        guard !taken.signIn.isEmpty, await keys.save(taken.signIn, of: id, project: project, part: .signIn) else { return }
-        // (A chat that started in between found none.)
-        if tool(id, in: project)?.signIn?.isDone == false { noteSignedIn(id, in: project) }
+    /// Saves removed keys and sign-in back to the Keychain. Returns any entries that could not be restored
+    /// (empty means everything was saved cleanly).
+    @discardableResult
+    static func giveBackKeys(_ taken: TakenKeys, of id: UUID, in project: UUID) async -> TakenKeys {
+        guard tool(id, in: project) != nil else { return taken }
+        var unrestored = TakenKeys()
+        if !taken.keys.isEmpty, !(await keys.save(taken.keys, of: id, project: project)) {
+            unrestored.keys = taken.keys
+        }
+        if !taken.signIn.isEmpty {
+            if await keys.save(taken.signIn, of: id, project: project, part: .signIn) {
+                // (A chat that started in between found none.)
+                if tool(id, in: project)?.signIn?.isDone == false { noteSignedIn(id, in: project) }
+            } else {
+                unrestored.signIn = taken.signIn
+            }
+        }
+        return unrestored
     }
 
     /// The project was deleted: its tools, their keys and its skills go with it.

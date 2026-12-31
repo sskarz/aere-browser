@@ -58,8 +58,6 @@ final class CaptureOverlayView: ScribbleDrawnView {
     /// The view that scrolls when the person scrolls over the veil at a point (this view's coordinates).
     var scrollTarget: (NSPoint) -> NSView? = { _ in nil }
     var onCancel: ((CaptureCancelReason) -> Void)?
-    /// Guard against cancelling during initial mount before `target()` has ever returned non-nil in this mount.
-    private var hasObservedTarget = false
     private var hasScheduledTargetRecheck = false
 
     /// The selection in web view points (relative to the page's top-left); nil before a drag.
@@ -136,10 +134,7 @@ final class CaptureOverlayView: ScribbleDrawnView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        if let window {
-            pickWindow = window
-            hasObservedTarget = false
-        }
+        if let window { pickWindow = window }
     }
 
     /// The window's own views that light up on hover (tab rows, the address pill, icon buttons, …) look again at whether
@@ -631,17 +626,13 @@ final class CaptureOverlayView: ScribbleDrawnView {
 
     override func layout() {
         super.layout()
-        if !isFinished {
-            if target() != nil {
-                hasObservedTarget = true
-            } else if hasObservedTarget, !hasScheduledTargetRecheck {
-                hasScheduledTargetRecheck = true
-                DispatchQueue.main.async { [weak self] in
-                    guard let self else { return }
-                    self.hasScheduledTargetRecheck = false
-                    if !self.isFinished, self.target() == nil {
-                        self.cancel(.overlayNilTarget)
-                    }
+        if !isFinished, target() == nil, !hasScheduledTargetRecheck {
+            hasScheduledTargetRecheck = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.hasScheduledTargetRecheck = false
+                if !self.isFinished, self.target() == nil {
+                    self.cancel(.overlayNilTarget)
                 }
             }
         }

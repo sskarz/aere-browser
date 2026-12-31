@@ -422,10 +422,10 @@ final class Beta60UXUnitTests: AereUnitTestCase {
         view.show(placeB, link: nil)
         view.composerCard.textView.string = "Typing in B"
         view.composerCard.replyTo = replyB
-        view.restoreFailedSend(raw: "", reply: nil, files: [fileB], origin: placeB, sameLink: true)
+        view.restoreFailedSend(raw: "", reply: nil, files: [fileB], origin: placeB)
 
         // Delayed upload failure for chat A arrives while chat B is open.
-        view.restoreFailedSend(raw: "From chat A", reply: replyA, files: [fileA], origin: placeA, sameLink: true)
+        view.restoreFailedSend(raw: "From chat A", reply: replyA, files: [fileA], origin: placeA)
 
         // Chat B's active composer must remain completely untouched.
         XCTAssertEqual(view.composerCard.textView.string, "Typing in B")
@@ -444,5 +444,82 @@ final class Beta60UXUnitTests: AereUnitTestCase {
         XCTAssertEqual(view.composerCard.textView.string, "Typing in B")
         XCTAssertEqual(view.composerCard.replyTo, replyB)
         XCTAssertEqual(view.pendingFiles, [fileB])
+    }
+
+    func testUploadFailureAfterLinkReplacementRestoresIntoSameOpenConversationAndHandlesChatSwitch() async throws {
+        let project = UUID(), chatA = UUID(), chatB = UUID()
+        let machine = RemoteMachine(name: "Mac mini", address: "mini.local")
+        let link1 = RemoteMachineLink(machine: machine)
+        let link2 = RemoteMachineLink(machine: machine)
+        let placeA = RemoteChatView.Place(machine: machine.id, project: project, chat: chatA, isCoordinator: false)
+        let placeB = RemoteChatView.Place(machine: machine.id, project: project, chat: chatB, isCoordinator: false)
+
+        let tempFileA = FileManager.default.temporaryDirectory.appendingPathComponent("upload-relink-a-\(UUID().uuidString).txt")
+        let tempFileC = FileManager.default.temporaryDirectory.appendingPathComponent("upload-relink-c-\(UUID().uuidString).txt")
+        try Data("file A".utf8).write(to: tempFileA)
+        try Data("file C".utf8).write(to: tempFileC)
+        addTeardownBlock {
+            try? FileManager.default.removeItem(at: tempFileA)
+            try? FileManager.default.removeItem(at: tempFileC)
+        }
+
+        let fileA = AgentPaneAttachment(id: UUID(), name: "spec.txt", mimeType: "text/plain", byteCount: 6, fileURL: tempFileA)
+        let fileC = AgentPaneAttachment(id: UUID(), name: "extra.txt", mimeType: "text/plain", byteCount: 6, fileURL: tempFileC)
+        let replyA = AgentMessageReply(messageID: 10, speaker: "Claude Code", excerpt: "Keep this reply")
+
+        let view = RemoteChatView(isThread: false)
+        view.show(placeA, link: link1)
+
+        var heldDone: ((String?) -> Void)?
+        view.uploadOverride = { _, _, _, done in heldDone = done }
+
+        // Start a real attachment upload on link1, then replace the link while the same chat stays open.
+        view.uploadPendingFiles(raw: "From old link", reply: replyA, filesToSend: [fileA], origin: placeA, link: link1, sendID: UUID()) { _ in
+            XCTFail("Expected upload to fail")
+        }
+        let capturedFirst = await waitUntil(timeout: 2) { heldDone != nil }
+        XCTAssertTrue(capturedFirst)
+
+        view.show(placeA, link: link2)
+        view.composerCard.textView.string = "Typed after reconnect"
+        heldDone?("Connection dropped")
+
+        // Recovery must merge directly into the active composer (not hide behind the draft key exit would overwrite).
+        XCTAssertEqual(view.composerCard.textView.string, "From old link\nTyped after reconnect")
+        XCTAssertEqual(view.composerCard.replyTo, replyA)
+        XCTAssertEqual(view.pendingFiles, [fileA])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: tempFileA.path))
+
+        // Leaving and returning must preserve the merged text, reply, and attachment intact.
+        view.show(placeB, link: link2)
+        XCTAssertEqual(view.composerCard.textView.string, "")
+        XCTAssertNil(view.composerCard.replyTo)
+        XCTAssertEqual(view.pendingFiles, [])
+
+        view.show(placeA, link: link2)
+        XCTAssertEqual(view.composerCard.textView.string, "From old link\nTyped after reconnect")
+        XCTAssertEqual(view.composerCard.replyTo, replyA)
+        XCTAssertEqual(view.pendingFiles, [fileA])
+
+        // Second upload fails after switching to chat B: chat B must stay untouched while chat A gets its draft back.
+        heldDone = nil
+        view.uploadPendingFiles(raw: "Away send", reply: replyA, filesToSend: [fileC], origin: placeA, link: link2, sendID: UUID()) { _ in
+            XCTFail("Expected second upload to fail")
+        }
+        let capturedSecond = await waitUntil(timeout: 2) { heldDone != nil }
+        XCTAssertTrue(capturedSecond)
+
+        view.show(placeB, link: link2)
+        view.composerCard.textView.string = "Chat B words"
+        heldDone?("Upload refused")
+
+        XCTAssertEqual(view.composerCard.textView.string, "Chat B words")
+        XCTAssertNil(view.composerCard.replyTo)
+        XCTAssertEqual(view.pendingFiles, [])
+
+        view.show(placeA, link: link2)
+        XCTAssertTrue(view.composerCard.textView.string.hasPrefix("Away send\n"), view.composerCard.textView.string)
+        XCTAssertEqual(view.composerCard.replyTo, replyA)
+        XCTAssertEqual(view.pendingFiles.first, fileC)
     }
 }

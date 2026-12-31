@@ -44,6 +44,8 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
     private var changingOptionID: String?
     /// Pending local file attachments waiting to upload on send.
     private(set) var pendingFiles: [AgentPaneAttachment] = []
+    /// Test hook: overrides `link.uploadFile(...)` so unit tests can hold and fail the real upload callback.
+    var uploadOverride: ((Data, String, UUID, @escaping (String?) -> Void) -> Void)?
     /// It started: that machine knows it now.
     var onStarted: ((UUID) -> Void)?
     /// Plain chat wants to continue in a new chat with another agent.
@@ -288,6 +290,7 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
         let hasStarted = self.place?.isNew == true && place?.chat == self.place?.chat && place?.machine == self.place?.machine
         let isSameChat = hasStarted
             || place?.project == self.place?.project && self.place?.chat == nil && place?.isCoordinator == true && self.place?.isCoordinator == true
+            || (self.place != nil && place != nil && Self.isSameConversation(place, as: self.place!) && place?.chat == self.place?.chat)
         if changed {
             closeMenu()
             if !isSameChat {
@@ -1686,7 +1689,7 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
                 }
                 if let problem {
                     self.onNotice?(problem)
-                    self.restoreFailedSend(raw: raw, reply: reply, files: filesToSend, origin: place, sameLink: self.link === link, sendID: mine)
+                    self.restoreFailedSend(raw: raw, reply: reply, files: filesToSend, origin: place, sendID: mine)
                 } else {
                     self.sending.removeAll { $0.id == mine }
                     self.refreshState()
@@ -1697,49 +1700,77 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
         if filesToSend.isEmpty {
             finishSend(fileIDs: nil)
         } else {
-            func uploadNext(_ index: Int, uploaded: [UUID]) {
-                guard index < filesToSend.count else { return finishSend(fileIDs: uploaded) }
-                let file = filesToSend[index]
-                Task.detached(priority: .userInitiated) { [weak self] in
-                    let data = try? Data(contentsOf: file.fileURL, options: .mappedIfSafe)
-                    await MainActor.run {
+            uploadPendingFiles(raw: raw, reply: reply, filesToSend: filesToSend, origin: place, link: link, sendID: mine, onUploaded: finishSend)
+        }
+    }
+
+    func uploadPendingFiles(
+        raw: String,
+        reply: AgentMessageReply?,
+        filesToSend: [AgentPaneAttachment],
+        origin: Place,
+        link: RemoteMachineLink?,
+        sendID: UUID,
+        onUploaded: @escaping ([UUID]) -> Void
+    ) {
+        func uploadNext(_ index: Int, uploaded: [UUID]) {
+            guard index < filesToSend.count else { return onUploaded(uploaded) }
+            let file = filesToSend[index]
+            Task.detached(priority: .userInitiated) { [weak self] in
+                let data = try? Data(contentsOf: file.fileURL, options: .mappedIfSafe)
+                await MainActor.run {
+                    guard let self else {
+                        for file in filesToSend { try? FileManager.default.removeItem(at: file.fileURL) }
+                        return
+                    }
+                    guard let data, data.count <= RemoteWire.maxSentFileBytes else {
+                        self.onNotice?("Couldn\u{2019}t read \(file.name).")
+                        self.restoreFailedSend(raw: raw, reply: reply, files: filesToSend, origin: origin, sendID: sendID)
+                        return
+                    }
+                    let done: (String?) -> Void = { [weak self] problem in
                         guard let self else {
                             for file in filesToSend { try? FileManager.default.removeItem(at: file.fileURL) }
                             return
                         }
-                        guard let data, data.count <= RemoteWire.maxSentFileBytes else {
-                            self.onNotice?("Couldn\u{2019}t read \(file.name).")
-                            self.restoreFailedSend(raw: raw, reply: reply, files: filesToSend, origin: place, sameLink: self.link === link, sendID: mine)
-                            return
+                        if let problem {
+                            self.onNotice?(problem)
+                            self.restoreFailedSend(raw: raw, reply: reply, files: filesToSend, origin: origin, sendID: sendID)
+                        } else {
+                            uploadNext(index + 1, uploaded: uploaded + [file.id])
                         }
-                        link.uploadFile(data, name: file.name, fileID: file.id) { [weak self] problem in
-                            guard let self else {
-                                for file in filesToSend { try? FileManager.default.removeItem(at: file.fileURL) }
-                                return
-                            }
-                            if let problem {
-                                self.onNotice?(problem)
-                                self.restoreFailedSend(raw: raw, reply: reply, files: filesToSend, origin: place, sameLink: self.link === link, sendID: mine)
-                            } else {
-                                uploadNext(index + 1, uploaded: uploaded + [file.id])
-                            }
-                        }
+                    }
+                    if let uploadOverride = self.uploadOverride {
+                        uploadOverride(data, file.name, file.id, done)
+                    } else if let link {
+                        link.uploadFile(data, name: file.name, fileID: file.id, done: done)
+                    } else {
+                        done("That Mac isn\u{2019}t connected.")
                     }
                 }
             }
-            uploadNext(0, uploaded: [])
         }
+        uploadNext(0, uploaded: [])
+    }
+
+    /// Stable conversation identity ignoring transient link replacements (recognizes predecessor machine IDs too).
+    static func isSameConversation(_ current: Place?, as origin: Place) -> Bool {
+        guard let current else { return false }
+        let machines = [current.machine] + RemoteMachines.shared.predecessors(of: current.machine)
+        guard machines.contains(origin.machine) else { return false }
+        return current.project == origin.project
+            && current.isCoordinator == origin.isCoordinator
+            && (origin.chat == nil || current.chat == origin.chat)
     }
 
     /// Shared destination-aware restore decision for both definitive send failures and failed attachment uploads.
-    /// Never mutates a different open conversation's composer; preserves text, reply target, and attachments under the
-    /// originating draft key when the user has switched chats, machines, or links.
+    /// Uses stable conversation identity so a replaced link on the same open conversation merges into the active
+    /// composer instead of writing under the key exit would overwrite.
     static func restoreUnsent(
         raw: String,
         reply: AgentMessageReply?,
         files: [AgentPaneAttachment],
         origin: Place,
-        sameLink: Bool,
         currentPlace: Place?,
         currentText: String,
         currentReply: AgentMessageReply?,
@@ -1748,12 +1779,7 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
         replyDrafts: inout [String: AgentMessageReply],
         fileDrafts: inout [String: [AgentPaneAttachment]]
     ) -> (isHere: Bool, text: String?, reply: AgentMessageReply?, files: [AgentPaneAttachment]?) {
-        let isHere = sameLink
-            && currentPlace?.machine == origin.machine
-            && currentPlace?.project == origin.project
-            && currentPlace?.isCoordinator == origin.isCoordinator
-            && (origin.chat == nil || currentPlace?.chat == origin.chat)
-        if isHere {
+        if isSameConversation(currentPlace, as: origin) {
             let nextText = [raw, currentText].filter { !$0.isEmpty }.joined(separator: "\n")
             let nextReply = currentReply ?? reply
             let nextFiles = files.isEmpty ? nil : files + currentFiles
@@ -1775,7 +1801,6 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
         reply: AgentMessageReply?,
         files: [AgentPaneAttachment],
         origin: Place,
-        sameLink: Bool,
         sendID: UUID? = nil
     ) {
         if let sendID { sending.removeAll { $0.id == sendID } }
@@ -1784,7 +1809,6 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
             reply: reply,
             files: files,
             origin: origin,
-            sameLink: sameLink,
             currentPlace: place,
             currentText: composerCard.textView.string,
             currentReply: composerCard.replyTo,

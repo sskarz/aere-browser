@@ -64,13 +64,21 @@ final class PhoneQuestionContextTests: XCTestCase {
             return entry
         }
 
+        let oldUser = RemoteEntry(id: 1, kind: "user", text: "Earlier turn")
+        let oldArtifact = artifactEntry(id: 2, artifactID: a1.id, state: "saved", handle: "a1")
         let newUser = RemoteEntry(id: 3, kind: "user", text: "Current turn")
         let refused = artifactEntry(id: 4, artifactID: a2.id, state: "refused", handle: "a2")
         let saved = artifactEntry(id: 5, artifactID: a2.id, state: "saved", handle: "a2")
         var cardAnswer = RemoteEntry(id: 6, kind: "user", text: "Library: Luxon")
         cardAnswer.from = RemoteEntry.cardAnswers
 
-        XCTAssertNil(AgentQuestionReferences.sameTurnArtifactID(in: [newUser, refused]))
-        XCTAssertEqual(AgentQuestionReferences.sameTurnArtifactID(in: [newUser, saved, cardAnswer]), a2.id)
+        // Stops at current turn boundary; ignores refused cards and cardAnswers entries.
+        XCTAssertNil(AgentQuestionReferences.sameTurnArtifactID(in: [oldUser, oldArtifact, newUser, refused]))
+        XCTAssertEqual(AgentQuestionReferences.sameTurnArtifactID(in: [oldUser, oldArtifact, newUser, saved, cardAnswer]), a2.id)
+
+        // Explicit missing prose handle suppresses fallback on iOS too.
+        let fallbackID = AgentQuestionReferences.sameTurnArtifactID(in: [newUser, saved])
+        let missing = AgentChatQuestion(text: "Compare with a99?", options: [.init(label: "Yes")])
+        XCTAssertNil(AgentQuestionReferences.linkedArtifact(for: missing, in: [a1, a2], fallbackID: fallbackID))
     }
 }

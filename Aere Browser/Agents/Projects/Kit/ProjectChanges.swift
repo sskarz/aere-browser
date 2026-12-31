@@ -81,9 +81,14 @@ enum ProjectChanges {
 
     /// Test hook: when true, saving `changes.json` fails without writing to disk.
     static var failHistoryWriteForTests = false
+    /// Test hook: invoked right before returning false on an injected `changes.json` save failure.
+    static var onHistoryWriteFailureForTests: (() -> Void)?
 
     private static func write(_ project: UUID, _ change: (inout File) -> Void) -> Bool {
-        if failHistoryWriteForTests { return false }
+        if failHistoryWriteForTests {
+            onHistoryWriteFailureForTests?()
+            return false
+        }
         // (The project may have been deleted meanwhile: its folder must not come back.)
         guard AereProjects.project(project) != nil else { return false }
         var file = read(project)
@@ -312,12 +317,25 @@ enum ProjectChanges {
         var remaining = kept[record.id]
         if let removedTool = remaining?.tool {
             if ProjectKit.putBack(removedTool, in: project) {
-                if let keys = remaining?.keys {
-                    await ProjectKit.giveBackKeys(keys, of: removedTool.tool.id, in: project)
-                }
                 remaining?.tool = nil
+                if let keys = remaining?.keys {
+                    let unrestored = await ProjectKit.giveBackKeys(keys, of: removedTool.tool.id, in: project)
+                    if unrestored.keys.isEmpty && unrestored.signIn.isEmpty {
+                        remaining?.keys = nil
+                    } else {
+                        remaining?.keys = unrestored
+                        ok = false
+                    }
+                }
+            } else {
+                ok = false
+            }
+        } else if let keys = remaining?.keys, let toolID = record.undo.tool, ProjectKit.tool(toolID, in: project) != nil {
+            let unrestored = await ProjectKit.giveBackKeys(keys, of: toolID, in: project)
+            if unrestored.keys.isEmpty && unrestored.signIn.isEmpty {
                 remaining?.keys = nil
             } else {
+                remaining?.keys = unrestored
                 ok = false
             }
         }
@@ -359,7 +377,12 @@ enum ProjectChanges {
             }
             var saved = kept[record.id] ?? (nil, nil, nil)
             saved.tool = removed
-            saved.keys = await ProjectKit.takeKeys(of: tool, in: project)
+            let taken = await ProjectKit.takeKeys(of: tool, in: project)
+            // Keep any previously retained unrestored keys/sign-in if the Keychain didn't have them yet.
+            var mergedKeys = saved.keys ?? .init()
+            mergedKeys.keys.merge(taken.keys) { _, newer in newer }
+            mergedKeys.signIn.merge(taken.signIn) { _, newer in newer }
+            saved.keys = mergedKeys
             kept[record.id] = saved
         }
         if let skill = record.undo.skill {
@@ -466,6 +489,7 @@ enum ProjectChanges {
         redone = [:]
         alone = [:]
         failHistoryWriteForTests = false
+        onHistoryWriteFailureForTests = nil
     }
 }
 

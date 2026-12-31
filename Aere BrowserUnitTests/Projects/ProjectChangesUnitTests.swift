@@ -1,6 +1,7 @@
 @testable import Aere_Browser
 import AereAgentKit
 import Foundation
+import os
 import XCTest
 
 /// (Agents set up their project, 2026-12-29) What an agent may change about its project and when the person is asked, that a yes comes only
@@ -477,5 +478,46 @@ final class ProjectChangesUnitTests: AereUnitTestCase {
         saved = await keys.keys(of: tool.id, project: project, part: .keys)
         XCTAssertEqual(saved, ["X-Parcels-Key": "s3cret-value"])
         XCTAssertEqual(ProjectChanges.record(record.id, in: project)?.isUndone, false)
+    }
+
+    func testUndoHistoryFailurePlusKeyRestoreFailureRetainsKeysForRetry() async throws {
+        let project = makeProject()
+        let record = try await make(parcels(["X-Parcels-Key"]), ["X-Parcels-Key": "s3cret-value"], in: project)
+        let tool = try XCTUnwrap(ProjectKit.tools(in: project).first)
+
+        // Inject a failure confined to saving changes.json after takeKeys removes the key, and fail the Keychain
+        // write during compensation so giveBackKeys returns unrestored keys.
+        ProjectChanges.failHistoryWriteForTests = true
+        ProjectChanges.onHistoryWriteFailureForTests = { [keys] in
+            keys?.fails.withLock { $0 = true }
+        }
+        let bothFailed = await ProjectChanges.setUndone(true, record.id, in: project)
+        ProjectChanges.onHistoryWriteFailureForTests = nil
+        XCTAssertEqual(bothFailed, "\(ProjectKit.saveFailure) Undo couldn’t restore everything either.")
+        XCTAssertEqual(ProjectChanges.record(record.id, in: project)?.isUndone, false, "record remains active")
+        XCTAssertEqual(ProjectKit.tools(in: project).map(\.id), [tool.id], "tool was put back")
+
+        // Confirm the Keychain genuinely lacks the key after the failed compensation.
+        keys.fails.withLock { $0 = false }
+        var saved = await keys.keys(of: tool.id, project: project, part: .keys)
+        XCTAssertEqual(saved, [:], "key was removed by takeKeys and failed to save back during compensation")
+
+        // Once the Keychain recovers (even if history write still fails), retrying Undo restores the retained key.
+        let historyStillFailed = await ProjectChanges.setUndone(true, record.id, in: project)
+        XCTAssertEqual(historyStillFailed, ProjectKit.saveFailure)
+        XCTAssertEqual(ProjectChanges.record(record.id, in: project)?.isUndone, false)
+        XCTAssertEqual(ProjectKit.tools(in: project).map(\.id), [tool.id])
+        saved = await keys.keys(of: tool.id, project: project, part: .keys)
+        XCTAssertEqual(saved, ["X-Parcels-Key": "s3cret-value"], "retained key must survive failed restoration and be written back on retry")
+
+        // Now history writes succeed: Undo and Put Back both preserve the full key state.
+        ProjectChanges.failHistoryWriteForTests = false
+        let finalUndo = await ProjectChanges.setUndone(true, record.id, in: project)
+        XCTAssertNil(finalUndo)
+        XCTAssertEqual(ProjectKit.tools(in: project), [])
+        let finalPutBack = await ProjectChanges.setUndone(false, record.id, in: project)
+        XCTAssertNil(finalPutBack)
+        saved = await keys.keys(of: tool.id, project: project, part: .keys)
+        XCTAssertEqual(saved, ["X-Parcels-Key": "s3cret-value"])
     }
 }
