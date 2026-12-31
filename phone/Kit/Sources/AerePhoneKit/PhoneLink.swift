@@ -727,6 +727,7 @@ public final class PhoneLink: Identifiable {
                 media.lookAgain(key)
                 artifacts.lookAgain(key)
             }
+            artifacts.lookAgainMissingThumbnails()
             sendWaitingPresses()
             sendKept()
             if digits == nil || isAdded { beat() }

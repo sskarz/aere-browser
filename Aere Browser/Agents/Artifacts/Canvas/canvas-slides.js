@@ -21,7 +21,10 @@
   it.keepSlide = () => {
     const { frames } = it.design;
     if (!it.isSlides() || !frames.length) { it.slide = null; stood = null; return; }
-    if (at() < 0) it.slide = frames[Math.min(place, frames.length - 1)].id;
+    if (at() < 0) {
+      const next = frames[Math.min(place, frames.length - 1)].id;
+      if (it.slide !== next) { it.slide = next; it.clearReady?.(); }
+    }
     place = at();
     // (Another place in the row, after an undo or in a newer version: the view goes along.)
     const { x } = frames[place];
@@ -35,6 +38,7 @@
     it.finish();
     it.slide = id;
     place = at();
+    it.clearReady?.();
     if (it.pick && it.pick.frame?.id !== id) it.setPick(null);
     if (it.draft && it.draft.frame !== id) it.draft = null;
     const open = it.comments.find((comment) => comment.id === it.openComment);
