@@ -75,26 +75,23 @@ private struct BlockView: View {
     @Environment(\.refs) private var refs
 
     /// Bold, italic, code and links inside a line. Only web and mail links stay links, and those to what the project has.
-    private func parsed(_ text: String) -> (line: AttributedString, code: [Range<AttributedString.Index>]) {
+    private func parsed(_ text: String) -> AttributedString {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace, failurePolicy: .returnPartiallyParsedIfPossible)
-        let line = (try? AttributedString(markdown: PhoneText.markdown(text), options: options)) ?? AttributedString(text)
-        let code = line.runs.filter { $0.inlinePresentationIntent?.contains(.code) == true }.map(\.range)
-        return (line, code)
+        return (try? AttributedString(markdown: PhoneText.markdown(text), options: options)) ?? AttributedString(text)
     }
 
     private func inline(_ text: String) -> AttributedString {
-        let (line, code) = parsed(text)
-        return refs.linked(line, code: code)
+        refs.linked(parsed(text))
     }
 
     /// Renders a line as plain `Text` when it has no thread tags, or flows word chunks + interactive Option B hairline tags when it does.
     @ViewBuilder private func inlineView(_ text: String) -> some View {
-        let (line, code) = parsed(text)
-        let segments = refs.segments(in: line, code: code)
+        let line = parsed(text)
+        let segments = refs.segments(in: line)
         if segments.contains(where: { if case .thread = $0 { return true }; return false }) {
             HairlineTagFlowText(segments: segments)
         } else {
-            Text(refs.linked(line, code: code))
+            Text(refs.linked(line))
         }
     }
 
@@ -444,11 +441,17 @@ private struct InlineTagFlowLayout: Layout {
 
     private func arrange(maxWidth: CGFloat, subviews: Subviews) -> [Line] {
         var lines: [Line] = [Line()]
+        var previousWasBreak = false
         for (idx, subview) in subviews.enumerated() {
             if subview[InlineFlowLineBreakKey.self] {
+                if previousWasBreak || lines[lines.count - 1].indices.isEmpty {
+                    lines[lines.count - 1].height = max(lines[lines.count - 1].height, 18)
+                }
                 lines.append(Line())
+                previousWasBreak = true
                 continue
             }
+            previousWasBreak = false
             let size = subview.sizeThatFits(.unspecified)
             let last = lines.count - 1
             if lines[last].width + size.width > maxWidth, !lines[last].indices.isEmpty {
@@ -460,6 +463,7 @@ private struct InlineTagFlowLayout: Layout {
                 lines[last].height = max(lines[last].height, size.height)
             }
         }
-        return lines.filter { !$0.indices.isEmpty }
+        // Keep intentional empty lines (height > 0 from consecutive line breaks); drop only trailing empty placeholder.
+        return lines.filter { !$0.indices.isEmpty || $0.height > 0 }
     }
 }

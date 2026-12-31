@@ -54,6 +54,12 @@ final class ProjectThreadTasksPill: FlippedDrawnView {
         updateSpinnerState()
     }
 
+    override var isHidden: Bool {
+        didSet {
+            if oldValue != isHidden { updateSpinnerState() }
+        }
+    }
+
     func update(tasks: [AgentTaskItem]) {
         guard tasks != self.tasks else { return }
         let oldWidth = preferredWidth

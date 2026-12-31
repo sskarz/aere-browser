@@ -209,8 +209,10 @@ public struct PhoneRefs: Equatable, Sendable {
         }
         guard !isEmpty else { return line }
         var found: [(Range<AttributedString.Index>, URL)] = []
-        for run in line.runs where run.link == nil {
-            guard !code.contains(where: { $0.overlaps(run.range) }) else { continue }
+        for run in line.runs {
+            guard run.link == nil else { continue }
+            if run.inlinePresentationIntent?.contains(.code) == true { continue }
+            guard code.isEmpty || !code.contains(where: { $0.overlaps(run.range) }) else { continue }
             let words = String(line[run.range].characters)
             for match in AereInlineRefs.scan(words, threads: !threads.isEmpty) {
                 let url: URL? = switch match.found {

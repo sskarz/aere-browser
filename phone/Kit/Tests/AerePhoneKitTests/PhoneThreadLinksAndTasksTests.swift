@@ -127,8 +127,19 @@ final class PhoneThreadLinksAndTasksTests: XCTestCase {
             if case .text(let attr) = seg { return String(attr.characters) }
             return nil
         }.joined()
-        XCTAssertTrue(reconstructed.contains("open docs"), reconstructed)
-        XCTAssertTrue(reconstructed.contains("\n"), reconstructed)
+        XCTAssertEqual(reconstructed.contains("open docs"), true, reconstructed)
+        XCTAssertEqual(reconstructed.contains("\n"), true, reconstructed)
+    }
+
+    func testPhoneRefsSegmentsWithoutExplicitCodeArraySkipsInlineCode() {
+        let refs = PhoneRefs(sampleProject())
+        let (line, _) = parsed("See `t3` and then t3 and `t78` and t78.")
+        let segments = refs.segments(in: line)
+        let labels = segments.compactMap { seg -> String? in
+            if case .thread(let info, _) = seg { return info.label }
+            return nil
+        }
+        XCTAssertEqual(labels, ["t3", "t78"], "must skip inline code directly without passing redundant code array")
     }
 
     @MainActor

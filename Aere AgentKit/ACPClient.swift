@@ -1250,13 +1250,13 @@ public actor ACPClient: AgentChatClient {
             forgetEnded(id)
             let call = merged(id, from: update)
             continuation.yield(.toolCall(call))
-            if !call.isByHelper, call.status != .failed { recordTasksIfAny(from: update, call: call) }
+            recordTasksIfAny(from: update, call: call)
             showWrittenPlan(id, update)
         case "tool_call_update":
             guard let id = update["toolCallId"] as? String else { return }
             let call = merged(id, from: update)
             continuation.yield(.toolCallUpdate(call))
-            if !call.isByHelper, call.status != .failed { recordTasksIfAny(from: update, call: call) }
+            recordTasksIfAny(from: update, call: call)
             showWrittenPlan(id, update)
         case "config_option_update":
             let updated = AgentChatConfigParsing.options(update["configOptions"])
@@ -1296,54 +1296,23 @@ public actor ACPClient: AgentChatClient {
         case "usage_update":
             changeUsage { AgentChatUsageParsing.applyUsageUpdate(update, to: &$0) }
         case "plan":
-            let entries: [AgentChatPlanEntry] = (update["entries"] as? [[String: Any]] ?? []).prefix(50).compactMap {
-                guard let text = $0["content"] as? String else { return nil }
-                let status: AgentChatPlanEntry.Status
-                switch $0["status"] as? String {
-                case "in_progress": status = .inProgress
-                case "completed": status = .completed
-                default: status = .pending
-                }
-                return AgentChatPlanEntry(content: String(text.prefix(500)), status: status, priority: $0["priority"] as? String)
-            }
-            trackedTasks = AgentTaskItem.fromPlan(entries)
+            let rawEntries = (update["entries"] as? [[String: Any]] ?? [])
+            let entries = taskTracker.applyPlanUpdate(rawEntries)
             continuation.yield(.plan(entries))
         default:
             break
         }
     }
 
-    /// Native task list kept in sync from ACP `plan` updates and task tool calls (`TodoWrite`, `TaskCreate`, `TaskUpdate`, `update_steps`, `update_plan`, `todowrite`).
-    private var trackedTasks: [AgentTaskItem] = []
-    /// Tracks temporary IDs assigned to open `TaskCreate` calls so their `tool_call_update` output ID replaces rather than duplicates.
-    private var createdTaskIDs: [String: String] = [:]
+    /// Single authoritative ACP task state tracker (native `plan` entries + completed task tool calls).
+    private var taskTracker = ACPTaskTracker()
 
-    /// Extracts native task updates from a tool call update without changing how the harness runs.
-    /// This is the single authoritative ACP owner; `AgentPaneChat` receives lossless `AgentChatPlanEntry` items with IDs and details intact.
+    /// Extracts native task updates from ACP tool calls without changing how the harness runs.
+    /// Tool identity is preserved across updates; mutations apply only once completed so failed calls never alter the checklist.
     private func recordTasksIfAny(from update: [String: Any], call: AgentChatToolCall) {
-        guard !call.isByHelper, call.status != .failed else { return }
-        let claudeTool = ((update["_meta"] as? [String: Any])?["claudeCode"] as? [String: Any])?["toolName"] as? String
-        let toolName = claudeTool ?? (update["name"] as? String) ?? call.title
-        let isTaskCreate = toolName.lowercased().contains("taskcreate")
-        var base = trackedTasks
-        if isTaskCreate, let priorID = createdTaskIDs[call.id] {
-            base.removeAll { $0.id == priorID }
+        if let updated = taskTracker.applyToolUpdate(update, call: call) {
+            continuation.yield(.plan(AgentTaskItem.toPlanEntries(updated)))
         }
-        let updated: [AgentTaskItem]?
-        if let rawInput = update["rawInput"] as? [String: Any] {
-            updated = AgentTaskItem.normalize(toolName: toolName, rawInput: rawInput, output: call.output, existing: base)
-        } else if let json = call.input ?? call.detail {
-            updated = AgentTaskItem.normalize(toolName: toolName, jsonInput: json, output: call.output, existing: base)
-        } else {
-            updated = nil
-        }
-        guard let updated else { return }
-        if isTaskCreate, let added = updated.first(where: { item in !base.contains(where: { $0.id == item.id }) }) {
-            createdTaskIDs[call.id] = added.id
-        }
-        guard updated != trackedTasks else { return }
-        trackedTasks = updated
-        continuation.yield(.plan(AgentTaskItem.toPlanEntries(updated)))
     }
 
     /// (Plan card) Antigravity writes its plan into a file of its own, marked as waiting for the person's word, and its answer
@@ -1401,6 +1370,7 @@ public actor ACPClient: AgentChatClient {
         toolCalls[id] = AgentChatToolCall(id: id, title: "", kind: "other", status: .pending)
         shownPlans[id] = nil
         planEdits.remove(id)
+        taskTracker.forget(id)
     }
 
     /// The message the agent's last words belong to, where the agent says it (OpenCode and Claude Code do).
@@ -1473,7 +1443,7 @@ public actor ACPClient: AgentChatClient {
                 toolCalls[gone] = nil
                 shownPlans[gone] = nil
                 planEdits.remove(gone)
-                createdTaskIDs[gone] = nil
+                taskTracker.forget(gone)
             }
         }
         toolCalls[id] = call
@@ -1519,5 +1489,76 @@ public actor ACPClient: AgentChatClient {
         }
         if parts.isEmpty, let raw = update["rawOutput"] { return AgentChatText.compactJSON(raw, limit: 16 * 1024) }
         return parts.isEmpty ? nil : parts.joined(separator: "\n")
+    }
+}
+
+/// Single authoritative ACP task checklist tracker (shared between `ACPClient` and unit tests).
+/// - Preserves canonical tool identity (`_meta.claudeCode.toolName` / `name`) per `call.id` across metadata-free follow-up updates.
+/// - Applies tool call mutations only on `call.status == .completed`, so failed or incomplete tool calls never alter the checklist.
+/// - Preserves native `id` and `activeForm` fields on ACP `plan` entries.
+nonisolated struct ACPTaskTracker {
+    private(set) var tasks: [AgentTaskItem] = []
+    private var toolNames: [String: String] = [:]
+
+    mutating func forget(_ callID: String) {
+        toolNames[callID] = nil
+    }
+
+    mutating func applyPlanUpdate(_ rawEntries: [[String: Any]]) -> [AgentChatPlanEntry] {
+        var seen: Set<String> = []
+        let entries: [AgentChatPlanEntry] = rawEntries.prefix(AgentTaskItem.maxItems).compactMap { entry in
+            guard let text = entry["content"] as? String else { return nil }
+            let status: AgentChatPlanEntry.Status
+            switch entry["status"] as? String {
+            case "in_progress": status = .inProgress
+            case "completed": status = .completed
+            default: status = .pending
+            }
+            let rawID = (entry["id"] as? String).flatMap { $0.isEmpty ? nil : AgentTaskItem.boundedID($0) }
+            let id = rawID.map { AgentTaskItem.uniqueID($0, seen: &seen) }
+            let activeForm = (entry["activeForm"] as? String)
+                .map { AgentTaskItem.cleanLine($0, limit: AgentTaskItem.maxDetailCharacters) }
+                .flatMap { $0.isEmpty ? nil : $0 }
+            return AgentChatPlanEntry(id: id, content: String(text.prefix(500)), status: status,
+                                      priority: entry["priority"] as? String, activeForm: activeForm)
+        }
+        tasks = AgentTaskItem.fromPlan(entries)
+        return entries
+    }
+
+    /// Returns the updated checklist only when a completed non-helper task tool call changed `tasks`.
+    mutating func applyToolUpdate(_ update: [String: Any], call: AgentChatToolCall) -> [AgentTaskItem]? {
+        // Remember canonical tool identity on the first event that carries it (even if display title is friendly text).
+        if let metaTool = ((update["_meta"] as? [String: Any])?["claudeCode"] as? [String: Any])?["toolName"] as? String, !metaTool.isEmpty {
+            toolNames[call.id] = metaTool
+        } else if let explicitName = update["name"] as? String, !explicitName.isEmpty {
+            toolNames[call.id] = explicitName
+        }
+
+        if call.isByHelper {
+            if call.status == .completed || call.status == .failed { toolNames[call.id] = nil }
+            return nil
+        }
+
+        if call.status == .failed {
+            toolNames[call.id] = nil
+            return nil
+        }
+
+        // Only apply task mutations once the tool call has actually completed.
+        guard call.status == .completed else { return nil }
+
+        let resolvedName = toolNames.removeValue(forKey: call.id) ?? call.title
+        let updated: [AgentTaskItem]?
+        if let rawInput = update["rawInput"] as? [String: Any] {
+            updated = AgentTaskItem.normalize(toolName: resolvedName, rawInput: rawInput, output: call.output, existing: tasks)
+        } else if let json = call.input ?? call.detail {
+            updated = AgentTaskItem.normalize(toolName: resolvedName, jsonInput: json, output: call.output, existing: tasks)
+        } else {
+            updated = nil
+        }
+        guard let updated, updated != tasks else { return nil }
+        tasks = updated
+        return updated
     }
 }

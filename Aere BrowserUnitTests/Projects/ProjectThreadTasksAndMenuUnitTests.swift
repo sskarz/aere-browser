@@ -75,6 +75,70 @@ final class ProjectThreadTasksAndMenuUnitTests: AereUnitTestCase {
         XCTAssertTrue(bar.tasksPill.isHidden)
     }
 
+    func testACPTaskTrackerPreservesIdentityIgnoresFailuresAndPreservesNativePlanFields() {
+        var tracker = ACPTaskTracker()
+
+        // 1. Native ACP plan preserves id and activeForm
+        let planEntries = tracker.applyPlanUpdate([
+            ["id": "native-1", "content": "Inspect code", "status": "in_progress", "activeForm": "Inspecting code"],
+        ])
+        XCTAssertEqual(planEntries.first?.id, "native-1")
+        XCTAssertEqual(planEntries.first?.activeForm, "Inspecting code")
+        XCTAssertEqual(tracker.tasks.first?.id, "native-1")
+        XCTAssertEqual(tracker.tasks.first?.detail, "Inspecting code")
+
+        // 2. TaskCreate starts with Claude metadata + friendly display title, completes without metadata
+        let startCreate = AgentChatToolCall(id: "tc-1", title: "Create task", kind: "other", status: .inProgress,
+                                            detail: #"{"subject":"Wire button","activeForm":"Wiring button"}"#)
+        XCTAssertNil(tracker.applyToolUpdate(["_meta": ["claudeCode": ["toolName": "TaskCreate"]]], call: startCreate))
+        XCTAssertEqual(tracker.tasks.count, 1, "incomplete TaskCreate must not add provisional row")
+
+        let finishCreate = AgentChatToolCall(id: "tc-1", title: "Create task", kind: "other", status: .completed,
+                                             detail: #"{"subject":"Wire button","activeForm":"Wiring button"}"#,
+                                             output: "Task #7 created.")
+        let afterCreate = tracker.applyToolUpdate([:], call: finishCreate)
+        XCTAssertEqual(afterCreate?.last?.id, "7")
+        XCTAssertEqual(afterCreate?.last?.detail, "Wiring button")
+
+        // 3. Failed TaskUpdate never modifies existing checklist
+        let startUpdate = AgentChatToolCall(id: "tc-2", title: "Update task", kind: "other", status: .inProgress,
+                                            detail: #"{"taskId":"7","status":"completed"}"#)
+        XCTAssertNil(tracker.applyToolUpdate(["_meta": ["claudeCode": ["toolName": "TaskUpdate"]]], call: startUpdate))
+        let failUpdate = AgentChatToolCall(id: "tc-2", title: "Update task", kind: "other", status: .failed,
+                                           detail: #"{"taskId":"7","status":"completed"}"#)
+        XCTAssertNil(tracker.applyToolUpdate([:], call: failUpdate))
+        XCTAssertEqual(tracker.tasks.last?.status, .pending)
+
+        // 4. Subsequent ID-only completed TaskUpdate succeeds using preserved id "7"
+        let okStart = AgentChatToolCall(id: "tc-3", title: "Update task", kind: "other", status: .inProgress,
+                                        detail: #"{"taskId":"7","status":"completed"}"#)
+        XCTAssertNil(tracker.applyToolUpdate(["_meta": ["claudeCode": ["toolName": "TaskUpdate"]]], call: okStart))
+        let okFinish = AgentChatToolCall(id: "tc-3", title: "Update task", kind: "other", status: .completed,
+                                         detail: #"{"taskId":"7","status":"completed"}"#)
+        let afterComplete = tracker.applyToolUpdate([:], call: okFinish)
+        XCTAssertEqual(afterComplete?.last?.status, .completed)
+
+        // 5. Sticky helper call never mutates parent checklist
+        var helperCall = AgentChatToolCall(id: "tc-h", title: "TodoWrite", kind: "other", status: .completed,
+                                           detail: #"{"todos":[{"content":"Subagent only","status":"pending"}]}"#)
+        helperCall.isByHelper = true
+        XCTAssertNil(tracker.applyToolUpdate([:], call: helperCall))
+        XCTAssertEqual(tracker.tasks.count, 2)
+    }
+
+    func testTasksPillHiddenStateTogglesCleanly() {
+        let pill = ProjectThreadTasksPill(frame: NSRect(x: 0, y: 0, width: 160, height: ProjectThreadTasksPill.height))
+        pill.update(tasks: [
+            AgentTaskItem(id: "1", title: "Working task", status: .inProgress),
+            AgentTaskItem(id: "2", title: "Next task", status: .pending),
+        ])
+        XCTAssertFalse(pill.isHidden)
+        pill.isHidden = true
+        XCTAssertTrue(pill.isHidden)
+        pill.isHidden = false
+        XCTAssertFalse(pill.isHidden)
+    }
+
     func testFocusedHeaderMenuContainsOnlyApprovedItems() {
         let key = UUID()
         let tasks = [

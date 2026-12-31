@@ -553,30 +553,66 @@ final class RemoteProjectView: FlippedDrawnView {
 
     @objc private func threadMenuPressed() {
         guard let shown, let threadID = shown.thread, let item = link?.project(shown.project)?.threads.first(where: { $0.id == threadID }),
-              let menu = threadMenu(for: item) else { return }
+              let menu = threadHeaderMenu(for: item) else { return }
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: threadMenuButton.bounds.maxY + 4), in: threadMenuButton)
+    }
+
+    /// Focused `a10` v3 remote thread header overflow menu:
+    /// strictly title header, Tasks (when tasks exist), Pin/Unpin (when host advertises `takesPins`), Copy ID,
+    /// Rename thread, and Resolve/Reopen thread. Row-only actions (`Open`, `Bring In…`, `Delete Thread…`) stay on `threadMenu(for:)`.
+    func threadHeaderMenu(for item: RemoteThread) -> NSMenu? {
+        guard let link, link.isOn else { return nil }
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        let header = NSMenuItem(title: item.title, action: nil, keyEquivalent: "")
+        header.isEnabled = false
+        header.identifier = NSUserInterfaceItemIdentifier("aere.thread.menu.header")
+        menu.addItem(header)
+        if !threadTasksPill.tasks.isEmpty {
+            let progress = AgentTaskItem.progress(in: threadTasksPill.tasks)
+            menu.addAction("Tasks · \(progress.menuSubtitle)", "aere.thread.menu.tasks") { [weak self] in
+                self?.toggleRemoteTasksPopover()
+            }
+        }
+        menu.addItem(.separator())
+        if link.capabilities.takesPins {
+            let isPinned = item.isPinned == true
+            menu.addAction(isPinned ? "Unpin" : "Pin", "aere.menu.remote.thread.pin") { [weak self] in
+                link.press({ .edit(id: $0, chat: item.id, .pin(!isPinned)) }) { problem in if let problem { self?.onNotice?(problem) } }
+            }
+        }
+        if let label = item.label, !label.isEmpty {
+            menu.addAction("Copy ID", "aere.menu.remote.thread.copyID") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(label, forType: .string)
+            }
+        }
+        menu.addAction("Rename thread", "aere.menu.remote.thread.rename") { [weak self] in
+            guard let self, let window = self.window else { return }
+            RemoteSettings.askName("Rename Thread", note: "It is called that on \(link.name).", name: item.title, in: window) { newName in
+                link.press({ .edit(id: $0, chat: item.id, .rename(newName)) }) { problem in
+                    if let problem { self.onNotice?(problem) }
+                }
+            }
+        }
+        menu.addItem(.separator())
+        if item.group == "resolved" {
+            menu.addAction("Reopen thread", "aere.menu.remote.thread.reopen") { [weak self] in
+                link.press({ .edit(id: $0, chat: item.id, .reopen) }) { problem in if let problem { self?.onNotice?(problem) } }
+            }
+        } else {
+            menu.addAction("Resolve thread", "aere.menu.remote.thread.resolve") { [weak self] in
+                link.press({ .edit(id: $0, chat: item.id, .resolve) }) { problem in if let problem { self?.onNotice?(problem) } }
+            }
+        }
+        return menu
     }
 
     private func threadMenu(for item: RemoteThread) -> NSMenu? {
         guard let link, link.isOn else { return nil }
         let menu = NSMenu()
         menu.autoenablesItems = false
-        let isHeaderOpen = shown?.thread == item.id
-        if isHeaderOpen {
-            let header = NSMenuItem(title: item.title, action: nil, keyEquivalent: "")
-            header.isEnabled = false
-            header.identifier = NSUserInterfaceItemIdentifier("aere.thread.menu.header")
-            menu.addItem(header)
-            if !threadTasksPill.tasks.isEmpty {
-                let progress = AgentTaskItem.progress(in: threadTasksPill.tasks)
-                menu.addAction("Tasks · \(progress.menuSubtitle)", "aere.thread.menu.tasks") { [weak self] in
-                    self?.toggleRemoteTasksPopover()
-                }
-            }
-            menu.addItem(.separator())
-        } else {
-            menu.addAction("Open", "aere.menu.remote.thread.open") { [weak self] in self?.openThread(item.id) }
-        }
+        menu.addAction("Open", "aere.menu.remote.thread.open") { [weak self] in self?.openThread(item.id) }
         if link.capabilities.takesPins {
             let isPinned = item.isPinned == true
             menu.addAction(isPinned ? "Unpin" : "Pin", "aere.menu.remote.thread.pin") { [weak self] in
