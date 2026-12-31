@@ -182,14 +182,13 @@ struct ProjectSettingsScreen: View {
             now(&new)
             settings = new
         }
+        lookGeneration += 1
+        writeGeneration += 1
         going += 1
         Task {
             let problem = await send()
             if let problem { app.editProblem = problem }
-            let there = going == 1 ? await link.settings(of: project) : nil
-            going -= 1
-            // (What it said meanwhile, where it didn't answer.)
-            if going == 0, let now = there ?? link.setups[project] { take(now) }
+            await settleWrite()
         }
     }
 
