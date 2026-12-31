@@ -1347,7 +1347,7 @@ extension AgentPaneUnitTests {
         await look.configureForTests(
             processStarter: { _, _, _ in
                 await spy.recordLaunch()
-                return OpenCodeGoPlan()
+                return nil
             },
             beforeLaunch: {
                 await spy.signalEnteredAndPause()

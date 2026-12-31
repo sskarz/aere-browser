@@ -441,7 +441,8 @@ nonisolated public struct AgentChatTokenLedger: Codable, Equatable, Sendable {
             }
         }
         if usesCumulative {
-            let watermark = turnStartSessionTotal ?? activeSessionTotal.total
+            let explicitWatermark = turnStartSessionTotal
+            let watermark = explicitWatermark ?? activeSessionTotal.total
             turnStartSessionTotal = nil
             if let turnTokens, turnTokens.total > 0 {
                 let delta = RemoteUsage.TokenTotals.from(turnTokens, models: turnModels, agent: agent, model: model)
@@ -468,7 +469,7 @@ nonisolated public struct AgentChatTokenLedger: Codable, Equatable, Sendable {
                 }
                 return true
             }
-            if cumulativeGrew, (current?.total ?? 0) > watermark {
+            if cumulativeGrew, explicitWatermark.map({ (current?.total ?? 0) > $0 }) ?? true {
                 return false
             }
             if countsIfUnreported {
