@@ -6,8 +6,8 @@
 //  (`artifact-spec.json` in Project Kit, with read-only `.aere/artifacts.json` repo fallback).
 //
 //  Nothing here is ever added to a chat's system prompt (0 tokens in non-artifact chats).
-//  Specs are evaluated strictly on save/list/view using static metadata, safe HTML markers,
-//  and Markdown headings (<5 ms, no WebKit).
+//  Specs are evaluated strictly on save/list/view using static metadata, forward-only HTML
+//  tokenization (skipping comments, script, and style bodies), and CommonMark ATX headings.
 //
 
 import AereAgentKit
@@ -75,16 +75,36 @@ nonisolated struct ArtifactKindSpec: Codable, Equatable, Sendable {
     init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
         let rawBase = try box.decodeIfPresent(String.self, forKey: .base)
-        let rawMode = try box.decodeIfPresent(String.self, forKey: .mode)
-        let parsedMode: Mode = rawMode == Mode.requireOverride.rawValue ? .requireOverride : .factual
-        self.init(
-            base: rawBase,
-            mode: parsedMode,
-            surfaces: (try? box.decodeIfPresent([String].self, forKey: .surfaces)) ?? [],
-            modes: (try? box.decodeIfPresent([String].self, forKey: .modes)) ?? [],
-            states: (try? box.decodeIfPresent([String].self, forKey: .states)) ?? [],
-            sections: (try? box.decodeIfPresent([String].self, forKey: .sections)) ?? []
-        )
+        let cleanedBase: String?
+        if let rawBase {
+            let trimmed = rawBase.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty {
+                cleanedBase = nil
+            } else {
+                guard let parsed = Self.cleanHandle(trimmed) else {
+                    throw DecodingError.dataCorruptedError(forKey: .base, in: box, debugDescription: "Invalid base artifact handle")
+                }
+                cleanedBase = parsed
+            }
+        } else {
+            cleanedBase = nil
+        }
+
+        let parsedMode: Mode
+        if let rawMode = try box.decodeIfPresent(String.self, forKey: .mode) {
+            guard let exact = Mode(rawValue: rawMode) else {
+                throw DecodingError.dataCorruptedError(forKey: .mode, in: box, debugDescription: "Invalid spec mode")
+            }
+            parsedMode = exact
+        } else {
+            parsedMode = .factual
+        }
+
+        let surfaces = try box.decodeIfPresent([String].self, forKey: .surfaces) ?? []
+        let modes = try box.decodeIfPresent([String].self, forKey: .modes) ?? []
+        let states = try box.decodeIfPresent([String].self, forKey: .states) ?? []
+        let sections = try box.decodeIfPresent([String].self, forKey: .sections) ?? []
+        self.init(base: cleanedBase, mode: parsedMode, surfaces: surfaces, modes: modes, states: states, sections: sections)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -129,13 +149,14 @@ nonisolated struct ArtifactKindSpec: Codable, Equatable, Sendable {
         return String(collapsed.prefix(maxNameLength))
     }
 
+    /// Cleans, deduplicates, bounds, and rejects items whose normalized form is empty (e.g. punctuation-only strings).
     static func cleanList(_ items: [String]) -> [String] {
         var out: [String] = []
         var seen = Set<String>()
         for raw in items {
             let cleaned = cleanItem(raw)
-            let key = cleaned.lowercased()
-            guard !cleaned.isEmpty, seen.insert(key).inserted else { continue }
+            let normalized = ArtifactSpecEvaluator.normalize(cleaned)
+            guard !cleaned.isEmpty, !normalized.isEmpty, seen.insert(normalized).inserted else { continue }
             out.append(cleaned)
             if out.count >= maxItems { break }
         }
@@ -159,7 +180,11 @@ nonisolated struct ArtifactProjectSpec: Codable, Equatable, Sendable {
 
     init(from decoder: Decoder) throws {
         let box = try decoder.singleValueContainer()
-        let raw = (try? box.decode([String: ArtifactKindSpec].self)) ?? [:]
+        let raw = try box.decode([String: ArtifactKindSpec].self)
+        let allowed = Set(ArtifactSpecKind.allCases.map(\.rawValue))
+        for key in raw.keys where !allowed.contains(key) {
+            throw DecodingError.dataCorruptedError(in: box, debugDescription: "Unknown artifact spec kind: \(key)")
+        }
         self.init(specs: raw)
     }
 
@@ -185,6 +210,7 @@ nonisolated struct ArtifactProjectSpec: Codable, Equatable, Sendable {
     }
 
     var isEmpty: Bool { specs.isEmpty }
+    var hasRequireOverride: Bool { specs.values.contains { $0.mode == .requireOverride } }
 }
 
 /// Where a project's active Artifact Spec came from.
@@ -206,22 +232,26 @@ nonisolated struct ArtifactSpecCoverage: Equatable, Sendable {
     var isComplete: Bool { total == 0 || matched >= total }
     var missing: [RemoteArtifactCoverage.Item] { items.filter { !$0.matched } }
 
-    var remote: RemoteArtifactCoverage {
-        RemoteArtifactCoverage(kind: kind.rawValue, matched: matched, total: total, items: items)
+    func remote(version: Int? = nil, stamp: String? = nil) -> RemoteArtifactCoverage {
+        RemoteArtifactCoverage(kind: kind.rawValue, matched: matched, total: total, items: items, version: version, stamp: stamp)
     }
 
     func items(in group: String) -> [RemoteArtifactCoverage.Item] {
         items.filter { $0.group == group }
     }
 
-    /// Terse factual coverage summary appended to MCP save results.
+    private static func safeToken(_ text: String) -> String {
+        AgentAttentionCaption.singleLine(text, limit: ArtifactKindSpec.maxNameLength)
+    }
+
+    /// Terse factual coverage summary (caller wraps in `AgentBridgeFormat.untrusted`).
     func factualLine(basedOnHandle: String? = nil, pinnedBase: String? = nil) -> String {
         var clauses: [String] = []
         for group in ["surfaces", "modes", "states", "sections"] {
             let groupItems = items(in: group)
             guard !groupItems.isEmpty else { continue }
-            let hit = groupItems.filter(\.matched).map(\.name)
-            let miss = groupItems.filter { !$0.matched }.map(\.name)
+            let hit = groupItems.filter(\.matched).map { Self.safeToken($0.name) }
+            let miss = groupItems.filter { !$0.matched }.map { Self.safeToken($0.name) }
             var part = "\(groupItems.count - miss.count)/\(groupItems.count) \(group)"
             if !hit.isEmpty {
                 let shown = hit.prefix(8).joined(separator: ", ") + (hit.count > 8 ? ", …" : "")
@@ -235,28 +265,38 @@ nonisolated struct ArtifactSpecCoverage: Equatable, Sendable {
         }
         let body = clauses.isEmpty ? "" : "Spec coverage (\(kind.rawValue)): " + clauses.joined(separator: ". ") + "."
         let baseNote: String? = {
-            if let base, basedOnHandle == nil { return "Spec base: \(base) (not based_on)." }
-            if let pinnedBase, basedOnHandle == nil { return "Pinned base: \(pinnedBase) (not based_on)." }
+            if let base, basedOnHandle == nil { return "Spec base: \(Self.safeToken(base)) (not based_on)." }
+            if let pinnedBase, basedOnHandle == nil { return "Pinned base: \(Self.safeToken(pinnedBase)) (not based_on)." }
             return nil
         }()
         return [body, baseNote].compactMap { $0.flatMap { $0.isEmpty ? nil : $0 } }.joined(separator: " ")
     }
 
-    /// Factual refusal for opt-in `require_override` mode when items are missing and no `skip_spec_reason` was supplied.
+    /// Factual refusal for opt-in `require_override` mode. Fixed instruction text stays outside the
+    /// nonce-marked untrusted fence; checklist-derived names are scrubbed and placed inside it.
     func refusalText() -> String {
-        var missingParts: [String] = []
+        var missingLines: [String] = []
         for group in ["surfaces", "modes", "states", "sections"] {
-            let miss = items(in: group).filter { !$0.matched }.map(\.name)
+            let miss = items(in: group).filter { !$0.matched }.map { Self.safeToken($0.name) }
             guard !miss.isEmpty else { continue }
-            missingParts.append("\(group): \(miss.prefix(12).joined(separator: ", "))")
+            missingLines.append("\(group): \(miss.prefix(12).joined(separator: ", "))")
         }
-        return "Project spec (\(kind.rawValue), require_override) is missing \(missing.count)/\(total) items — "
-            + missingParts.joined(separator: "; ")
-            + ". Add them or pass skip_spec_reason to save intentionally anyway."
+        return "Project spec (\(kind.rawValue), require_override) is missing \(missing.count)/\(total) items. "
+            + "Add them or pass skip_spec_reason to save intentionally anyway.\n"
+            + "Missing items (from project spec):\n"
+            + AgentBridgeFormat.untrusted(missingLines.joined(separator: "\n"))
     }
 }
 
-/// Static, domain-agnostic spec coverage evaluator (<5 ms, zero WebKit, non-backtracking scans).
+/// Static, domain-agnostic spec coverage evaluator (zero WebKit, forward-only scanning).
+///
+/// Complexity bounds:
+/// - File path sorting is `O(F log F)`, bounded by `ArtifactLimits.filesPerVersion` (200).
+/// - Text extraction is strictly forward-only `O(N)` per file, bounded by `maxScanBytesPerFile` (200 KB)
+///   and `maxTotalScanBytes` (1 MB). Comments, `<script>`, and `<style>` bodies are skipped during HTML
+///   attribute/control tokenization.
+/// - Matching runs `O(K * S)` across extracted signal pools, bounded by `ArtifactKindSpec.maxItems` (32)
+///   per checklist group (at most 128 items total).
 nonisolated enum ArtifactSpecEvaluator {
     private static let maxScanBytesPerFile = 200_000
     private static let maxTotalScanBytes = 1_000_000
@@ -284,40 +324,66 @@ nonisolated enum ArtifactSpecEvaluator {
         return ArtifactSpecCoverage(kind: kind, mode: spec.mode, base: spec.base, items: items)
     }
 
+    static func normalize(_ raw: String) -> String {
+        let folded = raw.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+        var out = String.UnicodeScalarView()
+        var lastWasSpace = true
+        for scalar in folded.unicodeScalars {
+            if CharacterSet.alphanumerics.contains(scalar) {
+                out.append(scalar)
+                lastWasSpace = false
+            } else if !lastWasSpace {
+                out.append(" ")
+                lastWasSpace = true
+            }
+        }
+        if lastWasSpace, !out.isEmpty { out.removeLast() }
+        return String(out)
+    }
+
+    private struct SignalPool {
+        var exact = Set<String>()
+        var list: [String] = []
+
+        mutating func add(_ raw: String) {
+            let norm = ArtifactSpecEvaluator.normalize(raw)
+            guard !norm.isEmpty, exact.insert(norm).inserted else { return }
+            list.append(norm)
+        }
+
+        func matches(needle: String) -> Bool {
+            if exact.contains(needle) { return true }
+            let paddedNeedle = " " + needle + " "
+            for candidate in list {
+                let paddedHay = " " + candidate + " "
+                if paddedHay.contains(paddedNeedle) { return true }
+            }
+            return false
+        }
+    }
+
     private struct Signals {
-        var covers: [String] = []
-        var frameMeta: [String] = []
-        var dials: [String] = []
-        var dataSurfaces: [String] = []
-        var dataModes: [String] = []
-        var dataStates: [String] = []
-        var colorSchemes: [String] = []
-        var controls: [String] = []
-        var headings: [String] = []
+        var covers = SignalPool()
+        var frameMeta = SignalPool()
+        var dials = SignalPool()
+        var dataSurfaces = SignalPool()
+        var dataModes = SignalPool()
+        var dataStates = SignalPool()
+        var colorSchemes = SignalPool()
+        var controls = SignalPool()
+        var headings = SignalPool()
 
         func matches(_ target: String, group: String) -> Bool {
-            let needle = normalize(target)
-            guard !needle.isEmpty else { return true }
-            let pools: [[String]] = switch group {
+            let needle = ArtifactSpecEvaluator.normalize(target)
+            guard !needle.isEmpty else { return false }
+            let pools: [SignalPool] = switch group {
             case "surfaces": [covers, frameMeta, dataSurfaces, controls]
             case "modes": [covers, dials, dataModes, colorSchemes, controls, frameMeta]
             case "states": [covers, dials, dataStates, controls, frameMeta]
             case "sections": [headings, covers, frameMeta]
             default: [covers, frameMeta, dials, dataSurfaces, dataModes, dataStates, colorSchemes, controls, headings]
             }
-            for pool in pools {
-                if pool.contains(where: { matchesToken($0, needle: needle) }) { return true }
-            }
-            return false
-        }
-
-        private func matchesToken(_ candidate: String, needle: String) -> Bool {
-            guard !candidate.isEmpty else { return false }
-            if candidate == needle { return true }
-            // Word-boundary containment so "dark" matches "dark mode" / "prefers color scheme dark" but not "bookmark".
-            let paddedHay = " " + candidate + " "
-            let paddedNeedle = " " + needle + " "
-            return paddedHay.contains(paddedNeedle)
+            return pools.contains { $0.matches(needle: needle) }
         }
 
         static func extract(from files: [String: Data], kind: ArtifactKind) -> Signals {
@@ -326,20 +392,20 @@ nonisolated enum ArtifactSpecEvaluator {
                 let design = ArtifactDesign(reading: designData)
                 for frame in design.frames {
                     if let covers = frame.covers {
-                        for item in covers { signals.covers.append(normalize(item)) }
+                        for item in covers { signals.covers.add(item) }
                     }
-                    signals.frameMeta.append(normalize(frame.name))
-                    if let page = frame.page { signals.frameMeta.append(normalize(page)) }
+                    signals.frameMeta.add(frame.name)
+                    if let page = frame.page { signals.frameMeta.add(page) }
                     let stem = (frame.file as NSString).lastPathComponent
                     let base = (stem as NSString).deletingPathExtension
-                    signals.frameMeta.append(normalize(base))
+                    signals.frameMeta.add(base)
                 }
                 for dial in design.dials {
-                    signals.dials.append(normalize(dial.id))
-                    signals.dials.append(normalize(dial.name))
+                    signals.dials.add(dial.id)
+                    signals.dials.add(dial.name)
                     switch dial.kind {
                     case .choice(_, let options), .color(_, let options):
-                        for option in options { signals.dials.append(normalize(option)) }
+                        for option in options { signals.dials.add(option) }
                     case .toggle, .range:
                         break
                     }
@@ -366,7 +432,7 @@ nonisolated enum ArtifactSpecEvaluator {
                     extractColorSchemes(text.lowercased(), into: &signals)
                 }
                 if isHTML {
-                    extractHTMLMarkers(text, into: &signals)
+                    extractHTMLSignals(text, into: &signals)
                 }
             }
             return signals
@@ -376,8 +442,17 @@ nonisolated enum ArtifactSpecEvaluator {
             var fenceMarker: Character?
             var fenceLength = 0
             for rawLine in text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline) {
-                let line = rawLine.drop { $0 == " " || $0 == "\t" }
-                if let first = line.first, first == "`" || first == "~" {
+                // CommonMark allows at most 3 leading ASCII spaces for fences and ATX headings (4 spaces or tab = code block).
+                var idx = rawLine.startIndex
+                var leadingSpaces = 0
+                while idx < rawLine.endIndex, rawLine[idx] == " ", leadingSpaces < 4 {
+                    leadingSpaces += 1
+                    idx = rawLine.index(after: idx)
+                }
+                let isIndentedCode = leadingSpaces >= 4 || (idx < rawLine.endIndex && rawLine[idx] == "\t")
+                let line = rawLine[idx...]
+
+                if !isIndentedCode, let first = line.first, first == "`" || first == "~" {
                     let count = line.prefix(while: { $0 == first }).count
                     if count >= 3 {
                         if let current = fenceMarker {
@@ -389,20 +464,19 @@ nonisolated enum ArtifactSpecEvaluator {
                             fenceMarker = first
                             fenceLength = count
                             let info = line.dropFirst(count).trimmingCharacters(in: .whitespaces).lowercased()
-                            if info == "mermaid" { signals.headings.append("mermaid") }
+                            if info == "mermaid" { signals.headings.add("mermaid") }
                         }
                         continue
                     }
                 }
-                guard fenceMarker == nil else { continue }
-                // Match #, ##, ### ... headings.
+                guard fenceMarker == nil, !isIndentedCode else { continue }
                 let hashes = line.prefix(while: { $0 == "#" }).count
                 if (1...6).contains(hashes) {
                     let rest = line.dropFirst(hashes)
                     if rest.first == " " || rest.first == "\t" {
                         let title = rest.trimmingCharacters(in: .whitespacesAndNewlines)
-                        let cleaned = normalize(title.trimmingCharacters(in: CharacterSet(charactersIn: "# ")))
-                        if !cleaned.isEmpty { signals.headings.append(cleaned) }
+                        let cleaned = title.trimmingCharacters(in: CharacterSet(charactersIn: "# "))
+                        signals.headings.add(cleaned)
                     }
                 }
             }
@@ -411,141 +485,249 @@ nonisolated enum ArtifactSpecEvaluator {
         private static func extractColorSchemes(_ lower: String, into signals: inout Signals) {
             var cursor = lower.startIndex
             while let hit = lower.range(of: "prefers-color-scheme", range: cursor..<lower.endIndex) {
-                let tail = lower[hit.upperBound...]
-                let slice = tail.prefix(24)
-                if slice.contains("dark") { signals.colorSchemes.append("dark") }
-                if slice.contains("light") { signals.colorSchemes.append("light") }
-                cursor = hit.upperBound
+                let tailEnd = lower.index(hit.upperBound, offsetBy: 24, limitedBy: lower.endIndex) ?? lower.endIndex
+                let slice = lower[hit.upperBound..<tailEnd]
+                if slice.contains("dark") { signals.colorSchemes.add("dark") }
+                if slice.contains("light") { signals.colorSchemes.add("light") }
+                cursor = tailEnd
             }
             cursor = lower.startIndex
             while let hit = lower.range(of: "color-scheme", range: cursor..<lower.endIndex) {
-                let after = lower[hit.upperBound...].drop(while: { $0 == " " || $0 == "\t" })
-                if after.first == ":" {
-                    let value = after.dropFirst().prefix(32).prefix(while: { $0 != ";" && $0 != "}" && $0 != "\n" && $0 != "\"" && $0 != "'" })
-                    if value.contains("dark") { signals.colorSchemes.append("dark") }
-                    if value.contains("light") { signals.colorSchemes.append("light") }
+                var idx = hit.upperBound
+                while idx < lower.endIndex, lower[idx] == " " || lower[idx] == "\t" {
+                    idx = lower.index(after: idx)
                 }
-                cursor = hit.upperBound
+                guard idx < lower.endIndex, lower[idx] == ":" else {
+                    cursor = idx
+                    continue
+                }
+                let start = lower.index(after: idx)
+                let limit = lower.index(start, offsetBy: 32, limitedBy: lower.endIndex) ?? lower.endIndex
+                var end = start
+                while end < limit, !";}\n\"'".contains(lower[end]) {
+                    end = lower.index(after: end)
+                }
+                let value = lower[start..<end]
+                if value.contains("dark") { signals.colorSchemes.add("dark") }
+                if value.contains("light") { signals.colorSchemes.add("light") }
+                cursor = end
             }
         }
 
-        private static func extractHTMLMarkers(_ html: String, into signals: inout Signals) {
-            let lower = html.lowercased()
-            func collectAttribute(_ name: String, into target: inout [String]) {
-                var cursor = lower.startIndex
-                let key = name + "="
-                while let hit = lower.range(of: key, range: cursor..<lower.endIndex) {
-                    // Check preceding char is whitespace so we don't match e.g. "x-data-mode=".
-                    if hit.lowerBound > lower.startIndex {
-                        let prev = lower[lower.index(before: hit.lowerBound)]
-                        if !prev.isWhitespace && prev != "<" { cursor = hit.upperBound; continue }
+        /// Strictly forward-only O(n) HTML tokenizer over UTF-8 bytes.
+        /// Skips HTML comments (`<!-- ... -->`), `<script>...</script>`, and `<style>...</style>` bodies.
+        private static func extractHTMLSignals(_ html: String, into signals: inout Signals) {
+            let bytes = Array(html.utf8)
+            let count = bytes.count
+            var i = 0
+            var skippingRawTag: [UInt8]? = nil // "script" or "style"
+
+            // Stack tracking active <button> / role="tab" plain text captures.
+            struct TextCapture {
+                let tag: [UInt8]
+                var depth: Int
+                var text: [UInt8]
+            }
+            var captures: [TextCapture] = []
+            let maxCaptureBytes = 160
+
+            func isASCIIAlpha(_ b: UInt8) -> Bool { (0x41...0x5A).contains(b) || (0x61...0x7A).contains(b) }
+            func isNameChar(_ b: UInt8) -> Bool { isASCIIAlpha(b) || (0x30...0x39).contains(b) || b == 0x2D || b == 0x5F || b == 0x3A }
+            func isSpace(_ b: UInt8) -> Bool { b == 0x20 || b == 0x09 || b == 0x0A || b == 0x0D || b == 0x0C }
+            func toLower(_ b: UInt8) -> UInt8 { (0x41...0x5A).contains(b) ? (b + 32) : b }
+
+            func matchesBytes(_ pos: Int, _ literal: [UInt8]) -> Bool {
+                guard pos + literal.count <= count else { return false }
+                for k in 0..<literal.count where toLower(bytes[pos + k]) != literal[k] { return false }
+                return true
+            }
+
+            let commentOpen = Array("<!--".utf8)
+            let commentClose = Array("-->".utf8)
+            let scriptTag = Array("script".utf8)
+            let styleTag = Array("style".utf8)
+            let buttonTag = Array("button".utf8)
+
+            func appendCaptureText(_ chunk: UInt8) {
+                for idx in captures.indices where captures[idx].text.count < maxCaptureBytes {
+                    captures[idx].text.append(chunk)
+                }
+            }
+
+            while i < count {
+                if bytes[i] != 0x3C { // '<'
+                    if skippingRawTag == nil, !captures.isEmpty {
+                        appendCaptureText(bytes[i])
                     }
-                    let after = lower[hit.upperBound...]
-                    guard let quote = after.first, quote == "\"" || quote == "'" else { cursor = hit.upperBound; continue }
-                    let valueStart = lower.index(after: hit.upperBound)
-                    guard let valueEnd = lower[valueStart...].firstIndex(of: quote) else { break }
-                    let value = normalize(String(lower[valueStart..<valueEnd]))
-                    if !value.isEmpty { target.append(value) }
-                    cursor = lower.index(after: valueEnd)
+                    i += 1
+                    continue
                 }
-            }
-            collectAttribute("data-surface", into: &signals.dataSurfaces)
-            collectAttribute("data-state", into: &signals.dataStates)
-            collectAttribute("data-mode", into: &signals.dataModes)
-            collectAttribute("data-theme", into: &signals.dataModes)
-            collectAttribute("data-appearance", into: &signals.dataModes)
-            collectAttribute("data-scheme", into: &signals.dataModes)
-            collectAttribute("data-color-scheme", into: &signals.dataModes)
 
-            // Collect <button ...>label</button> labels in one pass.
-            extractTagLabels(lower: lower, tag: "button", into: &signals.controls)
-            // Collect elements carrying role="tab" labels in one pass.
-            var cursor = lower.startIndex
-            while let roleHit = lower.range(of: "role=", range: cursor..<lower.endIndex) {
-                let after = lower[roleHit.upperBound...]
-                guard let quote = after.first, quote == "\"" || quote == "'" else { cursor = roleHit.upperBound; continue }
-                let valStart = lower.index(after: roleHit.upperBound)
-                guard let valEnd = lower[valStart...].firstIndex(of: quote) else { break }
-                let val = lower[valStart..<valEnd].trimmingCharacters(in: .whitespaces)
-                if val == "tab", let closeBracket = lower[valEnd...].firstIndex(of: ">") {
-                    let textStart = lower.index(after: closeBracket)
-                    let textEnd = findClosingTextEnd(in: lower, from: textStart, limit: 160)
-                    let label = normalize(stripTags(String(lower[textStart..<textEnd])))
-                    if !label.isEmpty { signals.controls.append(label) }
+                // Inside <script> or <style>: ignore everything until the matching closing tag.
+                if let rawTag = skippingRawTag {
+                    if i + 2 + rawTag.count < count, bytes[i + 1] == 0x2F, matchesBytes(i + 2, rawTag) {
+                        var j = i + 2 + rawTag.count
+                        if j < count, bytes[j] == 0x3E || isSpace(bytes[j]) {
+                            while j < count, bytes[j] != 0x3E { j += 1 }
+                            i = j < count ? j + 1 : count
+                            skippingRawTag = nil
+                            continue
+                        }
+                    }
+                    i += 1
+                    continue
                 }
-                cursor = lower.index(after: valEnd)
-            }
-        }
 
-        private static func extractTagLabels(lower: String, tag: String, into target: inout [String]) {
-            var cursor = lower.startIndex
-            let open = "<" + tag
-            let close = "</" + tag
-            while let start = lower.range(of: open, range: cursor..<lower.endIndex) {
-                guard start.upperBound < lower.endIndex else { break }
-                let nextChar = lower[start.upperBound]
-                guard nextChar == ">" || nextChar.isWhitespace else { cursor = start.upperBound; continue }
-                guard let openEnd = lower[start.upperBound...].firstIndex(of: ">") else { break }
-                let bodyStart = lower.index(after: openEnd)
-                guard let closeStart = lower.range(of: close, range: bodyStart..<lower.endIndex) else { break }
-                let chunk = lower[bodyStart..<closeStart.lowerBound].prefix(240)
-                let label = normalize(stripTags(String(chunk)))
-                if !label.isEmpty { target.append(label) }
-                cursor = closeStart.upperBound
-            }
-        }
+                // HTML comment <!-- ... -->
+                if matchesBytes(i, commentOpen) {
+                    i += commentOpen.count
+                    while i < count {
+                        if matchesBytes(i, commentClose) {
+                            i += commentClose.count
+                            break
+                        }
+                        i += 1
+                    }
+                    continue
+                }
 
-        private static func findClosingTextEnd(in text: String, from start: String.Index, limit: Int) -> String.Index {
-            var idx = start
-            var steps = 0
-            var depth = 0
-            while idx < text.endIndex && steps < limit {
-                if text[idx] == "<" {
-                    let nextIdx = text.index(after: idx)
-                    if nextIdx < text.endIndex && text[nextIdx] == "/" {
-                        if depth == 0 { return idx }
-                        depth -= 1
-                    } else {
-                        depth += 1
+                // Other declaration / processing instruction (e.g. <!doctype ...>, <?xml ...>)
+                if i + 1 < count, bytes[i + 1] == 0x21 || bytes[i + 1] == 0x3F {
+                    i += 2
+                    while i < count, bytes[i] != 0x3E { i += 1 }
+                    if i < count { i += 1 }
+                    continue
+                }
+
+                // Closing tag </name>
+                if i + 1 < count, bytes[i + 1] == 0x2F {
+                    var j = i + 2
+                    var tagName: [UInt8] = []
+                    while j < count, isNameChar(bytes[j]) {
+                        tagName.append(toLower(bytes[j]))
+                        j += 1
+                    }
+                    while j < count, bytes[j] != 0x3E { j += 1 }
+                    i = j < count ? j + 1 : count
+                    if !captures.isEmpty {
+                        // Pop matching capture(s) from the top.
+                        for idx in captures.indices.reversed() where captures[idx].tag == tagName {
+                            captures[idx].depth -= 1
+                            if captures[idx].depth <= 0 {
+                                let finished = captures.remove(at: idx)
+                                let text = String(decoding: finished.text, as: UTF8.self)
+                                signals.controls.add(text)
+                            }
+                            break
+                        }
+                        appendCaptureText(0x20)
+                    }
+                    continue
+                }
+
+                // Opening tag <name attr=val ...>
+                guard i + 1 < count, isASCIIAlpha(bytes[i + 1]) else {
+                    i += 1
+                    continue
+                }
+                var j = i + 1
+                var tagName: [UInt8] = []
+                while j < count, isNameChar(bytes[j]) {
+                    tagName.append(toLower(bytes[j]))
+                    j += 1
+                }
+
+                var isTabRole = false
+                var isSelfClosing = false
+                var sawTagEnd = false
+
+                // Parse attributes forward strictly once.
+                while j < count {
+                    while j < count, isSpace(bytes[j]) { j += 1 }
+                    guard j < count else { break }
+                    if bytes[j] == 0x3E { // '>'
+                        j += 1
+                        sawTagEnd = true
+                        break
+                    }
+                    if bytes[j] == 0x2F { // '/>'
+                        j += 1
+                        if j < count, bytes[j] == 0x3E {
+                            isSelfClosing = true
+                            j += 1
+                            sawTagEnd = true
+                            break
+                        }
+                        continue
+                    }
+
+                    var attrName: [UInt8] = []
+                    while j < count, isNameChar(bytes[j]) {
+                        attrName.append(toLower(bytes[j]))
+                        j += 1
+                    }
+                    if attrName.isEmpty {
+                        // Malformed character inside tag: advance one byte forward.
+                        j += 1
+                        continue
+                    }
+                    while j < count, isSpace(bytes[j]) { j += 1 }
+                    var attrVal: [UInt8] = []
+                    if j < count, bytes[j] == 0x3D { // '='
+                        j += 1
+                        while j < count, isSpace(bytes[j]) { j += 1 }
+                        if j < count, bytes[j] == 0x22 || bytes[j] == 0x27 {
+                            let quote = bytes[j]
+                            j += 1
+                            while j < count, bytes[j] != quote {
+                                if attrVal.count < maxCaptureBytes { attrVal.append(bytes[j]) }
+                                j += 1
+                            }
+                            if j < count { j += 1 }
+                        } else {
+                            while j < count, !isSpace(bytes[j]), bytes[j] != 0x3E {
+                                if attrVal.count < maxCaptureBytes { attrVal.append(bytes[j]) }
+                                j += 1
+                            }
+                        }
+                    }
+
+                    let key = String(decoding: attrName, as: UTF8.self)
+                    if !attrVal.isEmpty {
+                        let value = String(decoding: attrVal, as: UTF8.self)
+                        switch key {
+                        case "data-surface": signals.dataSurfaces.add(value)
+                        case "data-state": signals.dataStates.add(value)
+                        case "data-mode", "data-theme", "data-appearance", "data-scheme", "data-color-scheme":
+                            signals.dataModes.add(value)
+                        case "role":
+                            if value.trimmingCharacters(in: .whitespaces).lowercased() == "tab" {
+                                isTabRole = true
+                            }
+                        default: break
+                        }
                     }
                 }
-                idx = text.index(after: idx)
-                steps += 1
-            }
-            return idx
-        }
 
-        private static func stripTags(_ text: String) -> String {
-            var out = String.UnicodeScalarView()
-            var insideTag = false
-            for scalar in text.unicodeScalars {
-                if scalar == "<" {
-                    insideTag = true
-                } else if scalar == ">" {
-                    insideTag = false
-                    out.append(" ")
-                } else if !insideTag {
-                    out.append(scalar)
+                i = j
+                guard sawTagEnd else { break }
+
+                if !isSelfClosing {
+                    if tagName == scriptTag || tagName == styleTag {
+                        skippingRawTag = tagName
+                        continue
+                    }
+                    if tagName == buttonTag || isTabRole {
+                        if let existing = captures.lastIndex(where: { $0.tag == tagName }) {
+                            captures[existing].depth += 1
+                        } else {
+                            captures.append(TextCapture(tag: tagName, depth: 1, text: []))
+                        }
+                    } else if !captures.isEmpty {
+                        appendCaptureText(0x20)
+                    }
                 }
             }
-            return String(out)
-        }
-
-        static func normalize(_ raw: String) -> String {
-            let folded = raw.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
-            var out = String.UnicodeScalarView()
-            var lastWasSpace = true
-            for scalar in folded.unicodeScalars {
-                if CharacterSet.alphanumerics.contains(scalar) {
-                    out.append(scalar)
-                    lastWasSpace = false
-                } else if !lastWasSpace {
-                    out.append(" ")
-                    lastWasSpace = true
-                }
-            }
-            if lastWasSpace, !out.isEmpty { out.removeLast() }
-            return String(out)
         }
     }
 }
@@ -567,13 +749,14 @@ enum ArtifactSpecStore {
     }
 
     static func load(for projectID: UUID) -> (spec: ArtifactProjectSpec, source: ArtifactSpecSource) {
-        let kitURL = fileURL(for: projectID)
-        if let data = readBoundedFile(kitURL), let decoded = decodeSpec(data) {
+        let kitDir = ProjectKit.folder(for: projectID)
+        if let data = readRelativeBoundedFile(base: kitDir, components: [fileName]),
+           let decoded = decodeSpec(data) {
             return (decoded, .projectKit)
         }
         if let primary = AereProjects.project(projectID)?.folders.first?.url {
-            let repoURL = primary.appendingPathComponent(repoRelativePath)
-            if let data = readBoundedFile(repoURL), let decoded = decodeSpec(data) {
+            if let data = readRelativeBoundedFile(base: primary, components: [".aere", "artifacts.json"]),
+               let decoded = decodeSpec(data) {
                 return (decoded, .repoFallback)
             }
         }
@@ -585,13 +768,20 @@ enum ArtifactSpecStore {
         return load(for: projectID).spec.spec(for: kind)
     }
 
-    /// Saves `spec` into Project Kit (`artifact-spec.json`). Deletes the file when `spec.isEmpty`.
+    /// Saves `spec` into Project Kit (`artifact-spec.json`). Deletes the override file when `spec.isEmpty`.
+    /// Returns false on write/delete failure so callers never show unsaved state.
     @discardableResult
     static func save(_ spec: ArtifactProjectSpec, for projectID: UUID) -> Bool {
         let url = fileURL(for: projectID)
         let fm = FileManager.default
         if spec.isEmpty {
-            try? fm.removeItem(at: url)
+            do {
+                try fm.removeItem(at: url)
+            } catch let error as NSError where error.domain == NSCocoaErrorDomain && error.code == NSFileNoSuchFileError {
+                // Already absent.
+            } catch {
+                return false
+            }
             bumpRevision(projectID)
             return true
         }
@@ -616,7 +806,7 @@ enum ArtifactSpecStore {
     static func summaryLine(for projectID: UUID?, profileID: UUID) -> String? {
         guard let projectID else { return nil }
         let items = AereArtifacts.list(projectID: projectID, profileID: profileID)
-        let pinnedHandles = items.filter(\.pinned).map(\.handle)
+        let pinnedHandles = items.filter(\.pinned).map { AgentAttentionCaption.singleLine($0.handle, limit: 20) }
         let (projectSpec, _) = load(for: projectID)
         var lines: [String] = []
         if !pinnedHandles.isEmpty {
@@ -628,7 +818,9 @@ enum ArtifactSpecStore {
             for kind in ArtifactSpecKind.allCases {
                 guard let kindSpec = projectSpec[kind] else { continue }
                 var detail = kindSpec.summaryParts
-                if let base = kindSpec.base { detail.insert("base \(base)", at: 0) }
+                if let base = kindSpec.base {
+                    detail.insert("base \(AgentAttentionCaption.singleLine(base, limit: 20))", at: 0)
+                }
                 if kindSpec.mode == .requireOverride { detail.append("require_override") }
                 guard !detail.isEmpty else { continue }
                 specParts.append("\(kind.rawValue): \(detail.joined(separator: ", "))")
@@ -640,16 +832,50 @@ enum ArtifactSpecStore {
         return lines.isEmpty ? nil : lines.joined(separator: "\n")
     }
 
-    /// Safe, bounded read for optional JSON config files (no symlink follow, regular file only, <= 64 KB).
-    nonisolated static func readBoundedFile(_ url: URL, limit: Int = maxFileBytes) -> Data? {
-        let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
-        guard fd >= 0 else { return nil }
-        defer { close(fd) }
-        var info = stat()
-        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size >= 0, info.st_size <= limit else {
+    /// Directory-descriptor anchored, bounded read that rejects symlinks on EVERY path component
+    /// (both intermediate directories like `.aere` and the target file) and rejects hard links or oversized files.
+    nonisolated static func readRelativeBoundedFile(base: URL, components: [String], limit: Int = maxFileBytes) -> Data? {
+        guard !components.isEmpty else { return nil }
+        var currentFD = open(base.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        guard currentFD >= 0 else { return nil }
+        var baseStat = stat()
+        guard fstat(currentFD, &baseStat) == 0, baseStat.st_mode & S_IFMT == S_IFDIR else {
+            close(currentFD)
             return nil
         }
-        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: false)
+
+        for (index, component) in components.enumerated() {
+            guard !component.isEmpty, component != ".", component != "..", !component.contains("/") else {
+                close(currentFD)
+                return nil
+            }
+            let isLast = index == components.count - 1
+            let flags = O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC | (isLast ? 0 : O_DIRECTORY)
+            let nextFD = component.withCString { openat(currentFD, $0, flags) }
+            close(currentFD)
+            guard nextFD >= 0 else { return nil }
+            currentFD = nextFD
+
+            var info = stat()
+            guard fstat(currentFD, &info) == 0 else {
+                close(currentFD)
+                return nil
+            }
+            if isLast {
+                guard info.st_mode & S_IFMT == S_IFREG, info.st_nlink <= 1, info.st_size >= 0, info.st_size <= limit else {
+                    close(currentFD)
+                    return nil
+                }
+            } else {
+                guard info.st_mode & S_IFMT == S_IFDIR else {
+                    close(currentFD)
+                    return nil
+                }
+            }
+        }
+
+        defer { close(currentFD) }
+        let handle = FileHandle(fileDescriptor: currentFD, closeOnDealloc: false)
         var data = Data()
         while data.count <= limit, let chunk = try? handle.read(upToCount: min(16_384, limit + 1 - data.count)), !chunk.isEmpty {
             data.append(chunk)

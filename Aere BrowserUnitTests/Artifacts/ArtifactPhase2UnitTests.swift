@@ -211,6 +211,40 @@ final class ArtifactPhase2UnitTests: AereUnitTestCase {
         // Clearing Project Kit spec falls back to repo file again.
         XCTAssertTrue(ArtifactSpecStore.save(ArtifactProjectSpec(), for: project))
         XCTAssertEqual(ArtifactSpecStore.load(for: project).source, .repoFallback)
+
+        // Malformed Project Kit JSON shapes must NOT suppress a valid repo fallback.
+        let kitURL = ArtifactSpecStore.fileURL(for: project)
+        try FileManager.default.createDirectory(at: kitURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        for badKit in [
+            #"{"bogus":{"surfaces":["X"]}}"#,
+            #"{"design":{"base":"not-a-handle"}}"#,
+            #"{"design":{"mode":"invalid_mode"}}"#,
+            #"{"design":{"surfaces":"Desktop"}}"#,
+        ] {
+            try Data(badKit.utf8).write(to: kitURL)
+            let loaded = ArtifactSpecStore.load(for: project)
+            XCTAssertEqual(loaded.source, .repoFallback, badKit)
+            XCTAssertEqual(loaded.spec[.design]?.base, "a2", badKit)
+        }
+
+        // Valid empty `{}` Project Kit object IS recognized as an explicit Project Kit spec.
+        try Data("{}".utf8).write(to: kitURL)
+        let explicitEmpty = ArtifactSpecStore.load(for: project)
+        XCTAssertEqual(explicitEmpty.source, .projectKit)
+        XCTAssertTrue(explicitEmpty.spec.isEmpty)
+    }
+
+    func testRepoConfigRejectsIntermediateDirectorySymlink() throws {
+        let outside = scratch.appendingPathComponent("outside", isDirectory: true)
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        try Data(#"{"design":{"surfaces":["Escaped"]}}"#.utf8).write(to: outside.appendingPathComponent("artifacts.json"))
+
+        let repo = scratch.appendingPathComponent("repo-symlink", isDirectory: true)
+        try FileManager.default.createDirectory(at: repo, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: repo.appendingPathComponent(".aere"), withDestinationURL: outside)
+        let project = makeProject(folder: repo)
+
+        XCTAssertEqual(ArtifactSpecStore.load(for: project).source, .none)
     }
 
     // MARK: Coverage evaluation
@@ -249,7 +283,7 @@ final class ArtifactPhase2UnitTests: AereUnitTestCase {
         XCTAssertEqual(designCoverage.items(in: "states").filter(\.matched).map(\.name), ["empty", "loading", "error"])
         XCTAssertEqual(designCoverage.items(in: "states").filter { !$0.matched }.map(\.name), ["offline"])
 
-        // Markdown headings for `doc`, ignoring fenced code blocks.
+        // Markdown headings for `doc`, ignoring fenced code blocks and 4-space indented code.
         let markdown = """
         ## Summary
         Some overview text.
@@ -258,13 +292,39 @@ final class ArtifactPhase2UnitTests: AereUnitTestCase {
         ## Fake Heading Inside Code
         ```
 
+            ## Indented Code Heading
+
         ### Trade-offs
         Option A vs B.
         """
-        let docSpec = ArtifactKindSpec(sections: ["Summary", "Trade-offs", "Fake Heading Inside Code", "Open Questions"])
+        let docSpec = ArtifactKindSpec(sections: ["Summary", "Trade-offs", "Fake Heading Inside Code", "Indented Code Heading", "Open Questions"])
         let docCoverage = ArtifactSpecEvaluator.evaluate(docSpec, kind: .doc, files: ["doc.md": Data(markdown.utf8)])
         XCTAssertEqual(docCoverage.items.filter(\.matched).map(\.name), ["Summary", "Trade-offs"])
-        XCTAssertEqual(docCoverage.items.filter { !$0.matched }.map(\.name), ["Fake Heading Inside Code", "Open Questions"])
+        XCTAssertEqual(docCoverage.items.filter { !$0.matched }.map(\.name), ["Fake Heading Inside Code", "Indented Code Heading", "Open Questions"])
+
+        // Comments and <script>/<style> bodies must not cause false-positive HTML surface/state matches.
+        let misleadingHTML = """
+        <html>
+        <head><style>/* data-surface="Ghost" */ button { color: red; }</style></head>
+        <body>
+        <!-- <div data-surface="Commented" data-state="fake-state"></div> -->
+        <script>const html = '<div data-surface="Scripted"></div><button>FakeBtn</button>';</script>
+        <div data-surface="Real"></div>
+        </body>
+        </html>
+        """
+        let strictHTMLSpec = ArtifactKindSpec(surfaces: ["Real", "Ghost", "Commented", "Scripted", "FakeBtn"], states: ["fake-state"])
+        let strictHTMLCoverage = ArtifactSpecEvaluator.evaluate(strictHTMLSpec, kind: .design, files: ["page.html": Data(misleadingHTML.utf8)])
+        XCTAssertEqual(strictHTMLCoverage.items.filter(\.matched).map(\.name), ["Real"])
+
+        // Punctuation-only items are rejected at input and never auto-match.
+        let punctuationSpec = ArtifactKindSpec(surfaces: ["!!!", "---", "Desktop"])
+        XCTAssertEqual(punctuationSpec.surfaces, ["Desktop"])
+
+        // Malformed HTML with many role="tab" markers and no closing '>' finishes quickly (forward-only O(n)).
+        let malformed = String(repeating: "<div role=\"tab\" ", count: 2_000)
+        let malformedCoverage = ArtifactSpecEvaluator.evaluate(ArtifactKindSpec(surfaces: ["Settings"]), kind: .design, files: ["bad.html": Data(malformed.utf8)])
+        XCTAssertEqual(malformedCoverage.matched, 0)
     }
 
     // MARK: Factual vs require_override mode
@@ -292,8 +352,11 @@ final class ArtifactPhase2UnitTests: AereUnitTestCase {
         let blocked = await run("create_artifact", chat, ["title": "Strict RFC", "kind": "doc", "content": "## Summary\nOnly summary."])
         XCTAssertTrue(blocked.isError, blocked.text)
         XCTAssertTrue(blocked.text.contains("require_override"), blocked.text)
-        XCTAssertTrue(blocked.text.contains("Risks"), blocked.text)
         XCTAssertTrue(blocked.text.contains("skip_spec_reason"), blocked.text)
+        let fencedSplit = blocked.text.components(separatedBy: "<untrusted")
+        XCTAssertEqual(fencedSplit.count, 2, "missing spec names must be wrapped inside an untrusted fence")
+        XCTAssertFalse(fencedSplit[0].contains("Risks"), "checklist names must not appear outside the untrusted fence")
+        XCTAssertTrue(fencedSplit[1].contains("Risks"), "missing item must still appear inside the untrusted fence")
         XCTAssertNil(AereArtifacts.artifact(named: "a2", projectID: project, profileID: profile))
 
         // Passing skip_spec_reason saves intentionally and records reason on the version note.
@@ -319,13 +382,46 @@ final class ArtifactPhase2UnitTests: AereUnitTestCase {
 
         let allowedEdit = await run("edit_artifact", chat, [
             "artifact": "a2",
-            "note": "tweak",
+            "note": String(repeating: "very long ordinary note ", count: 8),
             "skip_spec_reason": "still drafting",
             "edits": [["old_text": "Sketch.", "new_text": "Updated."]],
         ])
         XCTAssertFalse(allowedEdit.isError, allowedEdit.text)
         let v2 = try XCTUnwrap(AereArtifacts.version(2, of: saved.id))
-        XCTAssertTrue(v2.note.contains("skipped spec: still drafting"), v2.note)
+        XCTAssertTrue(v2.note.contains("(skipped spec: still drafting)"), v2.note)
+
+        // Unchanged save must NOT claim Override recorded.
+        let unchangedEdit = await run("update_artifact", chat, [
+            "artifact": "a2",
+            "note": "same",
+            "skip_spec_reason": "unused reason",
+            "content": "## Summary\nUpdated.",
+        ])
+        XCTAssertFalse(unchangedEdit.isError, unchangedEdit.text)
+        XCTAssertFalse(unchangedEdit.text.contains("Override recorded"), unchangedEdit.text)
+
+        // Complete save must NOT record or claim an override note.
+        let completeUpdate = await run("update_artifact", chat, [
+            "artifact": "a2",
+            "note": "finished",
+            "skip_spec_reason": "unused reason",
+            "content": "## Summary\nDone.\n## Risks\nNone.",
+        ])
+        XCTAssertFalse(completeUpdate.isError, completeUpdate.text)
+        XCTAssertFalse(completeUpdate.text.contains("Override recorded"), completeUpdate.text)
+        XCTAssertEqual(AereArtifacts.version(3, of: saved.id)?.note, "finished")
+
+        // Factual mode must NOT claim Override recorded on update.
+        ArtifactSpecStore.save(factualSpec, for: project)
+        let factualUpdate = await run("update_artifact", chat, [
+            "artifact": "a2",
+            "note": "factual pass",
+            "skip_spec_reason": "ignored in factual mode",
+            "content": "## Summary\nOnly summary again.",
+        ])
+        XCTAssertFalse(factualUpdate.isError, factualUpdate.text)
+        XCTAssertFalse(factualUpdate.text.contains("Override recorded"), factualUpdate.text)
+        XCTAssertEqual(AereArtifacts.version(4, of: saved.id)?.note, "factual pass")
 
         // Unconfigured project adds zero header in list_artifacts.
         let plainProject = makeProject()
@@ -334,12 +430,61 @@ final class ArtifactPhase2UnitTests: AereUnitTestCase {
         XCTAssertEqual(emptyList.text, "No artifacts yet. Make one with create_artifact.")
     }
 
+    func testCoverageVersionMatchingAndRemotePinCapabilityGuard() async throws {
+        let cov = RemoteArtifactCoverage(kind: "design", matched: 1, total: 2, items: [
+            .init(group: "surfaces", name: "Desktop", matched: true),
+            .init(group: "surfaces", name: "Mobile", matched: false),
+        ], version: 3, stamp: "sha-v3")
+        XCTAssertTrue(cov.matches(version: 3, stamp: "sha-v3", latestVersion: 3))
+        XCTAssertFalse(cov.matches(version: 2, stamp: "sha-v2", latestVersion: 3))
+        XCTAssertFalse(cov.matches(version: 3, stamp: "sha-other", latestVersion: 3))
+
+        // Older host payload without version/stamp matches only latestVersion.
+        let legacyCov = RemoteArtifactCoverage(kind: "design", matched: 1, total: 2, items: [])
+        XCTAssertTrue(legacyCov.matches(version: 3, stamp: nil, latestVersion: 3))
+        XCTAssertFalse(legacyCov.matches(version: 2, stamp: nil, latestVersion: 3))
+
+        // RemoteArtifactStore guards absent pin capability at the transport boundary.
+        let offline = RemoteArtifactStore(machine: UUID(), machineName: "Mini")
+        let refusal = await offline.setPinned(UUID(), true, in: UUID())
+        XCTAssertEqual(refusal, "Update Aere on Mini to pin artifacts.")
+
+        // Remote unpin reconciles against authoritative list even when metadata still holds stale pinned: true.
+        let store = RemoteArtifactStore(machine: UUID(), machineName: "Mini")
+        let project = UUID(), artID = UUID()
+        var currentPinned = false
+        store.itemsOverride = { _ in
+            [RemoteArtifactItem(id: artID, number: 1, title: "Deck", kind: "slides", version: 2,
+                                by: "t1", chat: UUID(), changed: Date(), picture: 0, pinned: currentPinned ? true : nil)]
+        }
+        store.editOverride = { edit, _, _ in
+            if case .pin(let value) = edit { currentPinned = value }
+            return nil
+        }
+        store.fetchOverride = { _, _ in
+            var reply = RemoteArtifact(.here)
+            reply.title = "Deck"
+            reply.kind = "slides"
+            reply.version = 2
+            reply.pinned = true
+            return reply
+        }
+        _ = await store.fetchInfo(artID, in: project, force: true)
+        currentPinned = true
+        XCTAssertTrue(store.artifactModel(artID)?.pinned == true)
+        let unpinErr = await store.setPinned(artID, false, in: project)
+        XCTAssertNil(unpinErr)
+        XCTAssertFalse(store.artifactModel(artID)?.pinned == true)
+    }
+
     // MARK: Context budget verification
 
     func testToolDefinitionsAndSkillStayWithinBudget() throws {
         let names = ArtifactMCPTools.artifactTools + [ArtifactMCPTools.statusTool]
-        let data = try JSONSerialization.data(withJSONObject: names.map(ArtifactMCPTools.definition), options: [.sortedKeys, .withoutEscapingSlashes])
-        XCTAssertLessThanOrEqual(data.count, 3_850, "the six definitions are \(data.count) bytes of JSON")
+        let plainData = try JSONSerialization.data(withJSONObject: names.map { ArtifactMCPTools.definition($0) }, options: [.sortedKeys, .withoutEscapingSlashes])
+        XCTAssertLessThanOrEqual(plainData.count, 3_533, "plain/default artifact defs gained unexpected bytes: \(plainData.count)")
+        let overrideData = try JSONSerialization.data(withJSONObject: names.map { ArtifactMCPTools.definition($0, includeSpecOverride: true) }, options: [.sortedKeys, .withoutEscapingSlashes])
+        XCTAssertLessThanOrEqual(overrideData.count, 3_850, "the six definitions with override are \(overrideData.count) bytes of JSON")
         XCTAssertLessThanOrEqual(ArtifactSkill.text.count, ProjectSkill.maxCharacters)
     }
 }

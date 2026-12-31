@@ -116,7 +116,13 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
     let widthButton = ProjectHeaderTitleButton(identifier: "aere.artifact.width", label: "Page width")
     let coveragePill = ArtifactCoveragePill()
     let captionLabel = ScribbleLabels.body("", size: 12)
-    private var cachedCoverage: (key: String, value: RemoteArtifactCoverage?)?
+    private struct CoverageCacheKey: Equatable {
+        let artifactID: UUID
+        let version: Int
+        let sha256: String
+        let spec: ArtifactKindSpec
+    }
+    private var cachedCoverage: (key: CoverageCacheKey, value: RemoteArtifactCoverage?)?
     private var coverageTask: Task<Void, Never>?
     let backButton = ProjectHeaderTextButton(identifier: "aere.artifact.back", label: "Back to the chat")
     let openInTabButton = ScribbleIconButton(glyph: .expand, identifier: "aere.artifact.openInTab", label: "Open in tab")
@@ -439,7 +445,7 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
             return
         }
         if let remote {
-            coveragePill.show(remote.coverage(for: artifact.id))
+            coveragePill.show(remote.coverage(for: artifact.id, version: shown.version, stamp: shown.sha256))
             return
         }
         guard let projectID = artifact.projectID, let spec = ArtifactSpecStore.spec(for: projectID, kind: artifact.kind), spec.hasChecklist else {
@@ -448,17 +454,17 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
             coveragePill.show(nil)
             return
         }
-        let key = "\(artifact.id)|\(shown.version)|\(shown.sha256)|\(ArtifactSpecStore.revision)"
+        let key = CoverageCacheKey(artifactID: artifact.id, version: shown.version, sha256: shown.sha256, spec: spec)
         if let cachedCoverage, cachedCoverage.key == key {
             coveragePill.show(cachedCoverage.value)
             return
         }
         coverageTask?.cancel()
-        let (id, number, entry, kind, storage) = (artifact.id, shown.version, shown.entry, artifact.kind, AereArtifacts.storage)
+        let (id, number, entry, kind, storage, stamp) = (artifact.id, shown.version, shown.entry, artifact.kind, AereArtifacts.storage, shown.sha256)
         coverageTask = Task { @MainActor [weak self] in
             let evaluated = await Task.detached(priority: .utility) { () -> RemoteArtifactCoverage? in
                 guard let payload = try? ArtifactFiles.payload(of: id, version: number, entry: entry, storage: storage) else { return nil }
-                return ArtifactSpecEvaluator.evaluate(spec, kind: kind, payload: payload).remote
+                return ArtifactSpecEvaluator.evaluate(spec, kind: kind, payload: payload).remote(version: number, stamp: stamp)
             }.value
             guard !Task.isCancelled, let self, self.artifactID == id, self.version == number else { return }
             self.cachedCoverage = (key, evaluated)
@@ -799,15 +805,19 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
         center(versionButton, x: left + titleWidth + 6, width: versionWidth, height: 26)
         if isRenaming { center(renameField, x: left, width: right - left, height: ceil(renameField.fittingSize.height)) }
         var afterVersion = versionButton.frame.maxX + 8
-        let showsCoverage = showsArtifact && !isRenaming && !coveragePill.isHidden
+        let hasMissingCoverage = coveragePill.coverage.map { !$0.isComplete } ?? false
+        let showsCoverage = showsArtifact && !isRenaming && hasMissingCoverage
         if showsCoverage {
             let pillWidth = coveragePill.preferredWidth
             if afterVersion + pillWidth <= right {
+                coveragePill.isHidden = false
                 center(coveragePill, x: afterVersion, width: pillWidth, height: 22)
                 afterVersion += pillWidth + 8
             } else {
                 coveragePill.isHidden = true
             }
+        } else {
+            coveragePill.isHidden = true
         }
         let captionWidth = ceil(captionLabel.fittingSize.width)
         captionLabel.isHidden = !showsArtifact || isRenaming || afterVersion + captionWidth > right

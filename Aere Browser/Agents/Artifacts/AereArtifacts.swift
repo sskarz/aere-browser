@@ -400,9 +400,10 @@ enum AereArtifacts {
     }
 
     /// A new version made by `change` (off the main thread: the files may be large) from the latest one's files, and
-    /// nothing lands in between.
+    /// nothing lands in between. `noteFor` lets callers finalize the saved version note from the merged payload.
     static func edit(_ id: UUID, note: String, title: String? = nil, summary: String? = nil, by maker: ArtifactMaker, into: Int? = nil,
                      check: () async throws -> Void = {},
+                     noteFor: ((ArtifactPayload) -> String)? = nil,
                      change: @escaping @Sendable (ArtifactPayload, AereArtifactVersion) throws -> ArtifactPayload) async throws -> UpdateResult {
         try await serially(id) {
             try await check()
@@ -412,7 +413,8 @@ enum AereArtifacts {
             let payload = try await Task.detached(priority: .userInitiated) {
                 try change(ArtifactFiles.payload(of: id, version: latest.version, entry: latest.entry, storage: storage), latest)
             }.value
-            return try await updateNow(id, payload: payload, note: note, title: title, summary: summary, by: maker, into: into)
+            let effectiveNote = noteFor?(payload) ?? note
+            return try await updateNow(id, payload: payload, note: effectiveNote, title: title, summary: summary, by: maker, into: into)
         }
     }
 

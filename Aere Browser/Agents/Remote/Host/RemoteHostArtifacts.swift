@@ -106,14 +106,14 @@ enum RemoteHostArtifacts {
         }
         out.picture = artifact.thumbnail.flatMap(small)
         out.pinned = artifact.pinned ? true : nil
-        let (number, storage) = (version.version, AereArtifacts.storage)
+        let (number, storage, stamp) = (version.version, AereArtifacts.storage, version.sha256)
         let entry = version.entry, kind = artifact.kind
         let spec = artifact.projectID.flatMap { ArtifactSpecStore.spec(for: $0, kind: kind) }
         out.isAlone = await Task.detached(priority: .userInitiated) { ArtifactFiles.list(id, version: number, storage: storage).count == 1 }.value
         if let spec, spec.hasChecklist {
             out.coverage = await Task.detached(priority: .utility) { () -> RemoteArtifactCoverage? in
                 guard let payload = try? ArtifactFiles.payload(of: id, version: number, entry: entry, storage: storage) else { return nil }
-                return ArtifactSpecEvaluator.evaluate(spec, kind: kind, payload: payload).remote
+                return ArtifactSpecEvaluator.evaluate(spec, kind: kind, payload: payload).remote(version: number, stamp: stamp)
             }.value
         }
         return out

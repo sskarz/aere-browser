@@ -309,10 +309,6 @@
             "description" : "File or folder inside working folder.",
             "type" : "string"
           },
-          "skip_spec_reason" : {
-            "description" : "Override reason for spec.",
-            "type" : "string"
-          },
           "summary" : {
             "type" : "string"
           },
@@ -353,10 +349,6 @@
             "type" : "string"
           },
           "path" : {
-            "type" : "string"
-          },
-          "skip_spec_reason" : {
-            "description" : "Override reason for spec.",
             "type" : "string"
           },
           "summary" : {
@@ -410,10 +402,6 @@
             "type" : "string"
           },
           "note" : {
-            "type" : "string"
-          },
-          "skip_spec_reason" : {
-            "description" : "Override reason for spec.",
             "type" : "string"
           }
         },

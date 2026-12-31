@@ -1271,6 +1271,9 @@ public final class PhoneLink: Identifiable {
     }
     /// Shown at once. Returns why that Mac didn't do it, and it is as before then.
     public func edit(artifact: UUID, of project: UUID, _ edit: RemoteArtifactEdit) async -> String? {
+        if case .pin = edit, !pinsArtifacts {
+            return "Update Aere on \(name) to pin artifacts."
+        }
         var what = edit
         if case .rename(let words) = edit {
             let name = RemoteNames.oneLine(words, limit: 80)

@@ -1378,7 +1378,15 @@ final class RemoteThreadList: FlippedView, NSTextFieldDelegate {
                 let pinned = item.isPinned
                 menu.addAction(pinned ? "Unpin" : "Pin", "aere.menu.remote.artifact.pin") { [weak self] in
                     guard let self else { return }
-                    Task { @MainActor in _ = await store.setPinned(id, !pinned, in: self.remoteProjectID) }
+                    Task { @MainActor in
+                        if let problem = await store.setPinned(id, !pinned, in: self.remoteProjectID) {
+                            let alert = NSAlert()
+                            alert.messageText = pinned ? "Couldn’t Unpin Artifact" : "Couldn’t Pin Artifact"
+                            alert.informativeText = problem
+                            alert.addButton(withTitle: "OK")
+                            if let window = self.window { alert.beginSheetModal(for: window) } else { alert.runModal() }
+                        }
+                    }
                 }
             }
             menu.addAction("Rename\u{2026}", "aere.menu.remote.artifact.rename") { [weak self] in

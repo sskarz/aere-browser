@@ -58,7 +58,16 @@ struct ArtifactScreen: View {
         }
         .overlay(alignment: .topTrailing) {
             if !isGone {
-                let coverage = one.about?.coverage.flatMap { $0.isComplete ? nil : $0 }
+                let shownAbout = about(one)
+                let shownVersion = shownAbout?.version
+                let shownStamp = shownVersion.flatMap { ver in
+                    one.about?.versions?.first(where: { $0.version == ver })?.stamp ?? (ver == one.about?.version ? one.about?.stamp : nil)
+                }
+                let coverage = shownVersion.flatMap { ver in
+                    one.about?.coverage.flatMap { cov in
+                        !cov.isComplete && cov.matches(version: ver, stamp: shownStamp, latestVersion: one.about?.version) ? cov : nil
+                    }
+                }
                 if currentCanvas != nil || coverage != nil {
                     HStack(spacing: 8) {
                         if let coverage {
@@ -255,32 +264,35 @@ struct ArtifactCoverageChecklist: View {
     let coverage: RemoteArtifactCoverage
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(verbatim: "\(coverage.kind.capitalized) spec · \(coverage.matched)/\(coverage.total)")
-                .font(.subheadline.weight(.bold))
-            ForEach([("surfaces", "Surfaces"), ("modes", "Modes"), ("states", "States"), ("sections", "Sections")], id: \.0) { key, title in
-                let groupItems = coverage.items.filter { $0.group == key }
-                if !groupItems.isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(verbatim: title.uppercased())
-                            .font(.caption2.weight(.semibold))
-                            .soft()
-                        ForEach(Array(groupItems.enumerated()), id: \.offset) { _, item in
-                            HStack(spacing: 8) {
-                                Image(systemName: item.matched ? "checkmark.circle.fill" : "circle")
-                                    .font(.caption)
-                                    .foregroundStyle(item.matched ? Color.secondary : Color.accentColor)
-                                Text(verbatim: item.name)
-                                    .font(.subheadline)
-                                    .foregroundStyle(item.matched ? .secondary : .primary)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                Text(verbatim: "\(coverage.kind.capitalized) spec · \(coverage.matched)/\(coverage.total)")
+                    .font(.subheadline.weight(.bold))
+                ForEach([("surfaces", "Surfaces"), ("modes", "Modes"), ("states", "States"), ("sections", "Sections")], id: \.0) { key, title in
+                    let groupItems = coverage.items.filter { $0.group == key }
+                    if !groupItems.isEmpty {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(verbatim: title.uppercased())
+                                .font(.caption2.weight(.semibold))
+                                .soft()
+                            ForEach(Array(groupItems.enumerated()), id: \.offset) { _, item in
+                                HStack(spacing: 8) {
+                                    Image(systemName: item.matched ? "checkmark.circle.fill" : "circle")
+                                        .font(.caption)
+                                        .foregroundStyle(item.matched ? Color.secondary : Color.accentColor)
+                                    Text(verbatim: item.name)
+                                        .font(.subheadline)
+                                        .foregroundStyle(item.matched ? .secondary : .primary)
+                                }
                             }
                         }
                     }
                 }
             }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(16)
-        .frame(minWidth: 230, alignment: .leading)
+        .frame(minWidth: 230, maxHeight: 420, alignment: .leading)
         .presentationCompactAdaptation(.popover)
     }
 }

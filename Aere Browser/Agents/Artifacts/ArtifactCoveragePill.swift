@@ -106,17 +106,19 @@ final class ArtifactCoveragePopoverController: NSViewController {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     override func loadView() {
-        let root = FlippedDrawnView(frame: NSRect(x: 0, y: 0, width: 256, height: 100))
-        root.wantsLayer = true
+        let width: CGFloat = 256
+        let maxHeight: CGFloat = 420
+        let content = FlippedDrawnView(frame: NSRect(x: 0, y: 0, width: width, height: 100))
+        content.wantsLayer = true
         let dark = AereTheme.Swatch.isDark(NSApp.effectiveAppearance)
-        root.layer?.backgroundColor = AereTheme.Swatch.card.cgColor(dark: dark)
+        content.layer?.backgroundColor = AereTheme.Swatch.card.cgColor(dark: dark)
 
         let title = ScribbleLabels.body("\(coverage.kind.capitalized) spec · \(coverage.matched)/\(coverage.total)", size: 13, swatch: .ink, weight: .semibold)
         ScribbleLabels.identify(title, "aere.artifact.coverage.title")
-        root.addSubview(title)
+        content.addSubview(title)
 
         var y: CGFloat = 14
-        title.frame = NSRect(x: 14, y: y, width: 228, height: 18)
+        title.frame = NSRect(x: 14, y: y, width: width - 28, height: 18)
         y += 26
 
         let groups = [("surfaces", "Surfaces"), ("modes", "Modes"), ("states", "States"), ("sections", "Sections")]
@@ -124,8 +126,8 @@ final class ArtifactCoveragePopoverController: NSViewController {
             let groupItems = coverage.items.filter { $0.group == key }
             guard !groupItems.isEmpty else { continue }
             let header = ScribbleLabels.body(heading.uppercased(), size: 10.5, swatch: .inkSecondary, weight: .semibold)
-            header.frame = NSRect(x: 14, y: y, width: 228, height: 14)
-            root.addSubview(header)
+            header.frame = NSRect(x: 14, y: y, width: width - 28, height: 14)
+            content.addSubview(header)
             y += 18
             for item in groupItems {
                 let mark = NSImageView(frame: NSRect(x: 14, y: y + 1, width: 13, height: 13))
@@ -134,15 +136,27 @@ final class ArtifactCoveragePopoverController: NSViewController {
                 mark.imageScaling = .scaleProportionallyDown
                 let rowLabel = ScribbleLabels.body(item.name, size: 12.5, swatch: item.matched ? .inkSecondary : .ink, weight: item.matched ? .regular : .medium)
                 rowLabel.lineBreakMode = .byTruncatingTail
-                rowLabel.frame = NSRect(x: 33, y: y, width: 209, height: 16)
-                root.addSubview(mark)
-                root.addSubview(rowLabel)
+                rowLabel.frame = NSRect(x: 33, y: y, width: width - 47, height: 16)
+                content.addSubview(mark)
+                content.addSubview(rowLabel)
                 y += 20
             }
             y += 8
         }
-        root.frame = NSRect(x: 0, y: 0, width: 256, height: max(60, y + 6))
-        self.view = root
+
+        let contentHeight = max(60, y + 6)
+        content.frame = NSRect(x: 0, y: 0, width: width, height: contentHeight)
+        if contentHeight <= maxHeight {
+            self.view = content
+            return
+        }
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: width, height: maxHeight))
+        scroll.hasVerticalScroller = true
+        scroll.drawsBackground = true
+        scroll.backgroundColor = AereTheme.Swatch.card.resolved(dark: dark)
+        scroll.autohidesScrollers = true
+        scroll.documentView = content
+        self.view = scroll
     }
 
     static func present(_ coverage: RemoteArtifactCoverage, from anchor: NSView) {

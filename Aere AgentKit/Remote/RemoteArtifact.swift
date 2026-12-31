@@ -115,16 +115,34 @@ nonisolated public struct RemoteArtifactCoverage: Codable, Equatable, Sendable {
     public var matched: Int
     public var total: Int
     public var items: [Item]
+    /// Version number this coverage was computed for. Nil from older hosts.
+    public var version: Int?
+    /// Content stamp (SHA-256) of the version this coverage was computed for. Nil from older hosts.
+    public var stamp: String?
 
     public var isComplete: Bool { total == 0 || matched >= total }
     public var missing: [Item] { items.filter { !$0.matched } }
     public var pillText: String { "\(matched)/\(total)" }
 
-    public init(kind: String, matched: Int, total: Int, items: [Item]) {
+    /// True when this coverage corresponds to the requested `version` (and `stamp` when both sides supply one).
+    public func matches(version requestedVersion: Int, stamp requestedStamp: String? = nil, latestVersion: Int? = nil) -> Bool {
+        if let version {
+            guard version == requestedVersion else { return false }
+            if let stamp, let requestedStamp, !stamp.isEmpty, !requestedStamp.isEmpty {
+                return stamp == requestedStamp
+            }
+            return true
+        }
+        return latestVersion.map { $0 == requestedVersion } ?? false
+    }
+
+    public init(kind: String, matched: Int, total: Int, items: [Item], version: Int? = nil, stamp: String? = nil) {
         self.kind = kind
         self.matched = matched
         self.total = total
         self.items = items
+        self.version = version
+        self.stamp = stamp
     }
 }
 

@@ -15,6 +15,7 @@ final class ProjectArtifactSpecSection: FlippedDrawnView {
     private var isReadOnly = false
     private var spec = ArtifactProjectSpec()
     private var source: ArtifactSpecSource = .none
+    private var saveFailed = false
     private var selectedKind: ArtifactSpecKind = .design
 
     private let kindMenu = ScribbleMenuButton.popUp(identifier: "aere.projectSettings.artifacts.kindMenu", title: "Design", label: "Artifact kind")
@@ -60,6 +61,7 @@ final class ProjectArtifactSpecSection: FlippedDrawnView {
     func apply(projectID: UUID?, isReadOnly: Bool) {
         self.projectID = projectID
         self.isReadOnly = isReadOnly
+        saveFailed = false
         if let projectID {
             let loaded = ArtifactSpecStore.load(for: projectID)
             spec = loaded.spec
@@ -84,11 +86,20 @@ final class ProjectArtifactSpecSection: FlippedDrawnView {
 
     private func updateCurrent(_ mutate: (inout ArtifactKindSpec) -> Void) {
         guard let projectID, !isReadOnly else { return }
-        var current = currentSpec
+        var candidate = spec
+        var current = candidate[selectedKind] ?? ArtifactKindSpec()
         mutate(&current)
-        spec[selectedKind] = current
-        ArtifactSpecStore.save(spec, for: projectID)
-        source = spec.isEmpty ? .none : .projectKit
+        candidate[selectedKind] = current
+        guard ArtifactSpecStore.save(candidate, for: projectID) else {
+            saveFailed = true
+            refreshUI()
+            return
+        }
+        saveFailed = false
+        // Reload active state so clearing the last local override immediately reflects any repo fallback.
+        let reloaded = ArtifactSpecStore.load(for: projectID)
+        spec = reloaded.spec
+        source = reloaded.source
         refreshUI()
     }
 
@@ -149,8 +160,16 @@ final class ProjectArtifactSpecSection: FlippedDrawnView {
         overrideToggle.isOn = current.mode == .requireOverride
         overrideToggle.isEnabled = !isReadOnly
 
-        sourceNote.stringValue = source == .repoFallback ? "From \(ArtifactSpecStore.repoRelativePath)" : ""
-        sourceNote.isHidden = source != .repoFallback
+        if saveFailed {
+            sourceNote.stringValue = "Couldn't save spec."
+            sourceNote.isHidden = false
+        } else if source == .repoFallback {
+            sourceNote.stringValue = "From \(ArtifactSpecStore.repoRelativePath)"
+            sourceNote.isHidden = false
+        } else {
+            sourceNote.stringValue = ""
+            sourceNote.isHidden = true
+        }
 
         if selectedKind.usesVisualGroups {
             surfacesEditor.show(current.surfaces, isReadOnly: isReadOnly)
