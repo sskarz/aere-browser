@@ -7,7 +7,7 @@
   const it = canvas, { root, over } = it;
   const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
   const command = (event) => isMac ? event.metaKey : event.ctrlKey;
-  let drag = null, isSpace = false, lastTap = null, spaceFrame = null, gestureActive = false;
+  let drag = null, isSpace = false, lastTap = null, spaceFrame = null, gestureOwner = null;
   const fingers = new Map();
   const pinchedFrames = new Set();
   const MAX_FRAME_CONTACTS = 8, MAX_TOTAL_CONTACTS = 16;
@@ -73,18 +73,18 @@
     notifyPinchFrames();
     updatePinch();
   };
-  const clearFrameFingers = (frameId) => {
-    const prefix = `f:${frameId}:`;
+  const clearFrameFingers = (frameId, releaseAllDrags = false) => {
     let removed = false;
     for (const [key, contact] of [...fingers]) {
       if (contact.frameId === frameId) { fingers.delete(key); removed = true; }
     }
     if (pinchedFrames.delete(frameId)) it.pages.get(frameId)?.page?.setPinch?.(false);
-    if (drag && typeof drag.id === 'string' && drag.id.startsWith(prefix)) setDrag(null);
+    if (drag?.frameId === frameId && (releaseAllDrags || drag.inputKind === 'touch')) setDrag(null);
     else if (removed && drag?.kind === 'pinch') syncPinch();
   };
   it.releaseFrame = (frameId) => {
-    clearFrameFingers(frameId);
+    clearFrameFingers(frameId, true);
+    if (gestureOwner === frameId) gestureOwner = null;
     if (spaceFrame === frameId) { spaceFrame = null; isSpace = false; root.classList.remove('space'); }
   };
 
@@ -339,7 +339,7 @@
   const handleWheel = (deltaX, deltaY, deltaMode, ctrlKey, metaKey, shiftKey, clientX, clientY, pageHeight = root.clientHeight) => {
     const unit = deltaMode === 1 ? 16 : deltaMode === 2 ? pageHeight : 1;
     if (ctrlKey || metaKey) {
-      if (gestureActive && ctrlKey) return;
+      if (gestureOwner !== null && ctrlKey) return;
       return it.zoomAt(Math.exp(-deltaY * unit * (ctrlKey ? 0.01 : 0.002)), clientX, clientY);
     }
     const [dx, dy] = shiftKey && !deltaX ? [deltaY, 0] : [deltaX, deltaY];
@@ -354,9 +354,9 @@
   }, { passive: false });
   // (A Mac's trackpad in WebKit.)
   let scale = 1;
-  root.addEventListener('gesturestart', (event) => { event.preventDefault(); gestureActive = true; scale = 1; });
+  root.addEventListener('gesturestart', (event) => { event.preventDefault(); gestureOwner = 'root'; scale = 1; });
   root.addEventListener('gesturechange', (event) => { event.preventDefault(); if (fingers.size) return; it.zoomAt(event.scale / scale, event.clientX, event.clientY); scale = event.scale; });
-  root.addEventListener('gestureend', (event) => { event.preventDefault(); gestureActive = false; });
+  root.addEventListener('gestureend', (event) => { event.preventDefault(); if (gestureOwner === 'root') gestureOwner = null; });
 
   // MARK: Messages from opaque-origin interactive iframes (pinch/pan/wheel/shortcuts)
 
@@ -375,13 +375,18 @@
     }
     return null;
   };
-  /// Maps a point in iframe-local CSS coordinates using the logical canvas transform (no rAF DOM lag).
-  const logicalFramePoint = (frame, lx, ly) => {
-    const x = clampNum(lx, -100000, 100000), y = clampNum(ly, -100000, 100000);
-    if (x === null || y === null) return null;
+  /// Snapshots the frame's current transform so a local-space gesture never feeds its own pan/zoom back into itself.
+  const captureFrameSnap = (frame) => {
     const b = root.getBoundingClientRect();
-    return [b.left + it.x + (frame.x + x) * it.zoom, b.top + it.y + (frame.y + y) * it.zoom];
+    return { x: it.x, y: it.y, zoom: it.zoom, fx: frame.x, fy: frame.y, left: b.left, top: b.top };
   };
+  const snapPoint = (snap, lx, ly) => {
+    const x = clampNum(lx, -100000, 100000), y = clampNum(ly, -100000, 100000);
+    if (x === null || y === null || !snap) return null;
+    return [snap.left + snap.x + (snap.fx + x) * snap.zoom, snap.top + snap.y + (snap.fy + y) * snap.zoom];
+  };
+  /// Maps a point in iframe-local CSS coordinates using the logical canvas transform (no rAF DOM lag).
+  const logicalFramePoint = (frame, lx, ly) => snapPoint(captureFrameSnap(frame), lx, ly);
   const upsertFrameContact = (frameId, frame, t) => {
     const tid = clampNum(t?.id, -1e9, 1e9);
     if (tid === null || !Number.isInteger(tid)) return null;
@@ -389,29 +394,32 @@
     const sx = clampNum(t?.sx, -100000, 100000), sy = clampNum(t?.sy, -100000, 100000);
     const existing = fingers.get(key);
     if (existing) {
-      if (sx !== null && sy !== null && existing.anchorSX !== null && existing.anchorSY !== null) {
+      if (existing.space === 'screen') {
+        if (sx === null || sy === null) return key;
         existing.x = existing.anchorX + (sx - existing.anchorSX);
         existing.y = existing.anchorY + (sy - existing.anchorSY);
         existing.sx = sx;
         existing.sy = sy;
       } else {
-        const p = logicalFramePoint(frame, t?.x, t?.y);
-        if (!p) return null;
+        const p = snapPoint(existing.snap, t?.x, t?.y);
+        if (!p) return key;
         [existing.x, existing.y] = p;
       }
       return key;
     }
     if (frameContactCount(frameId) >= MAX_FRAME_CONTACTS || fingers.size >= MAX_TOTAL_CONTACTS) return null;
+    const snap = captureFrameSnap(frame);
+    const space = sx !== null && sy !== null ? 'screen' : 'local';
     let anchor = null;
-    if (sx !== null && sy !== null) {
+    if (space === 'screen') {
       const sibling = firstFrameContact(frameId);
-      if (sibling && sibling.sx !== null && sibling.sy !== null) {
+      if (sibling && sibling.space === 'screen' && sibling.sx !== null && sibling.sy !== null) {
         anchor = [sibling.x + (sx - sibling.sx), sibling.y + (sy - sibling.sy)];
       }
     }
-    if (!anchor) anchor = logicalFramePoint(frame, t?.x, t?.y);
+    if (!anchor) anchor = snapPoint(snap, t?.x, t?.y);
     if (!anchor) return null;
-    fingers.set(key, { x: anchor[0], y: anchor[1], sx, sy, anchorX: anchor[0], anchorY: anchor[1], anchorSX: sx, anchorSY: sy, frameId });
+    fingers.set(key, { x: anchor[0], y: anchor[1], sx, sy, anchorX: anchor[0], anchorY: anchor[1], anchorSX: sx, anchorSY: sy, space, snap, frameId });
     return key;
   };
   const reconcileFrameContacts = (frameId, frame, list) => {
@@ -439,8 +447,8 @@
       return handleWheel(dx, dy, mode, !!msg.ctrlKey, !!msg.metaKey, !!msg.shiftKey, p[0], p[1], pageHeight);
     }
     if (msg.type === 'gesture') {
-      if (msg.phase === 'start') { gestureActive = true; return; }
-      if (msg.phase === 'end') { gestureActive = false; return; }
+      if (msg.phase === 'start') { gestureOwner = id; return; }
+      if (msg.phase === 'end') { if (gestureOwner === id) gestureOwner = null; return; }
       if (fingers.size || msg.phase !== 'change') return;
       const p = logicalFramePoint(frame, msg.clientX, msg.clientY);
       const factor = clampNum(msg.factor, 0.2, 5);
@@ -464,17 +472,22 @@
     if (msg.type === 'middle' || msg.type === 'spacedrag') {
       const key = `${prefix}${msg.type}`;
       if (msg.phase === 'down') {
-        const p = logicalFramePoint(frame, msg.x, msg.y);
+        const snap = captureFrameSnap(frame);
+        const p = snapPoint(snap, msg.x, msg.y);
         const sx = clampNum(msg.sx, -100000, 100000), sy = clampNum(msg.sy, -100000, 100000);
         if (!p) return;
-        setDrag({ kind: 'pan', id: key, x: p[0], y: p[1], anchorX: p[0], anchorY: p[1], anchorSX: sx, anchorSY: sy, from: [it.x, it.y], isMoving: true, fromFrame: true });
-      } else if (msg.phase === 'move' && drag?.kind === 'pan' && drag.id === key) {
+        const space = sx !== null && sy !== null ? 'screen' : 'local';
+        setDrag({ kind: 'pan', inputKind: msg.type, frameId: id, id: key, x: p[0], y: p[1], anchorX: p[0], anchorY: p[1], anchorSX: sx, anchorSY: sy, space, snap, from: [it.x, it.y], isMoving: true, fromFrame: true });
+      } else if (msg.phase === 'move' && drag?.kind === 'pan' && drag.inputKind === msg.type && drag.frameId === id && drag.id === key) {
         const sx = clampNum(msg.sx, -100000, 100000), sy = clampNum(msg.sy, -100000, 100000);
-        const p = (sx !== null && sy !== null && drag.anchorSX !== null && drag.anchorSY !== null)
-          ? [drag.anchorX + (sx - drag.anchorSX), drag.anchorY + (sy - drag.anchorSY)]
-          : logicalFramePoint(frame, msg.x, msg.y);
+        let p = null;
+        if (drag.space === 'screen') {
+          if (sx !== null && sy !== null) p = [drag.anchorX + (sx - drag.anchorSX), drag.anchorY + (sy - drag.anchorSY)];
+        } else {
+          p = snapPoint(drag.snap, msg.x, msg.y);
+        }
         if (p) it.setView(drag.from[0] + (p[0] - drag.x), drag.from[1] + (p[1] - drag.y), it.zoom);
-      } else if (msg.phase === 'up' && drag?.id === key) {
+      } else if (msg.phase === 'up' && drag?.inputKind === msg.type && drag.frameId === id && drag.id === key) {
         setDrag(null);
       }
       return;
@@ -493,15 +506,15 @@
         const key = upsertFrameContact(id, frame, { id: msg.id, x: msg.x, y: msg.y, sx: msg.sx, sy: msg.sy });
         reconcileFrameContacts(id, frame, list);
         if (fingers.size >= 2) return syncPinch();
-        if (!key) return;
-        const c = fingers.get(key);
-        setDrag({ kind: 'pan', id: key, x: c.anchorX, y: c.anchorY, from: [it.x, it.y], isMoving: true, fromFrame: true });
+        const c = key ? fingers.get(key) : null;
+        if (!c) return;
+        setDrag({ kind: 'pan', inputKind: 'touch', frameId: id, id: key, x: c.anchorX, y: c.anchorY, from: [it.x, it.y], isMoving: true, fromFrame: true });
         return;
       }
       if (msg.phase === 'move') {
         reconcileFrameContacts(id, frame, list);
         if (fingers.size >= 2 || drag?.kind === 'pinch') return syncPinch();
-        if (drag?.kind === 'pan' && drag.fromFrame && fingers.has(drag.id)) {
+        if (drag?.kind === 'pan' && drag.inputKind === 'touch' && drag.frameId === id && fingers.has(drag.id)) {
           const c = fingers.get(drag.id);
           it.setView(drag.from[0] + (c.x - drag.x), drag.from[1] + (c.y - drag.y), it.zoom);
         }
@@ -515,7 +528,7 @@
         if (list.length) reconcileFrameContacts(id, frame, list);
         else clearFrameFingers(id);
         if (fingers.size >= 2 || drag?.kind === 'pinch') syncPinch();
-        else if (drag?.fromFrame && !fingers.has(drag.id)) setDrag(null);
+        else if (drag?.inputKind === 'touch' && drag.frameId === id && !fingers.has(drag.id)) setDrag(null);
       }
     }
   });
@@ -573,7 +586,7 @@
   addEventListener('blur', () => {
     spaceFrame = null;
     isSpace = false;
-    gestureActive = false;
+    gestureOwner = null;
     root.classList.remove('space');
     for (const [key, contact] of [...fingers]) if (contact.frameId !== null) fingers.delete(key);
     for (const frameId of [...pinchedFrames]) { pinchedFrames.delete(frameId); it.pages.get(frameId)?.page?.setPinch?.(false); }

@@ -258,9 +258,7 @@ const Page = (() => {
         + `const send=(m)=>{m.__aereCanvas=1;m.token=T;try{post(m,'*')}catch{}};`
         + `const CTRL='button,a[href],label,summary,[role="button"],[role="tab"],[role="menuitem"],[role="switch"],[role="checkbox"],[role="radio"],[role="option"],[onclick],[data-act],[data-top-act]';`
         + `const SLIDER='[role="slider"]';`
-        + `const NON_TEXT_INPUT={range:1,checkbox:1,radio:1,button:1,submit:1,reset:1,color:1,file:1,image:1};`
         + `const pathOf=(e)=>{try{const p=e.composedPath&&e.composedPath();if(p&&p.length)return p}catch{}const a=[];for(let n=e.target;n;n=n.parentNode)a.push(n);return a};`
-        + `const isEditable=(e)=>{for(const n of pathOf(e)){if(!n||n.nodeType!==1)continue;const tag=n.localName;if(tag==='textarea'||tag==='select')return true;if(tag==='input'&&!NON_TEXT_INPUT[(n.type||'').toLowerCase()])return true;if(n.isContentEditable)return true}return false};`
         + `const isFieldOrSlider=(e)=>{for(const n of pathOf(e)){if(!n||n.nodeType!==1)continue;const tag=n.localName;if(tag==='input'||tag==='textarea'||tag==='select'||n.isContentEditable)return true;try{if(n.matches&&n.matches(SLIDER))return true}catch{}}return false};`
         + `const isCtrlEvent=(e)=>{for(const n of pathOf(e)){if(!n||n.nodeType!==1)continue;try{if(closest.call(n,CTRL))return true}catch{}}return false};`
         + `const isScrollOv=(v)=>v==='auto'||v==='scroll'||v==='overlay';`
@@ -294,7 +292,7 @@ const Page = (() => {
         + `add('pointermove',(e)=>{if(!e.isTrusted||!dragMode||e.pointerId!==dragId)return;const mask=dragMode==='middle'?4:1;if((e.buttons&mask)===0){endDrag('up');return}if(e.cancelable)prevent.call(e);const m={type:dragMode,phase:'move',x:e.clientX,y:e.clientY};if(isFin(e.screenX)&&isFin(e.screenY)){m.sx=e.screenX;m.sy=e.screenY}send(m)},{capture:true,passive:false});`
         + `const onPtrEnd=(e)=>{if(!dragMode||e.pointerId!==dragId)return;endDrag('up')};`
         + `add('pointerup',onPtrEnd,true);add('pointercancel',onPtrEnd,true);add('lostpointercapture',onPtrEnd,true);`
-        + `add('keydown',(e)=>{if(!e.isTrusted||e.isComposing)return;if((e.metaKey||e.ctrlKey)&&!e.altKey&&(e.key==='='||e.key==='+'||e.key==='-'||e.key==='0')){if(isEditable(e))return;if(e.cancelable)prevent.call(e);send({type:'key',action:'zoom',key:e.key});return}if(e.key===' '&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!isFieldOrSlider(e)&&!isCtrlEvent(e)){if(e.cancelable)prevent.call(e);if(!spaceHeld){spaceHeld=true;send({type:'key',action:'space',down:true})}}},{capture:true,passive:false});`
+        + `add('keydown',(e)=>{if(!e.isTrusted||e.isComposing)return;if((e.metaKey||e.ctrlKey)&&!e.altKey&&(e.key==='='||e.key==='+'||e.key==='-'||e.key==='0')){if(isFieldOrSlider(e))return;if(e.cancelable)prevent.call(e);send({type:'key',action:'zoom',key:e.key});return}if(e.key===' '&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!isFieldOrSlider(e)&&!isCtrlEvent(e)){if(e.cancelable)prevent.call(e);if(!spaceHeld){spaceHeld=true;send({type:'key',action:'space',down:true})}}},{capture:true,passive:false});`
         + `add('keyup',(e)=>{if(e.key===' '&&spaceHeld){spaceHeld=false;send({type:'key',action:'space',down:false})}},true);`
         + `add('blur',()=>{if(dragMode)endDrag('up');if(spaceHeld){spaceHeld=false;send({type:'key',action:'space',down:false})}});`
         + `add('pagehide',()=>{if(dragMode)endDrag('up');spaceHeld=false;single=null;pinching=false;hostPinch=false;suppress=null;send({type:'reset'})});`

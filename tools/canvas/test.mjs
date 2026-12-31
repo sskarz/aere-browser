@@ -1303,6 +1303,66 @@ test('interactive iframe protects editable keys, handles RTL/root overflow, and 
   });
   await lab.settle();
   assert.deepEqual(await lab.js(() => ({ x: canvas.x, y: canvas.y, zoom: canvas.zoom })), viewOnA, 'away frame messages must be ignored');
+
+  // Scoped gesture owner: releasing a frame that started gesture clears ctrl-wheel suppression.
+  await lab.js(() => {
+    const partA = canvas.pages.get('a');
+    window.dispatchEvent(new MessageEvent('message', { origin: 'null', source: partA.page.view.contentWindow, data: { __aereCanvas: 1, token: partA.page.bridgeToken, type: 'gesture', phase: 'start', factor: 1, clientX: 10, clientY: 10 } }));
+  });
+  const zoomSuppressed = await lab.js(() => canvas.zoom);
+  await lab.js(() => {
+    const partA = canvas.pages.get('a');
+    window.dispatchEvent(new MessageEvent('message', { origin: 'null', source: partA.page.view.contentWindow, data: { __aereCanvas: 1, token: partA.page.bridgeToken, type: 'wheel', clientX: 10, clientY: 10, deltaX: 0, deltaY: -60, ctrlKey: true } }));
+  });
+  assert.equal(await lab.js(() => canvas.zoom), zoomSuppressed, 'ctrl-wheel suppressed while frame owns active gesture');
+  await lab.js(() => canvas.releaseFrame('a'));
+  await lab.js(() => {
+    const partA = canvas.pages.get('a');
+    window.dispatchEvent(new MessageEvent('message', { origin: 'null', source: partA.page.view.contentWindow, data: { __aereCanvas: 1, token: partA.page.bridgeToken, type: 'wheel', clientX: 10, clientY: 10, deltaX: 0, deltaY: -60, ctrlKey: true } }));
+  });
+  assert.ok(await lab.js(() => canvas.zoom) > zoomSuppressed, 'releasing frame clears its gesture ownership');
+
+  // Mismatched panstart list must not throw or corrupt drag state.
+  await lab.js(() => {
+    const partA = canvas.pages.get('a');
+    window.dispatchEvent(new MessageEvent('message', { origin: 'null', source: partA.page.view.contentWindow, data: { __aereCanvas: 1, token: partA.page.bridgeToken, type: 'touch', phase: 'panstart', id: 7, x: 50, y: 50, touches: [{ id: 8, x: 60, y: 60 }] } }));
+    window.dispatchEvent(new MessageEvent('message', { origin: 'null', source: partA.page.view.contentWindow, data: { __aereCanvas: 1, token: partA.page.bridgeToken, type: 'touch', phase: 'end', changed: [{ id: 8 }], touches: [] } }));
+  });
+
+  // Unrelated touch end must NOT cancel an active middle-drag pan on the same frame.
+  const xBeforeMid = await lab.js(() => canvas.x), zoomA = await lab.js(() => canvas.zoom);
+  await lab.js(() => {
+    const partA = canvas.pages.get('a');
+    const win = partA.page.view.contentWindow, token = partA.page.bridgeToken;
+    window.dispatchEvent(new MessageEvent('message', { origin: 'null', source: win, data: { __aereCanvas: 1, token, type: 'middle', phase: 'down', x: 100, y: 100 } }));
+    window.dispatchEvent(new MessageEvent('message', { origin: 'null', source: win, data: { __aereCanvas: 1, token, type: 'touch', phase: 'end', changed: [{ id: 99 }], touches: [] } }));
+    window.dispatchEvent(new MessageEvent('message', { origin: 'null', source: win, data: { __aereCanvas: 1, token, type: 'middle', phase: 'move', x: 150, y: 100 } }));
+    window.dispatchEvent(new MessageEvent('message', { origin: 'null', source: win, data: { __aereCanvas: 1, token, type: 'middle', phase: 'up' } }));
+  });
+  near(await lab.js(() => canvas.x), xBeforeMid + 50 * zoomA, 2, 'middle drag survives unrelated touch end and uses immutable snap');
+
+  // Local-space touch fallback (without sx/sy) stays locked to its immutable start snapshot across pan steps.
+  const xBeforeLocal = await lab.js(() => canvas.x), zoomLocal = await lab.js(() => canvas.zoom);
+  await lab.js(() => {
+    const partA = canvas.pages.get('a');
+    const win = partA.page.view.contentWindow, token = partA.page.bridgeToken;
+    window.dispatchEvent(new MessageEvent('message', { origin: 'null', source: win, data: { __aereCanvas: 1, token, type: 'touch', phase: 'panstart', id: 5, x: 100, y: 100, touches: [{ id: 5, x: 100, y: 100 }] } }));
+    window.dispatchEvent(new MessageEvent('message', { origin: 'null', source: win, data: { __aereCanvas: 1, token, type: 'touch', phase: 'move', touches: [{ id: 5, x: 140, y: 100 }] } }));
+    window.dispatchEvent(new MessageEvent('message', { origin: 'null', source: win, data: { __aereCanvas: 1, token, type: 'touch', phase: 'move', touches: [{ id: 5, x: 180, y: 100 }] } }));
+    window.dispatchEvent(new MessageEvent('message', { origin: 'null', source: win, data: { __aereCanvas: 1, token, type: 'touch', phase: 'end', changed: [{ id: 5 }], touches: [] } }));
+  });
+  near(await lab.js(() => canvas.x), xBeforeLocal + 80 * zoomLocal, 2, 'local-space pan uses immutable snapshot without feedback drift');
+
+  // Focused input of ANY type (e.g. checkbox) keeps Ctrl/Cmd zoom shortcuts (start non-fitted so Control+0 would differ).
+  await lab.js((design) => aereCanvas.load({ files: { 'board.html': '<!doctype html><body><input id="chk" type="checkbox"></body>' }, design, mode: 'interact' }), interactiveDesign);
+  await lab.page.waitForFunction(() => document.querySelector('.art iframe')?.dataset.aereLoaded === '1');
+  await lab.js(() => aereCanvas.zoom(1.5));
+  await lab.settle();
+  const zoomBeforeChk = await lab.js(() => canvas.zoom);
+  await lab.page.frameLocator('.art iframe').locator('#chk').focus();
+  await lab.page.keyboard.press('Control+0');
+  await lab.settle();
+  near(await lab.js(() => canvas.zoom), zoomBeforeChk, 0.001, 'checkbox focus keeps zoom shortcut');
 }, { plain: true, state: { files: { 'board.html': interactiveHTML }, design: interactiveDesign, mode: 'interact' } });
 
 // MARK: Running them
