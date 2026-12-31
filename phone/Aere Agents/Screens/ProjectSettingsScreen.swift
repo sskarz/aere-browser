@@ -39,6 +39,8 @@ struct ProjectSettingsScreen: View {
     @State private var pendingModelRequests: [String: Int] = [:]
     /// Monotonic counter for independent `look()` reads so they cannot overwrite active writes.
     @State private var lookGeneration = 0
+    /// Monotonic counter incremented on every model/effort/reset write so recovery fetches never apply stale snapshots.
+    @State private var writeGeneration = 0
     /// Monotonic counter uniquely identifying each model write.
     @State private var modelWriteID = 0
     @State private var asksForNewChat = false
@@ -343,10 +345,45 @@ struct ProjectSettingsScreen: View {
         )
     }
 
+    private func settleWrite(resetProblem: String? = nil, isReset: Bool = false) async {
+        // Only the last active write owns reconciliation; while it fetches, `going` stays >= 1 so any overlapping
+        // write bumps `writeGeneration`, decrements `going`, and lets this loop re-fetch a snapshot taken after it.
+        guard going == 1 else {
+            going -= 1
+            if isReset, resetProblem != nil { customizesModels = true }
+            return
+        }
+        while true {
+            let startedAt = writeGeneration
+            let now = await link.settings(of: project)
+            if startedAt != writeGeneration {
+                // If the newer write already finished its RPC while we fetched, loop once to re-fetch after it.
+                // If it is still in flight, hand reconciliation ownership to it without spinning.
+                if going == 1, pendingModelRequests.isEmpty { continue }
+                going -= 1
+                if isReset, resetProblem != nil { customizesModels = true }
+                return
+            }
+            going -= 1
+            if going == 0, pendingModelRequests.isEmpty {
+                let reconciled = now ?? link.setups[project]
+                if let reconciled { take(reconciled) }
+                if isReset {
+                    let stillCustom = reconciled.map { ProjectModelCards.from(settings: $0, agents: link.agents ?? []).isCustomized } ?? false
+                    customizesModels = resetProblem != nil || stillCustom
+                }
+            } else if isReset, resetProblem != nil {
+                customizesModels = true
+            }
+            return
+        }
+    }
+
     private func resetModels(of settings: RemoteProjectSettings) {
         openedModel = nil
         openedEffort = nil
         lookGeneration += 1
+        writeGeneration += 1
         going += 1
         Task {
             var resetProblem: String?
@@ -374,16 +411,7 @@ struct ProjectSettingsScreen: View {
                 }
             }
             if let resetProblem { app.editProblem = resetProblem }
-            let now = going == 1 ? await link.settings(of: project) : nil
-            going -= 1
-            if going == 0, pendingModelRequests.isEmpty {
-                let reconciled = now ?? link.setups[project]
-                if let reconciled { take(reconciled) }
-                let stillCustom = reconciled.map { ProjectModelCards.from(settings: $0, agents: link.agents ?? []).isCustomized } ?? false
-                customizesModels = resetProblem != nil || stillCustom
-            } else if resetProblem != nil {
-                customizesModels = true
-            }
+            await settleWrite(resetProblem: resetProblem, isReset: true)
         }
     }
 
@@ -396,16 +424,13 @@ struct ProjectSettingsScreen: View {
             settings?.modelEfforts?[optionID] = effort
         }
         lookGeneration += 1
+        writeGeneration += 1
         going += 1
         Task {
             if let problem = await link.pick(effort: value, for: optionID, model: model, in: project) {
                 app.editProblem = problem
             }
-            let now = going == 1 ? await link.settings(of: project) : nil
-            going -= 1
-            if going == 0, pendingModelRequests.isEmpty, let reconciled = now ?? link.setups[project] {
-                take(reconciled)
-            }
+            await settleWrite()
         }
     }
 
@@ -428,6 +453,7 @@ struct ProjectSettingsScreen: View {
         let used = link.project(project)?.threadAgent
         guard value != option.value || used != nil && option.id.hasPrefix("thread.") && option.id != "thread.\(used ?? "")" else { return }
         lookGeneration += 1
+        writeGeneration += 1
         modelWriteID += 1
         let myWriteID = modelWriteID
         pendingModelRequests[option.id] = myWriteID
@@ -444,12 +470,7 @@ struct ProjectSettingsScreen: View {
             if pendingModelRequests[option.id] == myWriteID {
                 pendingModelRequests.removeValue(forKey: option.id)
             }
-            // Reconcile once the last pending write settles (never dropped by an overlapping `look()`).
-            let now = going == 1 && pendingModelRequests.isEmpty ? await link.settings(of: project) : nil
-            going -= 1
-            if going == 0, pendingModelRequests.isEmpty, let reconciled = now ?? link.setups[project] {
-                take(reconciled)
-            }
+            await settleWrite()
         }
     }
 }

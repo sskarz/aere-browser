@@ -109,7 +109,16 @@ nonisolated public struct ProjectModelCards: Equatable, Sendable {
                         let before = trimmed.index(before: index)
                         guard trimmed[before].isWhitespace else { return trimmed }
                         let head = String(trimmed[..<before]).trimmingCharacters(in: .whitespaces)
-                        return head.isEmpty ? trimmed : head
+                        guard !head.isEmpty else { return trimmed }
+                        var prefixOpen = 0
+                        for prefixChar in head {
+                            if prefixChar == "(" { prefixOpen += 1 }
+                            else if prefixChar == ")" {
+                                prefixOpen -= 1
+                                if prefixOpen < 0 { return trimmed }
+                            }
+                        }
+                        return prefixOpen == 0 ? head : trimmed
                     }
                 }
             }
