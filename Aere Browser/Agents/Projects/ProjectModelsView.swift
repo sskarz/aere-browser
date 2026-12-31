@@ -273,7 +273,7 @@ final class ProjectModelsView: FlippedView, SettingsRowStack {
                 details[index].stringValue = ""
                 continue
             }
-            roleLogos[index].logo = model.agentKind.map { AereAgent(kind: $0).logo }
+            roleLogos[index].logo = model.agentKind.flatMap { AereAgent(kind: $0).logo }
             goBadges[index].isHidden = !model.isGo
             buttons[index].title = model.value
             buttons[index].isEnabled = !isReadOnly

@@ -304,8 +304,10 @@ nonisolated public struct ProjectModelCards: Equatable, Sendable {
             guard !supported.isEmpty else { return nil }
             return (effortOption?.name ?? "Reasoning", supported)
         }
-        guard resolved == modelOption.value, let effortOption, !effortOption.offered.isEmpty else { return nil }
-        return (effortOption.name, effortOption.offered.map {
+        guard resolved == modelOption.value, let effortOption else { return nil }
+        let offered = offeredChoices(of: effortOption)
+        guard !offered.isEmpty else { return nil }
+        return (effortOption.name, offered.map {
             AgentModelEffort(value: $0.value, name: $0.name, description: $0.line)
         })
     }
@@ -317,13 +319,14 @@ nonisolated public struct ProjectModelCards: Equatable, Sendable {
                                   defaults: RemoteAgentSettings.ProjectDefaults) -> GlobalRoleInfo {
         let slot = "\(role).\(agent.kind)"
         let modelOption = agent.options.first { $0.kind == "model" }
+        let modelChoices = modelOption.map(offeredChoices(of:)) ?? []
         let picked = defaults.model(for: role, agent: agent.kind)
-        let validPickedChoice = picked.flatMap { value in modelOption?.offered.first { $0.value == value } }
+        let validPickedChoice = picked.flatMap { value in modelChoices.first { $0.value == value } }
 
         // Modern host supplies exact per-role resolved model ID and matching effort option.
         if let resolvedModels = defaults.resolvedModels {
             let resolvedModel = resolvedModels[slot].flatMap { $0.isEmpty ? nil : $0 }
-            let resolvedChoice = resolvedModel.flatMap { value in modelOption?.offered.first { $0.value == value } }
+            let resolvedChoice = resolvedModel.flatMap { value in modelChoices.first { $0.value == value } }
             let display: DisplayModel
             if let picked, let validPickedChoice {
                 display = DisplayModel.parse(value: picked, choice: validPickedChoice)
@@ -409,6 +412,10 @@ nonisolated public struct ProjectModelCards: Equatable, Sendable {
             }
         }
         return kind.prefix(1).uppercased() + kind.dropFirst()
+    }
+
+    private static func offeredChoices(of option: RemoteOption) -> [RemoteOption.Choice] {
+        option.choices.filter { $0.onlyThere != true || $0.value == option.value }
     }
 
     private static func splitSlot(_ id: String) -> (role: String, kind: String)? {

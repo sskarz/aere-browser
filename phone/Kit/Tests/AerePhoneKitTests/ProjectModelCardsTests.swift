@@ -8,6 +8,7 @@
 //
 
 import AereAgentKit
+import AereAlertKit
 @testable import AerePhoneKit
 import Foundation
 import XCTest
