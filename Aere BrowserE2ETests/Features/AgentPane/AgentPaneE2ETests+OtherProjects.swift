@@ -512,7 +512,7 @@ extension AgentPaneE2ETests {
         let browser = try await paneCoordinator(controller, space.id, message: "Go")
         let mine = try projectMCP(browser), theirs = try projectMCP(site)
         ProjectMessageGuard.perMinute = 100
-        XCTAssertGreaterThan(ProjectMessageGuard.maxAcross, ProjectMessageGuard.maxExchanges, "projects can get something done together")
+        XCTAssertGreaterThan(ProjectMessageGuard.maxAcross, ProjectLoopFuse.maxPairBounces, "projects can get something done together")
         ProjectMessageGuard.maxAcross = 6
         for n in 1...3 {
             let ask = await projectCall(mine, "message_thread", ["project": "Website", "text": "question \(n)"])

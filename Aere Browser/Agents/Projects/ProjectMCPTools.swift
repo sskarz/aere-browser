@@ -884,7 +884,6 @@ enum ProjectMCPTools {
         }
         // Before its chip is made (that waits for this turn of the main actor); no title: its first message names it.
         if let title { thread.rename(title) }
-        if let coordinator { ProjectMessageGuard.threadStarted(thread.projectKey, by: coordinator, in: space) }
         AgentPaneLog.notice("thread \(id) started (\(kind.rawValue), by \(coordinator == nil ? "the person" : "the coordinator"))")
         let where_ = place.mode == .ownCopy ? "its own copy of the project"
             : place.mode == .workbench ? "its own workbench, with an entry for each of the project's folders"
@@ -1076,9 +1075,11 @@ enum ProjectMCPTools {
         // (Review) The limits first: a message they stop wakes nothing.
         switch ProjectMessageGuard.check(from: sender, to: found.key, text: counted, project: space) {
         case .duplicate: return text("Dropped: you just sent \(label) the same message.")
+        case .tripped(let reason):
+            ProjectInbox.noteMessageFuseTripped(reason, in: space)
+            return error(reason.messageRefusal)
         case .stopped:
-            return error("\(ProjectMessageGuard.exchanges(in: space)) messages have gone between agents since the person last wrote, so no more "
-                         + "until they do. Use report to tell them where things stand.")
+            return error("Messages between these agents are paused until the person writes. Use report to tell them where things stand.")
         case .tooMany(let why): return error("Not sent: \(why). Wait a minute, or put it all in one message.")
         case .ok: break
         }
@@ -1146,9 +1147,11 @@ enum ProjectMCPTools {
         let label = ProjectSpaces.threadID(of: thread) ?? "?"
         switch ProjectMessageGuard.check(from: thread, to: coordinator.projectKey, text: question, project: space) {
         case .duplicate: return text("Dropped: you just asked the coordinator that.")
+        case .tripped(let reason):
+            ProjectInbox.noteMessageFuseTripped(reason, in: space)
+            return error(reason.messageRefusal)
         case .stopped:
-            return error("\(ProjectMessageGuard.exchanges(in: space)) messages have gone between agents since the person last wrote, so no more "
-                         + "until they do. Use report to ask the person.")
+            return error("Messages between these agents are paused until the person writes. Use report to ask the person.")
         case .tooMany(let why): return error("Not sent: \(why). Wait a minute.")
         case .ok: break
         }

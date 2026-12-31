@@ -15,9 +15,9 @@
 //  - **Short notes for the coordinator agent.** When a thread reports or ends, the coordinator agent gets one compact
 //    line (thread, what happened, a few hundred characters of outcome, whether it waits for the person), once that thread's
 //    turn is over and the others at work are done (`holdTime`). Waiting lines go as one message, and only while the
-//    coordinator is idle; never a transcript (it reads a thread with read_thread when it wants more). The person can switch this off per project. After `maxNotesWithoutPerson`
-//    notes with nothing from the person (or two for each thread they were about, when that is more), more wait until the
-//    person writes (no agent loops through notes).
+//    coordinator is idle; never a transcript (it reads a thread with read_thread when it wants more). Healthy multi-thread
+//    and overnight work runs without an arbitrary session cap; a deterministic stuck-loop / flood fuse (`ProjectLoopFuse`)
+//    pauses deliveries and notifies the person on Mac and iPhone only on rapid bounces, consecutive identical loops, or bursts.
 //  - **Away mode.** While Aere is in the background, routine events are collected and one "While you were away" card,
 //    one line on what the threads worked on (`AwaySummary`), goes into each project's coordinator chat on return; one
 //    summary notification goes out when a project's threads have all stopped working. A thread's question (permission
@@ -41,9 +41,6 @@ enum ProjectInbox {
     /// first. Reports, failures and questions go only past `maxReportNotes`.
     nonisolated static let maxNotes = 40
     nonisolated static let maxReportNotes = 400
-    /// Notes delivered to the coordinator with nothing from the person in between, before more wait for the person: this many,
-    /// or two for each thread that had something to say (`ProjectMessageGuard.allowance`).
-    static var maxNotesWithoutPerson = 6
     /// How long after a note came the inbox first looks whether it can go (`holdTime`).
     static var batchDelay: Duration = testHost ? .seconds(3600) : .seconds(1)
     /// (2026-12-29) A note waits for what else its own thread has to say, at most this long: the end of its turn (one asked to
@@ -63,9 +60,6 @@ enum ProjectInbox {
     /// 2 min. A finished thread is heard of soon also while others work, for a few more turns.)
     /// A note that needs the person (a thread waiting on them, or failed) doesn't wait for them (`urgentQuiet`).
     static var maxHold: TimeInterval = 20
-    /// Threads that work side by side and finish this close together count once towards `maxNotesWithoutPerson`, as when
-    /// their notes still went as one message.
-    static let sameRound: TimeInterval = 120
     /// (2026-12-29, "one message when the work is done") The person hears from the coordinator once the project's threads are
     /// done, or of what is done so far when that takes longer than this. Meanwhile what it writes is folded (`tellNow`).
     static var tellAfter: TimeInterval = 600
@@ -93,15 +87,22 @@ enum ProjectInbox {
         var isUrgent: Bool = false
         var isProblem: Bool = false
         var at: Date? = nil
+        var outcome: String? = nil
+    }
+
+    /// Per-project stuck-loop / flood fuse state (`ProjectLoopFuse`).
+    private struct ProjectFuseState {
+        var tripped: ProjectLoopFuse.Reason?
+        var deliveries: [Date] = []
+        var threadUpdates: [UUID: [Date]] = [:]
+        var threadStreaks: [UUID: (normalized: String, count: Int)] = [:]
     }
 
     private static var noteEntries: [UUID: [NoteEntry]] = [:]
-    private static var notesSincePerson: [UUID: Int] = [:]
-    /// The threads the notes since then were about.
-    private static var heardOf: [UUID: Set<UUID>] = [:]
-    /// The newest counted notes, and the threads that were at work beside them: what those say within `sameRound` isn't
-    /// counted again.
-    private static var rounds: [UUID: (since: Date, stillAtWork: Set<UUID>)] = [:]
+    private static var fuseState: [UUID: ProjectFuseState] = [:]
+    private static var saidFuseTripped: Set<UUID> = []
+    private static var saidMessageFuseTripped: [UUID: Set<ProjectLoopFuse.Reason>] = [:]
+    private static var loopNoteIDs: [UUID: Set<String>] = [:]
     private static var deliveries: [UUID: Task<Void, Never>] = [:]
     private static var deadlines: [UUID: ContinuousClock.Instant] = [:]
     /// When the oldest waiting note came, and whether a waiting note needs the person (`maxHold`). Not saved: notes
@@ -333,12 +334,12 @@ enum ProjectInbox {
     /// One short line about `thread` for the coordinator agent (sent with others that land close together).
     /// `isBranch`: what a check of its branch found; only the newest of a thread's counts. `isProblem`: it failed or is stuck.
     static func tellCoordinator(about thread: AgentPaneChat, what: String, text: String, isBranch: Bool = false, isProblem: Bool = false,
-                                reportID: UUID? = nil) {
+                                reportID: UUID? = nil, now: Date = Date()) {
         guard let project = thread.projectSpaceID, !thread.isCoordinator else { return }
         let waits = thread.needsAnswer
+        let outcome = AgentAttentionCaption.singleLine(text, limit: noteCharacters)
         let line = noteLine(thread: ProjectCoordinator.threadLabel(thread), agent: thread.choice.displayName, what: what,
                             waits: waits, outcome: text, origin: thread.threadOrigin)
-        let now = Date()
         let isProblem = isProblem || what == "failed"
         let entry = NoteEntry(
             text: line,
@@ -347,7 +348,8 @@ enum ProjectInbox {
             isFromThread: !isBranch,
             isUrgent: waits || isProblem,
             isProblem: isProblem,
-            at: now
+            at: now,
+            outcome: isBranch ? nil : outcome
         )
         var list = noteEntries[project] ?? []
         if isBranch {
@@ -359,7 +361,6 @@ enum ProjectInbox {
         noteEntries[project] = shortenedEntries(list)
         if heldSince[project] == nil { heldSince[project] = now }
         if heldFrom[project]?[thread.projectKey] == nil { heldFrom[project, default: [:]][thread.projectKey] = now }
-        heardOf[project, default: []].insert(thread.projectKey)
         if !isBranch { heardThemselves[project, default: []].insert(thread.projectKey) }
         if waits || isProblem { urgent[project] = (urgent[project]?.first ?? now, now) }
         if isProblem {
@@ -477,16 +478,8 @@ enum ProjectInbox {
     /// The same, also while it is stopped on the person's answer: more is to come from it.
     private static func isUnfinished(_ thread: AgentPaneChat) -> Bool { works(thread) || thread.phase == .starting && thread.hasMessageWaiting }
 
-    /// Whether the waiting notes are only about threads that were at work when the newest counted ones went, a moment ago:
-    /// nothing the coordinator did since then made them (no loop).
-    private static func isSameRound(_ project: UUID) -> Bool {
-        guard let round = rounds[project], Date().timeIntervalSince(round.since) < sameRound,
-              let about = heardThemselves[project], !about.isEmpty else { return false }
-        return round.stillAtWork.isSuperset(of: about)
-    }
-
-    /// Notes that went since the person wrote, as counted (tests).
-    static func countedNotes(in project: UUID) -> Int { notesSincePerson[project] ?? 0 }
+    /// Tripped fuse reason for `project`, if automatic deliveries are currently paused.
+    static func trippedFuse(in project: UUID) -> ProjectLoopFuse.Reason? { fuseState[project]?.tripped }
 
     /// Notes waiting for the project's coordinator (tests).
     static func waitingNotes(in project: UUID) -> [String] { noteEntries[project]?.map(\.text) ?? [] }
@@ -583,36 +576,133 @@ enum ProjectInbox {
     }
 
     /// Sends the waiting notes as one message when the coordinator is idle (else they wait for its turn to end).
+    /// Returns false when held (busy coordinator or tripped loop/flood fuse).
     @discardableResult
-    static func deliverNotes(_ project: UUID) -> Bool {
+    static func deliverNotes(_ project: UUID, now: Date = Date()) -> Bool {
         let (goEntries, heldEntries) = sortedNoteEntries(project)
         let lines = goEntries.map(\.text)
         guard !lines.isEmpty,
               let coordinator = liveCoordinator(in: project),
               coordinator.phase == .ready || coordinator.phase == .resting,
               coordinator.queuedMessages.isEmpty, !coordinator.needsAnswer else { return false }
-        let goesWithTheLast = isSameRound(project)
-        guard goesWithTheLast || (notesSincePerson[project] ?? 0) < ProjectMessageGuard.allowance(maxNotesWithoutPerson, for: heardOf[project] ?? [], in: project) else {
-            if saidTheyWait.insert(project).inserted { coordinator.say(theyWait) }
-            awayDigestIfQuiet(project)
+        if let reason = checkAndRecordDelivery(goEntries, in: project, now: now) {
+            tripFuse(reason, in: project, coordinator: coordinator)
             return false
         }
         guard tell(coordinator, lines, in: project) else { return false }
-        let waited = heldSince[project].map { Date().timeIntervalSince($0) } ?? 0
+        let waited = heldSince[project].map { now.timeIntervalSince($0) } ?? 0
         noteEntries[project] = heldEntries.isEmpty ? nil : heldEntries
-        let about = heardThemselves[project] ?? []
         noNotesWait(project)
-        if goesWithTheLast {
-            // (Each only once: what it says next may be about what the coordinator told it.)
-            rounds[project]?.stillAtWork.subtract(about)
-        } else {
-            notesSincePerson[project, default: 0] += 1
-            let atWork = Set(ProjectSpaces.threads(in: project).filter(isAtWork).map(\.projectKey))
-            rounds[project] = (Date(), atWork.subtracting(about))
-        }
         saveSoon(project)
         AgentPaneLog.notice("told the coordinator about \(lines.count) thread update(s), \(Int(waited.rounded())) s after the first")
         return true
+    }
+
+    /// Evaluates the stuck-loop / flood fuse for a batch about to be delivered. Commits updated rolling
+    /// windows and streaks only when allowed; sets `fuseState[project].tripped` and returns the reason when tripped.
+    static func checkAndRecordDelivery(_ entries: [NoteEntry], in project: UUID, now: Date = Date()) -> ProjectLoopFuse.Reason? {
+        var state = fuseState[project] ?? ProjectFuseState()
+        if let already = state.tripped { return already }
+
+        // 1. Project-wide burst flood check (1 delivery per batch, never penalizing parallel threads that batch together).
+        let recentDeliveries = state.deliveries.filter { now.timeIntervalSince($0) < ProjectLoopFuse.burstWindow }
+        if recentDeliveries.count + 1 >= ProjectLoopFuse.maxDeliveriesInBurst {
+            let reason = ProjectLoopFuse.Reason.burstFlood(count: recentDeliveries.count + 1, windowSeconds: Int(ProjectLoopFuse.burstWindow))
+            state.deliveries = recentDeliveries
+            state.tripped = reason
+            fuseState[project] = state
+            return reason
+        }
+        state.deliveries = recentDeliveries + [now]
+
+        // 2. Per-thread rapid bounce & consecutive identical outcome checks (only thread-originated entries).
+        for entry in entries where entry.isFromThread {
+            guard let key = entry.threadKey else { continue }
+            let label = threadLabel(for: key, fallbackLine: entry.text)
+            let stamp = entry.at ?? now
+            let recentUpdates = (state.threadUpdates[key] ?? []).filter { now.timeIntervalSince($0) < ProjectLoopFuse.pairWindow } + [stamp]
+            if recentUpdates.count >= ProjectLoopFuse.maxPairBounces {
+                let reason = ProjectLoopFuse.Reason.rapidThreadBounce(label: label, count: recentUpdates.count, windowSeconds: Int(ProjectLoopFuse.pairWindow))
+                state.tripped = reason
+                fuseState[project] = state
+                return reason
+            }
+            state.threadUpdates[key] = recentUpdates
+
+            let rawOutcome = entry.outcome ?? legacyOutcome(from: entry.text)
+            let normalized = ProjectLoopFuse.normalize(rawOutcome)
+            let streakCount: Int
+            if let existing = state.threadStreaks[key], existing.normalized == normalized {
+                streakCount = existing.count + 1
+            } else {
+                streakCount = 1
+            }
+            if streakCount >= ProjectLoopFuse.maxRepeatedOutcomes {
+                let reason = ProjectLoopFuse.Reason.repeatedOutcome(label: label, count: streakCount)
+                state.tripped = reason
+                fuseState[project] = state
+                return reason
+            }
+            state.threadStreaks[key] = (normalized, streakCount)
+        }
+
+        fuseState[project] = state
+        return nil
+    }
+
+    private static func threadLabel(for key: UUID, fallbackLine: String) -> String {
+        if let chat = ProjectSpaces.allChats.first(where: { $0.projectKey == key }) {
+            return ProjectCoordinator.threadLabel(chat)
+        }
+        if fallbackLine.hasPrefix("- "), let close = fallbackLine.range(of: " (") {
+            return String(fallbackLine[fallbackLine.index(fallbackLine.startIndex, offsetBy: 2)..<close.lowerBound])
+        }
+        return "A thread"
+    }
+
+    private static func legacyOutcome(from line: String) -> String {
+        guard let range = line.range(of: " Outcome: ", options: .backwards) else { return line }
+        return String(line[range.upperBound...])
+    }
+
+    private static func tripFuse(_ reason: ProjectLoopFuse.Reason, in project: UUID, coordinator: AgentPaneChat) {
+        var state = fuseState[project] ?? ProjectFuseState()
+        state.tripped = reason
+        fuseState[project] = state
+        if saidFuseTripped.insert(project).inserted {
+            coordinator.say(reason.explanation)
+            notifyFuseTripped(reason, in: project, coordinator: coordinator, suffix: "loop")
+        }
+        saveSoon(project)
+        AgentPaneLog.notice("coordinator inbox fuse tripped in \(project): \(reason.explanation)")
+    }
+
+    /// Posts a plain-English coordinator notice and Mac + iPhone notification once when an agent-to-agent
+    /// message loop fuse trips inside `project`.
+    static func noteMessageFuseTripped(_ reason: ProjectLoopFuse.Reason, in project: UUID) {
+        var seen = saidMessageFuseTripped[project] ?? []
+        guard seen.insert(reason).inserted else { return }
+        saidMessageFuseTripped[project] = seen
+        let coordinator = liveCoordinator(in: project)
+        coordinator?.say(reason.explanation)
+        notifyFuseTripped(reason, in: project, coordinator: coordinator, suffix: "msgloop")
+        AgentPaneLog.notice("agent message fuse tripped in \(project): \(reason.explanation)")
+    }
+
+    private static func notifyFuseTripped(_ reason: ProjectLoopFuse.Reason, in project: UUID, coordinator: AgentPaneChat?, suffix: String) {
+        guard !ProjectSpaces.isMuted(project) else { return }
+        let projectName = AereProjects.project(project)?.name ?? "Project"
+        let title = AgentAttentionCaption.singleLine("\(projectName): \(reason.shortTitle)", limit: 60)
+        let body = AgentAttentionCaption.singleLine(reason.explanation, limit: 160)
+        let targetKey = coordinator?.projectKey ?? project
+        let noteID = "aere.project.stuck.\(targetKey.uuidString)|\(suffix)"
+        loopNoteIDs[project, default: []].insert(noteID)
+        AgentAttentionSignals.system.postNote(identifier: noteID, title: title, body: body)
+        if let coordinator {
+            Task { @MainActor in
+                _ = await RemoteHostAlerts.shared.sendPersonNotification(for: coordinator, title: title, message: body)
+            }
+        }
     }
 
     // MARK: What the person still has to hear
@@ -670,7 +760,7 @@ enum ProjectInbox {
         }
         // (Waiting notes ask for it themselves; one about an artifact alone would wait for a thread's next report.)
         guard sortedNotes(project).go.isEmpty else { return scheduleDelivery(project, after: .zero) }
-        // (The end of the coordinator's turn looks again. Also past `maxNotesWithoutPerson`: it comes once, after a note that counted.)
+        // (The end of the coordinator's turn looks again. Held when the loop/flood fuse is tripped.)
         guard let coordinator = liveCoordinator(in: project),
               coordinator.phase == .ready || coordinator.phase == .resting, coordinator.queuedMessages.isEmpty, !coordinator.needsAnswer else { return }
         // (All ended: what it wrote last stands there now, without a turn for it.)
@@ -679,8 +769,12 @@ enum ProjectInbox {
             saveSoon(project)
             return awayDigestIfQuiet(project, told: words)
         }
+        guard fuseState[project]?.tripped == nil else { return }
+        if let reason = checkAndRecordDelivery([], in: project) {
+            tripFuse(reason, in: project, coordinator: coordinator)
+            return
+        }
         guard tell(coordinator, [], in: project) else { return }
-        notesSincePerson[project, default: 0] += 1
         saveSoon(project)
     }
 
@@ -738,7 +832,7 @@ enum ProjectInbox {
     }
 
     /// Recomputes pending delivery metadata strictly from surviving `NoteEntry` records, leaving
-    /// `heardOf` (activity already heard since the person last wrote) intact.
+    /// fuse history intact.
     private static func recomputePendingState(in project: UUID) {
         guard let list = noteEntries[project],
               list.contains(where: { !$0.text.hasPrefix("- (older") }) else {
@@ -813,26 +907,23 @@ enum ProjectInbox {
         hasProblem.remove(project)
     }
 
-    /// The person wrote in one of the project's chats: notes may go again.
+    /// The person wrote in one of the project's chats: reset loop/flood fuses and resume queued deliveries.
     static func personWrote(in project: UUID) {
-        startCounting(project)
+        resetFuse(in: project)
         scheduleDelivery(project, after: .seconds(1))
     }
 
-    /// (2026-12-24) Another project's coordinator wrote to this one's: what its threads do about it must reach it even when
-    /// the person hasn't written here for long. No endless loop: those messages are limited themselves (`ProjectMessageGuard`).
-    static func otherProjectWrote(in project: UUID) { startCounting(project) }
+    /// (2026-12-24) Another project's coordinator wrote to this one's. Healthy work runs without a session cap;
+    /// another project never clears a tripped stuck-loop / flood fuse (only the person writing does).
+    static func otherProjectWrote(in project: UUID) {}
 
-    static let theyWait = "The agents went on by themselves for a while. What the threads say now waits until you write."
-    /// The projects whose coordinator chat says so.
-    private static var saidTheyWait: Set<UUID> = []
-
-    private static func startCounting(_ project: UUID) {
-        ProjectMessageGuard.startCounting(in: project)
-        notesSincePerson[project] = 0
-        rounds[project] = nil
-        saidTheyWait.remove(project)
-        heardOf[project] = heldFrom[project].map { Set($0.keys) }
+    private static func resetFuse(in project: UUID) {
+        fuseState[project] = nil
+        saidFuseTripped.remove(project)
+        saidMessageFuseTripped.removeValue(forKey: project)
+        if let ids = loopNoteIDs.removeValue(forKey: project) {
+            ids.forEach(AgentAttentionSignals.system.removeNote)
+        }
     }
 
     // MARK: Away mode
@@ -898,7 +989,7 @@ enum ProjectInbox {
 
     /// The coordinator still has something to say about its threads, or says it now.
     private static func coordinatorWillTell(_ project: UUID) -> Bool {
-        guard let coordinator = liveCoordinator(in: project), !coordinator.needsAnswer, !saidTheyWait.contains(project) else { return false }
+        guard let coordinator = liveCoordinator(in: project), !coordinator.needsAnswer, fuseState[project]?.tripped == nil else { return false }
         if coordinator.isBusy { return true }
         return [.ready, .resting, .starting].contains(coordinator.phase) && (deliveries[project] != nil && !sortedNotes(project).go.isEmpty || owedSince[project] != nil)
     }
@@ -1091,7 +1182,7 @@ enum ProjectInbox {
         kept[project] = nil
         newestAway[project] = nil
         noteEntries[project] = nil
-        rounds[project] = nil
+        resetFuse(in: project)
         owedSince[project] = nil
         telling.remove(project)
         owedChecks.removeValue(forKey: project)?.cancel()
@@ -1126,10 +1217,11 @@ enum ProjectInbox {
         problemNotes = []
         urgentQuiet = 5
         holdRecheck = .seconds(1)
-        notesSincePerson = [:]
-        rounds = [:]
-        saidTheyWait = []
-        heardOf = [:]
+        fuseState = [:]
+        saidFuseTripped = []
+        saidMessageFuseTripped = [:]
+        loopNoteIDs = [:]
+        ProjectLoopFuse.resetForTests()
         deliveries.values.forEach { $0.cancel() }
         deliveries = [:]
         pendingSaves = []
@@ -1139,7 +1231,6 @@ enum ProjectInbox {
         AwaySummaries.reset()
         digested = [:]
         notified = []
-        maxNotesWithoutPerson = 6
         batchDelay = testHost ? .seconds(3600) : .seconds(1)
         minAway = 60
         isAppActive = testHost ? { true } : { NSApp.isActive }
