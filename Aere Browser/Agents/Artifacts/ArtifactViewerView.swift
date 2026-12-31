@@ -123,6 +123,7 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
         let spec: ArtifactKindSpec
     }
     private var cachedCoverage: (key: CoverageCacheKey, value: RemoteArtifactCoverage?)?
+    private var desiredCoverageKey: CoverageCacheKey?
     private var coverageTask: Task<Void, Never>?
     let backButton = ProjectHeaderTextButton(identifier: "aere.artifact.back", label: "Back to the chat")
     let openInTabButton = ScribbleIconButton(glyph: .expand, identifier: "aere.artifact.openInTab", label: "Open in tab")
@@ -440,26 +441,37 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
 
     private func refreshCoverage(for artifact: AereArtifact?) {
         guard let artifact, let shown = shownVersion else {
+            desiredCoverageKey = nil
             coverageTask?.cancel()
+            coverageTask = nil
             coveragePill.show(nil)
             return
         }
         if let remote {
+            desiredCoverageKey = nil
+            coverageTask?.cancel()
+            coverageTask = nil
             coveragePill.show(remote.coverage(for: artifact.id, version: shown.version, stamp: shown.sha256))
             return
         }
         guard let projectID = artifact.projectID, let spec = ArtifactSpecStore.spec(for: projectID, kind: artifact.kind), spec.hasChecklist else {
+            desiredCoverageKey = nil
             coverageTask?.cancel()
+            coverageTask = nil
             cachedCoverage = nil
             coveragePill.show(nil)
             return
         }
         let key = CoverageCacheKey(artifactID: artifact.id, version: shown.version, sha256: shown.sha256, spec: spec)
+        desiredCoverageKey = key
         if let cachedCoverage, cachedCoverage.key == key {
+            coverageTask?.cancel()
+            coverageTask = nil
             coveragePill.show(cachedCoverage.value)
             return
         }
         coverageTask?.cancel()
+        coverageTask = nil
         coveragePill.show(nil)
         relayout()
         let (id, number, entry, kind, storage, stamp) = (artifact.id, shown.version, shown.entry, artifact.kind, AereArtifacts.storage, shown.sha256)
@@ -468,7 +480,9 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
                 guard let payload = try? ArtifactFiles.payload(of: id, version: number, entry: entry, storage: storage) else { return nil }
                 return ArtifactSpecEvaluator.evaluate(spec, kind: kind, payload: payload).remote(version: number, stamp: stamp)
             }.value
-            guard !Task.isCancelled, let self, self.artifactID == id, self.version == number else { return }
+            guard !Task.isCancelled, let self, self.desiredCoverageKey == key,
+                  self.artifactID == id, self.version == number else { return }
+            self.coverageTask = nil
             self.cachedCoverage = (key, evaluated)
             self.coveragePill.show(evaluated)
             self.relayout()

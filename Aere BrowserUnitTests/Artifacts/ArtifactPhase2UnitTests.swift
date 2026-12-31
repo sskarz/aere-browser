@@ -357,6 +357,12 @@ final class ArtifactPhase2UnitTests: AereUnitTestCase {
         let nestedClose = (0..<500).reversed().map { "</x-\($0)>" }.joined()
         let nestedCoverage = ArtifactSpecEvaluator.evaluate(ArtifactKindSpec(surfaces: ["NestedLabel"]), kind: .design, files: ["nested.html": Data((nestedOpen + "NestedLabel" + nestedClose).utf8)])
         XCTAssertLessThanOrEqual(nestedCoverage.matched, 1)
+
+        // Inline style declarations past byte 160 must still be scanned for color-scheme.
+        let longPrefix = String(repeating: "--x: 1px; ", count: 25)
+        let longInlineStyle = "<html><body><div style=\"\(longPrefix)color-scheme: dark;\"></div></body></html>"
+        let inlineCoverage = ArtifactSpecEvaluator.evaluate(ArtifactKindSpec(modes: ["dark"]), kind: .design, files: ["inline.html": Data(longInlineStyle.utf8)])
+        XCTAssertEqual(inlineCoverage.matched, 1)
     }
 
     // MARK: Factual vs require_override mode
@@ -514,6 +520,35 @@ final class ArtifactPhase2UnitTests: AereUnitTestCase {
         let failErr = await store.setPinned(artID, true, in: project)
         XCTAssertEqual(failErr, "network error")
         XCTAssertFalse(store.artifactModel(artID)?.pinned == true)
+    }
+
+    func testViewerCacheHitCancelsSupersededCoverageEvaluation() async throws {
+        let project = makeProject()
+        let chat = makeChat(project: project)
+        let created = await run("create_artifact", chat, ["title": "Spec Race", "kind": "doc", "content": "## Summary\nBody."])
+        XCTAssertFalse(created.isError, created.text)
+        let artifact = try XCTUnwrap(AereArtifacts.artifact(named: "a1", projectID: project, profileID: profile))
+
+        let specA = ArtifactProjectSpec(specs: ["doc": ArtifactKindSpec(sections: ["Summary", "MissingA"])])
+        let specB = ArtifactProjectSpec(specs: ["doc": ArtifactKindSpec(sections: ["Summary", "MissingB"])])
+        let viewer = ArtifactViewerView(place: .tab)
+        defer { viewer.close() }
+
+        // Populate cache for spec A.
+        XCTAssertTrue(ArtifactSpecStore.save(specA, for: project))
+        viewer.show(artifact.id)
+        let loadedA = await waitUntil(timeout: 2) { viewer.coveragePill.coverage?.missing.map(\.name) == ["MissingA"] }
+        XCTAssertTrue(loadedA)
+
+        // Switch to spec B (starts async evaluation), then immediately restore spec A (cache hit) before B finishes.
+        XCTAssertTrue(ArtifactSpecStore.save(specB, for: project))
+        viewer.refreshBar()
+        XCTAssertTrue(ArtifactSpecStore.save(specA, for: project))
+        viewer.refreshBar()
+        let neverB = await waitUntil(timeout: 0.2) { viewer.coveragePill.coverage?.missing.map(\.name) == ["MissingB"] }
+        XCTAssertFalse(neverB)
+
+        XCTAssertEqual(viewer.coveragePill.coverage?.missing.map(\.name), ["MissingA"])
     }
 
     // MARK: Context budget verification

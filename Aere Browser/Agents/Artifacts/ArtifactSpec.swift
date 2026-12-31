@@ -714,41 +714,45 @@ nonisolated enum ArtifactSpecEvaluator {
                         continue
                     }
                     while j < count, isSpace(bytes[j]) { j += 1 }
-                    var attrVal: [UInt8] = []
+                    var attrValStart = j
+                    var attrValEnd = j
                     if j < count, bytes[j] == 0x3D { // '='
                         j += 1
                         while j < count, isSpace(bytes[j]) { j += 1 }
                         if j < count, bytes[j] == 0x22 || bytes[j] == 0x27 {
                             let quote = bytes[j]
                             j += 1
-                            while j < count, bytes[j] != quote {
-                                if attrVal.count < maxCaptureBytes { attrVal.append(bytes[j]) }
-                                j += 1
-                            }
+                            attrValStart = j
+                            while j < count, bytes[j] != quote { j += 1 }
+                            attrValEnd = j
                             if j < count { j += 1 }
                         } else {
-                            while j < count, !isSpace(bytes[j]), bytes[j] != 0x3E {
-                                if attrVal.count < maxCaptureBytes { attrVal.append(bytes[j]) }
-                                j += 1
-                            }
+                            attrValStart = j
+                            while j < count, !isSpace(bytes[j]), bytes[j] != 0x3E { j += 1 }
+                            attrValEnd = j
                         }
                     }
 
-                    let key = String(decoding: attrName, as: UTF8.self)
-                    if !attrVal.isEmpty {
-                        let value = String(decoding: attrVal, as: UTF8.self)
-                        switch key {
-                        case "data-surface": pendingSurfaces.append(value)
-                        case "data-state": pendingStates.append(value)
-                        case "data-mode", "data-theme", "data-appearance", "data-scheme", "data-color-scheme":
-                            pendingModes.append(value)
-                        case "style":
-                            pendingInlineStyles.append(value)
-                        case "role":
-                            if value.trimmingCharacters(in: .whitespaces).lowercased() == "tab" {
-                                isTabRole = true
+                    if attrValEnd > attrValStart {
+                        let key = String(decoding: attrName, as: UTF8.self)
+                        if key == "style" {
+                            // Keep full inline style declarations within the file scan budget so color-scheme past byte 160 isn't dropped.
+                            let boundedEnd = min(attrValEnd, attrValStart + maxScanBytesPerFile)
+                            pendingInlineStyles.append(String(decoding: bytes[attrValStart..<boundedEnd], as: UTF8.self))
+                        } else {
+                            let boundedEnd = min(attrValEnd, attrValStart + maxCaptureBytes)
+                            let value = String(decoding: bytes[attrValStart..<boundedEnd], as: UTF8.self)
+                            switch key {
+                            case "data-surface": pendingSurfaces.append(value)
+                            case "data-state": pendingStates.append(value)
+                            case "data-mode", "data-theme", "data-appearance", "data-scheme", "data-color-scheme":
+                                pendingModes.append(value)
+                            case "role":
+                                if value.trimmingCharacters(in: .whitespaces).lowercased() == "tab" {
+                                    isTabRole = true
+                                }
+                            default: break
                             }
-                        default: break
                         }
                     }
                 }
