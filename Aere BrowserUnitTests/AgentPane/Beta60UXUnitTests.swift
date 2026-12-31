@@ -555,6 +555,26 @@ final class Beta60UXUnitTests: AereUnitTestCase {
         XCTAssertTrue(attributedRow.shownBubbleText.hasSuffix("\nThanks"))
         XCTAssertFalse(attributedRow.shownBubbleText.contains("Replying to Codex:"))
         XCTAssertEqual(attributedRow.quoteChip?.reply.excerpt, "---")
+
+        // Local typed body with a literal ellipsis mimicking the attached reply speaker/prefix stays 100% verbatim.
+        let reply = AgentMessageReply(messageID: 5, speaker: "Codex", excerpt: "Build status for Friday")
+        let typed = "Replying to Codex:\n> Build status\u{2026}\n\nMy actual answer"
+        let target = AgentPaneEntry(id: 5, kind: .agent(text: "Build status for Friday"))
+        var localEntry = AgentPaneEntry(id: 13, kind: .user(text: typed, context: nil))
+        localEntry.replyTo = reply
+
+        let stored = ProjectChatStore.stored([target, localEntry])
+        let restored = ProjectChatStore.kinds(stored)
+        guard case .user(let restoredText, _) = restored[1].kind else {
+            return XCTFail("expected restored user entry")
+        }
+        XCTAssertEqual(restoredText, typed)
+
+        var rebuilt = AgentPaneEntry(id: 13, kind: restored[1].kind)
+        rebuilt.replyTo = restored[1].replyTo
+        let rebuiltRow = AgentPaneUserRow(entry: rebuilt)
+        XCTAssertEqual(rebuiltRow.shownBubbleText, typed)
+        XCTAssertEqual(rebuiltRow.quoteChip?.reply.excerpt, "Build status for Friday")
     }
 
     func testTranscriptMarksMissingReplyTargetAsTrimmedAndKeepsLiveTargetNavigable() throws {

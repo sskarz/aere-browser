@@ -246,11 +246,11 @@ struct ChatView: View {
                 let next = chat.flatMap(link.nextAgent(in:))
                 if let next, let there { PickUpLine(before: there.state.agentName, now: name(of: next.agent), isNew: true).padding(.top, 7) }
                 if !outgoing.isEmpty {
-                    let activeRenderedIDs: Set<Int> = (there.flatMap { t in chat.map { renderedEntryIDs(of: t, $0) } }) ?? []
+                    let activeRendered: RenderedEntries = (there.flatMap { t in chat.map { renderedEntries(of: t, $0) } }) ?? .empty
                     VStack(spacing: 8) {
                         ForEach(outgoing) { OutgoingView(link: link, message: $0).environment(\.chatRow, $0.id) }
                     }
-                    .environment(\.renderedEntryIDs, activeRenderedIDs)
+                    .environment(\.renderedEntries, activeRendered)
                     .padding(.top, next == nil ? spaceToMessage : 0)
                 }
                 if let signsIn { SignInCard(link: link, agent: signsIn, chat: chat).id("sign in \(signsIn)").transition(.opacity) }
@@ -436,12 +436,13 @@ struct ChatView: View {
             .accessibilityHidden(!isAway)
     }
 
-    /// Entry IDs that actually have a rendered `.entry` scroll target in `there`.
-    private func renderedEntryIDs(of there: RemoteChat, _ chat: UUID) -> Set<Int> {
-        Set(rows(standing(there), isBefore: there.id != chat, chat).compactMap { built -> Int? in
+    /// Entry IDs that actually have a rendered `.entry` scroll target in `there`, tagged with `there.id`.
+    private func renderedEntries(of there: RemoteChat, _ chat: UUID) -> RenderedEntries {
+        let ids = Set(rows(standing(there), isBefore: there.id != chat, chat).compactMap { built -> Int? in
             guard case .entry(let id) = built.id, case .entry = built.row?.kind else { return nil }
             return id
         })
+        return RenderedEntries(chatID: there.id, ids: ids)
     }
 
     /// `there`: `chat`, or the one before it.
@@ -453,10 +454,13 @@ struct ChatView: View {
         }
         // Each keeps its own distance to the one above.
         let builtRows = rows(standing(there), isBefore: there.id != chat, chat)
-        let renderedIDs = Set(builtRows.compactMap { built -> Int? in
-            guard case .entry(let id) = built.id, case .entry = built.row?.kind else { return nil }
-            return id
-        })
+        let rendered = RenderedEntries(
+            chatID: there.id,
+            ids: Set(builtRows.compactMap { built -> Int? in
+                guard case .entry(let id) = built.id, case .entry = built.row?.kind else { return nil }
+                return id
+            })
+        )
         VStack(alignment: .leading, spacing: 0) {
             ForEach(builtRows) { row in
                 Group {
@@ -468,14 +472,14 @@ struct ChatView: View {
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { seen.rows[row.id] = $0 }
             }
         }
-        .environment(\.renderedEntryIDs, renderedIDs)
+        .environment(\.renderedEntries, rendered)
         ForEach(link.waiting(in: there)) { one in
             VStack(spacing: 8) {
                 Bubble(text: one.text, acts: { app.acts(for: one, in: there, on: link) }).opacity(0.6)
                 Text("Next in line").font(.small).soft().frame(maxWidth: .infinity, alignment: .trailing)
             }
             .environment(\.chatRow, one.id)
-            .environment(\.renderedEntryIDs, renderedIDs)
+            .environment(\.renderedEntries, rendered)
             .transition(.opacity)
         }
         // (The one before has nothing to say any more.)
@@ -553,7 +557,7 @@ private struct OutgoingView: View {
     let link: PhoneLink
     let message: PhoneLink.Outgoing
     private let app = AppModel.shared
-    @Environment(\.renderedEntryIDs) private var renderedEntryIDs
+    @Environment(\.renderedEntries) private var renderedEntries
     /// Most are there before anybody could press.
     @State private var isSlow = false
 
@@ -562,9 +566,10 @@ private struct OutgoingView: View {
             let files = message.files ?? [], shown = files.filter(SentPictures.areShown), others = files.filter { !SentPictures.areShown($0) }
             VStack(alignment: .trailing, spacing: 8) {
                 if !shown.isEmpty { SentPictures(files: shown, copies: link.files).padding(.leading, 50) }
-                let activeChat = (message.chat ?? link.project(message.project)?.coordinator?.id).flatMap { link.chats[$0] }
+                let activeChatID = message.chat ?? link.project(message.project)?.coordinator?.id
+                let activeChat = activeChatID.flatMap { link.chats[$0] }
                 let targetAvailable = message.replyTo.map { reply in
-                    reply.isNavigable && renderedEntryIDs.contains(reply.messageID)
+                    reply.isNavigable && renderedEntries.chatID == activeChatID && renderedEntries.ids.contains(reply.messageID)
                 } ?? false
                 Bubble(text: message.text, note: others.map(\.name).joined(separator: ", "), replyTo: message.replyTo, isTargetAvailable: targetAvailable, acts: {
                     if message.waits == true, message.problem == nil { return app.acts(forWaiting: message, on: link) }

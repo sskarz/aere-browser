@@ -145,18 +145,12 @@ nonisolated public struct AgentMessageReply: Codable, Equatable, Sendable {
             // Drop Markdown table separator rows (| --- | :---: |).
             if isTableSeparatorRow(trimmed) { continue }
 
-            // Strip leading blockquote markers (`> `).
+            // Strip trailing/leading blockquote, heading, and list markers before inline masking.
             line = stripLeadingBlockquote(line)
-            // Strip ATX heading markers (`### Heading ###`).
             line = stripATXHeading(line)
-            // Strip task checkboxes, unordered bullets, and ordered list numbers.
             line = stripListMarker(line)
-            // Flatten table cell pipes when the row is framed by pipes.
-            if isTableRow(line) {
-                line = line.replacingOccurrences(of: "|", with: " ")
-            }
-            // Strip inline Markdown in bounded linear passes.
-            line = stripInlineMarkdown(line)
+            // Strip inline Markdown in bounded linear passes; code spans and escapes stay protected from pipe flattening.
+            line = stripInlineMarkdown(line, flattenTablePipes: isTableRow(line))
 
             let finalLine = line.trimmingCharacters(in: .whitespaces)
             if !finalLine.isEmpty { cleanedLines.append(finalLine) }
@@ -164,8 +158,19 @@ nonisolated public struct AgentMessageReply: Codable, Equatable, Sendable {
         return cleanedLines.joined(separator: " ")
     }
 
+    /// True only for real fence delimiter lines (not single-line inline spans like ```` ```x``` is literal ````).
     private static func isFenceLine(_ trimmed: String) -> Bool {
-        trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~")
+        if trimmed.hasPrefix("```") {
+            let count = trimmed.prefix(while: { $0 == "`" }).count
+            let rest = trimmed.dropFirst(count)
+            return count >= 3 && !rest.contains("`")
+        }
+        if trimmed.hasPrefix("~~~") {
+            let count = trimmed.prefix(while: { $0 == "~" }).count
+            let rest = trimmed.dropFirst(count)
+            return count >= 3 && !rest.contains("~~~")
+        }
+        return false
     }
 
     private static func isHorizontalRule(_ trimmed: String) -> Bool {
@@ -301,13 +306,14 @@ nonisolated public struct AgentMessageReply: Codable, Equatable, Sendable {
     /// - Code spans and backslash-escaped characters are marked `protected` so emphasis/link passes never mutate them.
     /// - Links and images use precomputed parenthesis matching and a single bracket stack (no recursion, no quadratic rescans).
     /// - Emphasis and strikethrough match delimiter runs using a stack (no suffix rescans).
-    private static func stripInlineMarkdown(_ input: String) -> String {
+    private static func stripInlineMarkdown(_ input: String, flattenTablePipes: Bool = false) -> String {
         let chars = Array(input)
         let n = chars.count
         guard n > 0 else { return "" }
 
         var hidden = [Bool](repeating: false, count: n)
         var protected = [Bool](repeating: false, count: n)
+        var pipeSpace = [Bool](repeating: false, count: n)
 
         // 1) Code spans (O(n) via grouped backtick-run index lists).
         var runsByLength: [Int: [Int]] = [:]
@@ -369,6 +375,13 @@ nonisolated public struct AgentMessageReply: Codable, Equatable, Sendable {
             }
         }
 
+        // 2b) Flatten un-protected table cell pipes after code spans and backslash escapes are protected.
+        if flattenTablePipes {
+            for idx in 0..<n where !protected[idx] && !hidden[idx] && chars[idx] == "|" {
+                pipeSpace[idx] = true
+            }
+        }
+
         // 3) Links and images (O(n) with precomputed paren pairs and a bracket stack; zero recursion).
         var matchingParen = [Int](repeating: -1, count: n)
         var parenStack: [Int] = []
@@ -422,7 +435,7 @@ nonisolated public struct AgentMessageReply: Codable, Equatable, Sendable {
         var out = ""
         out.reserveCapacity(n)
         for idx in 0..<n where !hidden[idx] {
-            out.append(chars[idx])
+            out.append(pipeSpace[idx] ? " " : chars[idx])
         }
         return out
     }
@@ -468,7 +481,7 @@ nonisolated public struct AgentMessageReply: Codable, Equatable, Sendable {
     }
 
     private static func isEscapableMarkdownPunctuation(_ ch: Character) -> Bool {
-        "*_`#[]()~>\\".contains(ch)
+        "*_`#[]()~>|\\".contains(ch)
     }
 
     private static func isEscapedRaw(_ chars: [Character], at index: Int) -> Bool {
@@ -697,25 +710,8 @@ nonisolated public struct AgentMessageReply: Codable, Equatable, Sendable {
         let rawCleaned = Self.clean(envelope.rawExcerpt, limit: Self.maxExcerptLength, maxBytes: Self.maxExcerptBytes)
         if rawCleaned == excerpt { return true }
 
-        // Only allow prefix matching when there is explicit truncation evidence (trailing `…`).
-        if excerpt.hasSuffix("\u{2026}") {
-            let stem = String(excerpt.dropLast())
-            if !stem.isEmpty && (rawPlain.hasPrefix(stem) || rawCleaned.hasPrefix(stem)) {
-                return true
-            }
-        }
-        if rawPlain.hasSuffix("\u{2026}") {
-            let stem = String(rawPlain.dropLast())
-            if !stem.isEmpty && excerpt.hasPrefix(stem) {
-                return true
-            }
-        }
-        if rawCleaned.hasSuffix("\u{2026}") {
-            let stem = String(rawCleaned.dropLast())
-            if !stem.isEmpty && excerpt.hasPrefix(stem) {
-                return true
-            }
-        }
+        // Do NOT prefix-match on a literal trailing `…`: both sides already went through the same length clamp,
+        // so real truncated wire prefixes match exactly above, while user-typed `…` text stays untouched.
         return false
     }
 }

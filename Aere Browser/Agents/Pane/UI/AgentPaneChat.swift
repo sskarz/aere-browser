@@ -1320,7 +1320,8 @@ final class AgentPaneChat {
         personQueue.removeHandedOver(read.map(\.id))
         finishActivity()
         for message in read {
-            let shownText = message.replyTo?.displayText(from: message.text) ?? message.text
+            // Only remote wire messages arrive already enveloped; keep locally typed text verbatim.
+            let shownText = message.isFromAfar ? (message.replyTo?.displayText(from: message.text) ?? message.text) : message.text
             appendEntry(.user(text: shownText, context: message.contextNames))
             entries[entries.count - 1].attachments = message.files
             entries[entries.count - 1].typed = message.typed
@@ -3409,7 +3410,9 @@ final class AgentPaneChat {
             }
             opening = [.text(note.text)]
         }
-        let shownText = replyTo?.displayText(from: text) ?? text
+        // Only strip an incoming reply envelope on remote wire messages; local typed text is already separate from `raw`.
+        let isRemoteWire = !fromAfar.isEmpty && ownPart == nil
+        let shownText = isRemoteWire ? (replyTo?.displayText(from: text) ?? text) : text
         appendEntry(.user(text: shownText, context: contextNames))
         entries[entries.count - 1].attachments = files
         entries[entries.count - 1].from = from

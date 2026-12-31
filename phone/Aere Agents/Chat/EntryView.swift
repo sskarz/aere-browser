@@ -23,12 +23,16 @@ struct EntryView: View {
     private let app = AppModel.shared
     @Environment(\.onReply) private var onReply
     @Environment(\.highlightedEntry) private var highlightedEntry
-    @Environment(\.renderedEntryIDs) private var renderedEntryIDs
+    @Environment(\.renderedEntries) private var renderedEntries
     @Environment(\.onJumpToMessage) private var onJumpToMessage
     @Environment(\.accessibilityReduceMotion) private var isCalm
 
     private var media: ChatMedia { ChatMedia(link: link, chat: chat) }
     private var activePulseToken: Int? { highlightedEntry?.id == entry.id ? highlightedEntry?.token : nil }
+    private func isTargetReachable(_ reply: AgentMessageReply?) -> Bool {
+        guard let reply, reply.isNavigable else { return false }
+        return renderedEntries.chatID == chat && renderedEntries.ids.contains(reply.messageID)
+    }
 
     private func makeReply(speaker: String, text: String) -> AgentMessageReply? {
         let excerpt = AgentMessageReply.clean(text)
@@ -59,9 +63,7 @@ struct EntryView: View {
             } else if let from = entry.from, from != PhoneChatRow.forwarded {
                 let speaker = RemoteEntry.senderName(from)
                 let resolved = AgentMessageReply.resolveForDisplay(text: entry.text, replyTo: entry.replyTo)
-                let isTargetAvailable = resolved.reply.map { reply in
-                    reply.isNavigable && renderedEntryIDs.contains(reply.messageID)
-                } ?? false
+                let isTargetAvailable = isTargetReachable(resolved.reply)
                 VStack(alignment: .leading, spacing: 4) {
                     Text("From \(speaker)").font(.small).soft()
                     if let reply = resolved.reply, !reply.excerpt.isEmpty {
@@ -83,9 +85,7 @@ struct EntryView: View {
                 let sent = media.isShown ? entry.media ?? [] : []
                 let note = ([entry.context].compactMap { $0 } + PhoneText.files(of: entry, showsMedia: media.isShown)).joined(separator: ", ")
                 let resolved = AgentMessageReply.resolveForDisplay(text: entry.text, replyTo: entry.replyTo)
-                let isTargetAvailable = resolved.reply.map { reply in
-                    reply.isNavigable && renderedEntryIDs.contains(reply.messageID)
-                } ?? false
+                let isTargetAvailable = isTargetReachable(resolved.reply)
                 VStack(alignment: .trailing, spacing: 8) {
                     if !sent.isEmpty { MediaView(names: sent.map(PhoneMediaName.init), from: media, isTrailing: true).padding(.leading, 50) }
                     if sent.isEmpty || !resolved.body.isEmpty || !note.isEmpty || resolved.reply != nil {
@@ -129,6 +129,13 @@ struct HighlightedEntry: Equatable {
     let token: Int
 }
 
+/// Rendered scroll-target entry IDs scoped to the specific chat currently drawn in `ChatView`.
+struct RenderedEntries: Equatable {
+    static let empty = RenderedEntries(chatID: nil, ids: [])
+    let chatID: UUID?
+    let ids: Set<Int>
+}
+
 extension EnvironmentValues {
     /// The entries whose steps are open in this chat.
     @Entry var openSteps: Binding<Set<Int>> = .constant([])
@@ -140,8 +147,8 @@ extension EnvironmentValues {
     @Entry var onJumpToMessage: ((Int) -> Void)?
     /// (a9 Option A) Entry ID and pulse token briefly highlighted after jumping from an ink tether.
     @Entry var highlightedEntry: HighlightedEntry?
-    /// (a9 Option A) Rendered scroll-target entry IDs currently visible in `ChatView`.
-    @Entry var renderedEntryIDs: Set<Int> = []
+    /// (a9 Option A) Chat-scoped rendered scroll-target entry IDs currently visible in `ChatView`.
+    @Entry var renderedEntries: RenderedEntries = .empty
 }
 
 extension View {

@@ -178,9 +178,12 @@ final class Beta60UXKitTests: XCTestCase {
         XCTAssertEqual(reply.sanitized(), reply)
         XCTAssertEqual(AgentMessageReply.clean("###   \n---\n```swift\n```"), "")
 
-        // Literal Markdown punctuation inside already-plain excerpts (and code spans / escapes) must survive idempotently.
+        // Literal punctuation inside inline code spans (triple-backtick single-line span and table-row pipe) must survive.
+        XCTAssertEqual(AgentMessageReply.clean("```x``` is literal"), "x is literal")
+        XCTAssertEqual(AgentMessageReply.clean("| col | `a|b` |"), "col a|b")
+        XCTAssertEqual(AgentMessageReply.clean("| col | a\\|b |"), "col a|b")
+        XCTAssertEqual(AgentMessageReply.clean("Keep `**name**` and \\*hello\\* literal"), "Keep **name** and *hello* literal")
         let codeAndEscapes = AgentMessageReply.clean("Keep `**name**` and \\*hello\\* literal")
-        XCTAssertEqual(codeAndEscapes, "Keep **name** and *hello* literal")
         let stored = AgentMessageReply(messageID: 13, speaker: "Codex", excerpt: codeAndEscapes)
         XCTAssertEqual(stored.excerpt, "Keep **name** and *hello* literal")
         XCTAssertEqual(stored.sanitized().sanitized(), stored, "repeated sanitization must be strictly idempotent")
@@ -228,9 +231,14 @@ final class Beta60UXKitTests: XCTestCase {
         let heuristicLike = "Replying to Antigravity:\n> Already\n\nBody"
         XCTAssertTrue(meta.formattedMessage(heuristicLike).hasSuffix(heuristicLike))
 
-        // Arbitrary non-truncated prefix must NOT match trusted metadata without explicit truncation `…`.
+        // Arbitrary non-truncated prefix AND literal user-typed ellipsis must NOT match trusted metadata.
         let nonTruncated = AgentMessageReply(messageID: 9, speaker: "Antigravity", excerpt: "Already")
         XCTAssertEqual(AgentMessageReply.resolveForDisplay(text: rawWire, replyTo: nonTruncated).body, rawWire)
+
+        let fridayReply = AgentMessageReply(messageID: 5, speaker: "Codex", excerpt: "Build status for Friday")
+        let typedEllipsis = "Replying to Codex:\n> Build status\u{2026}\n\nMy actual answer"
+        XCTAssertEqual(AgentMessageReply.resolveForDisplay(text: typedEllipsis, replyTo: fridayReply).body, typedEllipsis)
+        XCTAssertEqual(fridayReply.displayText(from: typedEllipsis), typedEllipsis)
     }
 
     func testMarkdownStrippingIsLinearOnPathologicalInputs() {
