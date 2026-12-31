@@ -320,4 +320,110 @@ final class PhoneDesignTests: XCTestCase {
         design.follow()
         await wait("shown") { loaded.last == "<h1>own</h1>" }
     }
+
+    /// Offline design changes survive app termination, stay on disk until acknowledged, and clear after ack.
+    func testOfflineDesignChangesPersistAcrossTerminationAndClearAfterAck() async throws {
+        let keys = InMemoryPhoneKeys(), me = RemoteIdentity(), key = RemoteSSHKey()
+        let keptMac = PhoneMac(mac.link)
+        _ = keys.save(me.secret, as: "identity")
+        _ = keys.save(key.secret, as: keptMac.keyName)
+        mac[\.keys] = [key.publicLine]
+        mac[\.allowed] = [me.id]
+        mac[\.projects] = [RemoteProject(id: project, name: "Shop", folderLine: "", needsYou: 0, coordinator: nil, threads: [])]
+        (mac[\.showsArtifacts], mac[\.listsArtifacts], mac[\.changesDesigns]) = (true, true, true)
+        mac[\.reachable] = false
+
+        let stem = UUID().uuidString
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(stem).json")
+        let changesFile = FileManager.default.temporaryDirectory.appendingPathComponent("\(stem)-design-changes.json")
+        defer {
+            try? FileManager.default.removeItem(at: file)
+            try? FileManager.default.removeItem(at: changesFile)
+        }
+        try JSONEncoder().encode([keptMac]).write(to: file)
+
+        let first = PhoneMacs(file: file, world: mac.world(keys))
+        let offlineChange = RemoteDesignEdit.Change(design: #"{"offline":true}"#, files: ["home.html": "<p>saved</p>"], gone: ["old.html"], steps: 2, base: "{}", on: "a")
+        first.links[0].keep(offlineChange, of: sketch, in: project)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: changesFile.path), "persisted immediately")
+        first.sleep()
+
+        // Simulate app termination and relaunch with Mac now reachable.
+        mac[\.reachable] = true
+        let second = PhoneMacs(file: file, world: mac.world(keys))
+        second.wake()
+        await wait("sent after relaunch") { self.changes.count == 1 && !FileManager.default.fileExists(atPath: changesFile.path) }
+        XCTAssertEqual(changes.first?.design, #"{"offline":true}"#)
+        XCTAssertEqual(changes.first?.files, ["home.html": "<p>saved</p>"])
+        XCTAssertEqual(changes.first?.gone, ["old.html"])
+        XCTAssertEqual(changes.first?.on, "")
+        second.sleep()
+    }
+
+    /// A refused change stays persisted across relaunch, and removing the Mac removes its queued design edits.
+    func testKeptDesignChangeStaysOnDiskWhileRefusedAndClearsWhenMacRemoved() async throws {
+        let keys = InMemoryPhoneKeys(), me = RemoteIdentity(), key = RemoteSSHKey()
+        let keptMac = PhoneMac(mac.link)
+        _ = keys.save(me.secret, as: "identity")
+        _ = keys.save(key.secret, as: keptMac.keyName)
+        mac[\.keys] = [key.publicLine]
+        mac[\.allowed] = [me.id]
+        mac[\.projects] = [RemoteProject(id: project, name: "Shop", folderLine: "", needsYou: 0, coordinator: nil, threads: [])]
+        (mac[\.showsArtifacts], mac[\.listsArtifacts], mac[\.changesDesigns]) = (true, true, true)
+        mac[\.refusal] = "Disk full."
+
+        let stem = UUID().uuidString
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(stem).json")
+        let changesFile = FileManager.default.temporaryDirectory.appendingPathComponent("\(stem)-design-changes.json")
+        defer {
+            try? FileManager.default.removeItem(at: file)
+            try? FileManager.default.removeItem(at: changesFile)
+        }
+        try JSONEncoder().encode([keptMac]).write(to: file)
+
+        let macs = PhoneMacs(file: file, world: mac.world(keys))
+        let link = macs.links[0]
+        link.keep(RemoteDesignEdit.Change(design: #"{"retry":1}"#), of: sketch, in: project)
+        link.wake()
+        await wait("attempted and refused") { self.changes.count == 1 }
+        try? await Task.sleep(for: .milliseconds(40))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: changesFile.path), "stays on disk after refusal")
+        macs.remove(link)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: changesFile.path), "cleaned up when Mac is removed")
+    }
+
+    func testKeptDesignChangeBoundsAndTakeOver() {
+        let macID = UUID(), projectID = UUID()
+        let now = Date()
+        let huge = KeptDesignChange(mac: macID, artifact: UUID(), project: projectID,
+                                    change: RemoteDesignEdit.Change(design: String(repeating: "x", count: RemoteDesignEdit.Change.maxBytes + 1)),
+                                    updatedAt: now)
+        let many = (0..<(KeptDesignChange.maxArtifacts + 5)).map { index in
+            KeptDesignChange(mac: macID, artifact: UUID(), project: projectID,
+                             change: RemoteDesignEdit.Change(design: "{\"i\":\(index)}"),
+                             updatedAt: now.addingTimeInterval(Double(index)))
+        }
+        let bounded = KeptDesignChange.bounded([huge] + many)
+        XCTAssertEqual(bounded.count, KeptDesignChange.maxArtifacts)
+        XCTAssertEqual(bounded.first?.change.design, "{\"i\":\(KeptDesignChange.maxArtifacts + 4)}")
+
+        // Total byte bound evicts oldest entries.
+        let chunk = String(repeating: "a", count: 4 * 1024 * 1024)
+        let bigFive = (0..<5).map { index in
+            KeptDesignChange(mac: macID, artifact: UUID(), project: projectID,
+                             change: RemoteDesignEdit.Change(design: chunk),
+                             updatedAt: now.addingTimeInterval(Double(index)))
+        }
+        let capped = KeptDesignChange.bounded(bigFive)
+        XCTAssertEqual(capped.count, 4, "4 * 4 MB fits in 16 MB maxTotalBytes")
+
+        // takeOver carries offline edits to a re-paired link.
+        let oldLink = PhoneLink(PhoneMac(mac.link), world: mac.world())
+        let newLink = PhoneLink(PhoneMac(mac.link), world: mac.world())
+        oldLink.keep(RemoteDesignEdit.Change(design: #"{"kept":true}"#), of: sketch, in: project)
+        newLink.takeOver(oldLink)
+        XCTAssertTrue(oldLink.allKeptChanges.isEmpty)
+        XCTAssertEqual(newLink.allKeptChanges.count, 1)
+        XCTAssertEqual(newLink.allKeptChanges.first?.change.design, #"{"kept":true}"#)
+    }
 }

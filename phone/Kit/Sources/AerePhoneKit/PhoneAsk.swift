@@ -30,7 +30,9 @@ public struct PhoneAsk: Equatable, Sendable {
     public var isCut = false
     /// Once first, then what allows it for good. Of a plan in the agent's order.
     public var allow: [RemoteAsk.Option] = []
-    public var deny: RemoteAsk.Option?
+    /// All usable reject options (`reject_once` first, then `reject_always`), never dropping `decline`/`cancel`.
+    public var denyOptions: [RemoteAsk.Option] = []
+    public var deny: RemoteAsk.Option? { denyOptions.first }
     /// Its answers say what comes after the plan ("Yes, manually approve edits"), so they keep the agent's words.
     public var isPlan: Bool { parts.contains { if case .plan = $0 { true } else { false } } }
     /// The agent's own reviewer refused it, and the agent went on without it.
@@ -84,11 +86,16 @@ public struct PhoneAsk: Equatable, Sendable {
         if ask.isHere == true { input?["cwd"] = nil }
         // The input has the command as it is; the title may be a shortened one.
         let command = kind == "execute" ? RemoteAskText.command(in: input) : nil
+        let grantLines = kind == "other" ? Self.permissionGrantLines(from: whole) : nil
         if let command {
             parts.append(.code(PhoneText.visible(command)))
             for name in RemoteAskText.commandNames { input?[name] = nil }
             input?["description"] = nil
             if !Self.folded(command).hasPrefix(Self.folded(title)), !title.isEmpty { parts.append(.note("It calls this: " + PhoneText.visible(title))) }
+        } else if let grantLines {
+            // Codex `item/permissions/requestApproval`: always show requested fileSystem/network paths in full, never hidden behind `reason`.
+            parts.append(.code(grantLines))
+            input = nil
         } else if let plan = tool.plan {
             parts.append(.plan(PhoneText.visible(plan.replacingOccurrences(of: "\r\n", with: "\n"))))
             // Where the agent keeps it.
@@ -129,8 +136,73 @@ public struct PhoneAsk: Equatable, Sendable {
         let usable = ask.options.filter { RemotePhoneLimits.mayAnswer(kind: $0.kind) }
         let once = usable.filter { $0.kind == "allow_once" }, lasting = takesLasting ? usable.filter { $0.kind == "allow_always" } : []
         allow = isCut ? [] : ask.tool.plan != nil ? usable.filter { once.contains($0) || lasting.contains($0) } : once + lasting
-        deny = usable.first { $0.kind == "reject_once" } ?? usable.first { $0.kind == "reject_always" }
-        hasMoreOnTheMac = isCut || ask.options.contains { option in option.kind.hasPrefix("allow") && !once.contains(option) && !lasting.contains(option) }
+        denyOptions = usable.filter { $0.kind == "reject_once" } + usable.filter { $0.kind == "reject_always" }
+        hasMoreOnTheMac = isCut || ask.options.contains { option in
+            (option.kind.hasPrefix("allow") && !once.contains(option) && !lasting.contains(option))
+                || (option.kind.hasPrefix("reject") && !denyOptions.contains(option))
+        }
+    }
+
+    private struct PermissionGrant: Decodable {
+        struct Network: Decodable {
+            var enabled: Bool?
+        }
+        struct FileSystem: Decodable {
+            struct Entry: Decodable {
+                struct EntryPath: Decodable {
+                    struct SpecialValue: Decodable {
+                        var kind: String?
+                        var subpath: String?
+                    }
+                    var type: String
+                    var path: String?
+                    var pattern: String?
+                    var value: SpecialValue?
+                }
+                var access: String?
+                var path: EntryPath?
+            }
+            var read: [String]?
+            var write: [String]?
+            var entries: [Entry]?
+            var globScanMaxDepth: Int?
+        }
+        var network: Network?
+        var fileSystem: FileSystem?
+    }
+
+    /// Formats a Codex `item/permissions/requestApproval` grant profile (`fileSystem` / `network`) in full.
+    /// Returns `nil` if any other key is present so unknown fields are never hidden.
+    static func permissionGrantLines(from raw: String) -> String? {
+        guard let dict = RemoteAskText.object(raw), !dict.isEmpty,
+              Set(dict.keys).isSubset(of: ["fileSystem", "network"]),
+              let data = raw.data(using: .utf8),
+              let grant = try? JSONDecoder().decode(PermissionGrant.self, from: data) else { return nil }
+        var lines: [String] = []
+        if grant.network?.enabled == true { lines.append("Network: enabled") }
+        if let fs = grant.fileSystem {
+            for path in fs.read ?? [] { lines.append("Read: \(PhoneText.visible(path))") }
+            for path in fs.write ?? [] { lines.append("Write: \(PhoneText.visible(path))") }
+            for entry in fs.entries ?? [] {
+                let access = PhoneText.visible(entry.access ?? "access")
+                lines.append("Entry (\(access)): \(PhoneText.visible(formatEntryPath(entry.path)))")
+            }
+            if let depth = fs.globScanMaxDepth, depth >= 1 { lines.append("Glob scan max depth: \(depth)") }
+        }
+        return lines.isEmpty ? nil : lines.joined(separator: "\n")
+    }
+
+    private static func formatEntryPath(_ path: PermissionGrant.FileSystem.Entry.EntryPath?) -> String {
+        guard let path else { return "" }
+        switch path.type {
+        case "path": return path.path ?? ""
+        case "glob_pattern": return path.pattern ?? ""
+        case "special":
+            guard let kind = path.value?.kind else { return "" }
+            if let subpath = path.value?.subpath, !subpath.isEmpty { return "\(kind): \(subpath)" }
+            return kind
+        default: return ""
+        }
     }
 
     private static func looksLikeJSON(_ text: String) -> Bool { text.hasPrefix("{") || text.hasPrefix("[") }

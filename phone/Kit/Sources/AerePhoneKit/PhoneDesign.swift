@@ -11,6 +11,41 @@ import AereAgentKit
 import Foundation
 import Observation
 
+/// An offline design change waiting for its Mac, persisted atomically across app termination.
+public struct KeptDesignChange: Codable, Equatable, Sendable {
+    public var mac: UUID
+    public var artifact: UUID
+    public var project: UUID
+    public var change: RemoteDesignEdit.Change
+    public var updatedAt: Date
+
+    public init(mac: UUID, artifact: UUID, project: UUID, change: RemoteDesignEdit.Change, updatedAt: Date = Date()) {
+        self.mac = mac
+        self.artifact = artifact
+        self.project = project
+        self.change = change
+        self.updatedAt = updatedAt
+    }
+
+    /// Clean bounds so offline design edits cannot grow without limit on disk.
+    public static let maxArtifacts = 20
+    public static let maxTotalBytes = 16 * 1024 * 1024
+
+    public static func bounded(_ items: [KeptDesignChange]) -> [KeptDesignChange] {
+        var kept = items
+            .filter { $0.change.bytes <= RemoteDesignEdit.Change.maxBytes }
+            .sorted { $0.updatedAt > $1.updatedAt }
+        if kept.count > maxArtifacts { kept = Array(kept.prefix(maxArtifacts)) }
+        var total = 0
+        return kept.filter { item in
+            let size = item.change.bytes
+            guard total + size <= maxTotalBytes else { return false }
+            total += size
+            return true
+        }
+    }
+}
+
 @MainActor @Observable
 public final class PhoneDesign {
     /// The version on the canvas. (A change of the person's can make a new one, and the canvas stays.)

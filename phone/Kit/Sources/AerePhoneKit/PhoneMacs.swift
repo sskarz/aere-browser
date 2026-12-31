@@ -17,6 +17,9 @@ public final class PhoneMacs {
     @ObservationIgnored private let world: PhoneWorld
     /// Nil: nothing is kept.
     @ObservationIgnored private let file: URL?
+    @ObservationIgnored private let designChangesFile: URL?
+    @ObservationIgnored private var isChangesLocked = false
+    @ObservationIgnored private var isChangesUnread = false
     @ObservationIgnored private var isAwake = false
     /// The one being set up, not in `links` yet: it comes and goes with the app too.
     @ObservationIgnored private weak var newcomer: PhoneLink?
@@ -31,10 +34,16 @@ public final class PhoneMacs {
 
     public init(file: URL?, world: PhoneWorld) {
         self.file = file
+        self.designChangesFile = file.map(Self.designChangesURL(for:))
         self.world = world
         // (What was opened or played last time goes now, not when something is opened again.)
         _ = PhoneMedia.folder
         readFile()
+    }
+
+    private static func designChangesURL(for macsFile: URL) -> URL {
+        let stem = macsFile.deletingPathExtension().lastPathComponent
+        return macsFile.deletingLastPathComponent().appendingPathComponent("\(stem)-design-changes.json")
     }
 
     private func readFile() {
@@ -47,18 +56,44 @@ public final class PhoneMacs {
         links = macs.map { PhoneLink($0, world: world) }
         links.forEach { $0.isOffline = isOffline }
         links.forEach(follow)
+        readDesignChanges()
+    }
+
+    private func readDesignChanges() {
+        guard let designChangesFile else { return }
+        let data = try? Data(contentsOf: designChangesFile)
+        isChangesLocked = data == nil && FileManager.default.fileExists(atPath: designChangesFile.path)
+        guard let data else {
+            isChangesUnread = isChangesLocked
+            return
+        }
+        guard let read = try? Self.decoder.decode([KeptChange].self, from: data) else {
+            isChangesUnread = true
+            return
+        }
+        let entries = KeptDesignChange.bounded(read.compactMap(\.entry))
+        isChangesUnread = read.contains { $0.entry == nil }
+        for link in links {
+            let mine = entries.filter { $0.mac == link.id }
+            if !mine.isEmpty { link.restoreKeptChanges(mine) }
+        }
     }
 
     /// iOS can start the app for an alert before the phone was unlocked for the first time, when no file can be read yet.
     public func readAgain() {
-        guard isLocked else { return }
-        readFile()
-        if isAwake { links.forEach { $0.wake() } }
+        guard isLocked || isChangesLocked else { return }
+        if isLocked {
+            readFile()
+            if isAwake { links.forEach { $0.wake() } }
+        } else if isChangesLocked {
+            readDesignChanges()
+        }
     }
 
     /// Not kept anywhere (`PhoneDemo`).
     init(_ macs: [PhoneMac], world: PhoneWorld) {
         file = nil
+        designChangesFile = nil
         self.world = world
         links = macs.map { PhoneLink($0, world: world) }
     }
@@ -66,6 +101,11 @@ public final class PhoneMacs {
     private struct Kept: Decodable {
         var mac: PhoneMac?
         init(from decoder: any Decoder) throws { mac = try? PhoneMac(from: decoder) }
+    }
+
+    private struct KeptChange: Decodable {
+        var entry: KeptDesignChange?
+        init(from decoder: any Decoder) throws { entry = try? KeptDesignChange(from: decoder) }
     }
 
     private static let encoder: JSONEncoder = {
@@ -103,6 +143,7 @@ public final class PhoneMacs {
         isAwake = false
         all.filter { declining[$0.id] == nil }.forEach { $0.sleep() }
         saveNow()
+        saveKeptChangesNow()
     }
 
     /// Before the app leaves: up to `seconds` for what the person just pressed to arrive.
@@ -164,6 +205,7 @@ public final class PhoneMacs {
         isUnread = false
         follow(link)
         saveNow()
+        saveKeptChangesNow()
     }
 
     /// Takes it off this phone. That Mac still lists the phone until it is removed there.
@@ -172,10 +214,12 @@ public final class PhoneMacs {
         isUnread = false
         forget(link)
         saveNow()
+        saveKeptChangesNow()
     }
 
     private func forget(_ link: PhoneLink) {
         link.onKeep = nil
+        link.onKeptChanges = nil
         // Else that Mac would go on writing alerts for this phone. One that isn't connected now does, until the phone is removed there
         // too; they are listed without a sound (`PhoneAlert.Found.forAnother`).
         if link.hasAlerts, link.isOn {
@@ -240,6 +284,7 @@ public final class PhoneMacs {
 
     private func follow(_ link: PhoneLink) {
         link.onKeep = { [weak self] in self?.saveSoon() }
+        link.onKeptChanges = { [weak self] in self?.saveKeptChangesNow() }
     }
 
     private func saveSoon() {
@@ -260,6 +305,22 @@ public final class PhoneMacs {
         try? data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
         #else
         try? data.write(to: file, options: .atomic)
+        #endif
+    }
+
+    private func saveKeptChangesNow() {
+        guard !isChangesLocked, !isChangesUnread, let designChangesFile else { return }
+        let items = KeptDesignChange.bounded(links.flatMap(\.allKeptChanges))
+        if items.isEmpty {
+            try? FileManager.default.removeItem(at: designChangesFile)
+            return
+        }
+        guard let data = try? Self.encoder.encode(items) else { return }
+        try? FileManager.default.createDirectory(at: designChangesFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+        #if os(iOS)
+        try? data.write(to: designChangesFile, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        #else
+        try? data.write(to: designChangesFile, options: .atomic)
         #endif
     }
 }

@@ -34,7 +34,16 @@ enum Setup: Hashable {
 
 extension RemoteOption {
     /// What can be picked from here, and what is picked now.
-    var offered: [Choice] { choices.filter { $0.onlyThere != true || $0.value == value } }
+    var offered: [Choice] {
+        if isBoolean == true { return [Choice(value: "false", name: "Off"), Choice(value: "true", name: "On")] }
+        return choices.filter { $0.onlyThere != true || $0.value == value }
+    }
+
+    /// Concise value shown in chips and rows, handling boolean toggles even without explicit choices.
+    var displayValue: String {
+        if isBoolean == true { return value == "true" ? "On" : "Off" }
+        return choice.map { Self.short($0.name) } ?? value
+    }
 
     /// "Claude Opus 5 (recommended)" and "OpenCode / Big Pickle": without what is said around the name.
     static func short(_ name: String) -> String {
@@ -98,16 +107,17 @@ struct SetupChips<Mark: View>: View {
 
     var body: some View {
         let model = options.first { $0.kind == "model" }?.choice, mode = options.first { $0.kind == "mode" }?.choice
-        let think = options.first { $0.kind == "thought_level" }
+        let others = options.filter { $0.kind != "model" && $0.kind != "mode" && ($0.isBoolean == true || !$0.choices.isEmpty) }
+        let primary = others.first { $0.kind == "thought_level" && $0.isBoolean != true } ?? others.first
         // Long names and large letters need the room: the marks that it opens go first, then how much it thinks, then all but a word of what it may do.
         ZStack(alignment: .leading) {
             ViewThatFits(in: .horizontal) {
                 ForEach([2, 1, 0], id: \.self) { room in
-                    HStack(spacing: 0) { chips(model, think, mode, room: room) }
+                    HStack(spacing: 0) { chips(model, primary, others, mode, room: room) }
                 }
-                if !textSize.isAccessibilitySize { HStack(spacing: 0) { chips(model, think, mode, room: 0, isBrief: true) } }
+                if !textSize.isAccessibilitySize { HStack(spacing: 0) { chips(model, primary, others, mode, room: 0, isBrief: true) } }
                 // Side by side the largest leave "G…" of a name.
-                if textSize.isAccessibilitySize { VStack(alignment: .leading, spacing: 0) { chips(model, think, mode, room: 0, isStacked: true) } }
+                if textSize.isAccessibilitySize { VStack(alignment: .leading, spacing: 0) { chips(model, primary, others, mode, room: 0, isStacked: true) } }
             }
             // Made anew for another agent: one that didn't fit for a while came back as wide as what it had said before, with its mark over "Auto".
             .id([name] + options.map(\.id))
@@ -117,9 +127,18 @@ struct SetupChips<Mark: View>: View {
         .animation(.fade, value: name)
     }
 
-    @ViewBuilder private func chips(_ model: RemoteOption.Choice?, _ think: RemoteOption?, _ mode: RemoteOption.Choice?, room: Int, isStacked: Bool = false, isBrief: Bool = false) -> some View {
+    @ViewBuilder private func chips(_ model: RemoteOption.Choice?, _ primary: RemoteOption?, _ others: [RemoteOption], _ mode: RemoteOption.Choice?, room: Int, isStacked: Bool = false, isBrief: Bool = false) -> some View {
         // Beside what pays the largest left "Opu…" of a name: there it goes below it.
         let lines = isStacked ? AnyLayout(VStackLayout(alignment: .leading, spacing: 3)) : AnyLayout(HStackLayout(spacing: 8))
+        let secondaryLabel: String? = primary.flatMap { option in
+            if option.isBoolean == true { return option.value == "true" ? RemoteOption.short(option.name) : nil }
+            return option.level
+        }
+        let spoken = others.map { option in
+            option.kind == "thought_level" && option.isBoolean != true
+                ? "Thinking: \(option.choice?.name ?? option.value)"
+                : "\(option.name): \(option.displayValue)"
+        }.joined(separator: ", ")
         chip("Picks who does it", isWhole: room == 2) {
             lines {
                 HStack(spacing: 8) {
@@ -129,9 +148,9 @@ struct SetupChips<Mark: View>: View {
                 if let pay = model?.pay { PayTag(pay: pay) }
             }
             .padding(.vertical, isStacked && model?.pay != nil ? 5 : 0)
-            if room > 0, let level = think?.level { Text(verbatim: level).soft().lineLimit(1).contentTransition(.opacity).accessibilityHidden(true) }
+            if room > 0, let secondaryLabel { Text(verbatim: secondaryLabel).soft().lineLimit(1).contentTransition(.opacity).accessibilityHidden(true) }
         }
-        .accessibilityValue(think.map { "Thinking: \($0.choice?.name ?? $0.value)" } ?? "")
+        .accessibilityValue(spoken)
         if let mode {
             let look = AgentModeLook(value: mode.value, name: mode.name)
             chip("Picks what it may do", opens: .mode, isWhole: room == 2) {
@@ -569,7 +588,13 @@ struct SetupCard: View {
         else if !looks, app.isSignedOut(to) { nothing("Sign in on your Mac").transition(.inTurn) }
         ForEach(signsIn != nil ? [] : options.sorted { Self.place(of: $0) < Self.place(of: $1) }) { option in
             Group {
-                if option.kind == "thought_level", option.offered.count > 1 { ThinkLine(option: option) { pick($0, for: option) } }
+                if option.isBoolean == true {
+                    Toggle(option.name, isOn: Binding { option.value == "true" } set: { pick($0 ? "true" : "false", for: option) })
+                        .bold()
+                        .padding(.horizontal, 9)
+                        .frame(minHeight: 46)
+                        .accessibilityHint(option.line ?? "")
+                } else if option.kind == "thought_level", option.offered.count > 1 { ThinkLine(option: option) { pick($0, for: option) } }
                 else if option.kind == "model", option.offered.count <= 5 { choices(of: option) }
                 else { further(option) }
             }
@@ -600,13 +625,14 @@ struct SetupCard: View {
         return .agent(mac: link.id, kind)
     }
 
-    /// The model first, what it may do last, as they are read on the chips.
+    /// The model first, then thinking, extra harness categories (e.g. Speed), toggles, and mode last.
     private static func place(of option: RemoteOption) -> Int {
-        switch option.kind {
+        if option.isBoolean == true { return 3 }
+        return switch option.kind {
         case "model": 0
-        case "thought_level": 2
-        case "mode": 3
-        default: 1
+        case "thought_level": 1
+        case "mode": 4
+        default: 2
         }
     }
 
@@ -663,7 +689,7 @@ struct SetupCard: View {
                     Text(verbatim: option.name).bold().lineLimit(1).minimumScaleFactor(isLarge ? 0.7 : 1)
                     if !isLarge { Spacer(minLength: 4) }
                     HStack(spacing: 8) {
-                        Text(verbatim: option.choice.map { RemoteOption.short($0.name) } ?? option.value).soft().lineLimit(1).contentTransition(.opacity)
+                        Text(verbatim: option.displayValue).soft().lineLimit(1).contentTransition(.opacity)
                         if let pay = option.choice?.pay { PayTag(pay: pay) }
                     }
                 }

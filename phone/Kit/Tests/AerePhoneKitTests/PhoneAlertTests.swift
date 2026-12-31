@@ -208,4 +208,29 @@ final class PhoneAlertTests: XCTestCase {
         XCTAssertEqual(macs.links.map(\.name), ["Mac mini"])
         macs.sleep()
     }
+
+    /// Distinguishes a current Aere built without iCloud from an older Aere that sends alerts the old way.
+    @MainActor func testCurrentMacWithoutICloudIsDistinguishedFromOlderAere() async throws {
+        let mac = FakeMac(), macs = try macs(mac), link = macs.links[0]
+        XCTAssertNil(link.canAlert)
+        XCTAssertNil(link.alertProblem)
+
+        mac[\.offer] = RemoteAlertOffer(isPossible: false)
+        macs.wake()
+        await wait("no-cloud offer") { link.canAlert == false }
+        XCTAssertEqual(link.alertProblem, .noCloud)
+
+        mac.send(.alerts(RemoteAlertOffer(isPossible: true, way: nil)))
+        await wait("old way") { link.alertProblem == .needsUpdate }
+        XCTAssertEqual(link.canAlert, false)
+
+        mac.send(.alerts(RemoteAlertOffer(isPossible: false, way: nil)))
+        await wait("old no-cloud") { link.alertProblem == .needsUpdate }
+        XCTAssertEqual(link.canAlert, false)
+
+        mac.send(.alerts(RemoteAlertOffer(isPossible: true)))
+        await wait("ready") { link.canAlert == true }
+        XCTAssertNil(link.alertProblem)
+        macs.sleep()
+    }
 }

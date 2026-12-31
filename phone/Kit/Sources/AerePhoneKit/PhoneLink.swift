@@ -184,6 +184,15 @@ public final class PhoneLink: Identifiable {
 
     /// Whether that Mac can tell this phone when an agent needs the person. Nil: it hasn't said (an Aere from before that).
     public var canAlert: Bool? { offer?.arrives }
+    /// Why notifications cannot arrive from that Mac, distinguishing an older Aere from a current build without iCloud.
+    public enum AlertProblem: Equatable, Sendable {
+        case needsUpdate
+        case noCloud
+    }
+    public var alertProblem: AlertProblem? {
+        guard let offer, !offer.arrives else { return nil }
+        return offer.way == RemoteAlertOffer.way ? .noCloud : .needsUpdate
+    }
     private var offer: RemoteAlertOffer?
     public var hasAlerts: Bool { mac.alertKey != nil }
     /// The person is turning them on.
@@ -255,8 +264,10 @@ public final class PhoneLink: Identifiable {
         var isName: Bool { if case .rename = what { true } else { false } }
     }
     @ObservationIgnored private var editCount = 0
-    /// Changes of designs that wait for this Mac, by the artifact.
-    @ObservationIgnored private var keptChanges: [UUID: (project: UUID, change: RemoteDesignEdit.Change)] = [:]
+    /// Changes of designs that wait for this Mac, by the artifact (persisted across app termination by `PhoneMacs`).
+    @ObservationIgnored private var keptChanges: [UUID: KeptDesignChange] = [:]
+    @ObservationIgnored private var sendingKept: Set<UUID> = []
+    @ObservationIgnored var onKeptChanges: (() -> Void)?
     /// Of artifacts, on their way.
     private var artifactEdits: [(artifact: UUID, what: RemoteArtifactEdit, number: Int)] = []
     /// That Mac lets a phone open what its agents made.
@@ -547,6 +558,16 @@ public final class PhoneLink: Identifiable {
             draft.problem = draft.problem ?? Self.unsureOfNote
             return draft
         }
+        for (artifact, entry) in old.keptChanges {
+            let merged = keptChanges[artifact].map { entry.change.then($0.change) } ?? entry.change
+            if merged.bytes <= RemoteDesignEdit.Change.maxBytes {
+                keptChanges[artifact] = KeptDesignChange(mac: id, artifact: artifact, project: entry.project, change: merged, updatedAt: max(keptChanges[artifact]?.updatedAt ?? .distantPast, entry.updatedAt))
+            } else if entry.change.bytes <= RemoteDesignEdit.Change.maxBytes {
+                keptChanges[artifact] = KeptDesignChange(mac: id, artifact: artifact, project: entry.project, change: entry.change, updatedAt: entry.updatedAt)
+            }
+        }
+        old.keptChanges = [:]
+        if !keptChanges.isEmpty { onKeptChanges?() }
         mac.alertKey = old.mac.alertKey
         old.mac.alertKey = nil
     }
@@ -1246,18 +1267,59 @@ public final class PhoneLink: Identifiable {
         return problem
     }
 
+    /// Offline design edits persisted for this Mac.
+    var allKeptChanges: [KeptDesignChange] { Array(keptChanges.values) }
+
+    func restoreKeptChanges(_ items: [KeptDesignChange]) {
+        var changed = false
+        for item in items where item.mac == id && item.change.bytes <= RemoteDesignEdit.Change.maxBytes {
+            if let existing = keptChanges[item.artifact] {
+                let merged = item.change.then(existing.change)
+                if merged.bytes <= RemoteDesignEdit.Change.maxBytes {
+                    keptChanges[item.artifact] = KeptDesignChange(mac: id, artifact: item.artifact, project: existing.project, change: merged, updatedAt: max(existing.updatedAt, item.updatedAt))
+                }
+            } else {
+                keptChanges[item.artifact] = item
+                changed = true
+            }
+        }
+        if changed, isOn { sendKept() }
+    }
+
     /// What was changed on a design whose screen went before this Mac had it.
     func keep(_ change: RemoteDesignEdit.Change, of artifact: UUID, in project: UUID) {
-        keptChanges[artifact] = (project, keptChanges[artifact]?.change.then(change) ?? change.again)
+        let merged = keptChanges[artifact]?.change.then(change) ?? change.again
+        if merged.bytes <= RemoteDesignEdit.Change.maxBytes {
+            keptChanges[artifact] = KeptDesignChange(mac: id, artifact: artifact, project: project, change: merged)
+            onKeptChanges?()
+        } else if change.bytes <= RemoteDesignEdit.Change.maxBytes {
+            keptChanges[artifact] = KeptDesignChange(mac: id, artifact: artifact, project: project, change: change.again)
+            onKeptChanges?()
+        }
         if isOn { sendKept() }
     }
+
     private func sendKept() {
-        for (artifact, (project, change)) in keptChanges {
-            keptChanges[artifact] = nil
-            Task {
-                guard await edit(artifact: artifact, of: project, .design(.change(change))) != nil else { return }
-                // (The next time it can be reached.)
-                keptChanges[artifact] = (project, keptChanges[artifact].map { change.then($0.change) } ?? change.again)
+        guard isOn else { return }
+        for (artifact, entry) in keptChanges where !sendingKept.contains(artifact) {
+            sendingKept.insert(artifact)
+            let sent = entry.change
+            Task { [weak self] in
+                guard let self else { return }
+                let problem = await self.edit(artifact: artifact, of: entry.project, .design(.change(sent)))
+                self.sendingKept.remove(artifact)
+                if problem == nil {
+                    // Only clear once the Mac acknowledged it; a newer edit made while sending stays persisted and goes next.
+                    if self.keptChanges[artifact]?.change.id == sent.id {
+                        self.keptChanges[artifact] = nil
+                        self.onKeptChanges?()
+                    } else if self.isOn {
+                        self.sendKept()
+                    }
+                } else if self.keptChanges[artifact]?.change.id == sent.id {
+                    self.keptChanges[artifact]?.change = sent.again
+                    self.onKeptChanges?()
+                }
             }
         }
     }

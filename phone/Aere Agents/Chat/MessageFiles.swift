@@ -428,6 +428,7 @@ private struct FilePicture<Without: View>: View {
 struct SentPictures: View {
     let files: [PhoneFile]
     let copies: PhoneFiles
+    @State private var preview: URL?
     @ScaledMetric(relativeTo: .subheadline) private var line = 46.0
     @Environment(\.dynamicTypeSize) private var textSize
 
@@ -437,23 +438,32 @@ struct SentPictures: View {
     var body: some View {
         MediaRows(shapes: files.map(shape(of:)), lineHeight: textSize.isAccessibilitySize ? line * 1.5 : line, isTrailing: true) {
             ForEach(files) { file in
-                ZStack {
-                    Color.codeBack
-                    FilePicture(file: file, copies: copies) {
-                        HStack(spacing: 11) {
-                            PenMark(AgentMediaType(fileName: file.name)?.kind == .audio ? .speaker : .picture, side: 19)
-                            Text(verbatim: file.name).font(.subheadline).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                Button {
+                    Keyboard.putAway()
+                    preview = copies.url(of: file)
+                } label: {
+                    ZStack {
+                        Color.codeBack
+                        FilePicture(file: file, copies: copies) {
+                            HStack(spacing: 11) {
+                                PenMark(AgentMediaType(fileName: file.name)?.kind == .audio ? .speaker : .picture, side: 19)
+                                Text(verbatim: file.name).font(.subheadline).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .padding(.horizontal, 14)
                         }
-                        .padding(.horizontal, 14)
                     }
+                    .clipShape(.rect(cornerRadius: 12))
+                    .contentShape(.rect(cornerRadius: 12))
                 }
-                .clipShape(.rect(cornerRadius: 12))
+                .buttonStyle(.pressRow)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(file.name)
-                .accessibilityAddTraits(.isImage)
+                .accessibilityHint("Opens it")
+                .accessibilityAddTraits(AgentMediaType(fileName: file.name)?.kind == .picture ? [.isImage, .isButton] : .isButton)
             }
         }
         .frame(maxWidth: .infinity)
+        .quickLookPreview($preview)
     }
 
     /// As `PhoneMediaItem.shape`.

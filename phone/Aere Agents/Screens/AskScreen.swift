@@ -308,7 +308,10 @@ private struct PermissionView: View {
             Button { allow(option) } label: { AskButton(key: option.id, words: isOnly && !ask.isPlan && ask.machine == nil ? (ask.isHeld ? option.name.capitalized : "Allow Once") : option.name, icon: asksOwner ? .face : nil, phase: phase, color: isLast ? .ink : .card) }
                 .buttonStyle(InkButton(isPrimary: !isLast)).keyboardShortcut(isOnly && (!ask.isPlan || ask.allow.count == 1) ? KeyboardShortcut(.return, modifiers: .command) : nil).place(isLast ? "allow for good" : "allow")
         }
-        if let option = ask.deny { Button { deny(option) } label: { AskButton(key: option.id, words: ask.isPlan ? option.name : "Don\u{2019}t Allow", phase: phase, color: .signal, isNo: true).frame(maxWidth: .infinity) }.buttonStyle(.word) }
+        ForEach(Array(ask.denyOptions.enumerated()), id: \.offset) { _, option in
+            let name = ask.isPlan || ask.denyOptions.count > 1 ? option.name : "Don\u{2019}t Allow"
+            Button { deny(option) } label: { AskButton(key: option.id, words: name.isEmpty ? "Don\u{2019}t Allow" : name, phase: phase, color: .signal, isNo: true).frame(maxWidth: .infinity) }.buttonStyle(.word)
+        }
     }
 }
 

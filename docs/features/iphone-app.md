@@ -124,7 +124,7 @@ And in the app:
 
 - **Nothing cut is allowed.** The Mac shortens long inputs and changes, and says so where it does (`RemoteTool.isCut`; `input` has
   what `detail` left out). When something isn't there, or a command is only in the title, which has no line breaks, the page
-  says so and has no Allow (`PhoneAsk.isCut`).
+  says so and has no Allow (`PhoneAsk.isCut`). Codex `item/permissions/requestApproval` requests show all requested `fileSystem` / `network` grant paths in full (never hidden behind `reason`), and every usable reject option (`decline`/`cancel`, `reject_once`/`reject_always`) stays visible.
 - **What is on screen is what is answered.** When the agent asks something else meanwhile, the card says so and doesn't change under
   the finger. A press counts half a second after the page came, and is looked at again after Face ID.
 - **Allow and Don't Allow are there at once** (Sanskar, 2026-12-28; until then a long command had to be paged to its end first). All of the command is above
@@ -169,7 +169,8 @@ And in the app:
   back if the Mac refuses (`PhoneLink.edit`). Deleting is asked on the phone, not on the Mac: nobody may be there, so a thread's own copy with work nobody committed is always
   kept, and there is no Undo. A Mac says that it takes such changes (`RemoteProjects.takesEdits`); for one that doesn't, an older Aere or a Linux machine, the phone offers none.
 - **What can be picked** is each agent's own list, never one of Aere's (`RemoteHostOptions`): for a new chat the one the agent sent last, with the
-  person's defaults applied (`AgentPaneOptionsMemory.predicted`), for a chat that is there what its chips show on the Mac. It travels apart from the
+  person's defaults applied (`AgentPaneOptionsMemory.predicted`), for a chat that is there what its chips show on the Mac. All options the host sends are exposed,
+  including boolean toggles (`RemoteOption.isBoolean`, rendered as switches) and extra harness categories such as Codex `Speed`. It travels apart from the
   chat (`RemoteEvent.options`) and only when it changed, since some agents list hundreds of models. A pick shows at once and goes back if the Mac
   refuses (`PhoneLink.pick`). The Mac answers when the agent has taken it, and a message to that chat waits for it (`RemoteHost.picks`). As on the
   Mac, model and thinking become the agent's next default, a coordinator's model becomes its project's, and the mode is each chat's own. The Mac
@@ -214,12 +215,11 @@ And in the app:
   A command of the agent's terminal that is [Aere's control](m18-agent-pane.md) on the Mac travels with what it does (`RemoteAgentCommand.Act`), and the phone does it
   itself (`AppModel.runsCommand`): sent, it would reach the model as a message. What only the Mac can do, `/login` or Tools & skills, isn't listed, and says so when typed.
 - **Usage and limits** are the Mac's Inkwell on the phone: [how it works](inkwell.md#on-the-iphone).
-- **Only what Aere understands can be picked from a phone**: model, thinking and mode. Another option of an agent's may be a permission too
-  (Copilot has one that allows everything), so the Mac doesn't send those. Of the modes, those whose name says that they ask, and the one new
+- **Only what Aere understands of modes can be picked from a phone**: model, thinking, extra categories (such as Codex `Speed`), boolean toggles, and modes. Of the modes, those whose name says that they ask, and the one new
   chats start in anyway (`mayBePickedFromAfar`); one Aere doesn't know stays at the Mac, and so does "Your Codex config", which may say never.
   The first message goes in the mode picked for it or not at all: also when the agent has dropped that mode since (`problem`, `mustStart`).
 - **What the person wrote isn't lost.** Half-written messages (`drafts`) and messages that didn't arrive (`undelivered`) are kept with the Mac in
-  the app's own file, also when that Mac is set up again. (Two Aeres of one account on one Mac, a released and a Dev one, count as the same: the
+  the app's own file, also when that Mac is set up again. Offline design changes (`PhoneLink.keptChanges`) are persisted atomically alongside it (bounded by count and total bytes) until acknowledged by the Mac. (Two Aeres of one account on one Mac, a released and a Dev one, count as the same: the
   newer setup takes the other's place.) Half-given answers are
   kept for as long as the question may come back, but never in the file, and none that must not be seen again (`hidesAnswer`).
   What is written in the box of the first page isn't any one Mac's: the app keeps it (`AppModel.message`), also when iOS ends it, until it is sent or deleted.
@@ -227,7 +227,7 @@ And in the app:
 - **Addresses change.** After each start the Mac says where it is now (`RemoteProjects.addresses`), so Tailscale turned on later, or another
   network, needs no new setup. A Mac without Tailscale just then doesn't take its Tailscale names away.
 - **What is wrong is said by its cause** (`PhoneTroubleText`): no network, iOS's Local Network switch off for this app, Remote Login probably off
-  (the Mac refuses at once), another machine at the address, Aere closed.
+  (the Mac refuses at once), another machine at the address, Aere closed. For notifications (`AlertSwitch`), a current Mac built without iCloud says so instead of asking for a newer Aere.
 - **A long file's change** travels as the lines that change with three around them (`AgentChatDiff.fitting`), so it isn't cut and can be allowed.
 - **Links in a chat** (web and mail) open the way iOS opens any, those to a thread open it, and any other address stays words. The app takes no links itself, so nothing from outside can put something into it.
 - **What the agents made** opens from its card in the chat, beside a project's chat where there is room (`ArtifactScreen`): [how](artifacts.md#on-the-iphone).
