@@ -27,51 +27,79 @@ nonisolated enum ExtensionManifestNormalizer {
     static let offscreenAPI = "offscreen"
     static let supportedShimAPIs: Set<String> = ["sidePanel", offscreenAPI, "identity", "notifications"]
 
-    private static let nativeOffscreenSupportCache = OSAllocatedUnfairLock<Bool?>(initialState: nil)
+    /// Runtime support state for WebKit's native `offscreen` API.
+    enum NativeOffscreenSupport: Sendable, Equatable {
+        /// Neither namespace exposes a complete native `offscreen` API (or probing failed); use fallback shim.
+        case unavailable
+        /// One distinct namespace exposes complete native `offscreen` while the other is missing or incomplete;
+        /// preserve `"offscreen"` in `manifest.json` and inject alias-only `_aere_shim.js` so both share one lifecycle.
+        case nativeNeedsAlias
+        /// Every present namespace (`chrome`, `browser`) exposes complete native `offscreen`; leave untouched.
+        case nativeAllNamespaces
+    }
+
+    private static let nativeOffscreenSupportCache = OSAllocatedUnfairLock<NativeOffscreenSupport?>(initialState: nil)
 
     @MainActor
     static let sharedOffscreenProbe = NativeOffscreenProbeCoordinator(
         probe: { await probeNativeOffscreenSupport() },
-        onResolved: { supported in
-            nativeOffscreenSupportCache.withLock { $0 = supported }
+        onResolved: { state in
+            nativeOffscreenSupportCache.withLock { $0 = state }
         }
     )
 
-    /// Cached runtime probe result for whether WebKit natively supports `"offscreen"`, if already probed.
-    static var cachedNativeOffscreenSupport: Bool? {
+    /// Cached runtime probe result for WebKit's native `"offscreen"` support, if already probed.
+    static var cachedNativeOffscreenSupportState: NativeOffscreenSupport? {
         nativeOffscreenSupportCache.withLock { $0 }
     }
 
-    /// Synchronous fallback used when callers have not awaited `detectNativeOffscreenSupport()` yet.
-    /// Fails closed to `false` (Aere's shim) until the runtime probe positively confirms JS support.
+    static var cachedNativeOffscreenSupport: Bool? {
+        cachedNativeOffscreenSupportState.map { $0 != .unavailable }
+    }
+
+    /// Synchronous fallback used when callers have not awaited `detectNativeOffscreenSupportState()` yet.
+    /// Fails closed to `.unavailable` (Aere's shim) until the runtime probe positively confirms JS support.
+    static var defaultNativeOffscreenSupport: NativeOffscreenSupport {
+        cachedNativeOffscreenSupportState ?? .unavailable
+    }
+
     static var defaultSupportsNativeOffscreen: Bool {
-        cachedNativeOffscreenSupport ?? false
+        defaultNativeOffscreenSupport != .unavailable
     }
 
     /// Coalesced runtime probe for WebKit's native `offscreen` API inside an isolated,
     /// non-persistent `WKWebExtensionContext` using only public WebKit APIs.
-    /// Fails closed to `false` (the fallback shim) whenever runtime support cannot be proven.
+    /// Probes `chrome.offscreen` and `browser.offscreen` independently and fails closed to `.unavailable`.
     @MainActor
-    static func detectNativeOffscreenSupport() async -> Bool {
+    static func detectNativeOffscreenSupportState() async -> NativeOffscreenSupport {
         await sharedOffscreenProbe.resolve()
     }
 
     @MainActor
-    final class NativeOffscreenProbeCoordinator {
-        private var cached: Bool?
-        private var activeTask: Task<Bool, Never>?
-        private let probe: @MainActor () async -> Bool
-        private let onResolved: (Bool) -> Void
+    static func detectNativeOffscreenSupport() async -> Bool {
+        await detectNativeOffscreenSupportState() != .unavailable
+    }
 
-        init(probe: @escaping @MainActor () async -> Bool,
-             onResolved: @escaping (Bool) -> Void = { _ in }) {
+    @MainActor
+    final class NativeOffscreenProbeCoordinator {
+        private var cached: NativeOffscreenSupport?
+        private var activeTask: Task<NativeOffscreenSupport, Never>?
+        private let probe: @MainActor () async -> NativeOffscreenSupport
+        private let onResolved: (NativeOffscreenSupport) -> Void
+        private(set) var coalescedWaitCount = 0
+
+        init(probe: @escaping @MainActor () async -> NativeOffscreenSupport,
+             onResolved: @escaping (NativeOffscreenSupport) -> Void = { _ in }) {
             self.probe = probe
             self.onResolved = onResolved
         }
 
-        func resolve() async -> Bool {
+        func resolve() async -> NativeOffscreenSupport {
             if let cached { return cached }
-            if let activeTask { return await activeTask.value }
+            if let activeTask {
+                coalescedWaitCount += 1
+                return await activeTask.value
+            }
             let task = Task { @MainActor in
                 await probe()
             }
@@ -127,7 +155,7 @@ nonisolated enum ExtensionManifestNormalizer {
     }
 
     @MainActor
-    private static func probeNativeOffscreenSupport() async -> Bool {
+    private static func probeNativeOffscreenSupport() async -> NativeOffscreenSupport {
         let fileManager = FileManager.default
         let tempDir = fileManager.temporaryDirectory
             .appendingPathComponent("aere-offscreen-probe-\(UUID().uuidString)", isDirectory: true)
@@ -159,7 +187,7 @@ nonisolated enum ExtensionManifestNormalizer {
 
             guard let probeURL = context.optionsPageURL,
                   let webViewConfig = context.webViewConfiguration else {
-                return false
+                return .unavailable
             }
             let webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 1, height: 1), configuration: webViewConfig)
             let delegate = OffscreenProbeNavigationDelegate()
@@ -170,24 +198,55 @@ nonisolated enum ExtensionManifestNormalizer {
             }
 
             let loaded = await delegate.load(URLRequest(url: probeURL), in: webView, timeout: .seconds(5))
-            guard loaded else { return false }
+            guard loaded else { return .unavailable }
 
             let script = """
-            const api = (globalThis.chrome && globalThis.chrome.offscreen)
-              || (globalThis.browser && globalThis.browser.offscreen)
-              || null;
-            return Boolean(
-              api
-              && typeof api === 'object'
-              && typeof api.createDocument === 'function'
-              && typeof api.closeDocument === 'function'
-              && typeof api.hasDocument === 'function'
-            );
+            function hasComplete(ns) {
+              try {
+                const api = ns && ns.offscreen;
+                return Boolean(
+                  api
+                  && typeof api === 'object'
+                  && typeof api.createDocument === 'function'
+                  && typeof api.closeDocument === 'function'
+                  && typeof api.hasDocument === 'function'
+                );
+              } catch (_) {
+                return false;
+              }
+            }
+            let hasChrome = false;
+            let chromeComplete = false;
+            try {
+              if (globalThis.chrome && typeof globalThis.chrome === 'object') {
+                hasChrome = true;
+                chromeComplete = hasComplete(globalThis.chrome);
+              }
+            } catch (_) {}
+            let hasBrowser = false;
+            let browserComplete = false;
+            try {
+              if (globalThis.browser && typeof globalThis.browser === 'object') {
+                hasBrowser = true;
+                browserComplete = hasComplete(globalThis.browser);
+              }
+            } catch (_) {}
+            const anyComplete = chromeComplete || browserComplete;
+            if (!anyComplete) return 'unavailable';
+            const allPresentComplete = (!hasChrome || chromeComplete) && (!hasBrowser || browserComplete);
+            return allPresentComplete ? 'all' : 'alias';
             """
             let result = try await webView.callAsyncJavaScript(script, arguments: [:], in: nil, contentWorld: .page)
-            return (result as? Bool) == true
+            switch result as? String {
+            case "all":
+                return .nativeAllNamespaces
+            case "alias":
+                return .nativeNeedsAlias
+            default:
+                return .unavailable
+            }
         } catch {
-            return false
+            return .unavailable
         }
     }
 
@@ -222,7 +281,17 @@ nonisolated enum ExtensionManifestNormalizer {
 
     @discardableResult
     static func normalize(folder: URL, replaceExisting: Bool = false,
-                          supportsNativeOffscreen: Bool = defaultSupportsNativeOffscreen) throws -> AereExtensionMetadata? {
+                          supportsNativeOffscreen: Bool) throws -> AereExtensionMetadata? {
+        try normalize(
+            folder: folder,
+            replaceExisting: replaceExisting,
+            offscreenSupport: supportsNativeOffscreen ? .nativeAllNamespaces : .unavailable
+        )
+    }
+
+    @discardableResult
+    static func normalize(folder: URL, replaceExisting: Bool = false,
+                          offscreenSupport: NativeOffscreenSupport = defaultNativeOffscreenSupport) throws -> AereExtensionMetadata? {
         let fileManager = FileManager.default
         let metaURL = folder.appendingPathComponent(AereExtensionMetadata.fileName, isDirectory: false)
         let shimURL = folder.appendingPathComponent(AereExtensionMetadata.shimFileName, isDirectory: false)
@@ -259,7 +328,8 @@ nonisolated enum ExtensionManifestNormalizer {
             ?? nonEmptyTrimmed(sidebarActionDict?["default_panel"] as? String)
         let sidePanelPath = sanitizedRelativePath(rawSidePanel)
 
-        let activeShims = activeShimAPIs(supportsNativeOffscreen: supportsNativeOffscreen)
+        let declaresOffscreen = permissions.contains(offscreenAPI) || optionalPermissions.contains(offscreenAPI)
+        let activeShims = activeShimAPIs(supportsNativeOffscreen: offscreenSupport != .unavailable)
         var shimmed = Set<String>()
         var requestedShimmed = Set<String>()
 
@@ -275,11 +345,12 @@ nonisolated enum ExtensionManifestNormalizer {
             requestedShimmed.insert("sidePanel")
         }
 
+        let needsOffscreenAlias = declaresOffscreen && offscreenSupport == .nativeNeedsAlias
         let hasIncompatibleKey = incompatibleTopLevelKeys.contains { manifest[$0] != nil }
         let hasUnsupportedPerm = !shimmed.isEmpty
 
         // Backward compatibility: leave simple extensions 100% untouched.
-        guard hasIncompatibleKey || hasUnsupportedPerm else {
+        guard hasIncompatibleKey || hasUnsupportedPerm || needsOffscreenAlias else {
             return nil
         }
 
@@ -333,8 +404,10 @@ nonisolated enum ExtensionManifestNormalizer {
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             let metaData = try encoder.encode(meta)
             try metaData.write(to: folder.appendingPathComponent(AereExtensionMetadata.fileName, isDirectory: false), options: .atomic)
+        }
 
-            let shimSource = shimScriptSource(enabledAPIs: sortedShims)
+        if !sortedShims.isEmpty || needsOffscreenAlias {
+            let shimSource = shimScriptSource(enabledAPIs: sortedShims, aliasNativeOffscreen: needsOffscreenAlias)
             try Data(shimSource.utf8).write(
                 to: folder.appendingPathComponent(AereExtensionMetadata.shimFileName, isDirectory: false),
                 options: .atomic
@@ -527,8 +600,9 @@ nonisolated enum ExtensionManifestNormalizer {
 
     // MARK: - Shim Script
 
-    static func shimScriptSource(enabledAPIs: [String]) -> String {
+    static func shimScriptSource(enabledAPIs: [String], aliasNativeOffscreen: Bool = false) -> String {
         let apiListJSON = (try? String(data: JSONEncoder().encode(enabledAPIs), encoding: .utf8)) ?? "[]"
+        let aliasFlag = aliasNativeOffscreen ? "true" : "false"
         return """
         (function() {
           try {
@@ -539,6 +613,7 @@ nonisolated enum ExtensionManifestNormalizer {
 
           const SHIM_APP_ID = 'com.aere.internal.shim';
           const ENABLED = new Set(\(apiListJSON));
+          const ALIAS_NATIVE_OFFSCREEN = \(aliasFlag);
           const shimSources = Object.create(null);
           const shimErrors = [];
           try { globalThis.__aereShimSources = shimSources; } catch (_) {}
@@ -889,6 +964,35 @@ nonisolated enum ExtensionManifestNormalizer {
               preserveReader: readCompleteOffscreenAPI,
               allowPerKeyFallback: false
             });
+          } else if (ALIAS_NATIVE_OFFSCREEN) {
+            const entries = collectNamespaces('offscreen');
+            if (entries.length === 0) {
+              shimSources.offscreen = 'unavailable';
+              recordShimWarning('offscreen', 'globalThis', 'namespace-missing');
+            } else {
+              let nativeImpl = null;
+              const nativeMatches = new Map();
+              for (const entry of entries) {
+                const found = readCompleteOffscreenAPI(entry.ns, entry.label);
+                nativeMatches.set(entry.label, found);
+                if (found && !nativeImpl) {
+                  nativeImpl = found;
+                }
+              }
+              if (!nativeImpl) {
+                shimSources.offscreen = 'unavailable';
+              } else {
+                let aliasFailed = false;
+                for (const entry of entries) {
+                  if (nativeMatches.get(entry.label)) continue;
+                  if (!defineOrAssign(entry.ns, 'offscreen', nativeImpl)) {
+                    aliasFailed = true;
+                    recordShimWarning('offscreen', entry.label, 'alias');
+                  }
+                }
+                shimSources.offscreen = aliasFailed ? 'partial' : 'native';
+              }
+            }
           }
 
           if (ENABLED.has('identity')) {

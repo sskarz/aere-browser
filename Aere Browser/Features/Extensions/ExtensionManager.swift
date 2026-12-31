@@ -533,7 +533,7 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate {
                                 profileID: UUID, presenter: BrowserWindowController?) async -> String? {
         guard workspace?.profile(profileID) != nil else { return nil }
         let root = self.root
-        let supportsNativeOffscreen = await ExtensionManifestNormalizer.detectNativeOffscreenSupport()
+        let offscreenSupport = await ExtensionManifestNormalizer.detectNativeOffscreenSupportState()
         let unpacked: ExtensionPackage.Unpacked
         do {
             unpacked = try await Task.detached(priority: .userInitiated) {
@@ -541,7 +541,7 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate {
                     from: source,
                     into: root,
                     expectedCRXID: expectedCRXID,
-                    supportsNativeOffscreen: supportsNativeOffscreen
+                    offscreenSupport: offscreenSupport
                 )
             }.value
         } catch {
@@ -638,7 +638,7 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate {
         let cleanupStaging: @Sendable () async -> Void = {
             await Task.detached(priority: .utility) { try? FileManager.default.removeItem(at: stagingRoot) }.value
         }
-        let supportsNativeOffscreen = await ExtensionManifestNormalizer.detectNativeOffscreenSupport()
+        let offscreenSupport = await ExtensionManifestNormalizer.detectNativeOffscreenSupportState()
         let unpacked: ExtensionPackage.Unpacked
         do {
             unpacked = try await Task.detached(priority: .userInitiated) {
@@ -649,7 +649,7 @@ final class ExtensionManager: NSObject, WKWebExtensionControllerDelegate {
                     from: archive,
                     into: stagingRoot,
                     expectedCRXID: expectedCRXID,
-                    supportsNativeOffscreen: supportsNativeOffscreen
+                    offscreenSupport: offscreenSupport
                 )
             }.value
         } catch {

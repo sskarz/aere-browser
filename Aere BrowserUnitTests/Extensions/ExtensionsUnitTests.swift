@@ -475,20 +475,76 @@ final class ExtensionsUnitTests: AereUnitTestCase {
         XCTAssertTrue(errorsJSON.contains("\"phase\":\"read\""))
     }
 
+    func testManifestNormalizerAliasesBrowserOnlyNativeOffscreen() throws {
+        let folder = try writeTempExtension(files: [
+            "manifest.json": """
+            {
+              "manifest_version": 3,
+              "name": "Browser Only Native Offscreen",
+              "version": "1.0",
+              "permissions": ["offscreen", "storage"],
+              "background": { "service_worker": "background.js" }
+            }
+            """,
+            "background.js": "console.log('alias offscreen');\n",
+            "offscreen.html": "<!doctype html><html><body>Offscreen</body></html>",
+        ])
+        defer { try? FileManager.default.removeItem(at: folder) }
+
+        let meta = try ExtensionManifestNormalizer.normalize(
+            folder: folder,
+            replaceExisting: true,
+            offscreenSupport: .nativeNeedsAlias
+        )
+        XCTAssertNil(meta, "Alias-only native offscreen must not create bridge metadata")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.appendingPathComponent(AereExtensionMetadata.fileName).path))
+
+        let manifest = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(contentsOf: folder.appendingPathComponent("manifest.json"))) as? [String: Any]
+        )
+        let perms = manifest["permissions"] as? [String] ?? []
+        XCTAssertEqual(perms, ["offscreen", "storage"], "Alias-only native offscreen keeps offscreen and adds no nativeMessaging")
+
+        let bg = try String(contentsOf: folder.appendingPathComponent("background.js"), encoding: .utf8)
+        XCTAssertTrue(bg.hasPrefix("importScripts('/_aere_shim.js');\n"))
+        let html = try String(contentsOf: folder.appendingPathComponent("offscreen.html"), encoding: .utf8)
+        XCTAssertTrue(html.contains("<script src=\"/_aere_shim.js\"></script>"))
+
+        let generatedShim = try String(contentsOf: folder.appendingPathComponent(AereExtensionMetadata.shimFileName), encoding: .utf8)
+        XCTAssertFalse(generatedShim.contains("\"offscreen\""))
+        XCTAssertTrue(generatedShim.contains("ALIAS_NATIVE_OFFSCREEN = true"))
+
+        let ctx = try XCTUnwrap(JSContext())
+        ctx.evaluateScript("""
+        var __bCreate = function() { return 'b-create'; };
+        var __bClose = function() { return 'b-close'; };
+        var __bHas = function() { return 'b-has'; };
+        globalThis.chrome = {};
+        globalThis.browser = {
+          offscreen: { createDocument: __bCreate, closeDocument: __bClose, hasDocument: __bHas }
+        };
+        """)
+        ctx.evaluateScript(generatedShim)
+        XCTAssertEqual(ctx.evaluateScript("globalThis.chrome.offscreen === globalThis.browser.offscreen")?.toBool(), true)
+        XCTAssertEqual(ctx.evaluateScript("globalThis.chrome.offscreen.createDocument === __bCreate")?.toBool(), true)
+        XCTAssertEqual(ctx.evaluateScript("globalThis.__aereShimSources.offscreen")?.toString(), "native")
+        XCTAssertEqual(ctx.evaluateScript("globalThis.__aereShimErrors.length")?.toInt32(), 0)
+    }
+
     func testOffscreenProbeCoordinatorFailsClosedAndCoalescesConcurrentProbes() async {
-        // 1) Failing probe resolves to false and caches false (fail closed to fallback shim).
+        // 1) Failing probe resolves to .unavailable and caches .unavailable (fail closed to fallback shim).
         var failRuns = 0
         let failing = ExtensionManifestNormalizer.NativeOffscreenProbeCoordinator(probe: {
             failRuns += 1
-            return false
+            return .unavailable
         })
         let firstFail = await failing.resolve()
         let secondFail = await failing.resolve()
-        XCTAssertFalse(firstFail)
-        XCTAssertFalse(secondFail)
+        XCTAssertEqual(firstFail, .unavailable)
+        XCTAssertEqual(secondFail, .unavailable)
         XCTAssertEqual(failRuns, 1)
 
-        // 2) Concurrent callers coalesce onto a single in-flight probe.
+        // 2) Concurrent callers coalesce onto a single in-flight probe (verified before releasing probe).
         var concurrentRuns = 0
         var release: CheckedContinuation<Void, Never>?
         var started: CheckedContinuation<Void, Never>?
@@ -500,16 +556,23 @@ final class ExtensionsUnitTests: AereUnitTestCase {
             started?.resume()
             started = nil
             await withCheckedContinuation { release = $0 }
-            return true
+            return .nativeAllNamespaces
         })
         let t1 = Task { @MainActor in await coordinator.resolve() }
         await waitStarted.value
         let t2 = Task { @MainActor in await coordinator.resolve() }
+        var yields = 0
+        while coordinator.coalescedWaitCount < 1 && yields < 1000 {
+            yields += 1
+            await Task.yield()
+        }
+        XCTAssertEqual(coordinator.coalescedWaitCount, 1, "Second caller must enter in-flight coalescing path before probe completes")
+        XCTAssertEqual(concurrentRuns, 1)
         release?.resume()
         release = nil
         let (r1, r2) = await (t1.value, t2.value)
-        XCTAssertTrue(r1)
-        XCTAssertTrue(r2)
+        XCTAssertEqual(r1, .nativeAllNamespaces)
+        XCTAssertEqual(r2, .nativeAllNamespaces)
         XCTAssertEqual(concurrentRuns, 1)
     }
 }
