@@ -34,11 +34,18 @@ enum ProjectPluginIcons {
     nonisolated static let maxBytes = 2 * 1_048_576
     /// A small file can be a huge picture.
     nonisolated private static let maxPixels = 4096
-    private static let maxKept = 400
+    nonisolated static let maxKept = 400
+    nonisolated static let missingTTL: TimeInterval = 60
+    nonisolated static let maxMissing = 512
+    nonisolated static let maxDiskFiles = 256
+    nonisolated static let maxDiskBytes = 16 * 1_048_576
+    nonisolated static let maxDiskAge: TimeInterval = 30 * 24 * 3600
 
     private static var kept: [String: Icon] = [:]
+    /// Oldest first (LRU order).
+    private static var keptOrder: [String] = []
     private static var loading: Set<String> = []
-    /// Ones that couldn't be read: not asked for again until Aere starts again, or the web is there for another look.
+    /// Ones that couldn't be read, aged out after `missingTTL` and bounded by `maxMissing`.
     private static var missing: [String: Date] = [:]
 
     // MARK: Where one may be
@@ -56,26 +63,185 @@ enum ProjectPluginIcons {
         return isPicture(parts.path) && !parts.path.contains("/..")
     }
 
+    // MARK: Marketplace name matching and server provenance gating
+
+    private nonisolated static let affixWords: Set<String> = ["mcp", "server", "connector", "plugin", "integration"]
+
+    /// Exact public MCP endpoint hostnames allowed to fetch a remote marketplace web logo.
+    /// Never uses wildcard subdomains, so unverified tenant or custom hosts never trigger outbound requests.
+    nonisolated static let approvedServerHosts: Set<String> = [
+        "mcp.cloudflare.com",
+        "docs.mcp.cloudflare.com",
+        "mcp.composio.dev",
+        "mcp.linear.app",
+        "mcp.notion.com",
+        "mcp.notion.so",
+        "mcp.slack.com",
+        "mcp.stripe.com",
+        "mcp.sentry.dev",
+        "mcp.figma.com",
+        "api.figma.com",
+        "mcp.vercel.com",
+        "mcp.supabase.com",
+        "mcp.atlassian.com",
+        "mcp.ticktick.com",
+        "mcp.uber.com",
+        "mcp.spotify.com",
+        "mcp.githubcopilot.com",
+        "api.githubcopilot.com",
+        "gmail.mcp.claude.com",
+        "drive.mcp.claude.com",
+        "calendar.mcp.claude.com",
+        "docs.mcp.claude.com",
+        "sheets.mcp.claude.com",
+        "slides.mcp.claude.com",
+        "mcp.claude.com",
+        "docs.anthropic.com",
+        "mail.google.com",
+        "drive.google.com",
+        "calendar.google.com",
+        "docs.google.com",
+        "sheets.google.com",
+        "slides.google.com",
+        "www.microsoft365.com",
+        "open.spotify.com",
+        "uber.com",
+        "www.uber.com",
+        "ticktick.com",
+        "composio.dev",
+        "cloudflare.com",
+        "www.cloudflare.com",
+        "linear.app",
+        "notion.so",
+        "www.notion.so",
+        "slack.com",
+        "github.com",
+        "gitlab.com",
+        "figma.com",
+        "www.figma.com",
+        "atlassian.com",
+        "www.atlassian.com",
+        "asana.com",
+        "airtable.com",
+        "dropbox.com",
+        "www.dropbox.com",
+        "box.com",
+        "www.box.com",
+        "hubspot.com",
+        "www.hubspot.com",
+        "salesforce.com",
+        "www.salesforce.com",
+        "stripe.com",
+        "sentry.io",
+        "supabase.com",
+        "vercel.com",
+        "zapier.com",
+        "canva.com",
+        "www.canva.com",
+        "zoom.us",
+        "intercom.com",
+        "www.intercom.com",
+        "zendesk.com",
+        "www.zendesk.com",
+        "datadoghq.com",
+        "www.datadoghq.com",
+        "postman.com",
+        "www.postman.com",
+        "raycast.com",
+        "www.raycast.com",
+        "todoist.com",
+        "discord.com",
+        "paypal.com",
+        "www.paypal.com",
+        "shopify.com",
+        "www.shopify.com",
+        "miro.com",
+    ]
+
+    /// Normalizes a plugin/server name by folding case/diacritics, turning punctuation into spaces, and stripping trailing/leading MCP affixes.
+    nonisolated static func normalizedName(_ name: String) -> String {
+        let folded = name.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: nil).lowercased()
+        let cleaned = folded.unicodeScalars.map { CharacterSet.alphanumerics.contains($0) ? Character($0) : " " }
+        var words = String(cleaned).split(whereSeparator: \.isWhitespace).map(String.init)
+        while words.count > 1, let last = words.last, affixWords.contains(last) { words.removeLast() }
+        while words.count > 1, let first = words.first, affixWords.contains(first) { words.removeFirst() }
+        return words.joined(separator: " ")
+    }
+
+    /// True only when a server may fetch a remote marketplace web logo: account connectors, or remote HTTPS endpoints
+    /// whose **exact** hostname is in `approvedServerHosts` (no userinfo, no explicit port, never wildcard subdomains).
+    /// Local stdio commands and custom/private/unverified endpoints return `false`.
+    nonisolated static func mayFetchWebLogo(forServerTarget target: String, isRemote: Bool, scope: AgentToolsScope) -> Bool {
+        if scope == .account { return true }
+        guard isRemote else { return false }
+        let trimmed = target.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let parts = URLComponents(string: trimmed), parts.scheme?.lowercased() == "https",
+              parts.user == nil, parts.password == nil, parts.port == nil,
+              let host = parts.host?.lowercased(),
+              LinkSafety.parseAddress(host) == nil, LinkSafety.refusal(forHost: host) == nil else { return false }
+        return approvedServerHosts.contains(host)
+    }
+
+    /// Returns `logo` only if it is a file on this Mac or the caller is allowed to fetch a remote marketplace logo.
+    /// Web logos are omitted entirely for disallowed rows so a retained face or remote key can never fetch after LRU/disk eviction.
+    static func permittedLogo(_ logo: String?, allowWebFetch: Bool) -> String? {
+        guard let logo else { return nil }
+        if isFile(logo) { return logo }
+        guard isWeb(logo), allowWebFetch else { return nil }
+        return logo
+    }
+
     // MARK: Getting one
 
     /// The picture, when it is here; else it is on its way (`didLoad`).
     static func icon(_ logo: String?) -> Icon? {
         guard let logo else { return nil }
-        if let icon = kept[logo] { return icon }
+        if let icon = kept[logo] {
+            touchKept(logo)
+            return icon
+        }
         load(logo)
         return nil
     }
 
+    private static func touchKept(_ logo: String) {
+        if keptOrder.last == logo { return }
+        keptOrder.removeAll { $0 == logo }
+        keptOrder.append(logo)
+    }
+
+    private static func storeKept(_ icon: Icon, for logo: String, limit: Int = maxKept) {
+        kept[logo] = icon
+        keptOrder.removeAll { $0 == logo }
+        keptOrder.append(logo)
+        while keptOrder.count > limit {
+            let oldest = keptOrder.removeFirst()
+            kept.removeValue(forKey: oldest)
+        }
+    }
+
+    private static func pruneMissing(now: Date = Date()) {
+        missing = missing.filter { now.timeIntervalSince($0.value) < missingTTL }
+        if missing.count >= maxMissing {
+            let drop = missing.sorted { $0.value < $1.value }.prefix(missing.count - maxMissing + 1).map(\.key)
+            for key in drop { missing.removeValue(forKey: key) }
+        }
+    }
+
     private static func load(_ logo: String) {
-        guard isFile(logo) || isWeb(logo), !loading.contains(logo), missing[logo].map({ Date().timeIntervalSince($0) > 60 }) ?? true else { return }
+        pruneMissing()
+        guard isFile(logo) || isWeb(logo), !loading.contains(logo), missing[logo] == nil else { return }
         loading.insert(logo)
         Task { @MainActor in
             let icon = await read(logo)
             loading.remove(logo)
-            guard let icon else { return missing[logo] = Date() }
+            guard let icon else {
+                pruneMissing()
+                missing[logo] = Date()
+                return
+            }
             missing[logo] = nil
-            if kept.count >= maxKept { kept = [:] }
-            kept[logo] = icon
+            storeKept(icon, for: logo)
             NotificationCenter.default.post(name: didLoad, object: logo)
         }
     }
@@ -89,47 +255,104 @@ enum ProjectPluginIcons {
             }
         }
         let file = await AgentToolsFiles.offMain { cacheFile(logo) }
-        if let file, let icon = await AgentToolsFiles.offMain({ (try? Data(contentsOf: file)).flatMap(made) }) { return icon }
+        if let file, let icon = await AgentToolsFiles.offMain({ readCachedIcon(from: file) }) { return icon }
         guard let url = URL(string: logo), let data = try? await fetch(url) else { return nil }
         return await AgentToolsFiles.offMain {
             guard let icon = made(data) else { return nil }
             if let file {
-                try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-                try? data.write(to: file, options: .atomic)
+                writeCachedIcon(data, to: file)
             }
             return icon
         }
     }
 
+    /// Reads a cached marketplace icon from `file`, dropping expired entries and renewing recency on valid hits.
+    nonisolated static func readCachedIcon(from file: URL, maxAge: TimeInterval = maxDiskAge, now: Date = Date()) -> Icon? {
+        guard let values = try? file.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .contentModificationDateKey]),
+              values.isRegularFile == true, (values.fileSize ?? .max) <= maxBytes else { return nil }
+        if let modified = values.contentModificationDate, now.timeIntervalSince(modified) > maxAge {
+            try? FileManager.default.removeItem(at: file)
+            return nil
+        }
+        guard let data = try? Data(contentsOf: file), let icon = made(data) else { return nil }
+        try? FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: file.path)
+        return icon
+    }
+
+    /// Writes validated icon bytes atomically to `file` and enforces aggregate disk cache budgets.
+    @discardableResult
+    nonisolated static func writeCachedIcon(_ data: Data, to file: URL, maxFiles: Int = maxDiskFiles, maxTotalBytes: Int = maxDiskBytes,
+                                            maxAge: TimeInterval = maxDiskAge, now: Date = Date()) -> Bool {
+        guard data.count <= maxBytes, made(data) != nil else { return false }
+        let dir = file.deletingLastPathComponent()
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try data.write(to: file, options: .atomic)
+            try? FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: file.path)
+            pruneDiskCache(in: dir, maxFiles: maxFiles, maxTotalBytes: maxTotalBytes, maxAge: maxAge, now: now)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    /// Deletes expired files and evicts oldest-modified entries until count and total bytes stay within budget.
+    nonisolated static func pruneDiskCache(in directory: URL, maxFiles: Int = maxDiskFiles, maxTotalBytes: Int = maxDiskBytes,
+                                           maxAge: TimeInterval = maxDiskAge, now: Date = Date()) {
+        let manager = FileManager.default
+        let keys: [URLResourceKey] = [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey]
+        guard let items = try? manager.contentsOfDirectory(at: directory, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles]) else { return }
+        var kept: [(url: URL, size: Int, date: Date)] = []
+        var total = 0
+        for url in items {
+            guard let values = try? url.resourceValues(forKeys: Set(keys)), values.isRegularFile == true else { continue }
+            let size = values.fileSize ?? 0
+            let date = values.contentModificationDate ?? .distantPast
+            if now.timeIntervalSince(date) > maxAge {
+                try? manager.removeItem(at: url)
+                continue
+            }
+            kept.append((url, size, date))
+            total += size
+        }
+        guard kept.count > maxFiles || total > maxTotalBytes else { return }
+        kept.sort { $0.date < $1.date }
+        var remaining = kept.count
+        for entry in kept {
+            guard remaining > maxFiles || total > maxTotalBytes else { break }
+            try? manager.removeItem(at: entry.url)
+            remaining -= 1
+            total -= entry.size
+        }
+    }
+
     private static func fetch(_ url: URL) async throws -> Data {
         if let testFetch { return try await testFetch(url) }
-        // (Tests never ask the web.)
-        guard !AereLaunchOptions.current.isXCTestHost else { throw CancellationError() }
+        // (Tests never ask the web, and nothing is fetched while Agents are off.)
+        guard !AereLaunchOptions.current.isXCTestHost, AereSettings.shared.agentsEnabled else { throw CancellationError() }
         return try await ProjectPluginDownload.get(url, limit: maxBytes, staysOnHost: true, tries: 6)
     }
 
-    /// Nil in tests: they leave nothing behind.
-    nonisolated private static func cacheFile(_ logo: String) -> URL? {
-        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil,
-              let caches = try? FileManager.default.url(for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: true) else { return nil }
+    /// Nil in tests (unless an explicit directory is supplied): they leave nothing behind.
+    nonisolated static func cacheFile(_ logo: String, in directory: URL? = nil) -> URL? {
+        let base: URL
+        if let directory {
+            base = directory
+        } else {
+            guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil,
+                  let caches = try? FileManager.default.url(for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: true) else { return nil }
+            base = caches.appendingPathComponent(Bundle.main.bundleIdentifier ?? "Aere", isDirectory: true)
+                .appendingPathComponent("Plugin Icons", isDirectory: true)
+        }
         let name = SHA256.hash(data: Data(logo.utf8)).map { String(format: "%02x", $0) }.joined()
-        return caches.appendingPathComponent(Bundle.main.bundleIdentifier ?? "Aere", isDirectory: true)
-            .appendingPathComponent("Plugin Icons", isDirectory: true).appendingPathComponent(name)
+        return base.appendingPathComponent(name)
     }
 
     // MARK: Making it small
 
     /// The picture in `data`, no larger than it is ever drawn.
     nonisolated static func made(_ data: Data) -> Icon? {
-        guard let context = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-        context.interpolationQuality = .high
-        let whole = CGRect(x: 0, y: 0, width: side, height: side)
-        func fitted(_ size: CGSize) -> CGRect? {
-            guard size.width > 0, size.height > 0, size.width.isFinite, size.height.isFinite else { return nil }
-            let scale = min(whole.width / size.width, whole.height / size.height), width = size.width * scale, height = size.height * scale
-            return CGRect(x: (whole.width - width) / 2, y: (whole.height - height) / 2, width: width, height: height)
-        }
+        guard let context = makeContext() else { return nil }
         let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: side * 2,
                                         kCGImageSourceCreateThumbnailWithTransform: true]
         if let source = CGImageSourceCreateWithData(data as CFData, nil), CGImageSourceGetCount(source) > 0 {
@@ -137,29 +360,66 @@ enum ProjectPluginIcons {
                   let size = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
                   let width = size[kCGImagePropertyPixelWidth] as? Int, let height = size[kCGImagePropertyPixelHeight] as? Int,
                   max(width, height) <= maxPixels,
-                  let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
-            guard let place = fitted(CGSize(width: image.width, height: image.height)) else { return nil }
+                  let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
+                  let place = fittedRect(CGSize(width: image.width, height: image.height)) else { return nil }
             context.draw(image, in: place)
         } else {
             // (Drawings: ImageIO doesn't read them. Nothing else is tried.)
-            guard String(decoding: data.prefix(4096), as: UTF8.self).contains("<svg"), let image = NSImage(data: data), image.isValid, let place = fitted(image.size) else { return nil }
+            guard String(decoding: data.prefix(4096), as: UTF8.self).contains("<svg"), let image = NSImage(data: data), image.isValid,
+                  let place = fittedRect(image.size) else { return nil }
             NSGraphicsContext.saveGraphicsState()
             NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
             image.draw(in: place, from: .zero, operation: .sourceOver, fraction: 1)
             NSGraphicsContext.restoreGraphicsState()
         }
+        return finishIcon(context)
+    }
+
+    nonisolated private static func makeContext() -> CGContext? {
+        guard let context = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        context.interpolationQuality = .high
+        return context
+    }
+
+    nonisolated private static func fittedRect(_ size: CGSize) -> CGRect? {
+        guard size.width > 0, size.height > 0, size.width.isFinite, size.height.isFinite else { return nil }
+        let whole = CGRect(x: 0, y: 0, width: side, height: side)
+        let scale = min(whole.width / size.width, whole.height / size.height), width = size.width * scale, height = size.height * scale
+        return CGRect(x: (whole.width - width) / 2, y: (whole.height - height) / 2, width: width, height: height)
+    }
+
+    nonisolated private static func finishIcon(_ context: CGContext) -> Icon? {
         guard let image = context.makeImage(), let pixels = context.data else { return nil }
         let bytes = pixels.assumingMemoryBound(to: UInt8.self), row = context.bytesPerRow, middle = side / 2, edge = 2
         func alpha(_ x: Int, _ y: Int) -> UInt8 { bytes[y * row + x * 4 + 3] }
-        // (Nothing at all: a drawing this Mac can't read.)
-        guard stride(from: 0, to: side, by: 4).contains(where: { y in stride(from: 0, to: side, by: 4).contains { alpha($0, y) > 0 } }) else { return nil }
+        // Match SiteIconFetch.isBlank threshold (alpha <= 12 is effectively invisible).
+        var hasInk = false
+        for y in 0..<side where !hasInk {
+            for x in 0..<side where alpha(x, y) > 12 {
+                hasInk = true
+                break
+            }
+        }
+        guard hasInk else { return nil }
         defer { withExtendedLifetime(context) {} }
         let edges = [alpha(middle, edge), alpha(middle, side - 1 - edge), alpha(edge, middle), alpha(side - 1 - edge, middle)]
         return Icon(image: image, fillsTile: edges.allSatisfy { $0 > 240 })
     }
 
+    static var keptKeysForTests: [String] { keptOrder }
+    static var missingCountForTests: Int { missing.count }
+    static func storeKeptForTests(_ icon: Icon, for logo: String, limit: Int = maxKept) { storeKept(icon, for: logo, limit: limit) }
+    static func touchKeptForTests(_ logo: String) { if kept[logo] != nil { touchKept(logo) } }
+    static func recordMissingForTests(_ logo: String, at date: Date) {
+        pruneMissing()
+        missing[logo] = date
+    }
+    static func pruneMissingForTests(now: Date = Date()) { pruneMissing(now: now) }
+
     static func resetForTests() {
         kept = [:]
+        keptOrder = []
         loading = []
         missing = [:]
         testFetch = nil
@@ -172,17 +432,27 @@ enum ProjectPluginPicture {
         let radius = radius ?? rect.height * 0.24
         let tile = CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
         guard let icon = ProjectPluginIcons.icon(logo) else { return drawLetter(ctx, name, tile: tile, in: rect, dark: dark) }
+        draw(ctx, image: icon.image, fillsTile: icon.fillsTile, tile: tile, in: rect, dark: dark)
+    }
+
+    static func draw(_ ctx: CGContext, image: CGImage, fillsTile: Bool, in rect: NSRect, dark: Bool, radius: CGFloat? = nil) {
+        let radius = radius ?? rect.height * 0.24
+        let tile = CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
+        draw(ctx, image: image, fillsTile: fillsTile, tile: tile, in: rect, dark: dark)
+    }
+
+    private static func draw(_ ctx: CGContext, image: CGImage, fillsTile: Bool, tile: CGPath, in rect: NSRect, dark: Bool) {
         ctx.saveGState()
         ctx.addPath(tile)
         ctx.clip()
         ctx.setFillColor(CGColor(gray: 1, alpha: 1))
         ctx.fill(rect)
-        let place = icon.fillsTile ? rect : rect.insetBy(dx: rect.width * 0.17, dy: rect.height * 0.17)
+        let place = fillsTile ? rect : rect.insetBy(dx: rect.width * 0.17, dy: rect.height * 0.17)
         // (The views are flipped, pictures aren't.)
         ctx.translateBy(x: 0, y: place.minY + place.maxY)
         ctx.scaleBy(x: 1, y: -1)
         ctx.interpolationQuality = .high
-        ctx.draw(icon.image, in: place)
+        ctx.draw(image, in: place)
         ctx.restoreGState()
         ScribbleFlat.stroke(ctx, tile, .rule, width: 1, dark: dark)
     }

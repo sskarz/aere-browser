@@ -282,6 +282,144 @@ public final class PhoneMacs {
 
     private func link(of alert: PhoneAlert) -> PhoneLink? { links.first { $0.mac.alertKey == alert.key } }
 
+    /// Result of answering `Allow Once` from a notification.
+    public enum QuickAllowOutcome: Equatable, Sendable {
+        case allowed
+        /// Not safe to approve from a notification or owner confirmation did not succeed. Zero answer was sent.
+        case needsReview(String)
+        /// Confirmed not sent / rejected before taking effect (unreachable, wrong key, request gone, explicit host refusal, or expired before send).
+        case failed(String)
+        /// The answer may already have been sent (e.g. background task expired or connection dropped while awaiting acknowledgment). Check in-app before retrying.
+        case uncertain(String)
+    }
+
+    public enum OwnerCheck: Equatable, Sendable {
+        case yes, no, noPasscode
+    }
+
+    /// Tracks whether `allowOnce` has handed the answer to `link.press` so background expiration can distinguish unsent failure from unknown outcome.
+    @MainActor public final class QuickAllowSendState {
+        public fileprivate(set) var didStartSending = false
+        public init() {}
+    }
+
+    /// Returns the single safe `allow_once` option for a live `RemoteAsk` when its kind is in the explicit positive allowlist
+    /// (`RemoteAlert.quickAllowToolKinds`, currently empty so unknown/`other`/title-only actions default to foreground review).
+    public static func quickAllowOption(for ask: RemoteAsk, allowedKinds: Set<String> = RemoteAlert.quickAllowToolKinds) -> RemoteAsk.Option? {
+        guard allowedKinds.contains(ask.tool.kind.lowercased()),
+              ask.question == nil,
+              ask.machine == nil,
+              ask.isHeld != true,
+              ask.tool.plan == nil,
+              ask.tool.isCut != true,
+              ask.tool.changes?.isEmpty != false,
+              ask.tool.paths?.isEmpty != false else {
+            return nil
+        }
+        let input = (ask.tool.input ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let detail = (ask.tool.detail ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let emptyValues: Set<String> = ["", "{}", "[]", "null", "\"\""]
+        guard emptyValues.contains(input), emptyValues.contains(detail) else { return nil }
+        let phoneAsk = PhoneAsk(ask, takesLasting: false)
+        guard !phoneAsk.isCut, !phoneAsk.isPlan, !phoneAsk.isHeld, phoneAsk.machine == nil else { return nil }
+        let once = phoneAsk.allow.filter { $0.kind == "allow_once" && RemotePhoneLimits.mayAnswer(kind: $0.kind) }
+        guard once.count == 1, let option = once.first, !option.name.lowercased().contains("always") else { return nil }
+        return option
+    }
+
+    /// Sends a single-use `allow_once` answer for an explicitly eligible permission alert after verifying the live request,
+    /// matching project ID, and honoring the owner-confirmation setting.
+    /// Defaults to requiring owner confirmation and failing closed (`confirmOwner = { _ in .no }`) against `RemoteAlert.quickAllowToolKinds`.
+    public func allowOnce(
+        _ opened: PhoneAlert,
+        within seconds: Double,
+        requiresOwnerConfirmation: Bool = true,
+        isForeground: Bool = true,
+        confirmOwner: @escaping @MainActor (String) async -> OwnerCheck = { _ in .no },
+        sendState: QuickAllowSendState? = nil,
+        allowedKinds: Set<String> = RemoteAlert.quickAllowToolKinds
+    ) async -> QuickAllowOutcome {
+        readAgain()
+        guard PhoneAlertNote.allowsQuickAllow(opened.alert) else {
+            return .needsReview("Open Aere Agents to review this request.")
+        }
+        guard let link = link(of: opened) else { return .failed("That Mac isn\u{2019}t on this iPhone any more.") }
+        guard let expectedProject = opened.alert.project,
+              let chat = opened.alert.chat,
+              let askID = opened.alert.ask else {
+            return .needsReview("Open Aere Agents to review this request.")
+        }
+        if requiresOwnerConfirmation, !isForeground {
+            return .needsReview("Open Aere Agents to confirm and review this request.")
+        }
+        declining[link.id, default: 0] += 1
+        defer {
+            declining[link.id] = declining[link.id].flatMap { $0 > 1 ? $0 - 1 : nil }
+            if declining[link.id] == nil, !isAwake { link.sleep() }
+        }
+        link.wake()
+        let end = Date().addingTimeInterval(seconds)
+        while !link.isOn, Date() < end, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(100)) }
+        guard !Task.isCancelled else { return .failed("Timed out before sending. Open Aere Agents to review it.") }
+        guard link.isOn else { return .failed("\(link.name) couldn\u{2019}t be reached, so it still waits.") }
+
+        link.watch(chat)
+        defer { link.unwatch(chat) }
+        while link.chats[chat] == nil, !link.gone.contains(chat), Date() < end, !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        guard !Task.isCancelled else { return .failed("Timed out before sending. Open Aere Agents to review it.") }
+        guard !link.gone.contains(chat), let liveChat = link.chats[chat] else {
+            return .failed("That request is no longer waiting.")
+        }
+        guard liveChat.project == expectedProject else {
+            return .needsReview("That request doesn\u{2019}t match this project. Open Aere Agents to review it.")
+        }
+        guard let liveAsk = liveChat.state.ask else {
+            return .failed("That request is no longer waiting.")
+        }
+        guard liveAsk.id == askID else {
+            return .needsReview("The request changed. Open Aere Agents to review it.")
+        }
+        guard let option = Self.quickAllowOption(for: liveAsk, allowedKinds: allowedKinds) else {
+            return .needsReview("Open Aere Agents to review this request.")
+        }
+
+        if requiresOwnerConfirmation {
+            switch await confirmOwner("Allow this on \(link.name)") {
+            case .yes:
+                break
+            case .no:
+                return .needsReview("Open Aere Agents to review this request.")
+            case .noPasscode:
+                return .needsReview("This iPhone has no passcode, so anyone holding it could allow this. Set one in Settings first.")
+            }
+            guard !Task.isCancelled else { return .failed("Timed out before sending. Open Aere Agents to review it.") }
+            // Re-verify the watched chat/project/request after confirmation (the agent may have moved on while confirming).
+            guard !link.gone.contains(chat),
+                  let freshChat = link.chats[chat],
+                  freshChat.project == expectedProject,
+                  let freshAsk = freshChat.state.ask,
+                  freshAsk.id == askID,
+                  let freshOption = Self.quickAllowOption(for: freshAsk, allowedKinds: allowedKinds),
+                  freshOption.id == option.id else {
+                return .needsReview("The request changed. Open Aere Agents to review it.")
+            }
+        }
+
+        guard !Task.isCancelled else { return .failed("Timed out before sending. Open Aere Agents to review it.") }
+        guard link.isOn else { return .failed("\(link.name) couldn\u{2019}t be reached, so it still waits.") }
+        let late = Task { try? await Task.sleep(for: .seconds(max(1, end.timeIntervalSinceNow))); if !Task.isCancelled, !isAwake { link.sleep() } }
+        defer { late.cancel() }
+        sendState?.didStartSending = true
+        let problem = await link.press { .answer(id: $0, chat: chat, request: askID, option: option.id, words: nil) }
+        guard let problem else { return .allowed }
+        if problem == link.unsure || Task.isCancelled {
+            return .uncertain("Delivery couldn\u{2019}t be confirmed. Open Aere Agents to check whether it was already allowed before trying again.")
+        }
+        return .failed(problem)
+    }
+
     /// The person's No on an alert, with the app not on screen: gets the line to that Mac, says it, and lets go again. Returns why it
     /// isn't done, in words.
     public func decline(_ opened: PhoneAlert, within seconds: Double) async -> String? {

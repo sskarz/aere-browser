@@ -1076,4 +1076,133 @@ final class AgentPluginsBoardUnitTests: AereUnitTestCase {
         ProjectAgentItems.tidy(project.id, board)
         XCTAssertEqual(ProjectSharedTools.leftOut(for: .claude, in: project.id), .init(servers: ["Old", "claude.ai Gmail", "notes"], plugins: ["gone@m"]))
     }
+
+    func testNamesakeNormalizesMCPSuffixesAndPriority() {
+        func listing(_ name: String, logo: String) -> ProjectPluginListing {
+            ProjectPluginListing(id: name.lowercased(), name: name, logo: logo,
+                                 offers: [.init(market: .antigravity, source: .init(repo: "a/b"))])
+        }
+        let pool = [
+            listing("Cloudflare", logo: "https://www.gstatic.com/antigravity/cloudflare.png"),
+            listing("GitHub", logo: "https://www.gstatic.com/antigravity/github.png"),
+            listing("Linear", logo: "https://www.gstatic.com/antigravity/linear.png"),
+            listing("Notion", logo: "https://www.gstatic.com/antigravity/notion.png"),
+            listing("Google Drive", logo: "https://www.gstatic.com/antigravity/drive.png"),
+            listing("Exact Match MCP", logo: "https://www.gstatic.com/antigravity/exact-mcp.png"),
+            listing("Exact Match", logo: "https://www.gstatic.com/antigravity/exact.png"),
+        ]
+        XCTAssertEqual(AgentPluginRowWords.namesake("Cloudflare MCP", in: pool), "https://www.gstatic.com/antigravity/cloudflare.png")
+        XCTAssertEqual(AgentPluginRowWords.namesake("cloudflare-mcp-server", in: pool), "https://www.gstatic.com/antigravity/cloudflare.png")
+        XCTAssertEqual(AgentPluginRowWords.namesake("github-mcp", in: pool), "https://www.gstatic.com/antigravity/github.png")
+        XCTAssertEqual(AgentPluginRowWords.namesake("mcp-linear", in: pool), "https://www.gstatic.com/antigravity/linear.png")
+        XCTAssertEqual(AgentPluginRowWords.namesake("notion_server", in: pool), "https://www.gstatic.com/antigravity/notion.png")
+        XCTAssertEqual(AgentPluginRowWords.namesake("Google Drive Connector", in: pool), "https://www.gstatic.com/antigravity/drive.png")
+        XCTAssertNil(AgentPluginRowWords.namesake("Google Docs", in: pool))
+        XCTAssertEqual(AgentPluginRowWords.namesake("Exact Match MCP", in: pool), "https://www.gstatic.com/antigravity/exact-mcp.png", "exact beats normalized")
+        XCTAssertNil(AgentPluginRowWords.namesake("---", in: pool))
+    }
+
+    func testServerAndAppRowsGateWebLogosByProvenanceWithFetchSpy() async throws {
+        ProjectMarketplace.shared.resetForTests()
+        ProjectPluginIcons.resetForTests()
+        addTeardownBlock {
+            MainActor.assumeIsolated {
+                ProjectMarketplace.shared.resetForTests()
+                ProjectPluginIcons.resetForTests()
+            }
+        }
+        let cloudflareLogo = "https://www.gstatic.com/antigravity/cloudflare.png"
+        let linearLogo = "https://www.gstatic.com/antigravity/linear.png"
+        let spotifyLogo = "https://www.gstatic.com/antigravity/spotify.png"
+        let localOnlyLogo = "/tmp/localonly.png"
+        ProjectMarketplace.testLists = [[
+            ProjectPluginListing(id: "cloudflare", name: "Cloudflare", logo: cloudflareLogo, offers: [.init(market: .antigravity, source: .init(repo: "a/b"))]),
+            ProjectPluginListing(id: "linear", name: "Linear", logo: linearLogo, offers: [.init(market: .antigravity, source: .init(repo: "a/b"))]),
+            ProjectPluginListing(id: "spotify", name: "Spotify", logo: spotifyLogo, offers: [.init(market: .antigravity, source: .init(repo: "a/b"))]),
+            ProjectPluginListing(id: "localonly", name: "LocalOnly", logo: localOnlyLogo, offers: [.init(market: .codex, source: .init(repo: "a/b"))]),
+        ]]
+        ProjectMarketplace.shared.load()
+
+        var requested: [URL] = []
+        ProjectPluginIcons.testFetch = { url in
+            requested.append(url)
+            throw URLError(.cannotConnectToHost)
+        }
+
+        // Rejected rows whose names collide directly with marketplace listings that carry web logos.
+        let cloudflareStdio = AgentToolsServer(name: "Cloudflare", target: "npx -y cloudflare-mcp", isRemote: false, scope: .everywhere)
+        let cloudflareSubdomain = AgentToolsServer(name: "Cloudflare", target: "https://tenant.cloudflare.com/mcp", isRemote: true, scope: .everywhere)
+        let cloudflareCustom = AgentToolsServer(name: "Cloudflare", target: "https://mcp.my-company.com/sse", isRemote: true, scope: .everywhere)
+        let linearPrivate = AgentToolsServer(name: "Linear", target: "https://192.168.1.5/mcp", isRemote: true, scope: .everywhere)
+        let localOnlyStdio = AgentToolsServer(name: "LocalOnly", target: "node /tmp/localonly.js", isRemote: false, scope: .everywhere)
+
+        // Approved rows: exact provider endpoint, account connector, and ChatGPT app.
+        let cloudflareOfficial = AgentToolsServer(name: "Cloudflare MCP", target: "https://mcp.cloudflare.com/mcp", isRemote: true, scope: .everywhere)
+        let cloudflareAccount = AgentToolsServer(name: "claude.ai Cloudflare", target: "", isRemote: true, scope: .account, status: .connected)
+        let chatApp = AgentExtra(kind: .app, key: "spotify", name: "Spotify", isOn: true)
+        let unknownApp = AgentExtra(kind: .app, key: "mystery", name: "Mystery App", isOn: true)
+        let board = board(Agent(.claude, AgentPluginSetup(extras: [chatApp, unknownApp]),
+                                list: [cloudflareStdio, cloudflareSubdomain, cloudflareCustom, linearPrivate, localOnlyStdio, cloudflareOfficial, cloudflareAccount]))
+
+        for rejected in [cloudflareStdio, cloudflareSubdomain, cloudflareCustom, linearPrivate] {
+            let face = AgentPluginRowWords.look(.server(rejected), in: .claude, board).picture
+            XCTAssertEqual(face.logo, nil, "\(rejected.name) -> \(rejected.target) must stay monogram")
+            XCTAssertNil(ProjectPluginIcons.icon(face.logo))
+        }
+        try await Task.sleep(for: .milliseconds(30))
+        XCTAssertTrue(requested.isEmpty, "rejected rows must trigger zero outbound requests, got \(requested)")
+
+        XCTAssertEqual(AgentPluginRowWords.look(.server(localOnlyStdio), in: .claude, board).picture, .plugin(name: "LocalOnly", logo: localOnlyLogo))
+        XCTAssertEqual(AgentPluginRowWords.look(.server(cloudflareOfficial), in: .claude, board).picture, .plugin(name: "Cloudflare MCP", logo: cloudflareLogo))
+        XCTAssertEqual(AgentPluginRowWords.look(.server(cloudflareAccount), in: .claude, board).picture, .plugin(name: "Cloudflare", logo: cloudflareLogo))
+        XCTAssertEqual(AgentPluginRowWords.look(.extra(chatApp), in: .codex, board).picture, .plugin(name: "Spotify", logo: spotifyLogo))
+        XCTAssertEqual(AgentPluginRowWords.look(.extra(unknownApp), in: .codex, board).picture, .plugin(name: "Mystery App", logo: nil))
+
+        // Remote/iPhone mapping carries .letter (with key for icons, without key for monogram), never .plug.
+        XCTAssertEqual(RemoteHostPlugins.picture(.plugin(name: "Cloudflare", logo: nil)), RemoteKitPicture(.letter))
+        XCTAssertEqual(RemoteHostPlugins.picture(.plugin(name: "Cloudflare MCP", logo: cloudflareLogo)).drawing, .letter)
+        XCTAssertNotNil(RemoteHostPlugins.picture(.plugin(name: "Cloudflare MCP", logo: cloudflareLogo)).key)
+    }
+
+    func testProjectAgentItemsUpgradesMonogramAndWebLogo() async throws {
+        ProjectMarketplace.shared.resetForTests()
+        ProjectPluginIcons.resetForTests()
+        addTeardownBlock {
+            MainActor.assumeIsolated {
+                ProjectMarketplace.shared.resetForTests()
+                ProjectPluginIcons.resetForTests()
+            }
+        }
+        let webLogo = "https://www.gstatic.com/antigravity/cloudflare.png"
+        let fileLogo = "/tmp/cloudflare.png"
+        let monogramFace: ProjectItemPictureView.Face = .plugin(name: "Cloudflare", logo: nil)
+        let webFace: ProjectItemPictureView.Face = .plugin(name: "Cloudflare", logo: webLogo)
+        let fileFace: ProjectItemPictureView.Face = .plugin(name: "Cloudflare", logo: fileLogo)
+
+        XCTAssertEqual(ProjectAgentItems.preferredPicture(monogramFace, over: webFace), webFace)
+        XCTAssertEqual(ProjectAgentItems.preferredPicture(webFace, over: monogramFace), webFace)
+        XCTAssertEqual(ProjectAgentItems.preferredPicture(webFace, over: fileFace), fileFace)
+        XCTAssertEqual(ProjectAgentItems.preferredPicture(fileFace, over: webFace), fileFace)
+
+        ProjectMarketplace.testLists = [
+            [ProjectPluginListing(id: "cloudflare", name: "Cloudflare", logo: webLogo,
+                                  offers: [.init(market: .codex, source: .init(repo: "a/b"), slug: "cloudflare")])],
+        ]
+        ProjectMarketplace.shared.load()
+
+        let customServer = AgentToolsServer(name: "Cloudflare", target: "https://mcp.private.example/sse", isRemote: true, scope: .everywhere)
+        let codexPlugin = AgentPlugin(id: "cloudflare@openai-curated")
+        let claude = Agent(.claude, AgentPluginSetup(), own: ["Cloudflare"], list: [customServer])
+        let codex = Agent(.codex, AgentPluginSetup(plugins: [codexPlugin]))
+        let agents: [AgentPaneAgentKind: Agent] = [.claude: claude, .codex: codex]
+        let board = AgentPluginsBoard(plugins: { agents[$0] }, tools: { agents[$0] })
+        for kind in agents.keys { board.load(kind); await board.settled(kind) }
+
+        // First owner really starts as monogram; second owner brings the marketplace web logo.
+        XCTAssertEqual(AgentPluginRowWords.look(.server(customServer), in: .claude, board).picture, monogramFace)
+        XCTAssertEqual(AgentPluginRowWords.look(.plugin(codexPlugin), in: .codex, board).picture, webFace)
+
+        let item = try XCTUnwrap(ProjectAgentItems.look(board).items.first { $0.id == "plugin/cloudflare" })
+        XCTAssertEqual(item.picture, webFace)
+    }
 }

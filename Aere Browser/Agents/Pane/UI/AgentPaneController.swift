@@ -979,6 +979,10 @@ final class AgentPaneController {
         // (PR 4) The coordinator chat's header and cards.
         pane.transcript.onCardAction = { [weak self] card, action in self?.cardAction(card, action) }
         pane.transcript.onCardWords = { [weak self] card, words in self?.cardWords(card, words) }
+        pane.transcript.questionArtifacts = { [weak self] in
+            guard let self, let chat = self.chat else { return [] }
+            return self.questionArtifactCandidates(for: chat)
+        }
         pane.transcript.onNotes = { [weak self] threads, row in self?.notesArrived(threads, row) }
         // (PR agent commands) Try again under a start that failed with the person's message (the main pane starts chats).
         if !isThreadPane { pane.transcript.onTryAgain = { [weak self] in self?.retryFailedChat() } }
@@ -2584,9 +2588,13 @@ final class AgentPaneController {
             asked.onHeightChange = { [weak self] in self?.view?.needsLayout = true }
             card = asked
         } else if let question = request.question {
+            let linked = questionArtifact(for: question, in: chat)
+            let originThread = chat.projectSpaceID != nil && !chat.isCoordinator ? BrowserWindowController.threadTitle(chat) : nil
             let asked = AgentPaneQuestionCard(request: request, question: question, agentName: chat.choice.displayName,
                                               logo: AgentBrandLogo.forAgent(chat.choice.kind.rawValue),
-                                              draft: chat.questionDraft(for: request))
+                                              draft: chat.questionDraft(for: request),
+                                              linkedArtifact: linked,
+                                              threadTitle: originThread)
             asked.holdsTurn = !isLocal
             asked.onMove = { [weak self, weak chat] way, draft in
                 guard let self, let chat, chat === self.chat else { return }
@@ -2595,6 +2603,24 @@ final class AgentPaneController {
             asked.onStop = { [weak self, weak chat] in
                 guard let self, let chat, chat === self.chat else { return }
                 self.cancelTurn()
+            }
+            let originProjectID = chat.projectSpaceID
+            let originProfileID = chat.profileID ?? originProjectID.flatMap(AereProjects.project)?.profileID ?? browser?.currentSpace.profileID
+            asked.onOpenArtifact = { [weak self] id in
+                guard let self, let artifact = AereArtifacts.artifact(id),
+                      artifact.projectID == originProjectID,
+                      originProfileID == nil || artifact.profileID == originProfileID else {
+                    self?.browser?.rootView.pageNotice.show("That artifact isn\u{2019}t available here any more.", kind: .info)
+                    return
+                }
+                self.browser?.openArtifact(artifact.id)
+            }
+            asked.onViewThread = { [weak self, weak chat] in
+                guard let self, let chat else { return }
+                self.browser?.openProjectThread(ObjectIdentifier(chat))
+            }
+            asked.onHeightChange = { [weak self] in
+                self?.view?.needsLayout = true
             }
             // (Decision cards) Several choices, or the person's own words.
             asked.onWords = { [weak self, weak chat] words in
@@ -2624,6 +2650,32 @@ final class AgentPaneController {
         }
         nameAsThreadPane(card)
         replaceCard(with: card, in: pane)
+    }
+
+    private func questionArtifactCandidates(for chat: AgentPaneChat) -> [AgentQuestionArtifact] {
+        guard let profileID = chat.profileID ?? chat.projectSpaceID.flatMap(AereProjects.project)?.profileID ?? browser?.currentSpace.profileID else {
+            return []
+        }
+        return AereArtifacts.list(projectID: chat.projectSpaceID, profileID: profileID).map {
+            AgentQuestionArtifact(id: $0.id, number: $0.number, title: $0.title, kind: $0.kind.rawValue, version: $0.latestVersion)
+        }
+    }
+
+    private func sameTurnArtifactID(in chat: AgentPaneChat) -> UUID? {
+        for entry in chat.entries.reversed() {
+            if AgentPaneChat.startsTurn(entry) { return nil }
+            guard case .card(let row) = entry.kind,
+                  case .artifact(let artifact) = row.kind,
+                  artifact.state != .refused,
+                  let id = artifact.artifact else { continue }
+            return id
+        }
+        return nil
+    }
+
+    private func questionArtifact(for question: AgentChatQuestion, in chat: AgentPaneChat) -> AgentQuestionArtifact? {
+        let candidates = questionArtifactCandidates(for: chat)
+        return AgentQuestionReferences.linkedArtifact(for: question, in: candidates, fallbackID: sameTurnArtifactID(in: chat))
     }
 
     /// (Question card) The questions of a form come one after the other: the agent's client sends the next one a moment
