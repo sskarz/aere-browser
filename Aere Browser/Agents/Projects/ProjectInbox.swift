@@ -718,48 +718,23 @@ enum ProjectInbox {
 
     /// Removes waiting inbox note entries for reports the coordinator has already read with `read_reports`,
     /// so it doesn't get woken up with a duplicate follow-up turn.
-    /// Entries with a persisted `reportID` are consumed strictly by identity. Legacy string-only entries
-    /// (loaded from older files without `noteEntries`) are consumed only when they match a single
-    /// unambiguous report across the project's full report history and no other pending legacy line.
+    /// Only entries carrying an explicit persisted `reportID` are consumed; legacy string-only entries
+    /// lack reliable provenance (report history is trimmed independently of pending notes) and stay pending.
     @discardableResult
     static func consumeReports(_ read: [ProjectSpaces.Report], in project: UUID) -> Int {
         guard !read.isEmpty, var list = noteEntries[project], !list.isEmpty else { return 0 }
         let readIDs = Set(read.map(\.id))
-        var removeIndices = Set<Int>()
-
-        for (index, entry) in list.enumerated() {
-            if let reportID = entry.reportID, readIDs.contains(reportID) {
-                removeIndices.insert(index)
-            }
+        let before = list.count
+        list.removeAll { entry in
+            guard let reportID = entry.reportID else { return false }
+            return readIDs.contains(reportID)
         }
-
-        // Legacy entries only (no structured metadata persisted). Leave ambiguous candidates pending.
-        let legacyIndices = list.indices.filter {
-            list[$0].reportID == nil && list[$0].threadKey == nil && !list[$0].text.hasPrefix("- (older")
-        }
-        if !legacyIndices.isEmpty {
-            let allReports = ProjectSpaces.allReports(in: project)
-            let threadLabels = knownThreadLabels(in: project)
-            var matchedReportByIndex: [Int: UUID] = [:]
-            var pendingCountByReport: [UUID: Int] = [:]
-            for index in legacyIndices {
-                let matches = allReports.filter { isReportLine(list[index].text, matching: $0, threadLabels: threadLabels) }
-                guard matches.count == 1 else { continue }
-                let reportID = matches[0].id
-                matchedReportByIndex[index] = reportID
-                pendingCountByReport[reportID, default: 0] += 1
-            }
-            for (index, reportID) in matchedReportByIndex where readIDs.contains(reportID) && pendingCountByReport[reportID] == 1 {
-                removeIndices.insert(index)
-            }
-        }
-
-        guard !removeIndices.isEmpty else { return 0 }
-        list = list.enumerated().compactMap { removeIndices.contains($0.offset) ? nil : $0.element }
+        let removed = before - list.count
+        guard removed > 0 else { return 0 }
         noteEntries[project] = list
         recomputePendingState(in: project)
         saveSoon(project)
-        return removeIndices.count
+        return removed
     }
 
     /// Recomputes pending delivery metadata strictly from surviving `NoteEntry` records, leaving
@@ -802,73 +777,15 @@ enum ProjectInbox {
         }
     }
 
-    private struct ThreadNoteLabel {
-        var id: String?
-        var title: String
-        var agent: String
-    }
-
-    private static func knownThreadLabels(in project: UUID) -> [UUID: ThreadNoteLabel] {
-        var labels: [UUID: ThreadNoteLabel] = [:]
-        for record in ProjectChatStore.records.values where record.projectID == project && record.role == .thread {
-            let agent = AereAgent(kind: record.kind).displayName
-            let title = record.title ?? agent
-            labels[record.key] = ThreadNoteLabel(id: record.number.map { "t\($0)" }, title: title, agent: agent)
-        }
-        for chat in ProjectSpaces.allChats where chat.projectSpaceID == project && !chat.isCoordinator {
-            labels[chat.projectKey] = ThreadNoteLabel(
-                id: ProjectSpaces.threadID(of: chat),
-                title: ProjectSpaces.title(of: chat),
-                agent: chat.choice.displayName
-            )
-        }
-        return labels
-    }
-
-    private static func isReportLine(_ line: String, matching report: ProjectSpaces.Report,
-                                     threadLabels: [UUID: ThreadNoteLabel]) -> Bool {
+    /// Best-effort problem detection strictly for legacy string-only lines migrated from older files
+    /// (checks the verb header before `" Outcome: "`, never outcome text).
+    private static func isLegacyProblemLine(_ line: String) -> Bool {
         guard line.hasPrefix("- ") else { return false }
-        let originSuffixes = [
-            ProjectThreadOrigin.person.noteSuffix,
-            ProjectThreadOrigin.plan.noteSuffix,
-            ProjectThreadOrigin.handOff.noteSuffix,
-        ]
-        var body = line
-        for suffix in originSuffixes where !suffix.isEmpty && body.hasSuffix(suffix) {
-            body = String(body.dropLast(suffix.count))
-            break
-        }
-        let outcome = " Outcome: " + AgentAttentionCaption.singleLine(report.text, limit: noteCharacters)
-        guard body.hasSuffix(outcome) else { return false }
-        let head = String(body.dropLast(outcome.count))
-        let verbSuffixes = [
-            " reported. It is waiting for the person to answer a question.",
-            " is stuck. It is waiting for the person to answer a question.",
-            " reported.",
-            " is stuck.",
-        ]
-        guard let verb = verbSuffixes.first(where: { head.hasSuffix($0) }) else { return false }
-        let prefix = String(head.dropLast(verb.count))
-        let reportTitle: String
-        let reportAgent: String
-        if let separator = report.from.range(of: " · ", options: .backwards) {
-            reportTitle = String(report.from[..<separator.lowerBound])
-            reportAgent = String(report.from[separator.upperBound...])
-        } else {
-            reportTitle = report.from
-            reportAgent = ""
-        }
-        if let key = report.chatKey, let known = threadLabels[key] {
-            if let id = known.id {
-                return prefix.hasPrefix("- \(id) · ")
-                    && (prefix.hasSuffix(" (\(known.agent))") || (!reportAgent.isEmpty && prefix.hasSuffix(" (\(reportAgent))")))
-            }
-            return prefix == "- \(known.title) (\(known.agent))"
-                || (!reportAgent.isEmpty && prefix == "- \(reportTitle) (\(reportAgent))")
-        }
-        guard !reportAgent.isEmpty else { return false }
-        return prefix == "- \(reportTitle) (\(reportAgent))"
-            || (prefix.hasPrefix("- ") && prefix.hasSuffix(" · \(reportTitle) (\(reportAgent))"))
+        let head = line.range(of: " Outcome: ").map { line[..<$0.lowerBound] } ?? line[...]
+        return head.hasSuffix(" failed.")
+            || head.hasSuffix(" failed. It is waiting for the person to answer a question.")
+            || head.hasSuffix(" is stuck.")
+            || head.hasSuffix(" is stuck. It is waiting for the person to answer a question.")
     }
 
     private static func noNotesWait(_ project: UUID) {
@@ -1084,11 +1001,16 @@ enum ProjectInbox {
                   !forgotten.contains(saved.projectID) else { continue }
             if !saved.cards.isEmpty { kept[saved.projectID] = Array(saved.cards.suffix(maxKeptCards)) }
             if let savedEntries = saved.noteEntries, !savedEntries.isEmpty {
-                noteEntries[saved.projectID] = shortenedEntries(savedEntries)
-                if savedEntries.contains(where: \.isProblem) { hasProblem.insert(saved.projectID) }
+                let restoredEntries = shortenedEntries(savedEntries)
+                noteEntries[saved.projectID] = restoredEntries
+                if restoredEntries.contains(where: \.isProblem) { hasProblem.insert(saved.projectID) }
             } else if !saved.notes.isEmpty {
-                noteEntries[saved.projectID] = shortenedEntries(saved.notes.map { NoteEntry(text: $0) })
-                if saved.hasProblem == true { hasProblem.insert(saved.projectID) }
+                let migrated = saved.notes.map { line in
+                    NoteEntry(text: line, isProblem: saved.hasProblem == true && isLegacyProblemLine(line))
+                }
+                let restoredEntries = shortenedEntries(migrated)
+                noteEntries[saved.projectID] = restoredEntries
+                if restoredEntries.contains(where: \.isProblem) { hasProblem.insert(saved.projectID) }
             }
             owedSince[saved.projectID] = saved.owedSince
             ProjectSpaces.restoreReports(saved.reports, in: saved.projectID)

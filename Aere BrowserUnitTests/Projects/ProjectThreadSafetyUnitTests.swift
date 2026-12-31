@@ -396,6 +396,40 @@ final class ProjectThreadSafetyUnitTests: AereUnitTestCase {
         if case .success(let value) = await ProjectSpaces.resolveWorkplace(for: badMetaMulti, ownCopy: false) {
             XCTFail("expected refusal for locked folder with isGit == false, got \(value)")
         }
+
+        // Workbench materialization fails (never symlinks the real folder) when a locked part cannot be copied,
+        // while an optional copy (`requiresOwnCopy` nil) still falls back to a symlink.
+        let copiesRoot = root.appendingPathComponent("copies", isDirectory: true)
+        let prevRoot = AgentWorktrees.rootOverride
+        AgentWorktrees.rootOverride = copiesRoot
+        defer { AgentWorktrees.rootOverride = prevRoot }
+
+        let lockedPlace = await ProjectSpaces.resolveWorkplace(for: multi, ownCopy: false)
+        if case .success(let resolved) = lockedPlace {
+            XCTAssertEqual(resolved.place.parts?.map(\.requiresOwnCopy), [true, nil])
+        } else {
+            XCTFail("expected locked workbench to succeed when committed repo is present")
+        }
+
+        let lockedUnborn = AgentChatWorkplace.workbench([
+            .init(folder: emptyRepo.standardizedFileURL, ownCopy: true, requiresOwnCopy: true),
+            .init(folder: plain.standardizedFileURL, ownCopy: false),
+        ], project: "LockedUnborn")
+        do {
+            _ = try await AgentWorkbench.make(lockedUnborn, agent: "codex")
+            XCTFail("expected AgentWorkbench.make to throw for locked unborn repo")
+        } catch let error as AgentWorkbench.RequiredCopyError {
+            XCTAssertTrue(error.message.contains("requires its own copy"), error.message)
+        }
+
+        let optionalUnborn = AgentChatWorkplace.workbench([
+            .init(folder: emptyRepo.standardizedFileURL, ownCopy: true),
+            .init(folder: plain.standardizedFileURL, ownCopy: false),
+        ], project: "OptionalUnborn")
+        let fallbackMade = try await AgentWorkbench.make(optionalUnborn, agent: "codex")
+        XCTAssertEqual(fallbackMade.parts?.first?.copyFellBack, true)
+        XCTAssertEqual(fallbackMade.parts?.first?.ownCopy, false)
+        _ = try? await AgentWorkbench.remove(fallbackMade, discardChanges: true)
     }
 }
 

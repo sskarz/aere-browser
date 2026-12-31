@@ -522,7 +522,8 @@ final class ProjectNoteLineUnitTests: AereUnitTestCase {
         XCTAssertEqual(afterAll.count, 1, "\(afterAll)")
         XCTAssertTrue(afterAll[0].contains("failed. Outcome: Process exited"), afterAll[0])
 
-        // Fallback matching after a relaunch (no in-memory noteEntries metadata — unambiguous single match only).
+        // Legacy string-only entries have no reportID provenance (report history trims independently of notes),
+        // so read_reports leaves them pending instead of guessing by rendered text.
         let t3 = AgentPaneChat(choice: codex, workplace: .sameFolder(temp), isProjectChat: true)
         t3.projectSpaceID = restartedProject.id
         t3.projectThreadNumber = 3
@@ -542,7 +543,34 @@ final class ProjectNoteLineUnitTests: AereUnitTestCase {
         ProjectInbox.loadNow()
         XCTAssertEqual(ProjectInbox.waitingNotes(in: restartedProject.id).count, 1)
         _ = ProjectMCPTools.readReports(in: restartedProject.id, ["last": 1])
-        XCTAssertTrue(ProjectInbox.waitingNotes(in: restartedProject.id).isEmpty)
+        XCTAssertEqual(ProjectInbox.waitingNotes(in: restartedProject.id).count, 1, "legacy string-only line without reportID stays pending")
+
+        // Surviving legacy failure line preserves problem state across consuming another report AND across save/reload.
+        let legacyFailID = UUID()
+        let legacyFailSaved = ProjectInbox.Saved(
+            projectID: legacyFailID,
+            notes: [ProjectInbox.noteLine(thread: "t9 · Old", agent: "Codex", what: "failed", waits: false, outcome: "Exit 1")],
+            noteEntries: nil,
+            reports: [],
+            hasProblem: true
+        )
+        try encoder.encode(legacyFailSaved).write(to: temp.appendingPathComponent("\(legacyFailID.uuidString).json"))
+        ProjectSpaces.resetForTests()
+        ProjectInbox.loadNow()
+        XCTAssertTrue(ProjectInbox.pendingHasProblem(in: legacyFailID))
+        let newer = AgentPaneChat(choice: codex, workplace: .sameFolder(temp), isProjectChat: true)
+        newer.projectSpaceID = legacyFailID
+        newer.projectThreadNumber = 10
+        newer.rename("Newer")
+        ProjectSpaces.addReport(from: newer, text: "Unrelated ok report.")
+        _ = ProjectMCPTools.readReports(in: legacyFailID, ["last": 1])
+        XCTAssertEqual(ProjectInbox.waitingNotes(in: legacyFailID).count, 1, "legacy failed line stays pending")
+        XCTAssertTrue(ProjectInbox.pendingHasProblem(in: legacyFailID), "legacy problem state survives partial consumption")
+        ProjectInbox.saveNow(legacyFailID)
+        ProjectInbox.flushNow()
+        ProjectSpaces.resetForTests()
+        ProjectInbox.loadNow()
+        XCTAssertTrue(ProjectInbox.pendingHasProblem(in: legacyFailID), "legacy problem state survives structured save and reload")
 
         // Duplicate & clipped outcomes survive restart with persisted report IDs; rereading never drops the older one.
         let dupProject = AereProjects.create(name: "Dup", icon: .stamp(.star, .ink), folders: [], coordinator: nil, profileID: UUID())
@@ -564,22 +592,6 @@ final class ProjectNoteLineUnitTests: AereUnitTestCase {
         XCTAssertEqual(ProjectInbox.waitingNoteEntries(in: dupProject.id).count, 1, "only newest report removed")
         _ = ProjectMCPTools.readReports(in: dupProject.id, ["last": 1])
         XCTAssertEqual(ProjectInbox.waitingNoteEntries(in: dupProject.id).count, 1, "rereading never drops the older colliding report")
-
-        // Ambiguous legacy string-only notes stay pending instead of discarding the wrong report.
-        let legacyAmbID = UUID()
-        let rOld = ProjectSpaces.Report(chatKey: t4.projectKey, from: "Clipped · Codex", text: "Same.", at: Date().addingTimeInterval(-10))
-        let rNew = ProjectSpaces.Report(chatKey: t4.projectKey, from: "Clipped · Codex", text: "Same.", at: Date())
-        let ambSaved = ProjectInbox.Saved(
-            projectID: legacyAmbID,
-            notes: [ProjectInbox.noteLine(thread: "t4 · Clipped", agent: "Codex", what: "reported", waits: false, outcome: "Same.")],
-            noteEntries: nil,
-            reports: [rOld, rNew]
-        )
-        try encoder.encode(ambSaved).write(to: temp.appendingPathComponent("\(legacyAmbID.uuidString).json"))
-        ProjectSpaces.resetForTests()
-        ProjectInbox.loadNow()
-        _ = ProjectMCPTools.readReports(in: legacyAmbID, ["last": 1])
-        XCTAssertEqual(ProjectInbox.waitingNotes(in: legacyAmbID).count, 1, "ambiguous legacy line stays pending")
 
         // Partial consumption recomputes sender and problem/urgency state from surviving entries, not outcome text.
         let stateProject = AereProjects.create(name: "State", icon: .stamp(.star, .ink), folders: [], coordinator: nil, profileID: UUID())

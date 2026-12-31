@@ -286,7 +286,7 @@ enum ProjectSpaces {
                     if await AgentWorktrees.hasNoCommitsYet(root) {
                         return .failure(.init(message: "\(folder.name) is set to its own copy, but it has no commits yet, so Aere can't make a copy. Commit first or switch it to \"In this folder\" explicitly."))
                     }
-                    parts.append(AgentChatWorkplace.Part(folder: folder.url.standardizedFileURL, ownCopy: true))
+                    parts.append(AgentChatWorkplace.Part(folder: folder.url.standardizedFileURL, ownCopy: true, requiresOwnCopy: true))
                 } else {
                     parts.append(AgentChatWorkplace.Part(folder: folder.url.standardizedFileURL, ownCopy: wantsCopy && folder.isGit))
                 }
