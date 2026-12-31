@@ -1357,22 +1357,22 @@ enum ProjectMessageGuard {
 /// Rolls up normalized cumulative token totals across live and persisted chats without double-counting.
 @MainActor
 enum ProjectTokenRollup {
-    /// Totals for one project (coordinator + all threads, combining live chats with saved chats that aren't open).
+    /// Totals for one project (coordinator + visible threads, excluding deleted/undo-window threads and stepped-behind chats).
     static func totals(in projectID: UUID) -> RemoteUsage.TokenTotals {
         var liveKeys = Set<UUID>()
         var parts: [RemoteUsage.TokenTotals] = []
-        for chat in ProjectSpaces.allChats where chat.projectSpaceID == projectID && chat.phase != .closed && !chat.isNewChat {
+        for chat in ProjectSpaces.allChats where chat.projectSpaceID == projectID && chat.phase != .closed && !chat.isNewChat && !chat.isBehind && !ProjectDeletion.isHidden(thread: chat.projectKey) {
             liveKeys.insert(chat.projectKey)
             if !chat.tokenLedger.isEmpty { parts.append(chat.tokenLedger.total) }
         }
-        for record in ProjectChatStore.records(in: projectID) where !liveKeys.contains(record.key) {
+        for record in ProjectChatStore.records(in: projectID) where !liveKeys.contains(record.key) && !ProjectDeletion.isHidden(thread: record.key) {
             let stored = record.tokenLedger?.total ?? record.tokens
             if let stored, !stored.isEmpty { parts.append(stored) }
         }
         return RemoteUsage.TokenTotals.sum(parts)
     }
 
-    /// Totals across every open project on this Mac.
+    /// Totals across every open (non-archived) project on this Mac.
     static func allProjectsTotals() -> RemoteUsage.TokenTotals {
         let projectIDs = AereProjects.allOpen().map(\.id)
         return RemoteUsage.TokenTotals.sum(projectIDs.map(totals(in:)))

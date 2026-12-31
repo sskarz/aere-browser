@@ -658,7 +658,14 @@ public actor ACPClient: AgentChatClient {
             throw error.chatError
         }
         let reason = (answer?.object?["stopReason"] as? String).flatMap(AgentChatStopReason.init(rawValue:)) ?? .endTurn
-        if let object = answer?.object { changeUsage { AgentChatUsageParsing.applyPromptAnswer(object, to: &$0) } }
+        let freshTurn: (tokens: AgentChatUsage.Tokens?, models: [AgentChatUsage.ModelTokens])
+        if let object = answer?.object {
+            freshTurn = AgentChatUsageParsing.promptAnswerTokens(object)
+            changeUsage { AgentChatUsageParsing.applyPromptAnswer(object, to: &$0) }
+        } else {
+            freshTurn = (nil, [])
+        }
+        continuation.yield(.turnUsage(tokens: freshTurn.tokens, models: freshTurn.models))
         // (PR 2) OpenCode answers one of its commands before it runs (`AgentOpenCodeFollow`): follow the run.
         var ended = reason
         if reason == .endTurn, turnShown == 0, info.name == "OpenCode", let name = Self.commandName(content), name != "compact",

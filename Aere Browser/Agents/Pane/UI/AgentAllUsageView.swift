@@ -155,6 +155,17 @@ final class AgentUsageSettingsPageView: SettingsFormView {
         }
     }
 
+    static func sanitized(_ usage: RemoteUsage, agentIsSignedOut: Bool = false) -> RemoteUsage {
+        var copy = usage
+        if agentIsSignedOut || copy.needsSignIn == true {
+            copy.needsSignIn = true
+            copy.plan = nil
+            copy.limits = []
+            copy.isComing = nil
+        }
+        return copy
+    }
+
     static func remoteEntries(for machineID: UUID) -> [HarnessEntry] {
         guard let link = RemoteMachines.shared.link(machineID) else { return [] }
         let agents = link.agents ?? []
@@ -162,13 +173,12 @@ final class AgentUsageSettingsPageView: SettingsFormView {
         var entries: [HarnessEntry] = []
         for agent in agents {
             seen.insert(agent.kind)
-            var usage = link.limits(for: agent.kind) ?? RemoteUsage(agent: agent.kind)
-            if agent.isSignedOut == true { usage.needsSignIn = true }
+            let usage = sanitized(link.limits(for: agent.kind) ?? RemoteUsage(agent: agent.kind), agentIsSignedOut: agent.isSignedOut == true)
             entries.append(HarnessEntry(kind: agent.kind, name: agent.name, usage: usage))
         }
         for (key, usage) in link.usage where usage.chat == nil && !seen.contains(key) {
             let name = AgentPaneAgentKind(rawValue: key).map { AereAgent(kind: $0).displayName } ?? key.capitalized
-            entries.append(HarnessEntry(kind: key, name: name, usage: usage))
+            entries.append(HarnessEntry(kind: key, name: name, usage: sanitized(usage)))
         }
         return entries
     }
@@ -209,7 +219,7 @@ final class AgentUsageSettingsPageView: SettingsFormView {
 
         let totals = currentTokenTotals()
         if !totals.isEmpty {
-            var blocks: [any SettingsMeasured] = [AgentUsageTokenSummaryBlock(title: "All projects", totals: totals, identifier: "aere.settings.usage.tokens.total")]
+            var blocks: [any SettingsMeasured] = [AgentUsageTokenSummaryBlock(title: "Open projects", totals: totals, identifier: "aere.settings.usage.tokens.total")]
             if let models = totals.byModel, !models.isEmpty {
                 for model in models {
                     let agentName = AgentPaneAgentKind(rawValue: model.agent).map { AereAgent(kind: $0).displayName } ?? model.agent.capitalized
@@ -232,12 +242,13 @@ final class AgentUsageSettingsPageView: SettingsFormView {
 
     private func makeHarnessGroup(_ entry: HarnessEntry, now: Date) -> SettingsGroupView {
         let usage = entry.usage
-        let indicator = RemoteUsageIndicator.make(limits: usage.limits, contextFraction: nil, now: now)
-        let planTitle = usage.plan ?? usage.limits.first?.name
+        let isSignedOut = usage.needsSignIn == true
+        let indicator = isSignedOut ? RemoteUsageIndicator(mode: .none) : RemoteUsageIndicator.make(limits: usage.limits, contextFraction: nil, now: now)
+        let planTitle = isSignedOut ? nil : (usage.plan ?? usage.limits.first?.name)
         let header = AgentUsageHarnessHeaderBlock(kind: entry.kind, name: entry.name, plan: planTitle, indicator: indicator)
         var blocks: [any SettingsMeasured] = [header]
 
-        if usage.needsSignIn == true {
+        if isSignedOut {
             let whereText = machineID == nil ? "Sign in to see limits." : "Sign in on that Mac to see limits."
             let note = SettingsText.note(whereText)
             blocks.append(SettingsRowView(rowID: "aere.settings.usage.\(entry.kind).signIn", label: whereText, notes: [note]))

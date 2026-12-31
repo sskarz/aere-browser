@@ -634,6 +634,8 @@ final class AgentPaneChat {
     private var cumulativeGrewThisTurn = false
     private var turnTokensReportedThisTurn: AgentChatUsage.Tokens?
     private var turnModelsReportedThisTurn: [AgentChatUsage.ModelTokens] = []
+    /// Optional gate checked right before creating/starting the agent process (used by background usage probes).
+    var beforeClientStart: (@MainActor () -> Bool)?
 
     /// Restores persisted token totals when reopening a saved project chat.
     func restoreTokenLedger(_ ledger: AgentChatTokenLedger) {
@@ -1898,6 +1900,10 @@ final class AgentPaneChat {
     func takeOver(from earlier: AgentPaneChat, unsent: Unsent, carriesOn: Bool) {
         before = earlier
         carriesOnByItself = carriesOn
+        // Copy and bank the outgoing session without mutating `earlier.tokenLedger`, so cancelling handover preserves it.
+        var carried = earlier.tokenLedger
+        carried.bankCurrent(newSessionID: nil)
+        tokenLedger = carried
         entries = earlier.entries.map { entry in
             guard case .card(let card) = entry.kind, case .projectServers(_, _, nil) = card.kind else { return entry }
             var entry = entry
@@ -2858,6 +2864,7 @@ final class AgentPaneChat {
             let kit = await projectKit()
             guard phase == .starting else { return }
             if workplace.mode == .none, projectSpaceID == nil { ownFolder = ownFolder ?? AgentChatFolders.folder(for: resume?.cwd, isUnseen: isUnseen && resume == nil) }
+            guard beforeClientStart?() != false else { return fail("Cancelled before launch.") }
             let client = try launcher.makeClient(for: choice.kind, model: model, projectFolder: workplace.workingFolder ?? ownFolder,
                                                  profileID: profileID, kit: kit)
             // A fresh start: nothing from an earlier agent stands for this one.
@@ -2868,6 +2875,7 @@ final class AgentPaneChat {
             }
             attach(client)
             let before = launcher.programStamp(for: choice.kind)
+            guard beforeClientStart?() != false else { return fail("Cancelled before launch.") }
             let info = try await sayingWhenAsked { try await client.start() }
             guard phase == .starting else { return }
             agentInfo = info
@@ -5394,16 +5402,16 @@ final class AgentPaneChat {
                     if tokenLedger.total.total > beforeTotal { cumulativeGrewThisTurn = true }
                 }
             }
-            if let turn = reported.lastTurn, turn.total > 0 {
-                turnTokensReportedThisTurn = turn
-                turnModelsReportedThisTurn = reported.lastTurnModels
-            }
             let next = reported.filled(from: usageBeforeWake)
             usageBeforeWake = usageBeforeWake.dropping(whatIsIn: reported)
             guard next != usage || ledgerChanged else { return }
             usage = next
             onChange?(.usage)
             if ledgerChanged, projectSpaceID != nil { ProjectSpaces.changed() }
+        case .turnUsage(let tokens, let models):
+            // Explicit per-turn report from the client (positive or nil for zero/omitted), never stale `lastTurn`.
+            turnTokensReportedThisTurn = tokens
+            turnModelsReportedThisTurn = models
         case .failed(let message):
             appendEntry(.notice(text: AgentAttentionCaption.singleLine(message, limit: 300), isProblem: true))
         case .notice(let message):

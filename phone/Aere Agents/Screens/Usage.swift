@@ -602,7 +602,7 @@ private struct AgentsOfMac: View {
                     VStack(alignment: .leading, spacing: 12) {
                         Rectangle().fill(Color.line).frame(height: 1.5).padding(.top, 24)
                         Text("Tokens").font(.small).soft().accessibilityAddTraits(.isHeader)
-                        MoneyLine(name: "All projects", value: allProjectTotals.compactValue, isBold: true)
+                        MoneyLine(name: "Open projects", value: allProjectTotals.compactValue, isBold: true)
                         if let breakdown = allProjectTotals.breakdownLine {
                             Text(verbatim: breakdown).font(.small).soft()
                         }

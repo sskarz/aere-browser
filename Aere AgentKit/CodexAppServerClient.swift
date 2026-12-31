@@ -1712,7 +1712,9 @@ public actor CodexAppServerClient: AgentChatClient {
 
     /// A turn ended: its tokens are what the thread's total gained. One that used none (a command) leaves the last reply's.
     private func countReply() {
-        if let before = tokensBefore, let reply = usage.chatTotal?.gained(since: before) { changeUsage { $0.lastTurn = reply } }
+        let reply = tokensBefore.flatMap { usage.chatTotal?.gained(since: $0) }
+        if let reply { changeUsage { $0.lastTurn = reply } }
+        continuation.yield(.turnUsage(tokens: reply, models: []))
         tokensBefore = nil
         Task { [weak self] in await self?.askForDays() }
     }
