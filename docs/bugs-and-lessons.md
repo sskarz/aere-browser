@@ -7423,7 +7423,7 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Verification:** `RemoteHostUnitTests/testRemoteEntryKeepsMediaAttachmentsAsPreviewableChips` and `AgentPaneE2ETests/testRemoteImageAttachmentsAndPanelControls`.
 - **Lesson:** Never leave a custom-drawn `NSView` unhidden at `.zero`; `CGRect.insetBy` on a zero rect produces `CGRect.null` with infinite coordinates that blow up geometry math.
 
-### 2600. Live harness mode updates, permission requests, and approval decisions were silently dropped (2026-12-30)
+### 2610. Live harness mode updates, permission requests, and approval decisions were silently dropped (2026-12-30)
 - **Area:** Aere Agents; ACP and Codex app-server clients
 - **Symptom:** ACP `current_mode_update` notifications were ignored whenever an agent advertised modes via `configOptions` instead of legacy `modes`. Codex `item/permissions/requestApproval` returned empty granted permissions without asking the person; `commandOptions` ignored `availableDecisions` (dropping `acceptWithExecpolicyAmendment`, `applyNetworkPolicyAmendment`, and `cancel`); `serviceTiers` from `model/list` were ignored.
 - **Root Cause:** `ACPClient` looked up only `AgentChatConfigParsing.legacyModeID`; `CodexAppServerClient` hardcoded a three-option reply set and an empty response stub for `item/permissions/requestApproval`, and never parsed `serviceTiers`.

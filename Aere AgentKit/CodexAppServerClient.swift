@@ -2110,6 +2110,9 @@ public actor CodexAppServerClient: AgentChatClient {
         var decisions: [String: Any] = [:]
         var used: [String: Int] = [:]
         var nonRejectCount = 0
+        var rejectCount = 0
+        var seenDecline = false
+        var seenCancel = false
         func uniqueID(_ base: String) -> String {
             let count = (used[base] ?? 0) + 1
             used[base] = count
@@ -2131,10 +2134,14 @@ public actor CodexAppServerClient: AgentChatClient {
                     decisions[id] = "acceptForSession"
                     nonRejectCount += 1
                 case "decline":
+                    guard !seenDecline else { continue }
+                    seenDecline = true
                     let id = uniqueID("decline")
                     options.append(.init(id: id, name: "Don't allow", kind: "reject_once"))
                     decisions[id] = "decline"
                 case "cancel":
+                    guard !seenCancel else { continue }
+                    seenCancel = true
                     let id = uniqueID("cancel")
                     options.append(.init(id: id, name: "Don't allow and stop", kind: "reject_once"))
                     decisions[id] = "cancel"
@@ -2157,13 +2164,13 @@ public actor CodexAppServerClient: AgentChatClient {
                           let action = rule["action"] as? String, action == "allow" || action == "deny",
                           let host = rule["host"] as? String, !host.isEmpty {
                     let isAllow = action == "allow"
-                    guard !isAllow || nonRejectCount < Self.maxApprovalDecisions else { continue }
+                    guard isAllow ? nonRejectCount < Self.maxApprovalDecisions : rejectCount < Self.maxApprovalDecisions else { continue }
                     let label = isAllow ? "Always allow \(host)" : "Always deny \(host)"
                     guard AgentChatText.line(host) == host, label.count <= Self.maxAmendmentLabelCharacters else { continue }
                     let id = uniqueID("applyNetworkPolicyAmendment")
                     options.append(.init(id: id, name: label, kind: isAllow ? "allow_always" : "reject_always"))
                     decisions[id] = ["applyNetworkPolicyAmendment": ["network_policy_amendment": ["action": action, "host": host]]]
-                    if isAllow { nonRejectCount += 1 }
+                    if isAllow { nonRejectCount += 1 } else { rejectCount += 1 }
                 }
             }
         }
@@ -2179,7 +2186,7 @@ public actor CodexAppServerClient: AgentChatClient {
     private nonisolated static func isRealPositiveInt(_ value: Any) -> Bool {
         guard let number = value as? NSNumber, CFGetTypeID(number as CFTypeRef) != CFBooleanGetTypeID() else { return false }
         let doubleValue = number.doubleValue
-        return doubleValue.isFinite && doubleValue >= 1 && floor(doubleValue) == doubleValue && doubleValue <= Double(Int.max)
+        return doubleValue.isFinite && doubleValue >= 1 && floor(doubleValue) == doubleValue && doubleValue < Double(Int.max)
     }
 
     private nonisolated static func isValidFileSystemEntry(_ raw: Any) -> Bool {

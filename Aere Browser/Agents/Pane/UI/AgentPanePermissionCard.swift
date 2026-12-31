@@ -36,6 +36,7 @@ class AgentPanePermissionCard: ScribbleDrawnView {
     private let titleLabel = NSTextField(wrappingLabelWithString: "")
     private let detailLabel = NSTextField(wrappingLabelWithString: "")
     private var detailScroll: NSScrollView?
+    private var detailHost: FlippedDrawnView?
     private var buttonsScroll: NSScrollView?
     private var buttonsHost: NSView?
     private var detailIsProse = false
@@ -225,14 +226,17 @@ class AgentPanePermissionCard: ScribbleDrawnView {
             .font: NSFont.monospacedSystemFont(ofSize: 12, weight: .regular),
             .foregroundColor: AereTheme.Swatch.ink.nsColor,
         ])
-        if call.detailIsReason, let reason = call.detail?.trimmingCharacters(in: .whitespacesAndNewlines), !reason.isEmpty {
-            let apart = NSMutableParagraphStyle()
-            if words.length > 0 { apart.paragraphSpacingBefore = 6 }
-            words.append(NSAttributedString(string: (words.length > 0 ? "\n" : "") + reason, attributes: [
-                .font: AereTheme.nsBodyFont(size: 13),
-                .foregroundColor: AereTheme.Swatch.inkSecondary.nsColor,
-                .paragraphStyle: apart,
-            ]))
+        if call.detailIsReason, let rawReason = call.detail?.trimmingCharacters(in: .whitespacesAndNewlines), !rawReason.isEmpty {
+            let reason = AgentPaneChat.displayText(rawReason)
+            if !reason.isEmpty {
+                let apart = NSMutableParagraphStyle()
+                if words.length > 0 { apart.paragraphSpacingBefore = 6 }
+                words.append(NSAttributedString(string: (words.length > 0 ? "\n" : "") + reason, attributes: [
+                    .font: AereTheme.nsBodyFont(size: 13),
+                    .foregroundColor: AereTheme.Swatch.inkSecondary.nsColor,
+                    .paragraphStyle: apart,
+                ]))
+            }
         }
         if call.isInputCut || call.areChangesCut {
             let apart = NSMutableParagraphStyle()
@@ -254,11 +258,17 @@ class AgentPanePermissionCard: ScribbleDrawnView {
         scroll.hasVerticalScroller = true
         scroll.autohidesScrollers = true
         scroll.borderType = .noBorder
-        scroll.documentView = detailLabel
+        let host = FlippedDrawnView(frame: .zero)
+        host.addSubview(detailLabel)
+        scroll.documentView = host
         detailScroll = scroll
+        detailHost = host
         [titleLabel, scroll].forEach(addSubview)
         addButtons()
     }
+
+    var detailMaximumNumberOfLines: Int { detailLabel.maximumNumberOfLines }
+    var detailDisplayedText: String { detailLabel.attributedStringValue.string }
 
     private func addButtons() {
         let onlyReject = request.toolCall.isInputCut || request.toolCall.areChangesCut
@@ -460,7 +470,9 @@ class AgentPanePermissionCard: ScribbleDrawnView {
 
     /// As many lines as the chat has room for: the beginning of a command never goes past its top. The tooltips have the rest.
     private func fitLines(width: CGFloat, height: CGFloat) {
-        let labels = [(titleLabel, Self.mostLines), (detailLabel, detailIsProse ? 5 : Self.mostLines)]
+        let labels = detailScroll != nil
+            ? [(titleLabel, Self.mostLines)]
+            : [(titleLabel, Self.mostLines), (detailLabel, detailIsProse ? 5 : Self.mostLines)]
         for low in [false, true] {
             isLow = low
             for lines in stride(from: Self.mostLines, through: Self.leastLines, by: -1) {
@@ -481,12 +493,16 @@ class AgentPanePermissionCard: ScribbleDrawnView {
         y += titleHeight
         if !detailLabel.isHidden {
             y += 6
-            if let detailScroll {
+            if let detailScroll, let detailHost {
                 let full = detailLabel.sizeThatFits(NSSize(width: inner, height: .greatestFiniteMagnitude)).height
                 let h = min(full, Self.tallest * max(1, style.scale))
+                let docHeight = max(h, full)
+                let wasEmpty = detailScroll.bounds.isEmpty
                 detailScroll.frame = NSRect(x: left, y: y, width: inner, height: h)
-                detailLabel.frame = NSRect(x: 0, y: 0, width: inner, height: max(h, full))
+                detailHost.frame = NSRect(x: 0, y: 0, width: inner, height: docHeight)
+                detailLabel.frame = NSRect(x: 0, y: 0, width: inner, height: docHeight)
                 detailScroll.hasVerticalScroller = full > h + 0.5
+                if wasEmpty { detailScroll.contentView.scroll(to: .zero) }
                 y += h
             } else {
                 let h = detailLabel.sizeThatFits(NSSize(width: inner, height: Self.tallest * max(1, style.scale))).height
@@ -751,11 +767,11 @@ enum AgentPanePermissionText {
             lines.append("Network: enabled")
         }
         if let fs = dict["fileSystem"] as? [String: Any] {
-            for path in (fs["read"] as? [String]) ?? [] { lines.append("Read: \(path)") }
-            for path in (fs["write"] as? [String]) ?? [] { lines.append("Write: \(path)") }
+            for path in (fs["read"] as? [String]) ?? [] { lines.append("Read: \(AgentPaneChat.displayText(path))") }
+            for path in (fs["write"] as? [String]) ?? [] { lines.append("Write: \(AgentPaneChat.displayText(path))") }
             for entry in (fs["entries"] as? [[String: Any]]) ?? [] {
-                let access = (entry["access"] as? String) ?? "access"
-                lines.append("Entry (\(access)): \(formatEntryPath(entry["path"]))")
+                let access = AgentPaneChat.displayText((entry["access"] as? String) ?? "access")
+                lines.append("Entry (\(access)): \(AgentPaneChat.displayText(formatEntryPath(entry["path"])))")
             }
             if let rawDepth = fs["globScanMaxDepth"] as? NSNumber,
                CFGetTypeID(rawDepth as CFTypeRef) != CFBooleanGetTypeID(),

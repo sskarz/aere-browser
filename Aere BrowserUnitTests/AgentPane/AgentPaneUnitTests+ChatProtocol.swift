@@ -647,6 +647,27 @@ extension AgentPaneUnitTests {
         XCTAssertEqual((sanitized["network"] as? [String: Bool])?["enabled"], true)
         XCTAssertEqual((sanitized["fileSystem"] as? [String: Any])?["globScanMaxDepth"] as? Int, 3)
         XCTAssertEqual(((sanitized["fileSystem"] as? [String: Any])?["entries"] as? [Any])?.count, 3)
+        // 2^63 (Double(Int.max) rounded up) is rejected to avoid overflow.
+        let hugeDepth = try JSONSerialization.jsonObject(with: Data(#"{"fileSystem":{"read":["/tmp"],"globScanMaxDepth":9223372036854775808}}"#.utf8))
+        let cleanedHuge = try XCTUnwrap(CodexAppServerClient.sanitizedPermissions(hugeDepth))
+        XCTAssertNil((cleanedHuge["fileSystem"] as? [String: Any])?["globScanMaxDepth"])
+        // Multi-line permission grant cards keep maximumNumberOfLines == 0 after frame(over:) and strip bidi overrides.
+        let manyPaths = (0..<12).map { "/tmp/path-\($0)-\u{202E}txt" }
+        var grantCall = AgentChatToolCall(id: "g-card", title: "Allow file access", kind: "other", status: .pending)
+        grantCall.goesFurther = true
+        grantCall.take(input: ["fileSystem": ["write": manyPaths]])
+        grantCall.giveReason("Need\u{202E}access\nline two")
+        let grantRequest = AgentChatPermissionRequest(id: "g-req", toolCall: grantCall, options: [
+            .init(id: "turn", name: "Allow for this turn", kind: "allow_once"),
+            .init(id: "decline", name: "Don't allow", kind: "reject_once"),
+        ])
+        let grantCard = AgentPanePermissionCard(request: grantRequest, agentName: "Codex")
+        grantCard.frame = grantCard.frame(over: NSRect(x: 0, y: 0, width: 420, height: 260))
+        grantCard.layoutSubtreeIfNeeded()
+        XCTAssertEqual(grantCard.detailMaximumNumberOfLines, 0, "fitLines must never clamp scrollable permission grants")
+        XCTAssertFalse(grantCard.detailDisplayedText.contains("\u{202E}"), "bidi overrides must be stripped from grant cards")
+        XCTAssertTrue(grantCard.detailDisplayedText.contains("line two"), "newlines in reason must be preserved")
+        XCTAssertTrue(grantCard.detailDisplayedText.contains("/tmp/path-11-txt"), "all grant lines must remain present")
     }
 
     func testCodexApprovalChoicesBoundsAndAmendmentValidation() {
@@ -677,6 +698,14 @@ extension AgentPaneUnitTests {
         XCTAssertEqual(capped.options.filter { !$0.kind.hasPrefix("reject") }.count, CodexAppServerClient.maxApprovalDecisions)
         XCTAssertTrue(capped.options.contains { $0.id == "decline" })
         XCTAssertTrue(capped.options.contains { $0.id == "cancel" })
+        // Reject entries are deduplicated/capped while always preserving decline and cancel.
+        var denyFlood: [Any] = ["decline", "decline", "cancel", "cancel"]
+        denyFlood += (0..<25).map { ["applyNetworkPolicyAmendment": ["network_policy_amendment": ["action": "deny", "host": "d\($0).example"]]] }
+        denyFlood += ["decline", "cancel"]
+        let cappedRejects = CodexAppServerClient.approvalChoices(from: denyFlood, allowAmendments: true)
+        XCTAssertEqual(cappedRejects.options.filter { $0.id == "decline" }.count, 1)
+        XCTAssertEqual(cappedRejects.options.filter { $0.id == "cancel" }.count, 1)
+        XCTAssertEqual(cappedRejects.options.filter { $0.id.hasPrefix("applyNetworkPolicyAmendment") }.count, CodexAppServerClient.maxApprovalDecisions)
     }
 
     func testCodexAvailableDecisionsRoundTripEveryFormat() async throws {
