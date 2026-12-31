@@ -487,9 +487,9 @@ final class ProjectContextView: FlippedDrawnView, NSTextFieldDelegate {
 
     // MARK: Layout
 
-    private static let barHeight: CGFloat = 48
+    static let barHeight: CGFloat = 48
 
-    private static func columns(_ width: CGFloat) -> Int { min(6, max(2, Int((width + 8) / 92))) }
+    static func columns(_ width: CGFloat) -> Int { min(6, max(2, Int((width + 8) / 92))) }
 
     override func layout() {
         super.layout()
@@ -622,6 +622,10 @@ final class ProjectFolderRowView: KeyedItemView {
             needsLayout = true
         }
     }
+    /// Hosted on another Mac: hides Finder/Locate and uses the host's shortened path.
+    var isRemote = false
+    /// Disconnected / archived: keeps the row readable without mutating actions.
+    var isReadOnly = false
     private(set) var folder = AereProject.Folder(path: "/", mode: .inPlace, isGit: false)
     private(set) var isMissing = false
     /// (2026-12-18, thread safety) A folder threads work right in (a plain folder, or a git folder set to "Work right in it").
@@ -669,11 +673,11 @@ final class ProjectFolderRowView: KeyedItemView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    func apply(_ folder: AereProject.Folder, missing: Bool) {
+    func apply(_ folder: AereProject.Folder, missing: Bool, line: String? = nil) {
         self.folder = folder
         isMissing = missing
         nameLabel.stringValue = folder.name
-        pathLabel.stringValue = ProjectSpaces.shortPath(folder.url.deletingLastPathComponent())
+        pathLabel.stringValue = line ?? ProjectSpaces.shortPath(folder.url.deletingLastPathComponent())
         if missing {
             modeLabel.stringValue = "Can't find this folder"
             modeLabel.textColor = AereTheme.Swatch.warningText.nsColor
@@ -682,11 +686,12 @@ final class ProjectFolderRowView: KeyedItemView {
             modeLabel.stringValue = folder.isGit && folder.mode == .ownCopy ? "Own copy per thread" : Self.sharedLabel
             modeLabel.textColor = AereTheme.Swatch.inkSecondary.nsColor
         }
-        locateButton.isHidden = !missing || inSheet
-        modeButton.isHidden = missing || inSheet || !folder.isGit
+        locateButton.isHidden = !missing || inSheet || isRemote || isReadOnly
+        modeButton.isHidden = missing || inSheet || isReadOnly || !folder.isGit
         modeButton.title = folder.mode == .ownCopy ? "Own copy per thread" : "Work right in it"
         modeLabel.isHidden = !modeButton.isHidden
-        onOpen = inSheet ? nil : { [weak self] in missing ? self?.onLocate?() : self?.onShowInFinder?() }
+        moreButton.isHidden = isRemote && isReadOnly
+        onOpen = (inSheet || isRemote) ? nil : { [weak self] in missing ? self?.onLocate?() : self?.onShowInFinder?() }
         setAccessibilityLabel(folder.name)
         setAccessibilityValue([pathLabel.stringValue, modeLabel.stringValue].filter { !$0.isEmpty }.joined(separator: ", "))
         toolTip = folder.path
@@ -709,7 +714,8 @@ final class ProjectFolderRowView: KeyedItemView {
     /// The `···` menu, and the right-click.
     private func rowMenu() -> ItemMenu {
         var menu = ItemMenu()
-        if !inSheet {
+        if isReadOnly { return menu }
+        if !inSheet && !isRemote {
             menu.own.append(.action(.init("Show in Finder", "\(baseID).finder", isEnabled: !isMissing) { [weak self] in self?.onShowInFinder?() }))
             if isMissing { menu.own.append(.action(.init("Locate…", "\(baseID).locateItem") { [weak self] in self?.onLocate?() })) }
         }

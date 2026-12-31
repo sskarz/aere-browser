@@ -478,6 +478,8 @@ final class ProjectItemPictureView: ScribbleDrawnView {
     enum Face: Equatable {
         case plugin(name: String, logo: String?)
         case glyph(ScribbleGlyph)
+        /// A remote host's icon bytes (or monogram fallback when `image` is nil).
+        case remote(name: String, key: String?, image: NSImage?, isWhole: Bool)
 
         var logo: String? {
             if case .plugin(_, let logo) = self { return logo }
@@ -537,6 +539,13 @@ final class ProjectItemPictureView: ScribbleDrawnView {
         switch face {
         case .plugin(let name, let logo):
             ProjectPluginPicture.draw(ctx, name, logo: logo, in: tile, dark: dark)
+        case .remote(let name, _, let image, let isWhole):
+            guard ScribblePen.isFiniteRect(tile), tile.width > 0, tile.height > 0 else { break }
+            if let cgImage = image?.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+                ProjectPluginPicture.draw(ctx, image: cgImage, fillsTile: isWhole, in: tile, dark: dark)
+            } else {
+                ProjectPluginPicture.draw(ctx, name, logo: nil, in: tile, dark: dark)
+            }
         case .glyph(let glyph):
             let radius = tile.height * 0.24
             ScribbleFlat.fill(ctx, CGPath(roundedRect: tile, cornerWidth: radius, cornerHeight: radius, transform: nil), .settingsField, dark: dark)
