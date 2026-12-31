@@ -107,6 +107,33 @@
         "openWorldHint" : false,
         "readOnlyHint" : false
       },
+      "description" : "Send a notification to the person on this Mac and connected iPhone(s). Use sparingly for urgent updates or milestones needing attention outside this chat.",
+      "inputSchema" : {
+        "properties" : {
+          "message" : {
+            "description" : "Short notification body.",
+            "maxLength" : 500,
+            "type" : "string"
+          },
+          "title" : {
+            "description" : "Optional short title.",
+            "maxLength" : 100,
+            "type" : "string"
+          }
+        },
+        "required" : [
+          "message"
+        ],
+        "type" : "object"
+      },
+      "name" : "notify_person"
+    },
+    {
+      "annotations" : {
+        "destructiveHint" : false,
+        "openWorldHint" : false,
+        "readOnlyHint" : false
+      },
       "description" : "Save something you made for the person to look at and keep: a design (HTML mockups, pages, prototypes, posters: frames on the Edit/Play canvas), slides (a frame each), a doc (Markdown), a diagram (Mermaid or SVG) or an image. It shows as a card in your chat. Give `content` (the text) or `path` (a file or folder inside your working folder), not both. Use it for anything visual or longer than a short reply; never for code changes, which belong in the repo. No network except common CDNs. The aere-artifacts skill has details.",
       "inputSchema" : {
         "properties" : {

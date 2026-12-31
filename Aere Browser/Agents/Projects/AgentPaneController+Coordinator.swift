@@ -144,9 +144,7 @@ extension AgentPaneController {
         guard let chat = startChat(choice, model: model, resume: resume, workplace: place, project: start, shows: shows,
                                    startsWhenWritten: shows || rests) else { return nil }
         // Set before it starts (its start runs after this turn of the main actor).
-        chat.projectKey = record.key
-        chat.projectThreadNumber = record.number
-        chat.pickedModel = record.pickedModel
+        Self.restoreProjectState(from: record, onto: chat)
         chat.startWith(record.folders ?? [])
         // Its mode is kept with the agent's session. Without one, it starts in a mode that asks, whatever new chats start in.
         if record.sessionID == nil { chat.isBegunElsewhere = true }
@@ -167,6 +165,15 @@ extension AgentPaneController {
         if ProjectDeletion.giveUnsentFiles(to: chat), chat === self.chat { view?.composerCard.setFiles(chat.attachments.pending) }
         ProjectSpaces.changed()
         return chat
+    }
+
+    /// Restores persisted identity and per-thread model/effort picks from `record` onto `chat`.
+    static func restoreProjectState(from record: ProjectChatRecord, onto chat: AgentPaneChat) {
+        chat.projectKey = record.key
+        chat.projectThreadNumber = record.number
+        chat.pickedModel = record.pickedModel
+        chat.pickedEffort = record.pickedEffort
+        chat.pickedEffortModel = record.pickedEffortModel
     }
 
     /// (2026-12-16) A reopened chat's saved rows, drawn with it (never an empty box, or the agent's own replay, first).

@@ -69,7 +69,10 @@
       "description" : "List the threads of your project (the agents working on it): each one's id (t1, t2…), agent, state, where it works and its latest report. Threads from before Aere restarted are listed as asleep. The person sees the same list in the threads panel.",
       "inputSchema" : {
         "properties" : {
-
+          "models" : {
+            "description" : "Include live models and efforts for installed agents.",
+            "type" : "boolean"
+          }
         },
         "type" : "object"
       },
@@ -201,6 +204,33 @@
         "type" : "object"
       },
       "name" : "project_setup"
+    },
+    {
+      "annotations" : {
+        "destructiveHint" : false,
+        "openWorldHint" : false,
+        "readOnlyHint" : false
+      },
+      "description" : "Send a notification to the person on this Mac and connected iPhone(s). Use sparingly for urgent updates or milestones needing attention outside this chat.",
+      "inputSchema" : {
+        "properties" : {
+          "message" : {
+            "description" : "Short notification body.",
+            "maxLength" : 500,
+            "type" : "string"
+          },
+          "title" : {
+            "description" : "Optional short title.",
+            "maxLength" : 100,
+            "type" : "string"
+          }
+        },
+        "required" : [
+          "message"
+        ],
+        "type" : "object"
+      },
+      "name" : "notify_person"
     },
     {
       "annotations" : {

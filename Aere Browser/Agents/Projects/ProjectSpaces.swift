@@ -661,6 +661,21 @@ nonisolated enum ProjectThreadOrigin: String, Codable, Sendable {
     }
 }
 
+/// Explicit per-thread overrides requested via `start_thread(model?, effort?)`, validated fail-closed before startup
+/// and confirmed against the new session before its first task runs.
+struct ExplicitStartupOverrides: Equatable, Codable, Sendable {
+    var model: String?
+    /// Effort value paired with the exact target model ID it was validated against.
+    var effort: String?
+    var effortTargetModel: String?
+    /// Options cache generation captured during validation (in-memory only).
+    var expectedGeneration: Int?
+
+    private enum CodingKeys: String, CodingKey {
+        case model, effort, effortTargetModel
+    }
+}
+
 struct AgentProjectStart {
     var spaceID: UUID
     var isCoordinator = false
@@ -673,6 +688,8 @@ struct AgentProjectStart {
     var firstForward: AgentPaneForward? = nil
     /// The key it already has on the phone that starts it.
     var key: UUID? = nil
+    /// Explicit MCP startup overrides (`start_thread(model?, effort?)`). Held until confirmed by the new session.
+    var startupOverrides: ExplicitStartupOverrides? = nil
 }
 
 /// What a project Space's sidebar section draws.

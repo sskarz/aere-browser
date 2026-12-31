@@ -24,8 +24,9 @@ final class ContextBudgetUnitTests: AereUnitTestCase {
         // longer says what only a coordinator can do (`pass_on`).
         // Both raised by 125 for `project_setup` (≈ 123): Sanskar asked for agents to set up their own project. One tool for
         // tools, skills, instructions and models; what each takes is in its answers, not in every request.
-        static let coordinatorTools = 1_725
-        static let threadTools = 975
+        // Raised for `notify_person` (≈ 147) and `list_threads(models)` / `start_thread(model, effort)` (≈ 47 coord, ≈ 22 thread).
+        static let coordinatorTools = 1_950
+        static let threadTools = 1_175
         static let askTool = 300
         /// (Project memory, 2026-12-17) Raised from 250: the role now has one fixed sentence asking for `view /memories`
         /// (the index comes as a tool result instead of being put into a prompt). Raised to 310 after the Claude Code
@@ -80,8 +81,10 @@ final class ContextBudgetUnitTests: AereUnitTestCase {
         (ArtifactMCPTools.artifactTools + (thread ? [ArtifactMCPTools.statusTool] : [])).map(ArtifactMCPTools.definition)
     }
 
-    /// What a chat outside projects is offered, as Aere is set up at first (memory on).
-    private var plainTools: [[String: Any]] { AgentMCPTools.definitions() + [ChatMemory.definition()] + artifactTools() }
+    /// What a chat outside projects is offered, as Aere is set up at first (memory on, plus `notify_person`).
+    private var plainTools: [[String: Any]] {
+        AgentMCPTools.definitions() + [ChatMemory.definition(), ProjectMCPTools.definition(ProjectMCPTools.notifyTool)] + artifactTools()
+    }
 
     /// The JSON a line carries, written again with sorted keys and no other change.
     private func canonical(_ data: Data) throws -> Data {
