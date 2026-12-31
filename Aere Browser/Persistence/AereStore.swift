@@ -839,6 +839,8 @@ nonisolated final class AereStore: @unchecked Sendable {
         // v34 (light and dark pages): `force_dark` 0 means "light" from here on. Until now it meant "not forced", what a
         // site gets without an answer.
         { db in try AereStore.forgetOldLightAnswers(db) },
+        // v35 (Artifact standards Phase 1): optional `based_on` lineage columns on `artifacts`.
+        { db in try AereStore.addArtifactLineageColumns(db) },
     ]
 
     private static func migrate(_ db: SQLiteConnection) throws {

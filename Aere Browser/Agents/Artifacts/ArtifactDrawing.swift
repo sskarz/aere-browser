@@ -198,15 +198,23 @@ final class ArtifactDrawing: NSObject, WKNavigationDelegate {
     })()
     """#
 
-    /// A design's links to frames that aren't there.
-    nonisolated static func looseEnds(_ files: [String: Data], in file: String) -> [String] {
+    /// Broken intra-design link targets in `file` (raw target strings, capped at 10).
+    nonisolated static func brokenLinkTargets(_ files: [String: Data], in file: String) -> [String] {
         guard let page = files[file].map({ String(decoding: $0, as: UTF8.self) }) else { return [] }
         let folder = file.contains("/") ? String(file[..<file.lastIndex(of: "/")!]) + "/" : ""
+        let base = URL(string: "http://design/\(folder)")
         var loose: [String] = []
         for match in page.matches(of: #/(?:href|data-goes-to)\s*=\s*["']([^"'#?:]+\.html?)["'#?]/#) {
-            let path = (URL(string: "http://design/\(folder)\(match.1)")?.standardized.path ?? "").dropFirst()
-            if files[String(path)] == nil, !loose.contains(String(match.1)) { loose.append(String(match.1)) }
+            let target = String(match.1)
+            if target.hasPrefix("//") { continue }
+            let path = (URL(string: target, relativeTo: base)?.standardized.path ?? "").dropFirst()
+            if files[String(path)] == nil, !loose.contains(target) { loose.append(target) }
         }
-        return loose.prefix(10).map { "A link leads to \($0), which isn't in the design." }
+        return Array(loose.prefix(10))
+    }
+
+    /// A design's links to frames that aren't there.
+    nonisolated static func looseEnds(_ files: [String: Data], in file: String) -> [String] {
+        brokenLinkTargets(files, in: file).map { "A link leads to \($0), which isn't in the design." }
     }
 }

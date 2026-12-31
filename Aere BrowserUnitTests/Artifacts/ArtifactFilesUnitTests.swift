@@ -261,4 +261,45 @@ final class ArtifactFilesUnitTests: AereUnitTestCase {
             XCTAssertTrue(ArtifactSkill.text.contains(tool), tool)
         }
     }
+
+    func testTextSlicePaginatesAndClampsBounds() {
+        let exact = String(repeating: "a", count: ArtifactLimits.readCharacters)
+        let whole = ArtifactFiles.slice(exact)
+        XCTAssertTrue(whole.isComplete)
+        XCTAssertFalse(whole.isTruncated)
+        XCTAssertEqual(whole.text, exact)
+
+        let text = String(repeating: "x", count: 60_000) + String(repeating: "y", count: 15_000)
+        let page1 = ArtifactFiles.slice(text, offset: 0, limit: 100_000)
+        XCTAssertEqual((page1.offset, page1.end, page1.total), (0, 60_000, 75_000))
+        XCTAssertTrue(page1.isTruncated)
+        XCTAssertTrue(page1.text.hasSuffix("\n… chars 0..60000 of 75000; pass offset: 60000 for more"))
+        let page2 = ArtifactFiles.slice(text, offset: page1.end, limit: nil)
+        XCTAssertEqual((page2.offset, page2.end, page2.total), (60_000, 75_000, 75_000))
+        XCTAssertFalse(page2.isTruncated)
+        XCTAssertTrue(page2.text.hasSuffix("\n… chars 60000..75000 of 75000 (end)"))
+        XCTAssertEqual(String(page1.text.prefix(60_000)) + String(page2.text.prefix(15_000)), text)
+
+        let small = ArtifactFiles.slice("0123456789", offset: -5, limit: 0)
+        XCTAssertEqual((small.offset, small.end), (0, 1))
+        XCTAssertTrue(small.text.hasPrefix("0\n"))
+        let pastEnd = ArtifactFiles.slice("abc", offset: 99, limit: 10)
+        XCTAssertEqual((pastEnd.offset, pastEnd.end, pastEnd.total), (3, 3, 3))
+        XCTAssertTrue(pastEnd.text.contains("chars 3..3 of 3 (end)"))
+    }
+
+    func testStaticHTMLDiagnosticsDetectBrokenLinksAndColorSchemeParity() {
+        let files: [String: Data] = [
+            "index.html": Data(#"<a href="ok.html">ok</a><a href="missing.html">bad</a><button data-goes-to="gone.html">g</button><a href="https://example.com/a.html">ext</a><a href="//example.com/b.html">proto</a>"#.utf8),
+            "ok.html": Data("<p>ok</p>".utf8),
+        ]
+        XCTAssertEqual(ArtifactFiles.brokenLinks(in: files), ["index.html -> missing.html", "index.html -> gone.html"])
+        XCTAssertFalse(ArtifactFiles.missingColorScheme(in: ["a.html": Data("<h1>Plain</h1>".utf8)]))
+        XCTAssertTrue(ArtifactFiles.missingColorScheme(in: ["a.html": Data("<style>body{background:#fff}</style>".utf8)]))
+        XCTAssertTrue(ArtifactFiles.missingColorScheme(in: ["a.html": Data(#"<div style="color:rgb(10,20,30)"></div>"#.utf8)]))
+        XCTAssertFalse(ArtifactFiles.missingColorScheme(in: ["a.html": Data("<style>body{background:#fff}@media (prefers-color-scheme:dark){body{background:#000}}</style>".utf8)]))
+        XCTAssertFalse(ArtifactFiles.missingColorScheme(in: ["a.html": Data("<style>:root{color-scheme:light dark}body{background:#fff}</style>".utf8)]))
+        XCTAssertFalse(ArtifactFiles.missingColorScheme(in: ["a.html": Data(#"<html data-theme="dark"><style>body{color:#fff}</style></html>"#.utf8)]))
+        XCTAssertFalse(ArtifactFiles.missingColorScheme(in: ["a.html": Data(#"<link rel="stylesheet" href="aere-artifact://kit/notebook.css"><style>body{color:#fff}</style>"#.utf8)]))
+    }
 }

@@ -18,7 +18,7 @@ nonisolated public struct ArtifactDesign: Equatable, Sendable {
     public static let slide = (width: 1_280.0, height: 720.0)
 
     nonisolated enum Most {
-        static let frames = 40, pages = 24, notes = 100, lines = 400, points = 4_000, dials = 24, options = 12, name = 60, words = 2_000, bytes = 4_000_000
+        static let frames = 40, pages = 24, covers = 24, notes = 100, lines = 400, points = 4_000, dials = 24, options = 12, name = 60, words = 2_000, bytes = 4_000_000
         static let side = 20_000.0, place = 200_000.0
     }
 
@@ -34,12 +34,14 @@ nonisolated public struct ArtifactDesign: Equatable, Sendable {
         public var height: Double?
         /// Optional tab/page this frame belongs to (e.g. "Mac", "iPhone", "Rust").
         public var page: String?
+        /// Optional states/surfaces this frame covers (e.g. `["Duo open", "Duo cover"]`).
+        public var covers: [String]?
         /// Its page isn't there yet, and nobody gave it a width: design.json goes on without one, so that the page can still say it.
         public var awaitsWidth = false
         /// Nobody gave it a place, and it stands beside one that awaits its width: design.json goes on without one, so that they don't overlap.
         public var awaitsPlace = false
 
-        public init(id: String, name: String, file: String, width: Double, x: Double, y: Double, height: Double? = nil, page: String? = nil, awaitsWidth: Bool = false, awaitsPlace: Bool = false) {
+        public init(id: String, name: String, file: String, width: Double, x: Double, y: Double, height: Double? = nil, page: String? = nil, covers: [String]? = nil, awaitsWidth: Bool = false, awaitsPlace: Bool = false) {
             self.id = id
             self.name = name
             self.file = file
@@ -48,8 +50,27 @@ nonisolated public struct ArtifactDesign: Equatable, Sendable {
             self.y = y
             self.height = height
             self.page = page
+            self.covers = covers
             self.awaitsWidth = awaitsWidth
             self.awaitsPlace = awaitsPlace
+        }
+    }
+
+    /// A group of two or more frames whose bounding boxes overlap on the same page/canvas.
+    public struct FrameOverlap: Equatable, Sendable {
+        /// Nil when the design has fewer than two page tabs (default canvas).
+        public var page: String?
+        /// Overlapping frame files in deterministic sorted order.
+        public var files: [String]
+        /// Shared `(x, y)` origin when every frame in this group sits at the exact same position.
+        public var x: Double?
+        public var y: Double?
+
+        public init(page: String?, files: [String], x: Double? = nil, y: Double? = nil) {
+            self.page = page
+            self.files = files
+            self.x = x
+            self.y = y
         }
     }
 
@@ -128,6 +149,73 @@ nonisolated public struct ArtifactDesign: Equatable, Sendable {
         return design.frames.map(\.file).filter { !given.contains($0) && files[$0].flatMap(width(of:)) == nil }
     }
 
+    private static let knownTopKeys: Set<String> = ["slides", "pages", "frames", "notes", "lines", "dials"]
+    private static let knownFrameKeys: Set<String> = ["id", "name", "file", "width", "height", "x", "y", "page", "covers"]
+    private static let knownNoteKeys: Set<String> = ["id", "x", "y", "width", "height", "text"]
+    private static let knownLineKeys: Set<String> = ["id", "points"]
+    private static let knownDialKeys: Set<String> = ["id", "name", "kind", "value", "options", "min", "max", "step", "unit"]
+
+    /// Unrecognized keys in `design.json` ignored while parsing (top-level, frame, note, line, or dial).
+    /// Returned deduplicated and sorted so save-time diagnostics stay deterministic.
+    public static func droppedKeys(in data: Data?) -> [String] {
+        let root = raw(data)
+        guard !root.isEmpty else { return [] }
+        var dropped = Set<String>()
+        for key in root.keys where !knownTopKeys.contains(key) { dropped.insert(key) }
+        for item in items(root["frames"], Most.frames) {
+            for key in item.keys where !knownFrameKeys.contains(key) { dropped.insert("frame.\(key)") }
+        }
+        for item in items(root["notes"], Most.notes) {
+            for key in item.keys where !knownNoteKeys.contains(key) { dropped.insert("note.\(key)") }
+        }
+        for item in items(root["lines"], Most.lines) {
+            for key in item.keys where !knownLineKeys.contains(key) { dropped.insert("line.\(key)") }
+        }
+        for item in items(root["dials"], Most.dials) {
+            for key in item.keys where !knownDialKeys.contains(key) { dropped.insert("dial.\(key)") }
+        }
+        return dropped.sorted()
+    }
+
+    /// Groups of frames on the same page/canvas whose bounding boxes overlap (empty for slides).
+    /// Frames without an explicit height use 800 as the fallback height for overlap checks.
+    public func overlappingFrames() -> [FrameOverlap] {
+        guard !isSlides, frames.count >= 2 else { return [] }
+        let groups: [(page: String?, items: [Frame])] = if showsPageTabs {
+            pages.map { tab in (tab, frames(on: tab).filter { !$0.awaitsPlace }) }
+        } else {
+            [(nil, frames.filter { !$0.awaitsPlace })]
+        }
+        func intersects(_ a: Frame, _ b: Frame) -> Bool {
+            let ah = a.height ?? 800, bh = b.height ?? 800
+            return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + ah && b.y < a.y + bh
+        }
+        var found: [FrameOverlap] = []
+        for group in groups where group.items.count >= 2 {
+            let items = group.items
+            var visited = Array(repeating: false, count: items.count)
+            for start in items.indices where !visited[start] {
+                var stack = [start]
+                var component: [Frame] = []
+                visited[start] = true
+                while let index = stack.popLast() {
+                    let current = items[index]
+                    component.append(current)
+                    for other in items.indices where !visited[other] && intersects(current, items[other]) {
+                        visited[other] = true
+                        stack.append(other)
+                    }
+                }
+                guard component.count >= 2 else { continue }
+                let sortedFiles = component.map(\.file).sorted()
+                let first = component[0]
+                let sameOrigin = component.allSatisfy { $0.x == first.x && $0.y == first.y }
+                found.append(FrameOverlap(page: group.page, files: sortedFiles, x: sameOrigin ? first.x : nil, y: sameOrigin ? first.y : nil))
+            }
+        }
+        return found
+    }
+
     private init(_ raw: [String: JSON], pages: [String: Data]? = nil) {
         var taken = Set<String>(), files = Set<String>()
         var right = 0.0
@@ -157,7 +245,15 @@ nonisolated public struct ArtifactDesign: Equatable, Sendable {
             if let framePage, !parsedPages.contains(framePage), parsedPages.count < Most.pages {
                 parsedPages.append(framePage)
             }
-            frames.append(Frame(id: id, name: name.isEmpty ? plain : name, file: file, width: width, x: x, y: y, height: height, page: framePage, awaitsWidth: awaitsWidth,
+            var frameCovers: [String] = []
+            if case .array(let rawCovers)? = item["covers"] {
+                for cover in rawCovers.prefix(Most.covers) {
+                    let label = Self.line(cover, Most.name)
+                    if !label.isEmpty && !frameCovers.contains(label) { frameCovers.append(label) }
+                }
+            }
+            frames.append(Frame(id: id, name: name.isEmpty ? plain : name, file: file, width: width, x: x, y: y, height: height, page: framePage,
+                                covers: frameCovers.isEmpty ? nil : frameCovers, awaitsWidth: awaitsWidth,
                                 awaitsPlace: Self.number(item["x"], -Most.place, Most.place) == nil && frames.contains { $0.awaitsWidth }))
         }
         if !isSlides {
@@ -253,6 +349,7 @@ nonisolated public struct ArtifactDesign: Equatable, Sendable {
                 + (frame.awaitsPlace ? [] : [("x", .number(frame.x))]) + [("y", .number(frame.y))]
                 + (frame.height.map { [("height", .number($0))] } ?? [])
                 + (frame.page.map { [("page", .string($0))] } ?? [])
+                + (frame.covers.flatMap { $0.isEmpty ? nil : [("covers", .array($0.map(JSON.string)))] } ?? [])
         }),
         ("notes", notes.map { note in
             [("id", .string(note.id)), ("x", .number(note.x)), ("y", .number(note.y)), ("width", .number(note.width)), ("height", .number(note.height)),

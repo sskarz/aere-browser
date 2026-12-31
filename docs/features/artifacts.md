@@ -26,7 +26,7 @@ Aere adds tools, a skill file and UI. It changes nothing about how a harness run
 | `Features/Library/` | Library ▸ Artifacts |
 | `Features/CommandBar/ArtifactCommandRows.swift` | "Open artifact" rows |
 
-Metadata is in AereStore (schema v32). Files are in `<storage>/Artifacts/<artifact-id>/v<version>/` (folders 0700, files 0600), written to a temporary folder and renamed into place, so a version is whole or absent.
+Metadata is in AereStore (schema v32, with optional `based_on_artifact_id` and `based_on_version` lineage columns added in v35). Files are in `<storage>/Artifacts/<artifact-id>/v<version>/` (folders 0700, files 0600), written to a temporary folder and renamed into place, so a version is whole or absent.
 
 Files that must go (a deleted artifact's, a deleted profile's, or those of a new one that has no row yet) are noted in the `aere.artifacts.toRemove` default until they are gone, and the next launch finishes what a quit cut off. Nothing else on disk is swept, so a lost or restored database never costs the person a file.
 
@@ -61,6 +61,11 @@ An artifact whose title has every typed word (two letters or more), or whose id 
 ## Tools
 
 Offered to every Agent pane chat: `create_artifact`, `update_artifact`, `edit_artifact`, `list_artifacts`, `read_artifact`. In a project, any of its agents may change any of its artifacts. A chat outside projects sees only its own and those of the chat it carries on from ([earlier-chat-and-memory.md](earlier-chat-and-memory.md)). Threads also get `update_status`, the line under the thread in the panel. There is no delete tool.
+
+- **Save-time diagnostics (`ArtifactDiagnostics`):** `create_artifact`, `update_artifact` and `edit_artifact` append purely factual static checks (widthless frames, dropped unrecognized `design.json` keys, same-page overlapping frames, broken intra-design `href`/`data-goes-to` links via `ArtifactDrawing.brokenLinkTargets`, unreferenced `.html` files in a design folder, and missing `prefers-color-scheme` / theme-appearance support when CSS defines hardcoded colors).
+- **Pagination (`read_artifact`):** Optional 0-based character `offset` and `limit` (clamped to `1...ArtifactLimits.readCharacters`, default `60_000`) return continuation metadata (`chars X..Y of Z; pass offset: Y for more`). Partial reads do not mark a file as seen in `ArtifactDesignEdits`.
+- **Layering and lineage (`create_artifact` `based_on`):** Optional `based_on` (`"a13"` or `"a13@v2"`, resolved within the same project/scope only) copies the base version into v1 server-side. Passing `path` (folder or file) or `content` alongside `based_on` overlays those files while preserving untouched base files. Lineage persists in `artifacts` (`based_on_artifact_id`, `based_on_version`) and appears in `list_artifacts`, the viewer caption, and the version menu.
+- **Design metadata:** `ArtifactDesign.Frame` accepts an optional `covers: [String]?` array (mirrored in `canvas-design.js` and `design-cases.json`).
 
 ## Unified interactive canvas
 
