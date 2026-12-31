@@ -436,4 +436,24 @@ final class PhoneChatRowsTests: XCTestCase {
         let roundTripped = try JSONDecoder().decode(PhoneLink.Outgoing.self, from: JSONEncoder().encode(withReply))
         XCTAssertEqual(roundTripped.replyTo, reply)
     }
+
+    func testConsecutivePermissionsKeepDenialsIndividuallyVisible() {
+        let t1 = Self.ids[1]
+        func perm(_ id: Int, _ tool: String, answer: String) -> RemoteEntry {
+            card(id, #""permission":{"thread":"\#(t1)","threadTitle":"t1","requestID":"r\#(id)","tool":"\#(tool)","toolKind":"execute","offersAlways":false,"answer":"\#(answer)"}"#)
+        }
+        let chat = [
+            perm(1, "git status", answer: "Allowed once"),
+            perm(2, "git diff", answer: "Allowed once"),
+            perm(3, "rm -rf build", answer: "Denied"),
+            perm(4, "sudo reboot", answer: "Denied"),
+            perm(5, "ls -la", answer: "Allowed once"),
+        ]
+        XCTAssertEqual(read(rows(chat)), [
+            "1 [perm: Allowed 2 actions]",
+            "3 [perm: Denied rm -rf build]",
+            "4 [perm: Denied sudo reboot]",
+            "5 [perm: Allowed ls -la]",
+        ])
+    }
 }

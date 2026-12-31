@@ -646,7 +646,7 @@ extension AgentPaneE2ETests {
         let coordExpected = coordinator.latestMessageIsThePersons ? "allow" : nil
         XCTAssertEqual(ProjectCoordinator.standingAnswer(for: request, in: coordinator), coordExpected)
         if coordExpected == nil {
-            coordinator.restoredEntries = [(kind: .user(text: "run it", context: nil), from: nil, note: nil, typed: nil, folds: false)]
+            coordinator.restoredEntries = [(kind: .user(text: "run it", context: nil), from: nil, note: nil, typed: nil, folds: false, replyTo: nil)]
             coordinator.showSavedEntries(drawn: false)
             XCTAssertEqual(ProjectCoordinator.standingAnswer(for: request, in: coordinator), "allow",
                            "once the person wrote last, standing project rules apply to the coordinator too")

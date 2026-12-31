@@ -193,32 +193,39 @@ struct Bubble: View {
     }
 
     var body: some View {
-        let shownBody = replyTo?.displayText(from: text) ?? text
+        let safeReply = replyTo?.sanitized()
+        let shownBody = safeReply?.displayText(from: text) ?? text
         let folded = PhoneText.folded(shownBody)
         VStack(alignment: .trailing, spacing: 5) {
-            if let replyTo, !replyTo.excerpt.isEmpty {
-                Button { onJumpToMessage?(replyTo.messageID) } label: {
-                    HStack(spacing: 6) {
-                        RoundedRectangle(cornerRadius: 1)
-                            .fill(Color.signal)
-                            .frame(width: 2.5, height: 14)
-                        Text(replyTo.speaker.isEmpty ? "Message" : replyTo.speaker)
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(Color.ink)
-                            .lineLimit(1)
-                        Text(replyTo.excerpt)
-                            .font(.caption)
-                            .foregroundStyle(Color.inkSoft)
-                            .lineLimit(1)
-                    }
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 5)
-                    .background(Color.ink.opacity(scheme == .dark ? 0.1 : 0.05), in: .rect(cornerRadius: 8, style: .continuous))
-                    .contentShape(.rect)
+            if let safeReply, !safeReply.excerpt.isEmpty {
+                let chip = HStack(spacing: 6) {
+                    RoundedRectangle(cornerRadius: 1)
+                        .fill(Color.signal)
+                        .frame(width: 2.5, height: 14)
+                    Text(safeReply.speaker.isEmpty ? "Message" : safeReply.speaker)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color.ink)
+                        .lineLimit(1)
+                    Text(safeReply.excerpt)
+                        .font(.caption)
+                        .foregroundStyle(Color.inkSoft)
+                        .lineLimit(1)
                 }
-                .buttonStyle(.press)
-                .accessibilityLabel("Replying to \(replyTo.speaker): \(replyTo.excerpt)")
-                .accessibilityHint("Jumps to referenced message")
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(Color.ink.opacity(scheme == .dark ? 0.1 : 0.05), in: .rect(cornerRadius: 8, style: .continuous))
+                if safeReply.isNavigable {
+                    Button { onJumpToMessage?(safeReply.messageID) } label: {
+                        chip.contentShape(.rect)
+                    }
+                    .buttonStyle(.press)
+                    .accessibilityLabel("Replying to \(safeReply.speaker): \(safeReply.excerpt)")
+                    .accessibilityHint("Jumps to referenced message")
+                } else {
+                    chip
+                        .accessibilityElement(children: .combine)
+                        .accessibilityLabel("Replying to \(safeReply.speaker): \(safeReply.excerpt)")
+                }
             }
             VStack(alignment: .leading, spacing: 6) {
                 if !shownBody.isEmpty { Text(verbatim: isOpen ? shownBody : folded?.shown ?? shownBody).lineSpacing(3) }

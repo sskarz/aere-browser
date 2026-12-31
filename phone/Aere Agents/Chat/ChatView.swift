@@ -679,7 +679,7 @@ private struct WriteBox: View {
             if !steps.isEmpty, !hasKeyboard { StepsChip(steps: steps, setup: asks).padding(.trailing, 60).transition(.leavesAtOnce) }
             InkBar {
                 VStack(alignment: .leading, spacing: 0) {
-                    if let activeReply = replyTo {
+                    if let activeReply = replyTo?.sanitized() {
                         HStack(spacing: 8) {
                             RoundedRectangle(cornerRadius: 1.25)
                                 .fill(Color.signal)

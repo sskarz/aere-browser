@@ -1272,8 +1272,15 @@ final class AgentPaneController {
         guard case .history(let record, let why) = pane.opening else { openingRecord = nil; return }
         guard openingRecord != pane.opening else { return }
         openingRecord = pane.opening
-        var rows = ProjectChatStore.kinds(record?.entries ?? []).enumerated().map { index, item in
-            AgentPaneEntry(id: index, kind: AgentPaneChat.settled(item.kind), from: item.from, note: item.note, foldsAnswer: item.folds, replyTo: item.replyTo)
+        let storedKinds = ProjectChatStore.kinds(record?.entries ?? [])
+        let validRange = 0..<storedKinds.count
+        var rows = storedKinds.enumerated().map { index, item in
+            let safeReply: AgentMessageReply? = item.replyTo.map { raw in
+                var safe = raw.sanitized()
+                if !validRange.contains(safe.messageID) { safe.messageID = AgentMessageReply.discardedMessageID }
+                return safe
+            }
+            return AgentPaneEntry(id: index, kind: AgentPaneChat.settled(item.kind), from: item.from, note: item.note, foldsAnswer: item.folds, replyTo: safeReply)
         }
         if let why { rows.append(AgentPaneEntry(id: rows.count, kind: .notice(text: why, isProblem: true))) }
         pane.transcript.mediaDesk = record.map { AgentPaneMediaDesk.ofSaved($0.key) }

@@ -606,7 +606,7 @@ final class AgentPaneReplyBarView: FlippedDrawnView {
     @objc private func clearPressed() { onClear?() }
 
     private func apply() {
-        guard let replyTo else {
+        guard let replyTo = replyTo?.sanitized() else {
             isHidden = true
             speakerLabel.stringValue = ""
             excerptLabel.stringValue = ""

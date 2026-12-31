@@ -282,6 +282,9 @@ public struct PhoneChatRow: Equatable, Sendable, Identifiable {
             if let perm = Self.permissionHistoryItem(entry) {
                 close()
                 (firstLine, ownsSteps) = (nil, false)
+                if let prev = permRun.last, !PermissionHistory.shouldFold(perm, with: prev) {
+                    closePermRun()
+                }
                 permRun.append(perm)
                 continue
             }

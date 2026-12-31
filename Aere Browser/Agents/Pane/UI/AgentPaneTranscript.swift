@@ -118,15 +118,16 @@ final class AgentPaneQuoteChipView: FlippedDrawnView {
     }
 
     init(reply: AgentMessageReply, identifier: String) {
-        self.reply = reply
+        self.reply = reply.sanitized()
         super.init(frame: .zero)
         textLabel.maximumNumberOfLines = 1
         textLabel.lineBreakMode = .byTruncatingTail
         addSubview(textLabel)
-        ScribbleLabels.identify(self, identifier, label: "Replying to \(reply.speaker): \(reply.excerpt)")
+        let safe = self.reply
+        ScribbleLabels.identify(self, identifier, label: "Replying to \(safe.speaker): \(safe.excerpt)")
         setAccessibilityElement(true)
-        setAccessibilityRole(.button)
-        setAccessibilityHelp("Jump to referenced message")
+        setAccessibilityRole(safe.isNavigable ? .button : .group)
+        setAccessibilityHelp(safe.isNavigable ? "Jump to referenced message" : nil)
         applyText()
     }
 
@@ -160,7 +161,7 @@ final class AgentPaneQuoteChipView: FlippedDrawnView {
 
     override func resetCursorRects() {
         super.resetCursorRects()
-        addCursorRect(bounds, cursor: .pointingHand)
+        if reply.isNavigable { addCursorRect(bounds, cursor: .pointingHand) }
     }
 
     override func updateTrackingAreas() {
@@ -168,14 +169,15 @@ final class AgentPaneQuoteChipView: FlippedDrawnView {
         refreshHoverArea(&trackingArea, active: .activeInActiveApp)
     }
 
-    override func mouseEntered(with event: NSEvent) { isHovering = true }
+    override func mouseEntered(with event: NSEvent) { if reply.isNavigable { isHovering = true } }
     override func mouseExited(with event: NSEvent) { isHovering = false }
     override func mouseDown(with event: NSEvent) {}
     override func mouseUp(with event: NSEvent) {
-        if bounds.contains(convert(event.locationInWindow, from: nil)) { onPress?() }
+        if reply.isNavigable, bounds.contains(convert(event.locationInWindow, from: nil)) { onPress?() }
     }
 
     override func accessibilityPerformPress() -> Bool {
+        guard reply.isNavigable else { return false }
         onPress?()
         return true
     }
@@ -352,14 +354,17 @@ final class AgentPaneUserRow: AgentPaneRowView {
         let outsider = entry.from.flatMap(ProjectOutsider.init)
         let rawFull = outsider == nil ? AgentPaneChat.sentText(message, from: entry.from) : message
         let full = entry.replyTo?.displayText(from: rawFull) ?? rawFull
-        if quoteChip?.reply != entry.replyTo {
+        let sanitizedReply = entry.replyTo?.sanitized()
+        if quoteChip?.reply != sanitizedReply {
             quoteChip?.removeFromSuperview()
             quoteChip = nil
-            if let reply = entry.replyTo, !reply.excerpt.isEmpty {
+            if let reply = sanitizedReply, !reply.excerpt.isEmpty {
                 let chip = AgentPaneQuoteChipView(reply: reply, identifier: "aere.agentPane.quote.\(entry.id)")
                 chip.style = style
-                chip.onPress = { [weak self] in
-                    (self?.enclosingScrollView as? AgentPaneTranscriptView)?.scrollToAndHighlight(messageID: reply.messageID)
+                if reply.isNavigable {
+                    chip.onPress = { [weak self] in
+                        (self?.enclosingScrollView as? AgentPaneTranscriptView)?.scrollToAndHighlight(messageID: reply.messageID)
+                    }
                 }
                 addSubview(chip)
                 quoteChip = chip
@@ -2338,15 +2343,15 @@ final class AgentPaneTranscriptView: NSScrollView {
         for (line, steps, answers) in held { line.showSteps(line.steps + steps, line.answers + answers) }
         // (Beta 60, a8 Option A) Consecutive resolved permission history entries collapse into a single Whisper Fold Line.
         var permRun: [AgentPanePermissionHistoryRow] = []
+        var permItems: [PermissionHistory.Item] = []
         func closePermRun() {
             guard !permRun.isEmpty else { return }
-            defer { permRun = [] }
+            defer { permRun = []; permItems = [] }
             let lead = permRun[0]
-            let items = permRun.compactMap { AgentPanePermissionHistoryRow.item(for: $0.entry) }
             if lead.isFoldedIntoGroup {
                 lead.isFoldedIntoGroup = false
             }
-            lead.group = items
+            lead.group = permItems
             if let leadIndex = rows.firstIndex(where: { $0 === lead }) {
                 heights[leadIndex] = lead.height(forWidth: width)
             }
@@ -2362,7 +2367,15 @@ final class AgentPaneTranscriptView: NSScrollView {
         for row in rows {
             switch row {
             case let perm as AgentPanePermissionHistoryRow:
+                guard let item = AgentPanePermissionHistoryRow.item(for: perm.entry) else {
+                    closePermRun()
+                    continue
+                }
+                if let prev = permItems.last, !PermissionHistory.shouldFold(item, with: prev) {
+                    closePermRun()
+                }
                 permRun.append(perm)
+                permItems.append(item)
             case let relay as AgentPaneRelayRow where relay.line == nil:
                 continue
             case let waiting as AgentPaneWaitingRow where waiting.isNothing:
@@ -2588,7 +2601,7 @@ final class AgentPaneTranscriptView: NSScrollView {
 
     /// Scrolls smoothly to the transcript entry matching `messageID` and pulses a brief highlight (respecting Reduce Motion).
     func scrollToAndHighlight(messageID: Int) {
-        guard let index = rows.firstIndex(where: { $0.entry.id == messageID }) else { return }
+        guard messageID >= 0, let index = rows.firstIndex(where: { $0.entry.id == messageID }) else { return }
         if rows[index] is AgentPaneWaitingRow {
             arranging {
                 make(IndexSet(integer: index))

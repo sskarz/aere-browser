@@ -118,7 +118,7 @@ struct AgentPaneAfar: Equatable {
         self.text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         self.files = files
         self.asked = asked
-        self.replyTo = replyTo
+        self.replyTo = replyTo?.sanitized()
     }
 }
 
@@ -1286,9 +1286,11 @@ final class AgentPaneChat {
         personQueue.removeHandedOver(read.map(\.id))
         finishActivity()
         for message in read {
-            appendEntry(.user(text: message.text, context: message.contextNames))
+            let shownText = message.replyTo?.displayText(from: message.text) ?? message.text
+            appendEntry(.user(text: shownText, context: message.contextNames))
             entries[entries.count - 1].attachments = message.files
             entries[entries.count - 1].typed = message.typed
+            entries[entries.count - 1].replyTo = message.replyTo?.sanitized()
             personWroteAt = Date()
             personWroteEntry = entries.last?.id
         }
@@ -1380,9 +1382,7 @@ final class AgentPaneChat {
         holdQueueForNextMessage = false
         closeTakenOutFolders()
         let all = personQueue.takeHeldForSending()
-        // One that has to wake its agent first may come back: then each has to go where it was written.
-        let together = phase == .resting ? Array(all.prefix { $0.isFromAfar == all[0].isFromAfar }) : all
-        let going = queueStyle.sendsQueuedTogether ? together : [all[0]]
+        let going = AgentPaneMessageQueue.nextBatch(from: all, sendsTogether: queueStyle.sendsQueuedTogether, isResting: phase == .resting)
         for rest in all.dropFirst(going.count).reversed() { personQueue.putFront(rest) }
         let text = going.map(\.text).joined(separator: "\n\n")
         let files = going.flatMap(\.files)
@@ -1390,7 +1390,8 @@ final class AgentPaneChat {
         let names = going.compactMap(\.contextNames).joined(separator: ", ")
         // (Nightly SEC-G3) Pasted words in any of them: what was typed, in the same order (`AgentPaneEntry.typed`).
         let typed = going.contains { $0.typed != nil } ? going.map { $0.typed ?? $0.text }.joined(separator: "\n\n") : nil
-        let replyTo = going.first(where: { $0.replyTo != nil })?.replyTo
+        // `nextBatch` guarantees either zero replies in the batch or a single standalone quoted message.
+        let replyTo = going.count == 1 ? going[0].replyTo?.sanitized() : nil
         let own = going.filter { !$0.isFromAfar }
         onChange?(.queue)
         if !send(text, context: context, contextNames: names.isEmpty ? nil : names, takesFiles: false, queuedFiles: files,
@@ -2672,13 +2673,29 @@ final class AgentPaneChat {
         restoredEntries = nil
         showsSavedEntries = true
         hadSavedEntries = !restored.isEmpty
+        var assignedIDs: [Int] = []
+        assignedIDs.reserveCapacity(restored.count)
+        let startIndex = entries.count
         for item in restored {
             appendEntry(Self.settled(item.kind))
-            entries[entries.count - 1].from = item.from
-            entries[entries.count - 1].note = item.note
-            entries[entries.count - 1].typed = item.typed
-            entries[entries.count - 1].foldsAnswer = item.folds
-            entries[entries.count - 1].replyTo = item.replyTo
+            let idx = entries.count - 1
+            assignedIDs.append(entries[idx].id)
+            entries[idx].from = item.from
+            entries[idx].note = item.note
+            entries[idx].typed = item.typed
+            entries[idx].foldsAnswer = item.folds
+            entries[idx].replyTo = item.replyTo?.sanitized()
+        }
+        // Remap stored reply indices to the newly assigned live entry IDs; mark discarded targets non-navigable.
+        for offset in 0..<restored.count {
+            let idx = startIndex + offset
+            guard var reply = entries[idx].replyTo else { continue }
+            if assignedIDs.indices.contains(reply.messageID) {
+                reply.messageID = assignedIDs[reply.messageID]
+            } else {
+                reply.messageID = AgentMessageReply.discardedMessageID
+            }
+            entries[idx].replyTo = reply
         }
         if isCoordinator { ProjectDeletion.pendingThreads.keys.forEach(setCardsAside) }
         savedEntryCount = entries.count

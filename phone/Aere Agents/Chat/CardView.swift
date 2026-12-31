@@ -239,11 +239,11 @@ struct PermissionHistoryLine: View {
                             Text(item.answer)
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(item.decision == .denied ? Color.signal : .inkSoft)
-                                .lineLimit(1)
+                                .fixedSize(horizontal: false, vertical: true)
                             Text(item.detailLine)
                                 .font(.footnote)
                                 .foregroundStyle(Color.inkSoft)
-                                .lineLimit(2)
+                                .fixedSize(horizontal: false, vertical: true)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             if let thread = item.thread, refs.has(thread), let url = PhoneRefs.address(of: thread) {
                                 Button("View") { openURL(url) }

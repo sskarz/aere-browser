@@ -159,11 +159,11 @@ final class AgentPanePermissionHistoryRow: AgentPaneRowView {
         for (index, item) in items.enumerated() {
             let swatch: AereTheme.Swatch = item.decision == .denied ? .accent : .inkSecondary
             let badge = AgentPaneRowView.label(item.answer, font: badgeFont, swatch: swatch, selectable: false)
-            badge.maximumNumberOfLines = 1
-            badge.lineBreakMode = .byTruncatingTail
+            badge.maximumNumberOfLines = 0
+            badge.lineBreakMode = .byWordWrapping
             let text = AgentPaneRowView.label(item.detailLine, font: bodyFont, swatch: .inkSecondary, selectable: true)
-            text.maximumNumberOfLines = 2
-            text.lineBreakMode = .byTruncatingTail
+            text.maximumNumberOfLines = 0
+            text.lineBreakMode = .byWordWrapping
             details.addSubview(badge)
             details.addSubview(text)
             var link: AgentPaneLinkButton?

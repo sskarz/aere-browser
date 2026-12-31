@@ -3,7 +3,8 @@
 //  AereAgentKit
 //
 //  (Beta 60, a8 Option A) Classifies resolved permission history entries in a chat transcript so consecutive
-//  past approvals/denials collapse into a quiet single-line Whisper Fold Line on Mac and iOS/Duo.
+//  past approvals collapse into a quiet single-line Whisper Fold Line on Mac and iOS/Duo, while denials stay
+//  individually visible and expanded audit rows preserve the full unclipped action and decision.
 //  Active pending permission cards are never touched here.
 //
 
@@ -19,7 +20,7 @@ nonisolated public enum PermissionHistory {
     public struct Item: Equatable, Sendable, Identifiable {
         public var id: Int
         public var decision: Decision
-        /// Compact summary of what was requested (e.g. "bash · git status" or "Read notes.md").
+        /// Full unclipped description of what was requested (for the expanded audit view).
         public var action: String
         /// Decision wording as recorded ("Allowed once", "Always allowed in this project", "Denied", etc.).
         public var answer: String
@@ -41,7 +42,7 @@ nonisolated public enum PermissionHistory {
             self.toolKind = toolKind
         }
 
-        /// One-line label for the expanded audit row.
+        /// Full unclipped audit line for expanded views.
         public var detailLine: String {
             let trimmedAction = action.trimmingCharacters(in: .whitespacesAndNewlines)
             if let threadTitle, !threadTitle.isEmpty {
@@ -76,33 +77,39 @@ nonisolated public enum PermissionHistory {
             || lower.contains("canceled") || lower.contains("skipped")
     }
 
-    /// Builds an item from a resolved permission notice line (`"Allowed once: …"` or `"Taken back: …"`).
+    /// Consecutive non-denied items fold together; denials stay individually visible so none are hidden in a group count.
+    public static func shouldFold(_ item: Item, with previous: Item) -> Bool {
+        item.decision != .denied && previous.decision != .denied
+    }
+
+    /// Builds an item from a resolved permission notice line (`"Allowed once: …"` or `"Taken back: …"`), preserving full action text.
     public static func item(fromNotice text: String, id: Int) -> Item? {
         if text.hasPrefix(allowedNoticePrefix) {
-            let action = singleLine(String(text.dropFirst(allowedNoticePrefix.count)))
+            let action = String(text.dropFirst(allowedNoticePrefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
             guard !action.isEmpty else { return nil }
             return Item(id: id, decision: .allowed, action: action, answer: "Allowed once")
         }
         if text.hasPrefix(takenBackNoticePrefix) {
-            let action = singleLine(String(text.dropFirst(takenBackNoticePrefix.count)))
+            let action = String(text.dropFirst(takenBackNoticePrefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
             guard !action.isEmpty else { return nil }
             return Item(id: id, decision: .cancelled, action: action, answer: "Taken back")
         }
         return nil
     }
 
-    /// Builds an item from a resolved coordinator permission card.
+    /// Builds an item from a resolved coordinator permission card, preserving the full unclipped tool text and decision.
     public static func item(id: Int, thread: UUID?, threadTitle: String, tool: String, toolKind: String?, answer: String) -> Item {
         let shortKind = toolKind.flatMap { friendlyKind($0) }
-        let cleanTool = singleLine(tool)
+        let trimmedTool = tool.trimmingCharacters(in: .whitespacesAndNewlines)
         let action: String
-        if let shortKind, !cleanTool.lowercased().hasPrefix(shortKind.lowercased()), !cleanTool.hasPrefix("Wants to ") {
-            action = "\(shortKind) · \(cleanTool)"
+        if let shortKind, !trimmedTool.lowercased().hasPrefix(shortKind.lowercased()), !trimmedTool.hasPrefix("Wants to ") {
+            action = "\(shortKind) · \(trimmedTool)"
         } else {
-            action = cleanTool
+            action = trimmedTool
         }
+        let cleanTitle = threadTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         return Item(id: id, decision: decision(for: answer), action: action, answer: answer,
-                    threadTitle: threadTitle.isEmpty ? nil : singleLine(threadTitle, limit: 60),
+                    threadTitle: cleanTitle.isEmpty ? nil : cleanTitle,
                     thread: thread, toolKind: toolKind)
     }
 
@@ -111,7 +118,7 @@ nonisolated public enum PermissionHistory {
         items.contains { $0.decision == .denied }
     }
 
-    /// Quiet single-line summary for a collapsed Whisper Fold Line.
+    /// Quiet single-line summary for a collapsed Whisper Fold Line (clipping applies to summaries ONLY).
     public static func summaryLine(for items: [Item]) -> String {
         guard !items.isEmpty else { return "" }
         if items.count == 1, let only = items.first {
@@ -120,7 +127,7 @@ nonisolated public enum PermissionHistory {
             case .denied: "Denied"
             case .cancelled: "Cancelled"
             }
-            return "\(verb) \(singleLine(only.action, limit: 80))"
+            return "\(verb) \(summaryClip(only.action, limit: 80))"
         }
         let allowed = items.filter { $0.decision == .allowed }.count
         let denied = items.filter { $0.decision == .denied }.count
@@ -153,7 +160,7 @@ nonisolated public enum PermissionHistory {
         }
     }
 
-    private static func singleLine(_ text: String, limit: Int = 120) -> String {
+    private static func summaryClip(_ text: String, limit: Int) -> String {
         let collapsed = text.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).joined(separator: " ")
         guard collapsed.count > limit else { return collapsed }
         return String(collapsed.prefix(max(1, limit - 1))).trimmingCharacters(in: .whitespaces) + "\u{2026}"

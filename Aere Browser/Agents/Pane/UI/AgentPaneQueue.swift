@@ -297,6 +297,15 @@ struct AgentPaneMessageQueue: Equatable {
         return items.remove(at: index)
     }
 
+    /// Selects the next batch to deliver from `all`: quoted replies always go standalone so quotes are never dropped
+    /// or misattributed across a merged batch.
+    static func nextBatch(from all: [AgentPaneQueuedMessage], sendsTogether: Bool, isResting: Bool) -> [AgentPaneQueuedMessage] {
+        guard let first = all.first else { return [] }
+        guard sendsTogether, first.replyTo == nil else { return [first] }
+        let unquoted = all.prefix { $0.replyTo == nil }
+        return Array(isResting ? unquoted.prefix { $0.isFromAfar == first.isFromAfar } : unquoted)
+    }
+
     /// The text taken-back messages put in the box: one per line, before what is typed there (`typedLast`), or after
     /// what already waits to go back (`typedLast` false: `typed` is that earlier text).
     static func draft(_ taken: [AgentPaneQueuedMessage], before typed: String, typedLast: Bool = true) -> String {

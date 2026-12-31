@@ -64,10 +64,13 @@ nonisolated public enum RemoteWire {
         return try? decoder.decode(type, from: line)
     }
 
+    /// Suffix appended by `clipped(_:to:)` when text is truncated for the wire.
+    public static let clippedSuffix = "\n… (cut here, the rest is on that Mac)"
+
     /// At most `limit` characters of `text`, saying that it was cut.
     public static func clipped(_ text: String, to limit: Int) -> String {
         guard text.utf8.count > limit, text.count > limit else { return text }
-        return String(text.prefix(limit)) + "\n… (cut here, the rest is on that Mac)"
+        return String(text.prefix(limit)) + clippedSuffix
     }
     /// What `RemoteChatState.waiting` says of a message.
     public static func inLine(_ text: String) -> String { clipped(text, to: maxToolCharacters) }

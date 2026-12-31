@@ -362,11 +362,19 @@ enum ProjectChatStore {
         let kept = entries.suffix(limit - head.count).filter { entry in
             if case .notice(let text, _) = entry.kind { !isTrimmedNotice(text) } else { true }
         }
+        // Remap surviving reply target IDs to their new stored indices; mark discarded targets non-navigable.
+        let idMap = Dictionary(uniqueKeysWithValues: kept.enumerated().map { ($0.element.id, head.count + $0.offset) })
         return head + kept.map { entry in
             func clip(_ text: String) -> String { String(text.prefix(ProjectChatRecord.maxEntryCharacters)) }
             switch entry.kind {
-            case .user(let text, _): return .init(type: "user", text: clip(text), from: entry.from, note: entry.note.map(clip),
-                                                  typed: entry.typed.map(clip), folds: entry.foldsAnswer ? true : nil, replyTo: entry.replyTo)
+            case .user(let text, _):
+                let remappedReply: AgentMessageReply? = entry.replyTo.map { reply in
+                    var safe = reply.sanitized()
+                    safe.messageID = idMap[safe.messageID] ?? AgentMessageReply.discardedMessageID
+                    return safe
+                }
+                return .init(type: "user", text: clip(text), from: entry.from, note: entry.note.map(clip),
+                             typed: entry.typed.map(clip), folds: entry.foldsAnswer ? true : nil, replyTo: remappedReply)
             case .agent(let text): return .init(type: "agent", text: clip(text))
             case .notice(let text, let problem): return .init(type: "notice", text: clip(text), problem: problem)
             case .activity(let activity): return .init(type: "activity", text: activity.summary)

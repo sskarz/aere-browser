@@ -58,8 +58,6 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
     let queueView = AgentPaneQueueView(frame: .zero)
     /// Maps held queue row IDs currently shown in `queueView` to their wire `(item, text)` payload.
     private var waitingItems: [Int: (item: RemoteHeld, text: String)] = [:]
-    /// Pending reply quotes for chats that aren't currently on screen.
-    private var replyDrafts: [UUID: AgentMessageReply] = [:]
     /// Cue, over the box, as in a chat of this Mac's (not in a thread).
     let cue = CuePerchView()
     private var lastFinish: Date?
@@ -98,8 +96,12 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
     private var saidSeen = false
     /// (Tests) Whether a window is the one the person works in.
     static var isInFront: (NSWindow) -> Bool = { NSApp.isActive && $0.isKeyWindow }
-    /// What was typed for each chat that isn't on screen.
-    private var drafts: [UUID: String] = [:]
+    /// What was typed for each chat that isn't on screen, keyed by `(machine, chatOrProject)`.
+    private var drafts: [String: String] = [:]
+    /// Pending reply quotes for chats that aren't currently on screen, keyed by `(machine, chatOrProject)`.
+    private var replyDrafts: [String: AgentMessageReply] = [:]
+    static func draftKey(machine: UUID, id: UUID) -> String { "\(machine.uuidString)|\(id.uuidString)" }
+    private func draftKey(for place: Place) -> String { Self.draftKey(machine: place.machine, id: place.chat ?? place.project) }
     /// Cached small thumbnails for attachments on the other Mac (`aere-file:<uuid>`).
     private var remoteThumbnails: [String: NSImage] = [:]
     private var loadingThumbnails: Set<String> = []
@@ -284,11 +286,12 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
             closeMenu()
             if !isSameChat {
                 if let old = self.place {
-                    drafts[old.chat ?? old.project] = composerCard.textView.string
-                    replyDrafts[old.chat ?? old.project] = composerCard.replyTo
+                    let oldKey = draftKey(for: old)
+                    drafts[oldKey] = composerCard.textView.string
+                    replyDrafts[oldKey] = composerCard.replyTo
                 }
                 composerCard.textView.string = place.map(takeDraft) ?? ""
-                composerCard.replyTo = place.flatMap { replyDrafts.removeValue(forKey: $0.chat ?? $0.project) }
+                composerCard.replyTo = place.flatMap { replyDrafts.removeValue(forKey: draftKey(for: $0)) }
                 composerCard.textView.undoManager?.removeAllActions(withTarget: composerCard.textView)
                 sending = []
                 waitingItems = [:]
@@ -328,8 +331,8 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
     /// What was typed for `place` before; it is in the box from now on. A coordinator goes by its project until that Mac has said
     /// which chat it is.
     private func takeDraft(for place: Place) -> String {
-        var keys = [place.chat ?? place.project]
-        if place.isCoordinator, place.chat != nil { keys.append(place.project) }
+        var keys = [draftKey(for: place)]
+        if place.isCoordinator, place.chat != nil { keys.append(Self.draftKey(machine: place.machine, id: place.project)) }
         return keys.compactMap { drafts.removeValue(forKey: $0) }.filter { !$0.isEmpty }.joined(separator: "\n")
     }
 
@@ -1344,6 +1347,7 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
             let held: RemoteHeld? = state.held.flatMap { $0.indices.contains(index) ? $0[index] : nil }
             if let held {
                 let rowID = held.id
+                let isLossy = held.hasMore == true || text.hasSuffix(RemoteWire.clippedSuffix)
                 heldLookup[rowID] = (held, text)
                 rows.append(AgentPaneQueueView.Row(
                     id: rowID,
@@ -1351,7 +1355,7 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
                     text: text,
                     files: held.files?.count ?? 0,
                     held: true,
-                    canEdit: held.hasMore != true
+                    canEdit: !isLossy
                 ))
             } else {
                 let tag = state.held != nil ? "Sent \u{00B7} \(state.agentName) reads it next" : "Queued"
@@ -1381,19 +1385,57 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
         press { id, chat in .queue(id: id, chat: chat, item: entry.item.id, text: entry.text, .sendNow) }
     }
 
+    /// Applies a completed queue take-back to either the visible composer (if the originating machine & chat are still shown)
+    /// or the originating chat's offscreen draft without stealing focus from another chat.
+    static func applyTakenBackQueueText(
+        _ text: String,
+        originMachine: UUID,
+        originChat: UUID,
+        sameLink: Bool,
+        currentPlace: Place?,
+        currentText: String,
+        drafts: inout [String: String]
+    ) -> (updatedCurrentText: String?, shouldFocus: Bool) {
+        if sameLink, currentPlace?.machine == originMachine, currentPlace?.chat == originChat {
+            let next = currentText.isEmpty ? text : text + "\n" + currentText
+            return (next, true)
+        }
+        let key = draftKey(machine: originMachine, id: originChat)
+        let existing = drafts[key] ?? ""
+        drafts[key] = existing.isEmpty ? text : text + "\n" + existing
+        return (nil, false)
+    }
+
     private func editQueued(_ rowID: Int) {
-        guard let entry = waitingItems[rowID] else { return }
-        guard entry.item.hasMore != true else {
+        guard let entry = waitingItems[rowID], let origin = place, let originChat = origin.chat, let originLink = link else { return }
+        let isLossy = entry.item.hasMore == true || entry.text.hasSuffix(RemoteWire.clippedSuffix)
+        guard !isLossy else {
             NSSound.beep()
             return
         }
-        press({ id, chat in .queue(id: id, chat: chat, item: entry.item.id, text: entry.text, .takeBack) }) { [weak self] problem in
-            guard problem == nil, let self else { return }
-            let now = self.composerCard.textView.string
-            self.composerCard.textView.string = now.isEmpty ? entry.text : entry.text + "\n" + now
-            self.composerCard.textView.didChangeText()
-            self.composerCard.needsLayout = true
-            self.focus()
+        originLink.press({ id in .queue(id: id, chat: originChat, item: entry.item.id, text: entry.text, .takeBack) }) { [weak self] problem in
+            if let problem {
+                self?.onNotice?(problem)
+                return
+            }
+            guard let self else { return }
+            let result = Self.applyTakenBackQueueText(
+                entry.text,
+                originMachine: origin.machine,
+                originChat: originChat,
+                sameLink: self.link === originLink,
+                currentPlace: self.place,
+                currentText: self.composerCard.textView.string,
+                drafts: &self.drafts
+            )
+            if let updated = result.updatedCurrentText {
+                self.composerCard.textView.string = updated
+                self.composerCard.textView.didChangeText()
+                self.composerCard.needsLayout = true
+            }
+            if result.shouldFocus {
+                self.focus()
+            }
         }
     }
 
@@ -1613,7 +1655,7 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
                         if self.composerCard.replyTo == nil { self.composerCard.replyTo = reply }
                         if !filesToSend.isEmpty { self.pendingFiles.insert(contentsOf: filesToSend, at: 0) }
                     } else {
-                        let key = place.chat ?? place.project
+                        let key = self.draftKey(for: place)
                         self.drafts[key] = [raw, self.drafts[key] ?? ""].filter { !$0.isEmpty }.joined(separator: "\n")
                         if let reply, self.replyDrafts[key] == nil { self.replyDrafts[key] = reply }
                         for file in filesToSend { try? FileManager.default.removeItem(at: file.fileURL) }

@@ -93,4 +93,43 @@ final class Beta60UXKitTests: XCTestCase {
         XCTAssertEqual(summary.bullets.map(\.stateWord), ["Waiting", "Finished"])
         XCTAssertEqual(summary.bullets.map(\.label), ["t1", "t2"])
     }
+
+    // MARK: - PR 535 Review Regression Tests
+
+    func testReplyDecodedSanitizesMultilineBidiControlsAndOversizedClusters() throws {
+        let combiningFlood = "e" + String(repeating: "\u{0301}", count: 250)
+        let rawJSON = """
+        {
+          "messageID": 4,
+          "speaker": "Claude\n\u{202E}Code\u{0007}\u{2066}",
+          "excerpt": "line 1\u{2028}line 2\u{200F}\u{202E} \(combiningFlood) tail"
+        }
+        """
+        let decoded = try JSONDecoder().decode(AgentMessageReply.self, from: Data(rawJSON.utf8))
+        XCTAssertFalse(decoded.speaker.contains("\n"))
+        XCTAssertFalse(decoded.speaker.contains("\u{202E}"))
+        XCTAssertFalse(decoded.speaker.contains("\u{2066}"))
+        XCTAssertFalse(decoded.speaker.contains("\u{0007}"))
+        XCTAssertFalse(decoded.excerpt.contains("\u{2028}"))
+        XCTAssertFalse(decoded.excerpt.contains("\u{200F}"))
+        XCTAssertFalse(decoded.excerpt.contains("\u{202E}"))
+        XCTAssertLessThanOrEqual(decoded.speaker.utf8.count, AgentMessageReply.maxSpeakerBytes)
+        XCTAssertLessThanOrEqual(decoded.excerpt.utf8.count, AgentMessageReply.maxExcerptBytes)
+        XCTAssertLessThanOrEqual(decoded.excerpt.count, AgentMessageReply.maxExcerptLength)
+    }
+
+    func testPermissionHistoryPreservesFullActionTextAndDenialsDoNotFold() {
+        let longAction = "rm -rf " + String(repeating: "very/long/path/", count: 16) + "final-target"
+        let noticeItem = PermissionHistory.item(fromNotice: "Allowed once: \(longAction)", id: 20)
+        XCTAssertEqual(noticeItem?.action, longAction, "expanded audit item must not clip notice action")
+        let cardItem = PermissionHistory.item(id: 21, thread: nil, threadTitle: "t4", tool: longAction, toolKind: "execute", answer: "Denied")
+        XCTAssertTrue(cardItem.detailLine.contains("final-target"), "expanded audit item must preserve unclipped tool text")
+        XCTAssertLessThanOrEqual(PermissionHistory.summaryLine(for: [cardItem]).count, "Denied ".count + 80)
+
+        let allowed = PermissionHistory.item(id: 22, thread: nil, threadTitle: "", tool: "ls", toolKind: "execute", answer: "Allowed once")
+        let cancelled = PermissionHistory.item(id: 23, thread: nil, threadTitle: "", tool: "pwd", toolKind: "execute", answer: "Taken back")
+        XCTAssertTrue(PermissionHistory.shouldFold(cancelled, with: allowed))
+        XCTAssertFalse(PermissionHistory.shouldFold(cardItem, with: allowed))
+        XCTAssertFalse(PermissionHistory.shouldFold(allowed, with: cardItem))
+    }
 }
