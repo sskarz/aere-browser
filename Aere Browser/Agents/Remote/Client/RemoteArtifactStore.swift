@@ -79,6 +79,9 @@ final class RemoteArtifactStore {
     private(set) var lastProblem: [UUID: String] = [:]
     /// Artifacts waiting to be retried automatically once the remote Mac reconnects.
     private var pendingInfo: Set<UUID> = []
+    /// Artifacts observed in the latest remote inventory snapshot per project, so a lagging snapshot never evicts a newly created `.here` artifact
+    /// and removed never-fetched IDs never accumulate unboundedly.
+    private var seenInInventory: [UUID: Set<UUID>] = [:]
     private var wasConnected = false
     /// Own design change IDs so an echo from the host does not reload the active canvas.
     private var ownChanges: Set<UUID> = []
@@ -162,6 +165,9 @@ final class RemoteArtifactStore {
         self.machine = link.id
         self.machineName = link.name
         self.wasConnected = link.isOn
+        for (project, list) in link.artifacts where !list.isEmpty {
+            seenInInventory[project] = Set(list.map(\.id))
+        }
         fileCacheDelegate.store = self
         fileCache.delegate = fileCacheDelegate
         observer = NotificationCenter.default.addObserver(forName: RemoteMachineLink.artifactsDidChange, object: link, queue: .main) { [weak self] note in
@@ -252,6 +258,7 @@ final class RemoteArtifactStore {
             let requestedStamp = known?.picture
             inFlightThumbs[id] = (token, generation)
             places[id] = project
+            if known != nil { seenInInventory[project, default: []].insert(id) }
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 defer {
@@ -260,9 +267,15 @@ final class RemoteArtifactStore {
                 let reply = await self.performFetch(RemoteArtifactAsk(id), in: project)
                 guard (self.refreshGenerations[id] ?? 0) == generation else { return }
                 let hadPicture = reply.picture != nil
+                let wasGone = self.gone.contains(id)
+                let wasMissing = self.missing.contains(id)
                 let evicted = self.ingest(reply, for: id, in: project, postChange: false, requestedStamp: requestedStamp)
                 if !hadPicture, reply.state == .here, let requestedStamp, requestedStamp != 0 {
                     self.failedThumbStamps[id] = requestedStamp
+                }
+                // Always publish existence transitions (e.g. `.gone` or `.missing`), even when no thumbnail bytes arrived.
+                if wasGone != self.gone.contains(id) || wasMissing != self.missing.contains(id) {
+                    NotificationCenter.default.post(name: Self.changed, object: self, userInfo: ["artifact": id, "project": project])
                 }
                 if (hadPicture && self.thumbCache.object(forKey: id as NSUUID) != nil) || evicted {
                     NotificationCenter.default.post(name: Self.thumbnailsChanged, object: self, userInfo: ["artifact": id, "project": project])
@@ -292,7 +305,10 @@ final class RemoteArtifactStore {
             for key in keys { fileCache.removeObject(forKey: key) }
         }
         if clearPlace {
-            places[id] = nil
+            if let oldPlace = places.removeValue(forKey: id) {
+                seenInInventory[oldPlace]?.remove(id)
+                if seenInInventory[oldPlace]?.isEmpty == true { seenInInventory[oldPlace] = nil }
+            }
             pendingInfo.remove(id)
         }
     }
@@ -409,6 +425,9 @@ final class RemoteArtifactStore {
                 NotificationCenter.default.post(name: Self.changed, object: self, userInfo: ["artifact": id, "project": place])
             }
             return metadata[id]
+        }
+        if item(id, in: place) != nil {
+            seenInInventory[place, default: []].insert(id)
         }
         let generation = bumpGeneration(for: id)
         let requestedStamp = item(id, in: place)?.picture
@@ -626,11 +645,14 @@ final class RemoteArtifactStore {
     private func handleProjectChanged(_ project: UUID) {
         let entries = items(for: project)
         let liveIDs = Set(entries.map(\.id))
-        let stale = places.compactMap { id, place -> UUID? in
-            guard place == project, !liveIDs.contains(id), inFlightInfo[id] == nil, inFlightThumbs[id] == nil else { return nil }
-            return id
+        let previouslySeen = seenInInventory[project] ?? []
+        // Artifacts previously present in this project's remote inventory that disappeared from the new snapshot.
+        // Authoritative removal supersedes any in-flight info/thumbnail fetch (evict bumps generation so late `.here` replies are dropped).
+        let removed = previouslySeen.subtracting(liveIDs)
+        seenInInventory[project] = liveIDs.isEmpty ? nil : liveIDs
+        for id in removed where places[id] == project {
+            evict(artifact: id)
         }
-        for id in stale { evict(artifact: id) }
         var invalidated: [UUID] = []
         for entry in entries {
             if let failed = failedThumbStamps[entry.id], failed != entry.picture {
@@ -647,6 +669,9 @@ final class RemoteArtifactStore {
         }
         NotificationCenter.default.post(name: Self.changed, object: self, userInfo: ["project": project])
     }
+
+    /// Test helper: exercises `handleProjectChanged` without a live `RemoteMachineLink`.
+    func handleProjectChangedForTests(_ project: UUID) { handleProjectChanged(project) }
 
     private func handleArtifactChanged(_ id: UUID) {
         failedThumbStamps[id] = nil
