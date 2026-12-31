@@ -4705,8 +4705,8 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(previewBytes, png, "downloaded Quick Look preview bytes match host PNG")
     }
 
-    /// (Issue #523) Opening a remote project's Context tab in a real Dev app window lays out and draws leading
-    /// `RemoteGlyphIconView` icons at 20 × 20 instead of collapsing to invalid bounds and trapping in `ScribblePen`.
+    /// Opening a remote project's Context tab in a real Dev app window lays out and draws the unified
+    /// `ProjectContextTileView` tiles, keeps list-row menus alive across rebuilds, and opens `RemoteProjectSettingsCard`.
     func testRemoteContextTabOpensAndDrawsIconsWithoutCrashing() async throws {
         let (_, controller, window, space, _, _) = try await machinesRig(hasCodex: true)
         let (machine, link) = try await addMachine()
@@ -4741,36 +4741,33 @@ extension AgentPaneE2ETests {
                 RemoteProjectSettings.AgentItem(id: "agent.skill", group: .skill, name: "Shared Skill", picture: RemoteKitPicture(.skill), agents: ["claude"]),
             ]
         )
-        link.seedProjectSettingsForTesting(project: space, name: "Aere", settings: settings)
+        link.seedProjectSettingsForTesting(project: space, name: "Aere", settings: settings, isOn: true)
         NotificationCenter.default.post(name: RemoteMachineLink.settingsDidChange, object: link, userInfo: ["project": space])
         window.layoutIfNeeded()
         window.displayIfNeeded()
 
-        func collectGlyphIcons(in view: NSView) -> [RemoteGlyphIconView] {
-            var found: [RemoteGlyphIconView] = []
-            if let icon = view as? RemoteGlyphIconView { found.append(icon) }
-            for child in view.subviews { found.append(contentsOf: collectGlyphIcons(in: child)) }
-            return found
+        // Unified Context tab renders local `ProjectContextTileView` tiles for all parts + agent items.
+        XCTAssertEqual(page.contextView.tiles.count, 5)
+        XCTAssertEqual(page.contextView.agentTiles.count, 1)
+        for tile in page.contextView.tiles + page.contextView.agentTiles {
+            XCTAssertGreaterThan(tile.frame.width, 0)
+            XCTAssertGreaterThan(tile.frame.height, 0)
         }
-        func collectKitTiles(in view: NSView) -> [RemoteKitTileView] {
-            var found: [RemoteKitTileView] = []
-            if let tile = view as? RemoteKitTileView { found.append(tile) }
-            for child in view.subviews { found.append(contentsOf: collectKitTiles(in: child)) }
-            return found
-        }
-        let icons = collectGlyphIcons(in: page.contextView)
-        XCTAssertEqual(icons.count, 5)
-        for icon in icons {
-            XCTAssertEqual(icon.frame.size, NSSize(width: 20, height: 20))
-            XCTAssertFalse(icon.bounds.insetBy(dx: 2, dy: 2).isNull)
-        }
-        let tiles = collectKitTiles(in: page.contextView)
-        XCTAssertEqual(tiles.count, 1)
-        for tile in tiles {
-            XCTAssertEqual(tile.frame.size, NSSize(width: 22, height: 22))
-        }
+        // Verify rebuilt folder row menu survives and opening Settings presents the real overlay card.
+        XCTAssertFalse(page.contextView.listRows.isEmpty)
+        XCTAssertNotNil(page.contextView.listRows.first?.itemMenu?().build())
+        page.contextView.settingsButton.performClick(nil)
+        let card = try XCTUnwrap(controller.rootView.overlay?.card as? RemoteProjectSettingsCard)
+        XCTAssertEqual(card.nameBlock.aboutLabel.stringValue, "")
+        XCTAssertFalse(card.nameBlock.iconButton.isEnabled)
+        card.select(.folders)
+        XCTAssertEqual(card.section, .folders)
         // Also verify real AppKit caching display of the Context view succeeds cleanly.
         let rep = try XCTUnwrap(page.contextView.bitmapImageRepForCachingDisplay(in: page.contextView.bounds))
         page.contextView.cacheDisplay(in: page.contextView.bounds, to: rep)
+
+        // Triggering a real parent target change on RemoteProjectView must dismiss the open settings overlay.
+        page.show(.init(machine: machine.id, project: UUID()))
+        XCTAssertNil(controller.rootView.overlay?.card, "Parent target change must dismiss the open RemoteProjectSettingsCard")
     }
 }

@@ -540,6 +540,14 @@ final class ProjectSheetView: FlippedDrawnView, NSTextFieldDelegate {
 /// The sheet's 44 pt icon button: the current stamp (or picture) in a card; a click opens the icon popover.
 final class ProjectSheetIconButton: FlippedDrawnView {
     var onPress: (() -> Void)?
+    var isEnabled = true {
+        didSet {
+            guard isEnabled != oldValue else { return }
+            toolTip = isEnabled ? "Change the icon" : nil
+            setAccessibilityRole(isEnabled ? .popUpButton : .image)
+            setAccessibilityEnabled(isEnabled)
+        }
+    }
     var icon: ProjectIcon = .stamp(.star, .red) { didSet { if icon != oldValue { stamp.icon = icon } } }
     private let stamp = ProjectIconView()
 
@@ -556,12 +564,19 @@ final class ProjectSheetIconButton: FlippedDrawnView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { isEnabled }
     override func mouseDown(with event: NSEvent) {}
-    override func mouseUp(with event: NSEvent) { if bounds.contains(convert(event.locationInWindow, from: nil)) { onPress?() } }
-    override func accessibilityPerformPress() -> Bool { onPress?(); return true }
+    override func mouseUp(with event: NSEvent) {
+        guard isEnabled, bounds.contains(convert(event.locationInWindow, from: nil)) else { return }
+        onPress?()
+    }
+    override func accessibilityPerformPress() -> Bool {
+        guard isEnabled else { return false }
+        onPress?()
+        return true
+    }
     /// (Tests) Presses it.
-    func performClick(_ sender: Any?) { onPress?() }
+    func performClick(_ sender: Any?) { if isEnabled { onPress?() } }
 
     override func layout() {
         super.layout()
