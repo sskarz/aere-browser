@@ -405,7 +405,7 @@ private struct ThreadStateMark: View {
     }
 }
 
-private struct InlineFlowLineBreakKey: LayoutValueKey {
+nonisolated private struct InlineFlowLineBreakKey: LayoutValueKey {
     static let defaultValue = false
 }
 
