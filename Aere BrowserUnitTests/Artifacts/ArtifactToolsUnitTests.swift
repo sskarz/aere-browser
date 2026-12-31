@@ -370,9 +370,12 @@ final class ArtifactToolsUnitTests: AereUnitTestCase {
         }
         XCTAssertEqual(ArtifactMCPTools.strictInt(Int.max), Int.max)
         XCTAssertEqual(ArtifactMCPTools.strictInt(Int.min), Int.min)
+        XCTAssertEqual(ArtifactMCPTools.strictInt(0), 0)
         XCTAssertEqual(ArtifactMCPTools.strictInt(NSNumber(value: 0)), 0)
+        XCTAssertEqual(ArtifactMCPTools.strictInt(NSNumber(value: 1)), 1)
         XCTAssertNil(ArtifactMCPTools.strictInt(NSNumber(value: 9_223_372_036_854_775_808.0)))
         XCTAssertNil(ArtifactMCPTools.strictInt(NSNumber(value: true)))
+        XCTAssertNil(ArtifactMCPTools.strictInt(false))
 
         // Same-version coalesced overwrite with equal-length different bytes never combines slices from the old content.
         let bodyA = "<p>" + String(repeating: "a", count: 65_000) + "</p>"

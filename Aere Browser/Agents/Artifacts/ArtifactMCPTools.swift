@@ -204,7 +204,9 @@ enum ArtifactMCPTools {
     /// Exact, non-trapping integer conversion that rejects booleans, fractional values, NaN/Inf, and Int overflows
     /// (including `2^63`, where `Double(Int.max)` rounds up above `Int.max`).
     nonisolated static func strictInt(_ value: Any?) -> Int? {
-        guard let value, !(value is Bool) else { return nil }
+        guard let value else { return nil }
+        // Check CFBooleanGetTypeID BEFORE any Swift `is Bool` / `as? Int`: on Darwin, numeric NSNumber(0/1) can
+        // bridge to Bool and CFBoolean can bridge to Int.
         if let number = value as? NSNumber {
             guard CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
             let type = String(cString: number.objCType)
@@ -222,7 +224,6 @@ enum ArtifactMCPTools {
                 return Int(exactly: number.int64Value)
             }
         }
-        if let int = value as? Int { return int }
         return nil
     }
 
