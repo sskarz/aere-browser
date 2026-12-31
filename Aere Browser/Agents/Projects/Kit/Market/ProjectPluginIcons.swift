@@ -160,6 +160,7 @@ enum ProjectPluginIcons {
     /// Exact approved public MCP/homepage hostnames -> canonical domain in `approvedFaviconDomains`.
     private nonisolated static let hostToFaviconDomain: [String: String] = [
         "gmail.mcp.claude.com": "mail.google.com",
+        "gmailmcp.googleapis.com": "mail.google.com",
         "drive.mcp.claude.com": "drive.google.com",
         "calendar.mcp.claude.com": "calendar.google.com",
         "docs.mcp.claude.com": "docs.google.com",
@@ -294,6 +295,7 @@ enum ProjectPluginIcons {
         "mcp.githubcopilot.com",
         "api.githubcopilot.com",
         "gmail.mcp.claude.com",
+        "gmailmcp.googleapis.com",
         "drive.mcp.claude.com",
         "calendar.mcp.claude.com",
         "docs.mcp.claude.com",

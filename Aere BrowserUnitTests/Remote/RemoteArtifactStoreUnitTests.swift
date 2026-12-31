@@ -711,4 +711,34 @@ final class RemoteArtifactStoreUnitTests: AereUnitTestCase {
         XCTAssertNil(store.remoteInfo(id), "late .here reply after authoritative inventory removal must be dropped")
         XCTAssertFalse(store.isGone(id), "inventory removal alone does not mark .gone without explicit host confirmation")
     }
+
+    func testInitialSnapshotRemovalDuringInFlightMetadataFetchEvictsAndDropsLateReply() async throws {
+        let store = RemoteArtifactStore(machine: machine, machineName: "Mac mini")
+        let id = UUID()
+        // Inventory already contains `id` with NO prior `handleProjectChanged` notification.
+        var snapshot = [RemoteArtifactItem(id: id, number: 13, title: "Initial", kind: "design", version: 1, by: "t3", chat: UUID(), changed: Date(), picture: 0)]
+        var pending: CheckedContinuation<RemoteArtifact, Never>?
+        store.itemsOverride = { [project] target in target == project ? snapshot : [] }
+        store.fetchOverride = { _, _ in
+            await withCheckedContinuation { continuation in pending = continuation }
+        }
+
+        let inFlight = Task { await store.fetchInfo(id, in: project, force: true) }
+        let started = await waitUntil(timeout: 2) { pending != nil }
+        guard started else { return XCTFail("Timed out waiting for in-flight fetch") }
+
+        // The very first project notification removes `id`.
+        snapshot = []
+        store.handleProjectChangedForTests(project)
+        XCTAssertFalse(store.isInfoInFlight(id))
+
+        var late = RemoteArtifact(.here)
+        late.title = "Stale Initial"
+        late.kind = "design"
+        late.version = 1
+        pending?.resume(returning: late)
+        let result = await inFlight.value
+        XCTAssertNil(result)
+        XCTAssertNil(store.remoteInfo(id), "initial-snapshot removal during fetch must drop late .here reply")
+    }
 }

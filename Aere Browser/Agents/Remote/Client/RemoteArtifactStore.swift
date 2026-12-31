@@ -163,6 +163,9 @@ final class RemoteArtifactStore {
         self.machine = link.id
         self.machineName = link.name
         self.wasConnected = link.isOn
+        for (project, list) in link.artifacts where !list.isEmpty {
+            seenInInventory[project] = Set(list.map(\.id))
+        }
         fileCacheDelegate.store = self
         fileCache.delegate = fileCacheDelegate
         observer = NotificationCenter.default.addObserver(forName: RemoteMachineLink.artifactsDidChange, object: link, queue: .main) { [weak self] note in
@@ -405,6 +408,9 @@ final class RemoteArtifactStore {
                 NotificationCenter.default.post(name: Self.changed, object: self, userInfo: ["artifact": id, "project": place])
             }
             return metadata[id]
+        }
+        if item(id, in: place) != nil {
+            seenInInventory[place, default: []].insert(id)
         }
         let generation = bumpGeneration(for: id)
         inFlightInfo[id] = generation

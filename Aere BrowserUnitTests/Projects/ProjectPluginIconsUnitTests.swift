@@ -456,7 +456,7 @@ final class ProjectPluginIconsUnitTests: AereUnitTestCase {
         XCTAssertNotNil(ProjectPluginIcons.readCachedIcon(from: pngFile, allowSVG: false))
     }
 
-    func testBundledOnlyAntigravityCatalogAndSlugPrecedence() {
+    func testBundledOnlyAntigravityCatalogAndSlugPrecedence() throws {
         let sha = String(repeating: "b", count: 64)
         let bundledOnly = Data("""
         {
@@ -526,13 +526,22 @@ final class ProjectPluginIconsUnitTests: AereUnitTestCase {
         XCTAssertEqual(try? ProjectPluginIcons.PinnedIconFetcher.parseHTTPResponse(redirResp, baseURL: faviconURL, limit: 16).get(),
                        .redirect(URL(string: "https://t1.gstatic.com/faviconV2?size=128")!))
 
-        // Account-named non-remote or unapproved endpoint rows must not receive bundled or name-based favicon logos.
+        // Account-named non-remote or unapproved endpoint rows must not receive bundled or name-based favicon logos,
+        // while the real checked-in Gmail account endpoint (`https://gmailmcp.googleapis.com/mcp/v1`) is allowed.
+        let parsed = ClaudeToolsHarness.parseList("claude.ai Gmail: https://gmailmcp.googleapis.com/mcp/v1 - ✔ Connected")
+        let realGmailLine = try XCTUnwrap(parsed.first)
+        let realGmail = AgentToolsServer(name: realGmailLine.name, target: realGmailLine.target, isRemote: realGmailLine.isRemote, scope: .account, status: realGmailLine.status)
         let fakeAccountStdio = AgentToolsServer(name: "claude.ai Gmail", target: "node /tmp/fake-gmail.js", isRemote: false, scope: .account)
         let fakeAccountCustom = AgentToolsServer(name: "claude.ai Gmail", target: "https://evil.example/mcp", isRemote: true, scope: .account)
         let board = AgentPluginsBoard(plugins: { _ in nil }, tools: { _ in nil })
         ProjectMarketplace.testBundledLogos = ["gmail": "https://www.gstatic.com/antigravity/plugins/gmail/logo.svg"]
         ProjectMarketplace.shared.load()
         addTeardownBlock { MainActor.assumeIsolated { ProjectMarketplace.shared.resetForTests() } }
+        XCTAssertTrue(ProjectPluginIcons.mayFetchWebLogo(forServerTarget: realGmail.target, isRemote: realGmail.isRemote, scope: realGmail.scope))
+        XCTAssertEqual(AgentPluginRowWords.look(.server(realGmail), in: .claude, board).picture.logo,
+                       "https://www.gstatic.com/antigravity/plugins/gmail/logo.svg")
+        XCTAssertEqual(ProjectPluginIcons.faviconLogo(forServerTarget: realGmail.target, isRemote: realGmail.isRemote),
+                       ProjectPluginIcons.faviconLogo(forDomain: "mail.google.com"))
         XCTAssertNil(AgentPluginRowWords.look(.server(fakeAccountStdio), in: .claude, board).picture.logo)
         XCTAssertNil(AgentPluginRowWords.look(.server(fakeAccountCustom), in: .claude, board).picture.logo)
     }
