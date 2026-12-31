@@ -42,6 +42,7 @@ extension BrowserWindowController {
                 }))
             }
             menu.own += folderEntries(chat.workplace.workingFolder)
+            menu.own += pinAndCopyEntries(key: key, threadID: ProjectSpaces.threadID(of: chat))
             menu.own += mergeEntries(id, chat: chat, anchor: anchor)
             menu.own.append(.submenu(title: "Hand to", identifier: "aere.menu.handTo", handToMenu(chat)))
             menu.rename = .init("Rename…", "aere.menu.thread.rename") { [weak self] in self?.renameThread(ref) }
@@ -57,6 +58,7 @@ extension BrowserWindowController {
                 if isResolved { ProjectCoordinator.reopen(record: key) } else { ProjectCoordinator.resolve(record: key, note: nil) }
             }))
             menu.own += folderEntries(record.cwd.map { URL(fileURLWithPath: $0, isDirectory: true) })
+            menu.own += pinAndCopyEntries(key: key, threadID: record.number.map { "t\($0)" })
             menu.own += mergeEntries(id, chat: nil, anchor: anchor)
             menu.rename = .init("Rename…", "aere.menu.thread.rename") { [weak self] in self?.renameSavedThread(key) }
         }
@@ -79,6 +81,22 @@ extension BrowserWindowController {
         return [.action(.init("Show Its Folder in Finder", "aere.menu.threadFolder") {
             if AgentPaneController.testRevealsInFinder { NSWorkspace.shared.activateFileViewerSelecting([folder]) }
         })]
+    }
+
+    private func pinAndCopyEntries(key: UUID, threadID: String?) -> [ItemMenu.Entry] {
+        let pinned = ProjectCoordinator.isPinned(key)
+        var entries: [ItemMenu.Entry] = [
+            .action(.init(pinned ? "Unpin" : "Pin", "aere.menu.thread.pin") {
+                ProjectCoordinator.setPinned(key, !pinned)
+            }),
+        ]
+        if let threadID, !threadID.isEmpty {
+            entries.append(.action(.init("Copy ID", "aere.menu.thread.copyID") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(threadID, forType: .string)
+            }))
+        }
+        return entries
     }
 
     // MARK: Bringing a thread's work in (thread safety PR 2)

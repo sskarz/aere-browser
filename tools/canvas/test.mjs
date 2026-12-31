@@ -409,6 +409,205 @@ test('a small picture: no tools, and it says when all of it stands', async (lab)
   assert.equal((await lab.picked()).kind, 'Heading');
 }, { state: { canEdit: false, isStill: true } });
 
+test('a multi-page design becomes ready without waiting for hidden tabs', async (lab) => {
+  await lab.page.waitForFunction(() => document.documentElement.dataset.aereReady === '1');
+  assert.equal(await lab.js(() => document.documentElement.dataset.aereReady), '1');
+  const visibleHeading = await lab.js(() => document.querySelector('.fr:not(.away) iframe')?.contentDocument?.querySelector('h1')?.textContent ?? '');
+  assert.ok(visibleHeading.length > 0, 'visible frame should render before signaling ready');
+}, {
+  state: {
+    canEdit: false,
+    isStill: true,
+    design: JSON.stringify({
+      pages: ['Mac', 'iPhone'],
+      frames: [
+        { id: 'mac', name: 'Mac', file: 'page.html', width: 1280, height: 800, x: 0, y: 0, page: 'Mac' },
+        { id: 'phone', name: 'iPhone', file: 'phone.html', width: 390, height: 844, x: 0, y: 0, page: 'iPhone' },
+      ],
+    }),
+  },
+});
+
+test('a failed iframe write preserves the prior view and never marks ready', async (lab) => {
+  const result = await lab.js(() => new Promise((resolve) => {
+    const place = document.createElement('div');
+    document.body.append(place);
+    const page = new Page('Fault');
+    let failedCount = 0;
+    const finish = (value) => { place.remove(); resolve(value); };
+    page.show('<h1>Good</h1>', place, {
+      width: 300,
+      height: 200,
+      ready: () => {
+        const prior = page.view;
+        const origCreate = document.createElement.bind(document);
+        document.createElement = (tag, ...rest) => {
+          const el = origCreate(tag, ...rest);
+          if (tag === 'iframe') {
+            Object.defineProperty(el, 'contentDocument', { get: () => null });
+          }
+          return el;
+        };
+        page.show('<h1>Broken</h1>', place, {
+          width: 300,
+          height: 200,
+          ready: () => { document.createElement = origCreate; finish({ ok: false, reason: 'unexpected ready' }); },
+          failed: () => {
+            failedCount += 1;
+            document.createElement = origCreate;
+            finish({ ok: failedCount === 1 && page.view === prior && prior.isConnected, heading: page.body?.querySelector('h1')?.textContent });
+          },
+        });
+      },
+      failed: () => finish({ ok: false, reason: 'initial load failed' }),
+    });
+  }));
+  assert.deepEqual(result, { ok: true, heading: 'Good' });
+});
+
+test('switching to a page whose frame fails to render clears aereReady', async (lab) => {
+  await lab.page.waitForFunction(() => document.documentElement.dataset.aereReady === '1');
+  const cleared = await lab.js(() => {
+    const origCreate = document.createElement.bind(document);
+    document.createElement = (tag, ...rest) => {
+      const el = origCreate(tag, ...rest);
+      if (tag === 'iframe') {
+        Object.defineProperty(el, 'contentDocument', { get: () => null });
+      }
+      return el;
+    };
+    try {
+      aereCanvas.setPage('iPhone');
+    } finally {
+      document.createElement = origCreate;
+    }
+    return document.documentElement.dataset.aereReady ?? null;
+  });
+  await lab.settle();
+  const afterSettle = await lab.js(() => document.documentElement.dataset.aereReady ?? null);
+  assert.equal(cleared, null, 'switching pages must clear aereReady immediately');
+  assert.equal(afterSettle, null, 'failed replacement frame must not re-latch aereReady');
+}, {
+  state: {
+    canEdit: false,
+    isStill: true,
+    design: JSON.stringify({
+      pages: ['Mac', 'iPhone'],
+      frames: [
+        { id: 'mac', name: 'Mac', file: 'page.html', width: 1280, height: 800, x: 0, y: 0, page: 'Mac' },
+        { id: 'phone', name: 'iPhone', file: 'phone.html', width: 390, height: 844, x: 0, y: 0, page: 'iPhone' },
+      ],
+    }),
+  },
+});
+
+test('state-only load({ page }) clears aereReady when reselecting a pending tab', async (lab) => {
+  await lab.page.waitForFunction(() => document.documentElement.dataset.aereReady === '1');
+  const state = await lab.js(async () => {
+    const origShow = Page.prototype.show;
+    let holdB = true;
+    Page.prototype.show = function (...args) {
+      if (args[2]?.file === 'b.html' && holdB) {
+        // Keep B's iframe created and marked as shown without invoking ready.
+        const view = document.createElement('iframe');
+        args[1].prepend(view);
+        this.view = view;
+        this.source = args[0];
+        this.file = args[2].file;
+        this.isInteractive = false;
+        return;
+      }
+      return origShow.apply(this, args);
+    };
+    try {
+      aereCanvas.setPage('B');
+      await new Promise((r) => setTimeout(r, 20));
+      aereCanvas.setPage('C');
+      const start = Date.now();
+      while (document.documentElement.dataset.aereReady !== '1' && Date.now() - start < 2000) {
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      const readyOnC = document.documentElement.dataset.aereReady ?? null;
+      aereCanvas.load({ page: 'B' });
+      const immediate = document.documentElement.dataset.aereReady ?? null;
+      await new Promise((r) => setTimeout(r, 200));
+      const settled = document.documentElement.dataset.aereReady ?? null;
+      return { readyOnC, immediate, settled };
+    } finally {
+      holdB = false;
+      Page.prototype.show = origShow;
+    }
+  });
+  assert.deepEqual(state, { readyOnC: '1', immediate: null, settled: null });
+}, {
+  state: {
+    canEdit: false,
+    isStill: true,
+    files: { 'a.html': files['page.html'], 'b.html': files['phone.html'], 'c.html': files['page.html'] },
+    design: JSON.stringify({
+      pages: ['A', 'B', 'C'],
+      frames: [
+        { id: 'a', name: 'A', file: 'a.html', width: 1280, height: 800, x: 0, y: 0, page: 'A' },
+        { id: 'b', name: 'B', file: 'b.html', width: 390, height: 844, x: 0, y: 0, page: 'B' },
+        { id: 'c', name: 'C', file: 'c.html', width: 1280, height: 800, x: 0, y: 0, page: 'C' },
+      ],
+    }),
+  },
+});
+
+test('slide navigation clears aereReady when reselecting a pending slide', async (lab) => {
+  await lab.page.waitForFunction(() => document.documentElement.dataset.aereReady === '1');
+  const state = await lab.js(async () => {
+    const origShow = Page.prototype.show;
+    let holdTwo = true;
+    Page.prototype.show = function (...args) {
+      if (args[2]?.file === 'two.html' && holdTwo) {
+        const view = document.createElement('iframe');
+        args[1].prepend(view);
+        this.view = view;
+        this.source = args[0];
+        this.file = args[2].file;
+        this.isInteractive = false;
+        return;
+      }
+      return origShow.apply(this, args);
+    };
+    try {
+      aereCanvas.load({ view: { x: 0, y: 0, zoom: 1, isFitted: true, slide: 'two' } });
+      await new Promise((r) => setTimeout(r, 20));
+      aereCanvas.load({ view: { x: 0, y: 0, zoom: 1, isFitted: true, slide: 'three' } });
+      const start = Date.now();
+      while (document.documentElement.dataset.aereReady !== '1' && Date.now() - start < 2000) {
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      const readyOnThree = document.documentElement.dataset.aereReady ?? null;
+      aereCanvas.load({ view: { x: 0, y: 0, zoom: 1, isFitted: true, slide: 'two' } });
+      const immediate = document.documentElement.dataset.aereReady ?? null;
+      await new Promise((r) => setTimeout(r, 200));
+      const settled = document.documentElement.dataset.aereReady ?? null;
+      return { readyOnThree, immediate, settled };
+    } finally {
+      holdTwo = false;
+      Page.prototype.show = origShow;
+    }
+  });
+  assert.deepEqual(state, { readyOnThree: '1', immediate: null, settled: null });
+}, {
+  state: {
+    canEdit: false,
+    isStill: true,
+    files: { 'one.html': files['page.html'], 'two.html': files['phone.html'], 'three.html': files['page.html'] },
+    design: JSON.stringify({
+      slides: true,
+      frames: [
+        { id: 'one', name: 'One', file: 'one.html' },
+        { id: 'two', name: 'Two', file: 'two.html' },
+        { id: 'three', name: 'Three', file: 'three.html' },
+      ],
+    }),
+  },
+});
+
 test('design.json is read and written as Aere does it', async (lab) => {
   const cases = JSON.parse(fs.readFileSync(path.join(code, 'design-cases.json'), 'utf8'));
   for (const one of cases.designs) assert.deepEqual((await lab.js((given) => Design.write(Design.read(given)), one.given)).split('\n'), one.written, one.name);

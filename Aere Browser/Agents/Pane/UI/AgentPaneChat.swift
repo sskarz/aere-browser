@@ -702,6 +702,10 @@ final class AgentPaneChat {
             && (phase == .idle || phase == .starting || startsWhenWoken || (phase == .ready && !appliedRememberedOptions))
     }
     private(set) var plan: [AgentChatPlanEntry] = []
+    /// Last normalized task checklist (persists across turns so `✓ 4/4` stays visible until replaced or explicitly cleared).
+    private(set) var tasks: [AgentTaskItem] = []
+    /// Posted when a thread's normalized task checklist changes.
+    static let tasksDidChangeNotification = Notification.Name("aere.agentPane.tasks.didChange")
     /// The permission question on screen (the first one waiting).
     var pendingPermission: AgentChatPermissionRequest? { permissionQueue.first }
     /// Its work isn't done before the person answers. (It went on without what its reviewer held back.)
@@ -3138,9 +3142,11 @@ final class AgentPaneChat {
         dirty.removeAll()
         needsReload = true
         scheduleFlush()
-        if !plan.isEmpty {
+        if !plan.isEmpty || !tasks.isEmpty {
             plan = []
+            tasks = []
             onChange?(.plan)
+            NotificationCenter.default.post(name: Self.tasksDidChangeNotification, object: projectKey)
         }
     }
 
@@ -5689,6 +5695,11 @@ final class AgentPaneChat {
         case .held(let held): hold(held)
         case .plan(let entries):
             plan = Array(entries.prefix(Self.maxPlanEntries))
+            let normalized = AgentTaskItem.fromPlan(plan)
+            if normalized != tasks {
+                tasks = normalized
+                NotificationCenter.default.post(name: Self.tasksDidChangeNotification, object: projectKey)
+            }
             onChange?(.plan)
         case .permissionRequest(let request):
             guard phase == .running else {

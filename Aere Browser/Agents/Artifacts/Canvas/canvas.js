@@ -54,10 +54,17 @@ const canvas = (() => {
   /// Everything around the frames is drawn again, once per frame of the screen.
   it.draw = () => { if (!isDue) { isDue = true; soon(() => { isDue = false; place(); for (const listener of listeners) listener(); stand(); it.catchUp(); }); } };
 
+  /// A slide or a frame on another page tab stays hidden until selected.
+  const isAwayFrame = (frame) => (it.design.isSlides && frame.id !== it.slide)
+    || (!it.design.isSlides && it.design.pages?.length >= 2 && it.page && pageOf(frame) !== it.page);
+
+  const clearReady = () => { delete document.documentElement.dataset.aereReady; };
+  it.clearReady = clearReady;
+
   /// Says on the page that everything stands (`aereReady`): who takes a picture of it waits for that.
   const stand = () => {
     if (!it.isLoaded || document.documentElement.dataset.aereReady) return;
-    if (it.design.frames.every((frame) => { if (it.design.isSlides && frame.id !== it.slide) return true; const part = it.pages.get(frame.id); return part && (part.isReady || typeof it.files[frame.file] !== 'string'); })) document.documentElement.dataset.aereReady = '1';
+    if (it.design.frames.every((frame) => { if (isAwayFrame(frame)) return true; const part = it.pages.get(frame.id); return part && (part.isReady || typeof it.files[frame.file] !== 'string'); })) document.documentElement.dataset.aereReady = '1';
   };
 
   // MARK: Places
@@ -153,7 +160,7 @@ const canvas = (() => {
   const drawFrame = (frame, keeps) => {
     let part = it.pages.get(frame.id);
     // (A slide or a frame on another page tab nobody has looked at yet stays hidden.)
-    const isAway = (it.design.isSlides && frame.id !== it.slide) || (!it.design.isSlides && it.design.pages?.length >= 2 && it.page && pageOf(frame) !== it.page);
+    const isAway = isAwayFrame(frame);
     if (part) part.el.classList.toggle('away', isAway);
     if (isAway && !part) return;
     if (!part) {
@@ -175,9 +182,12 @@ const canvas = (() => {
     const text = it.files[frame.file];
     if (page.view) { page.view.style.width = frame.width + 'px'; page.view.style.height = height + 'px'; }
     const needsReload = part.shown !== text || (it.mode !== 'comment' && page.isInteractive !== wantInteractive);
-    if (typeof text !== 'string') { page.view?.remove(); page.view = null; page.source = ''; part.shown = null; part.isBlank = false; }
+    if (typeof text !== 'string') { page.view?.remove(); page.view = null; page.source = ''; part.shown = null; part.isBlank = false; part.isReady = false; }
     else if (needsReload && !(keeps && page.view && page.isInteractive === wantInteractive)) {
       page.dials = it.design.dials;
+      part.shown = text;
+      part.isReady = false;
+      if (!isAway) clearReady();
       page.show(text, part.art, { width: frame.width, height, file: frame.file, interactive: wantInteractive && it.mode !== 'comment', ready: () => {
         const at = it.frame(frame.id);
         if (!at) return;
@@ -189,9 +199,15 @@ const canvas = (() => {
         }
         over1(part, at);
         it.draw();
+      }, failed: () => {
+        const at = it.frame(frame.id);
+        part.shown = null;
+        part.isReady = false;
+        if (at) over1(part, at);
+        it.draw();
       } });
     }
-    part.shown = text ?? null;
+    if (typeof text !== 'string') part.shown = null;
     over1(part, frame);
   };
 
@@ -555,6 +571,7 @@ const canvas = (() => {
     if (it.typing) it.typing.end();
     it.setPick(null);
     it.page = name;
+    clearReady();
     it.show(true);
     it.fit();
     send({ page: it.page });
@@ -601,6 +618,7 @@ const canvas = (() => {
     if (state.isWorking !== undefined) it.isWorking = !!state.isWorking;
     if (state.problems) it.problems = state.problems;
     if (isNew) {
+      clearReady();
       it.loads++;
       it.files = { ...state.files };
       it.design = Design.read(state.design ?? '');
@@ -610,7 +628,10 @@ const canvas = (() => {
       it.pick = null;
       send({ undo: { canUndo: false, canRedo: false } });
     }
-    if (state.page && it.design.pages?.includes(state.page)) it.page = state.page;
+    if (state.page && it.design.pages?.includes(state.page) && it.page !== state.page) {
+      clearReady();
+      it.page = state.page;
+    }
     if (isNew || it.canEdit !== could) for (const part of it.pages.values()) part.label = null;
     it.show();
     if (isNew) for (const { page } of it.pages.values()) page.dial(it.design.dials);

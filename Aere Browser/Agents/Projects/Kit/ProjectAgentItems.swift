@@ -87,12 +87,17 @@ enum ProjectAgentItems {
         }
     }
 
-    /// Picks the stronger picture when two agents share an item: local file logos beat remote web logos, which beat monograms.
+    /// Picks the stronger picture when two agents share an item:
+    /// local file logos > remote marketplace web logos > allowlisted live favicons > monograms.
     static func preferredPicture(_ current: ProjectItemPictureView.Face, over incoming: ProjectItemPictureView.Face) -> ProjectItemPictureView.Face {
-        guard case .plugin(_, let newLogo?) = incoming else { return current }
-        guard let oldLogo = current.logo else { return incoming }
-        if ProjectPluginIcons.isWeb(oldLogo), ProjectPluginIcons.isFile(newLogo) { return incoming }
-        return current
+        func rank(_ logo: String?) -> Int {
+            guard let logo else { return 0 }
+            if ProjectPluginIcons.isFile(logo) { return 3 }
+            if ProjectPluginIcons.isWeb(logo) { return 2 }
+            if ProjectPluginIcons.isFaviconWeb(logo) { return 1 }
+            return 0
+        }
+        return rank(incoming.logo) > rank(current.logo) ? incoming : current
     }
 
     private static var last: (board: ObjectIdentifier, revision: [Int], look: Look)?

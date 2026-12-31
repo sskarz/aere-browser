@@ -54,6 +54,14 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
     var onOpenArtifact: ((UUID, String?) -> Void)?
     /// Context usage or plan limits updated.
     var onUsageChanged: ((RemoteUsage?, RemoteUsage?) -> Void)?
+    var onTasksChanged: (([AgentTaskItem]) -> Void)?
+    private var saidTasks: [AgentTaskItem] = []
+
+    var tasks: [AgentTaskItem] {
+        guard let state = shown?.state else { return [] }
+        if let normalized = state.tasks { return normalized }
+        return state.steps.map(AgentTaskItem.fromRemoteSteps) ?? []
+    }
 
     let transcript = AgentPaneTranscriptView(frame: .zero)
     let composerCard = AgentPaneComposerView(frame: .zero)
@@ -83,6 +91,9 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
 
     private(set) var place: Place?
     private weak var link: RemoteMachineLink?
+    /// Shared remote artifact store for artifact cards rendered inside this transcript.
+    var remoteArtifactStore: RemoteArtifactStore? { link.map(RemoteArtifactStore.store(for:)) }
+    var remoteProjectID: UUID? { place?.project }
     private var shown: RemoteChat?
     private var isWatching = false
     private var observers: [NSObjectProtocol] = []
@@ -694,6 +705,11 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
         if machines != saidMachines {
             saidMachines = machines
             onMachines?(machines)
+        }
+        let currentTasks = tasks
+        if currentTasks != saidTasks {
+            saidTasks = currentTasks
+            onTasksChanged?(currentTasks)
         }
         let state = shown?.state, name = link?.name ?? "that Mac"
         let isGone = place?.chat.map { link?.gone.contains($0) ?? false } ?? false

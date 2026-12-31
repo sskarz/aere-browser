@@ -38,8 +38,8 @@ struct ThreadsScreen: View {
                         FoldHeading(title: "Artifacts \u{00B7} \(made.count)", isOpen: Binding { isShelfOpen } set: { if $0 { folded.remove("artifacts") } else { folded.insert("artifacts") } }).padding(.leading, 6)
                         if isShelfOpen { ArtifactShelf(link: link, project: project, items: made).transition(.opacity) }
                     }
-                    ForEach(Self.groups, id: \.0) { key, title in group(title, key, threads.filter { $0.group == key }, made: all, isLooking: isLooking) }
-                    group("Resolved", "resolved", threads.filter { thread in !Self.groups.contains { $0.0 == thread.group } }, made: all, isLooking: isLooking)
+                    ForEach(Self.groups, id: \.0) { key, title in group(title, key, sorted(threads.filter { $0.group == key }), made: all, isLooking: isLooking) }
+                    group("Resolved", "resolved", sorted(threads.filter { thread in !Self.groups.contains { $0.0 == thread.group } }), made: all, isLooking: isLooking)
                     if threads.isEmpty, made.isEmpty || !isLooking { Text(!isLooking ? "No threads yet" : "Nothing found").font(.subheadline).soft().padding(.leading, 6) }
                 }
                 .motion(value: threads.map(\.place))
@@ -54,6 +54,13 @@ struct ThreadsScreen: View {
             }
         } else {
             GoneView(text: link.goneText(of: project))
+        }
+    }
+
+    private func sorted(_ rows: [RemoteThread]) -> [RemoteThread] {
+        rows.sorted { a, b in
+            if (a.isPinned == true) != (b.isPinned == true) { return a.isPinned == true }
+            return false
         }
     }
 
@@ -130,6 +137,7 @@ private struct ThreadRow: View {
     private var isLarge: Bool { textSize.isAccessibilitySize }
 
     @ViewBuilder private var marks: some View {
+        if thread.isPinned == true { PenMark(.pin, side: 12, weight: 2.5).foregroundStyle(Color.signal).accessibilityLabel("Pinned") }
         if thread.isUnseen == true { NeedDot().alignmentGuide(.firstTextBaseline) { $0[.bottom] }.accessibilityHidden(false).accessibilityLabel("New") }
         // What its coordinator calls it.
         if let label = thread.label { Text(verbatim: label).font(.caption.weight(.semibold)).soft() }

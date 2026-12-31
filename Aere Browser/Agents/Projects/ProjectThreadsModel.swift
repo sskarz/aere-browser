@@ -78,6 +78,8 @@ struct ProjectThreadsModel: Equatable {
         var artifacts = 0
         /// (Roomier project page) It finished since the person last looked at it (the blue dot).
         var isUnread = false
+        /// Pinned to the top of its group in the threads list.
+        var isPinned = false
         /// The newest artifacts it made that have a picture (shown small under it).
         var pictures: [Picture] = []
 
@@ -158,6 +160,7 @@ struct ProjectThreadsModel: Equatable {
     }
 
     static func newestFirst(_ a: Row, _ b: Row) -> Bool {
+        if a.isPinned != b.isPinned { return a.isPinned }
         let x = a.since ?? .distantPast, y = b.since ?? .distantPast
         return x != y ? x > y : a.title < b.title
     }
@@ -380,6 +383,7 @@ struct ProjectThreadsModel: Equatable {
                                   isSelected: chat === shown, firstTask: firstTask(of: chat), latestReport: own.last ?? "",
                                   pullRequests: pulls, branch: chat.workplace.branch)
             row.isUnread = chat.hasUnseenFinish
+            row.isPinned = ProjectCoordinator.isPinned(chat.projectKey)
             model.rows.append(row)
         }
         let liveKeys = Set(live.map(\.projectKey))
@@ -411,6 +415,7 @@ struct ProjectThreadsModel: Equatable {
                           question: nil, isSelected: false,
                           firstTask: first, latestReport: own.last ?? "", pullRequests: pulls, branch: branch)
             row.isUnread = isUnread
+            row.isPinned = record.isPinned == true
             model.rows.append(row)
         }
         // (PR C) The artifacts are read once, and counted once for every row's chip.

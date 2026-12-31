@@ -11,8 +11,45 @@ import AereAgentKit
 import Foundation
 
 public struct PhoneRefs: Equatable, Sendable {
+    public struct ThreadInfo: Equatable, Sendable {
+        public var id: UUID
+        public var label: String
+        public var title: String
+        /// "working", "needsYou", "review", "idle", "resolved".
+        public var group: String
+
+        public init(id: UUID, label: String, title: String, group: String) {
+            self.id = id
+            self.label = label
+            self.title = title
+            self.group = group
+        }
+
+        public var isResolved: Bool { group == "resolved" }
+        public var isWorking: Bool { group == "working" }
+        public var needsAttention: Bool { group == "needsYou" }
+
+        public var stateName: String {
+            switch group {
+            case "working": "Working"
+            case "needsYou": "Needs you"
+            case "review": "Ready for review"
+            case "resolved": "Resolved"
+            default: "Idle"
+            }
+        }
+    }
+
+    public enum Segment: Equatable, Sendable {
+        case text(AttributedString)
+        case thread(ThreadInfo, title: String)
+    }
+
     /// By their label ("t3").
     var threads: [String: UUID] = [:]
+    /// Live metadata for rendering hairline thread tags with real titles & state marks.
+    private var threadInfoByLabel: [String: ThreadInfo] = [:]
+    private var threadInfoByID: [UUID: ThreadInfo] = [:]
     /// Those without a label too.
     private var all: Set<UUID> = []
     /// By their number. Two repositories can have the same one: then it is nobody's.
@@ -25,7 +62,13 @@ public struct PhoneRefs: Equatable, Sendable {
         var twice: Set<Int> = []
         all = Set(project.threads.map(\.id))
         for thread in project.threads {
-            if let label = thread.label { threads[label] = thread.id }
+            if let label = thread.label {
+                let normalized = label.lowercased()
+                threads[normalized] = thread.id
+                let info = ThreadInfo(id: thread.id, label: normalized, title: thread.title, group: thread.group)
+                threadInfoByLabel[normalized] = info
+                threadInfoByID[thread.id] = info
+            }
             for case let url? in (thread.pulls ?? []).map(URL.init(string:)) {
                 guard let pull = AereInlineRefs.pull(in: url) else { continue }
                 if let known = pulls[pull.number], known != pull.url { twice.insert(pull.number) }
@@ -49,9 +92,13 @@ public struct PhoneRefs: Equatable, Sendable {
     public func has(_ thread: UUID) -> Bool { all.contains(thread) }
 
     /// The one called "t3".
-    public func thread(_ label: String) -> UUID? { threads[label] }
+    public func thread(_ label: String) -> UUID? { threads[label.lowercased()] }
 
-    private func link(to thread: String) -> URL? { threads[thread].flatMap(Self.address) }
+    /// Metadata for a thread in the current project.
+    public func info(for label: String) -> ThreadInfo? { threadInfoByLabel[label.lowercased()] }
+    public func info(for id: UUID) -> ThreadInfo? { threadInfoByID[id] }
+
+    private func link(to thread: String) -> URL? { threads[thread.lowercased()].flatMap(Self.address) }
 
     private static let artifactScheme = "aere-artifact"
 
@@ -67,6 +114,91 @@ public struct PhoneRefs: Equatable, Sendable {
         return URL(string: "\(Self.artifactScheme):\(id.uuidString)")
     }
 
+    /// Splits a parsed Markdown line into plain text runs and inline thread pills (`[title](thread:tN)` and bare `tN`
+    /// outside code blocks), always substituting the thread's real title instead of cryptic bare `"tN"`.
+    public func segments(in line: AttributedString, code: [Range<AttributedString.Index>] = []) -> [Segment] {
+        var result: [Segment] = []
+        var buffer = AttributedString()
+        func flushBuffer() {
+            if !buffer.characters.isEmpty {
+                result.append(.text(buffer))
+                buffer = AttributedString()
+            }
+        }
+        for run in line.runs {
+            let isCode = run.inlinePresentationIntent?.contains(.code) == true
+                || (!code.isEmpty && code.contains(where: { $0.overlaps(run.range) }))
+            if let url = run.link {
+                if let label = AereInlineRefs.threadID(inLink: url) {
+                    if let info = info(for: label) {
+                        flushBuffer()
+                        let words = String(line[run.range].characters)
+                        let shown = AereInlineRefs.displayTitle(forWords: words, threadTitle: info.title, threadID: info.label)
+                        result.append(.thread(info, title: shown))
+                    } else {
+                        var plain = AttributedString(line[run.range])
+                        plain.link = nil
+                        buffer.append(plain)
+                    }
+                    continue
+                }
+                var copy = AttributedString(line[run.range])
+                if !PhoneText.mayOpen(url) { copy.link = link(toFile: url) }
+                buffer.append(copy)
+                continue
+            }
+            if isCode || isEmpty {
+                buffer.append(AttributedString(line[run.range]))
+                continue
+            }
+            let slice = AttributedString(line[run.range])
+            let words = String(slice.characters)
+            let matches = AereInlineRefs.scan(words, threads: !threads.isEmpty)
+            if matches.isEmpty {
+                buffer.append(slice)
+                continue
+            }
+            var strPos = words.startIndex
+            var attrPos = slice.startIndex
+            for match in matches {
+                guard let range = Range(match.range, in: words), range.lowerBound >= strPos else { continue }
+                let prefixLen = words.distance(from: strPos, to: range.lowerBound)
+                let matchLen = words.distance(from: range.lowerBound, to: range.upperBound)
+                let matchStart = slice.characters.index(attrPos, offsetBy: prefixLen)
+                let matchEnd = slice.characters.index(matchStart, offsetBy: matchLen)
+                if prefixLen > 0 {
+                    buffer.append(AttributedString(slice[attrPos..<matchStart]))
+                }
+                switch match.found {
+                case .thread(let label):
+                    if let info = info(for: label) {
+                        flushBuffer()
+                        let raw = String(words[range])
+                        let shown = AereInlineRefs.displayTitle(forWords: raw, threadTitle: info.title, threadID: info.label)
+                        result.append(.thread(info, title: shown))
+                    } else {
+                        buffer.append(AttributedString(slice[matchStart..<matchEnd]))
+                    }
+                case .pullNumber(let number), .hashNumber(let number):
+                    var part = AttributedString(slice[matchStart..<matchEnd])
+                    if let url = pulls[number] { part.link = url }
+                    buffer.append(part)
+                case .pullLink(let pull):
+                    var part = AttributedString(slice[matchStart..<matchEnd])
+                    part.link = pull.url
+                    buffer.append(part)
+                }
+                strPos = range.upperBound
+                attrPos = matchEnd
+            }
+            if attrPos < slice.endIndex {
+                buffer.append(AttributedString(slice[attrPos..<slice.endIndex]))
+            }
+        }
+        flushBuffer()
+        return result
+    }
+
     /// A line of an answer with its links as the app opens them: web and mail, and what this project has. The rest is only words, and so is
     /// all of its code.
     public func linked(_ line: AttributedString, code: [Range<AttributedString.Index>] = []) -> AttributedString {
@@ -77,8 +209,10 @@ public struct PhoneRefs: Equatable, Sendable {
         }
         guard !isEmpty else { return line }
         var found: [(Range<AttributedString.Index>, URL)] = []
-        for run in line.runs where run.link == nil {
-            guard !code.contains(where: { $0.overlaps(run.range) }) else { continue }
+        for run in line.runs {
+            guard run.link == nil else { continue }
+            if run.inlinePresentationIntent?.contains(.code) == true { continue }
+            guard code.isEmpty || !code.contains(where: { $0.overlaps(run.range) }) else { continue }
             let words = String(line[run.range].characters)
             for match in AereInlineRefs.scan(words, threads: !threads.isEmpty) {
                 let url: URL? = switch match.found {

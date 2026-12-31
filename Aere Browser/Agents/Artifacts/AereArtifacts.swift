@@ -449,8 +449,14 @@ enum AereArtifacts {
         var current = named(found)
         current.latestVersion = number
         current.updatedAt = Date()
-        // Made again for the new version (ArtifactThumbnailer). What the person works on changes many times over: once there is a pause.
-        if found.kind.isTypedIn, found.thumbnail != nil { ArtifactThumbnailer.isOld(id) } else { current.thumbnail = nil }
+        // Made again for the new version (ArtifactThumbnailer). Only rapid same-version edits by the person keep the old picture while paused;
+        // every agent update, new version, or rollback clears it immediately so v1's picture is never kept or served for v2.
+        if found.kind.isTypedIn, maker.agent.isEmpty, joined != nil, found.thumbnail != nil {
+            ArtifactThumbnailer.isOld(id)
+        } else {
+            current.thumbnail = nil
+            ArtifactThumbnailer.clearOld(id)
+        }
         all[id] = current
         versions[id, default: []].removeAll { $0.version == number }
         versions[id, default: []].append(version)
@@ -670,6 +676,7 @@ enum AereArtifacts {
         store = nil
         ArtifactComments.resetForTests()
         ArtifactDesignEdits.resetForTests()
+        ArtifactThumbnailer.resetForTests()
     }
 
     // MARK: Helpers

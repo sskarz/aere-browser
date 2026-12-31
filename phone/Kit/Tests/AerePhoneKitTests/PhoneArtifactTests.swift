@@ -16,9 +16,9 @@ final class PhoneArtifactTests: XCTestCase {
         }
     }
 
-    private func made(_ version: Int, _ title: String = "Garden plan") -> RemoteArtifact {
+    private func made(_ version: Int, _ title: String = "Garden plan", picture: Data? = nil) -> RemoteArtifact {
         var one = RemoteArtifact(.here)
-        (one.title, one.kind, one.version, one.view, one.file, one.isAlone) = (title, "page", version, "index.html", "index.html", true)
+        (one.title, one.kind, one.version, one.view, one.file, one.isAlone, one.picture) = (title, "page", version, "index.html", "index.html", true, picture)
         return one
     }
 
@@ -285,5 +285,64 @@ final class PhoneArtifactTests: XCTestCase {
             XCTAssertEqual(PhoneDemoArtifact.answer(RemoteArtifactAsk(id, part: .init(version: 1, file: "other.html")), one).state, .missing)
         }
         XCTAssertEqual(PhoneDemoArtifact.answer(RemoteArtifactAsk(PhoneDemoArtifact.id), nil).state, .gone)
+    }
+
+    @MainActor func testThumbnailsClearOnZeroStampAndRefreshOnNewStamp() async {
+        let mac = FakeMac(), v1PNG = Data("v1".utf8), v2PNG = Data("v2".utf8), v3PNG = Data("v3".utf8)
+        mac[\.projects] = [RemoteProject(id: project, name: "Aere", folderLine: "", needsYou: 0, coordinator: nil, threads: [])]
+        mac[\.listsArtifacts] = true
+        mac[\.artifacts] = [plan: made(1, "Board", picture: v1PNG)]
+        let link = await known(mac)
+        mac.send(.artifacts(project: project, [item(plan, "Board", version: 1, picture: 7)]))
+        await wait("list v1") { link.artifacts(of: project).first?.picture == 7 }
+
+        let one = link.artifacts.item(plan, in: project)
+        one.syncListItem(link.artifacts(of: project)[0])
+        await one.look()
+        XCTAssertEqual(one.about?.picture, v1PNG)
+        XCTAssertEqual(one.pictureStamp, 7)
+
+        // Mac clears the thumbnail when rebuilding v2: cached v1 image disappears immediately.
+        mac[\.artifacts] = [plan: made(2, "Board", picture: nil)]
+        mac.send(.artifacts(project: project, [item(plan, "Board", version: 2, picture: 0)]))
+        await wait("cleared") { one.about?.picture == nil && one.pictureStamp == 0 && one.about?.version == 2 }
+
+        // Mac finishes rendering v2 and pushes a new stamp: phone fetches and stores v2.
+        mac[\.artifacts] = [plan: made(2, "Board", picture: v2PNG)]
+        mac.send(.artifacts(project: project, [item(plan, "Board", version: 2, picture: 99)]))
+        await wait("v2 thumb") { one.about?.picture == v2PNG && one.pictureStamp == 99 }
+
+        // Direct stamp change (99 -> 123) drops stale v2 immediately even while the next reply is muted.
+        mac[\.isMute] = true
+        let beforeV3 = mac.requests.count
+        mac[\.artifacts] = [plan: made(3, "Board", picture: v3PNG)]
+        mac.send(.artifacts(project: project, [item(plan, "Board", version: 3, picture: 123)]))
+        await wait("stale dropped") { one.about?.picture == nil && one.pictureStamp == 0 && mac.requests.count > beforeV3 }
+        guard case .artifact(let v3AskID, _, _) = mac.requests.last else {
+            return XCTFail("expected v3 artifact request")
+        }
+        mac[\.isMute] = false
+        mac.send(.artifact(id: v3AskID, made(3, "Board", picture: v3PNG)))
+        await wait("v3 thumb") { one.about?.picture == v3PNG && one.pictureStamp == 123 }
+
+        // Stale in-flight reply arriving after list resets to 0 must never restore the old image or overwrite metadata.
+        mac[\.artifacts] = [plan: made(4, "Board v4", picture: nil)]
+        mac[\.isMute] = true
+        let beforeStale = mac.requests.count
+        let staleLook = Task { await one.look() }
+        await wait("stale asked") { mac.requests.count > beforeStale }
+        guard case .artifact(let staleAskID, _, _) = mac.requests.last else {
+            return XCTFail("expected stale artifact request")
+        }
+        one.syncListItem(item(plan, "Board v4", version: 4, picture: 0))
+        XCTAssertNil(one.about?.picture)
+        XCTAssertEqual(one.pictureStamp, 0)
+        mac[\.isMute] = false
+        mac.send(.artifact(id: staleAskID, made(3, "Stale Board v3", picture: v3PNG)))
+        await staleLook.value
+        XCTAssertNil(one.about?.picture)
+        XCTAssertEqual(one.pictureStamp, 0)
+        XCTAssertEqual(one.about?.title, "Board v4", "stale reply must not overwrite newer metadata")
+        XCTAssertEqual(one.about?.version, 4)
     }
 }
