@@ -626,15 +626,26 @@ final class PhonePolishTests: XCTestCase {
         XCTAssertEqual(tightPlacement.barTop(safeTop: 83), 22)
         XCTAssertEqual(tightPlacement.reservedHeight, PhoneTopBarLayout.minReservedHeight)
 
-        // Split tight status cluster (`2:11` + ring in top-right corner) unions into one status region.
-        let splitTight = PhoneTopBarLayout.cornerRegion(
-            from: [
-                CGRect(x: 556, y: 33, width: 34, height: 24),
-                CGRect(x: 601, y: 28, width: 40, height: 40),
-            ],
-            in: duoPortrait
-        )
+        // Split tight status cluster (`2:11` + ring in top-right corner) unions into one status region,
+        // and its ring must NOT also be misclassified as an isolated side camera.
+        let splitFrames = [
+            CGRect(x: 556, y: 33, width: 34, height: 24),
+            CGRect(x: 601, y: 28, width: 40, height: 40),
+        ]
+        let splitTight = PhoneTopBarLayout.cornerRegion(from: splitFrames, in: duoPortrait)
         XCTAssertEqual(splitTight, PhoneTopBarLayout.CornerRegion(minY: 28, maxY: 68, width: 113, isLeading: false))
+        XCTAssertNil(PhoneTopBarLayout.sideCamera(from: splitFrames, in: duoPortrait))
+
+        // Unrelated rejected centered flush occlusion must NOT suppress a valid tight corner.
+        let mixedFrames = [
+            CGRect(x: 318, y: 0, width: 32, height: 24),
+            CGRect(x: 537, y: 28, width: 132, height: 40),
+        ]
+        XCTAssertEqual(
+            PhoneTopBarLayout.cornerRegion(from: mixedFrames, in: duoPortrait),
+            PhoneTopBarLayout.CornerRegion(minY: 28, maxY: 68, width: 132, isLeading: false)
+        )
+        XCTAssertNil(PhoneTopBarLayout.sideCamera(from: mixedFrames, in: duoPortrait))
 
         // Isolated side camera hole (`34×34`) must NOT be classified as a status corner, and MUST be returned by `sideCamera`.
         let duoOpenLand = CGSize(width: 951, height: 669)

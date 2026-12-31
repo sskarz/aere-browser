@@ -101,8 +101,9 @@ nonisolated private extension GeometryProxy {
             // (The camera is a second one inside the first.)
             let all = flush.reduce(first) { $0.union($1) }, isLeading = all.minX < 4
             // In the middle, as on other iPhones: that is no corner. Nor is the clock's whole row: while an iPhone turns, iOS still names it as it was upright, on a screen that is wide already.
-            guard isLeading || all.maxX > size.width - 4, max(all.width, all.height) < min(size.width, size.height) / 2 else { return nil }
-            return ClockCorner(size: CGSize(width: isLeading ? all.maxX : size.width - all.minX, height: all.maxY), isLeading: isLeading, minY: all.minY, maxY: all.maxY)
+            if isLeading || all.maxX > size.width - 4, max(all.width, all.height) < min(size.width, size.height) / 2 {
+                return ClockCorner(size: CGSize(width: isLeading ? all.maxX : size.width - all.minX, height: all.maxY), isLeading: isLeading, minY: all.minY, maxY: all.maxY)
+            }
         }
         let upper = occlusion.filter { $0.minY >= 4 && $0.maxY < 120 }
         let half = size.width / 2
@@ -118,11 +119,20 @@ nonisolated private extension GeometryProxy {
     }
 
     /// Only the isolated side camera cutout in it, with a little room around. Mirrors `PhoneTopBarLayout.sideCamera(from:in:)`.
-    /// Preserves the exact unpadded `hole.midY` in `measuredCenterY` so side-strip top bars can lock to the real camera baseline.
+    /// Preserves the exact unpadded `hole.midY` in `measuredCenterY` so side-strip top bars can lock to the real camera baseline,
+    /// and excludes any rect belonging to an identified status corner cluster.
     var duoCamera: ClockCorner? {
-        guard #available(iOS 27.1, *),
-              let hole = reservedRegions(kind: .occlusion).map(\.frame).first(where: {
-                  $0.minY >= 4 && $0.maxY < 100 && $0.width < 60 && $0.height < 60 && ($0.maxX < 100 || $0.minX > size.width - 100)
+        guard #available(iOS 27.1, *) else { return nil }
+        let statusRect = clockCorner.map { status in
+            CGRect(
+                x: status.isLeading ? 0 : size.width - status.size.width,
+                y: status.minY,
+                width: status.size.width,
+                height: max(0, status.maxY - status.minY)
+            )
+        }
+        guard let hole = reservedRegions(kind: .occlusion).map(\.frame).first(where: {
+                  $0.minY >= 4 && $0.maxY < 100 && $0.width < 60 && $0.height < 60 && ($0.maxX < 100 || $0.minX > size.width - 100) && statusRect?.intersects($0) != true
               }) else { return nil }
         let isLeading = hole.midX < size.width / 2
         return ClockCorner(

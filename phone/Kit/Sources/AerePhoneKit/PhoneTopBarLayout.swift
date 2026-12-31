@@ -179,16 +179,15 @@ public enum PhoneTopBarLayout {
         if let first = flush.first {
             let all = flush.reduce(first) { $0.union($1) }
             let isLeading = all.minX < cornerFlushTopThreshold
-            guard isLeading || all.maxX > screenSize.width - cornerFlushTopThreshold,
-                  max(all.width, all.height) < min(screenSize.width, screenSize.height) / 2 else {
-                return nil
+            if isLeading || all.maxX > screenSize.width - cornerFlushTopThreshold,
+               max(all.width, all.height) < min(screenSize.width, screenSize.height) / 2 {
+                return CornerRegion(
+                    minY: all.minY,
+                    maxY: all.maxY,
+                    width: isLeading ? all.maxX : screenSize.width - all.minX,
+                    isLeading: isLeading
+                )
             }
-            return CornerRegion(
-                minY: all.minY,
-                maxY: all.maxY,
-                width: isLeading ? all.maxX : screenSize.width - all.minX,
-                isLeading: isLeading
-            )
         }
         let upper = occlusionFrames.filter { $0.minY >= cornerFlushTopThreshold && $0.maxY < cornerTightMaxY }
         let half = screenSize.width / 2
@@ -213,14 +212,24 @@ public enum PhoneTopBarLayout {
     }
 
     /// Mirrors `phone/Shared/Panes.swift`'s `duoCamera` sourcing contract:
-    /// an isolated compact side-edge camera cutout (`minY >= 4`, `maxY < 100`, `< 60×60 pt`, within 100 pt of left/right bezel).
+    /// an isolated compact side-edge camera cutout (`minY >= 4`, `maxY < 100`, `< 60×60 pt`, within 100 pt of left/right bezel),
+    /// excluding any rect belonging to an identified status corner cluster.
     public static func sideCamera(from occlusionFrames: [CGRect], in screenSize: CGSize) -> CornerRegion? {
+        let statusRect = cornerRegion(from: occlusionFrames, in: screenSize).map { status in
+            CGRect(
+                x: status.isLeading ? 0 : screenSize.width - status.width,
+                y: status.minY,
+                width: status.width,
+                height: status.height
+            )
+        }
         guard let hole = occlusionFrames.first(where: {
             $0.minY >= cornerFlushTopThreshold
                 && $0.maxY < sideCameraMaxY
                 && $0.width < sideCameraMaxSide
                 && $0.height < sideCameraMaxSide
                 && ($0.maxX < sideCameraEdgeReach || $0.minX > screenSize.width - sideCameraEdgeReach)
+                && statusRect?.intersects($0) != true
         }) else {
             return nil
         }
