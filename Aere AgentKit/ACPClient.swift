@@ -1596,19 +1596,39 @@ nonisolated public struct ACPTaskTracker {
         let isKnown = knownNames.contains { lower == $0 || tail == $0 || lower.hasPrefix($0 + " ") }
         guard isKnown else { return nil }
 
+        func boundedIDValue(_ raw: Any?) -> String? {
+            if let s = raw as? String {
+                let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
+                return trimmed.isEmpty ? nil : AgentTaskItem.boundedID(trimmed)
+            }
+            if let n = raw as? Int { return String(n) }
+            if let n = raw as? NSNumber { return AgentTaskItem.boundedID(n.stringValue) }
+            return nil
+        }
+
+        func boundedStatusValue(_ raw: Any?) -> String? {
+            guard let s = raw as? String else { return nil }
+            let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            return trimmed.isEmpty ? nil : String(trimmed.prefix(32))
+        }
+
         func clipList(_ raw: Any?, textKeys: [String]) -> [[String: Any]]? {
             guard let items = raw as? [[String: Any]] else { return nil }
             return items.prefix(AgentTaskItem.maxItems).map { item in
                 var kept: [String: Any] = [:]
-                if let id = item["id"] { kept["id"] = id }
-                if let status = item["status"] as? String { kept["status"] = status }
+                if let id = boundedIDValue(item["id"]) { kept["id"] = id }
+                if let status = boundedStatusValue(item["status"]) { kept["status"] = status }
                 if let activeForm = item["activeForm"] as? String {
-                    kept["activeForm"] = AgentTaskItem.cleanLine(activeForm, limit: AgentTaskItem.maxDetailCharacters)
+                    let cleaned = AgentTaskItem.cleanLine(activeForm, limit: AgentTaskItem.maxDetailCharacters)
+                    if !cleaned.isEmpty { kept["activeForm"] = cleaned }
                 }
                 for key in textKeys {
                     if let text = item[key] as? String {
-                        kept[key] = AgentTaskItem.cleanLine(text, limit: AgentTaskItem.maxTitleCharacters)
-                        break
+                        let cleaned = AgentTaskItem.cleanLine(text, limit: AgentTaskItem.maxTitleCharacters)
+                        if !cleaned.isEmpty {
+                            kept[key] = cleaned
+                            break
+                        }
                     }
                 }
                 return kept
@@ -1624,18 +1644,23 @@ nonisolated public struct ACPTaskTracker {
         if let plan = clipList(rawInput["plan"], textKeys: ["step", "content", "title"]) {
             return ["plan": plan]
         }
-        // TaskCreate / TaskUpdate scalar fields
+        // TaskCreate / TaskUpdate scalar fields (bounded, normalized primitives only)
         var kept: [String: Any] = [:]
-        for key in ["id", "taskId", "task_id", "status"] {
-            if let v = rawInput[key] { kept[key] = v }
+        for key in ["id", "taskId", "task_id"] {
+            if let v = boundedIDValue(rawInput[key]) { kept[key] = v }
+        }
+        if let status = boundedStatusValue(rawInput["status"]) {
+            kept["status"] = status
         }
         for key in ["subject", "title", "content", "description"] {
             if let v = rawInput[key] as? String {
-                kept[key] = AgentTaskItem.cleanLine(v, limit: AgentTaskItem.maxTitleCharacters)
+                let cleaned = AgentTaskItem.cleanLine(v, limit: AgentTaskItem.maxTitleCharacters)
+                if !cleaned.isEmpty { kept[key] = cleaned }
             }
         }
         if let v = rawInput["activeForm"] as? String {
-            kept["activeForm"] = AgentTaskItem.cleanLine(v, limit: AgentTaskItem.maxDetailCharacters)
+            let cleaned = AgentTaskItem.cleanLine(v, limit: AgentTaskItem.maxDetailCharacters)
+            if !cleaned.isEmpty { kept["activeForm"] = cleaned }
         }
         return kept.isEmpty ? nil : kept
     }

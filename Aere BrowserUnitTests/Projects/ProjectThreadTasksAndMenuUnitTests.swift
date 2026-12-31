@@ -163,6 +163,30 @@ final class ProjectThreadTasksAndMenuUnitTests: AereUnitTestCase {
         XCTAssertEqual(progress.current?.id, "t-11")
     }
 
+    func testACPTaskTrackerCachePreservesTitleAliasesAndBoundsIDsAndStatus() {
+        var tracker = ACPTaskTracker()
+        // 1. Blank preferred field ("content": " ") must fall through to nonblank alias ("title": "Keep me")
+        let aliasInput: [String: Any] = [
+            "todos": [
+                ["id": "1", "content": "   ", "title": "Keep me", "status": "pending"],
+                // 2. Non-scalar object in id and oversized status string must be dropped/bounded
+                ["id": ["nested": String(repeating: "z", count: 5_000)], "title": "Short title", "status": String(repeating: "s", count: 500)],
+                // 3. Oversized scalar id must be deterministically bounded
+                ["id": String(repeating: "a", count: 500), "title": "Long ID row", "status": "COMPLETED"],
+            ],
+        ]
+        let start = AgentChatToolCall(id: "edge-1", title: "TodoWrite", kind: "other", status: .inProgress)
+        XCTAssertNil(tracker.applyToolUpdate(["rawInput": aliasInput], call: start))
+        let finish = AgentChatToolCall(id: "edge-1", title: "TodoWrite", kind: "other", status: .completed)
+        let result = tracker.applyToolUpdate([:], call: finish)
+        XCTAssertEqual(result?.count, 3)
+        XCTAssertEqual(result?[0].title, "Keep me")
+        XCTAssertEqual(result?[1].id, "todo-2", "non-scalar id object must not be cached")
+        XCTAssertEqual(result?[1].status, .pending)
+        XCTAssertLessThanOrEqual(result?[2].id.count ?? 999, AgentTaskItem.maxIDCharacters)
+        XCTAssertEqual(result?[2].status, .completed)
+    }
+
     func testFocusedHeaderMenuContainsOnlyApprovedItems() {
         let key = UUID()
         let tasks = [
