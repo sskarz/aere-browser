@@ -361,10 +361,9 @@ extension AgentPaneUnitTests {
         XCTAssertEqual(chat.frame.width, desk.bounds.width, accuracy: 0.5, "chat keeps full width while collapsed")
 
         // Expanding shows the column with a visible close button on the row.
-        desk.setColumnExpanded(true, animated: false, byUser: true)
+        desk.setColumnExpanded(true, animated: false)
         desk.layoutSubtreeIfNeeded()
         XCTAssertTrue(desk.showsColumn)
-        XCTAssertTrue(desk.columnUserOpened)
         XCTAssertFalse(desk.column.isHidden)
         XCTAssertTrue(desk.pagesToggle.isHidden)
         XCTAssertEqual(desk.tabRows.count, 1)
@@ -377,18 +376,89 @@ extension AgentPaneUnitTests {
         desk.collapseButton.performClick(nil)
         desk.layoutSubtreeIfNeeded()
         XCTAssertFalse(desk.showsColumn)
-        XCTAssertFalse(desk.columnUserOpened)
         XCTAssertTrue(desk.column.isHidden)
         XCTAssertFalse(desk.pagesToggle.isHidden)
 
         // Closing the last page collapses the column and hides the chip immediately.
-        desk.setColumnExpanded(true, animated: false, byUser: true)
+        desk.setColumnExpanded(true, animated: false)
         desk.apply(tabs: [])
         desk.layoutSubtreeIfNeeded()
         XCTAssertFalse(desk.showsColumn)
         XCTAssertFalse(desk.showsPagesChip)
         XCTAssertTrue(desk.column.isHidden)
         XCTAssertTrue(desk.pagesToggle.isHidden)
+    }
+
+    /// (Finding 5) The pages chip accepts keyboard focus, focus transfers cleanly when expanding/collapsing/emptying,
+    /// and tab rows activate on Return/Space and close on Delete.
+    func testDeskPagesKeyboardFocusAndRowKeys() {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+        let desk = ProjectDeskView(frame: NSRect(x: 0, y: 0, width: 900, height: 600))
+        let chat = NSView(frame: .zero)
+        desk.host(chat)
+        window.contentView = desk
+        window.makeKeyAndOrderFront(nil)
+
+        XCTAssertFalse(desk.pagesToggle.refusesFirstResponder, "pages chip must be keyboard reachable")
+
+        let tabID = UUID()
+        let tab = ProjectSectionModel.Tab(id: tabID, title: "x.com", isSelected: false)
+        var selectedIDs: [UUID] = []
+        var closedIDs: [UUID] = []
+        desk.onSelectTab = { selectedIDs.append($0) }
+        desk.onCloseTab = { closedIDs.append($0) }
+        desk.apply(tabs: [tab])
+        desk.layoutSubtreeIfNeeded()
+
+        // Focus chip -> expand -> focus moves to collapse button.
+        XCTAssertTrue(window.makeFirstResponder(desk.pagesToggle))
+        desk.setColumnExpanded(true, animated: false)
+        XCTAssertTrue(window.firstResponder === desk.collapseButton, "expanding transfers focus to collapse button")
+
+        // Row keyboard activation: Return selects, Delete closes.
+        let row = desk.tabRows[0]
+        XCTAssertTrue(window.makeFirstResponder(row))
+        if let returnKey = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+                                            context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36) {
+            row.keyDown(with: returnKey)
+        }
+        if let deleteKey = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+                                            context: nil, characters: "\u{7f}", charactersIgnoringModifiers: "\u{7f}", isARepeat: false, keyCode: 51) {
+            row.keyDown(with: deleteKey)
+        }
+        XCTAssertEqual(selectedIDs, [tabID])
+        XCTAssertEqual(closedIDs, [tabID])
+
+        // Collapse while focus is inside column -> focus moves back to chip.
+        desk.setColumnExpanded(false, animated: false)
+        XCTAssertTrue(window.firstResponder === desk.pagesToggle, "collapsing transfers focus back to pages chip")
+        window.orderOut(nil)
+    }
+
+    /// (Finding 6) When the Threads overlay covers a narrow window, neither the pages chip nor the expanded column
+    /// sits hidden underneath the overlay panel.
+    func testDeskPagesOverlayHidesCoveredControlsInNarrowWindow() {
+        let desk = ProjectDeskView(frame: NSRect(x: 0, y: 0, width: 460, height: 600))
+        desk.windowWidthOverride = 900
+        desk.showsThreads = true
+        desk.panelShown = true
+        let chat = NSView(frame: .zero)
+        desk.host(chat)
+        let tab = ProjectSectionModel.Tab(id: UUID(), title: "x.com", isSelected: false)
+        desk.apply(tabs: [tab])
+        desk.layoutSubtreeIfNeeded()
+
+        XCTAssertTrue(desk.threadsPanel.isOverlay)
+        XCTAssertTrue(desk.pagesToggle.isHidden, "chip must hide when narrow overlay leaves insufficient room")
+
+        desk.setColumnExpanded(true, animated: false)
+        desk.layoutSubtreeIfNeeded()
+        XCTAssertTrue(desk.column.isHidden, "expanded column must not sit underneath the frontmost overlay panel")
+
+        // Closing the overlay restores the column immediately.
+        desk.panelShown = false
+        desk.layoutSubtreeIfNeeded()
+        XCTAssertFalse(desk.column.isHidden)
     }
 
     func testTabRowCustomAccessibilityActionClosesTab() {

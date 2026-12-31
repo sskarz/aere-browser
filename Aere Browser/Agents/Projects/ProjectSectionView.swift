@@ -926,6 +926,12 @@ final class ProjectTabRowView: FlippedDrawnView {
             needsDisplay = true
         }
     }
+    private var showsKeyboardFocus = false {
+        didSet {
+            guard showsKeyboardFocus != oldValue else { return }
+            needsDisplay = true
+        }
+    }
     private var trackingArea: NSTrackingArea?
 
     /// `closes` false: no × (when a row only displays a page).
@@ -969,13 +975,30 @@ final class ProjectTabRowView: FlippedDrawnView {
     override var acceptsFirstResponder: Bool { closes }
     override func becomeFirstResponder() -> Bool {
         let ok = super.becomeFirstResponder()
-        if ok { isFocused = true }
+        if ok {
+            isFocused = true
+            let byKeyboard = NSApp.currentEvent.map { $0.type == .keyDown && !$0.modifierFlags.contains(.command) } ?? false
+            showsKeyboardFocus = byKeyboard
+        }
         return ok
     }
     override func resignFirstResponder() -> Bool {
         let ok = super.resignFirstResponder()
-        if ok { isFocused = false }
+        if ok {
+            isFocused = false
+            showsKeyboardFocus = false
+        }
         return ok
+    }
+    override func keyDown(with event: NSEvent) {
+        switch event.keyCode {
+        case 36, 76, 49:  // Return, Enter, Space
+            onSelect?()
+        case 51, 117 where closes:  // Delete, Forward Delete
+            onClose?()
+        default:
+            super.keyDown(with: event)
+        }
     }
 
     override var mouseDownCanMoveWindow: Bool { false }
@@ -1023,12 +1046,18 @@ final class ProjectTabRowView: FlippedDrawnView {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
         let seed = AereTheme.seed(for: "aere.project.tab.\(tab.id.uuidString)")
-        if tab.isSelected || hovering {
+        if tab.isSelected || hovering || showsKeyboardFocus {
             let face = bounds.insetBy(dx: 1, dy: 1)
-            ctx.addPath(ScribblePen.roughRoundedRect(face, radius: 8, seed: seed, wobble: 0.5, outline: false).cgPath)
-            ctx.setFillColor((tab.isSelected ? AereTheme.Swatch.card : AereTheme.Swatch.paper).cgColor(dark: dark))
-            ctx.fillPath()
-            if tab.isSelected {
+            let path = ScribblePen.roughRoundedRect(face, radius: 8, seed: seed, wobble: 0.5, outline: false).cgPath
+            if tab.isSelected || hovering {
+                ctx.addPath(path)
+                ctx.setFillColor((tab.isSelected ? AereTheme.Swatch.card : AereTheme.Swatch.paper).cgColor(dark: dark))
+                ctx.fillPath()
+            }
+            if showsKeyboardFocus {
+                ScribbleFlat.stroke(ctx, ScribblePen.roughRoundedRect(face, radius: 8, seed: seed, wobble: 0.5, outline: true).cgPath,
+                                    .accent, width: ScribbleFlat.focusLine, dark: dark)
+            } else if tab.isSelected {
                 ctx.addPath(ScribblePen.roughRoundedRect(face, radius: 8, seed: seed, wobble: 0.5, outline: true).cgPath)
                 ctx.setStrokeColor(AereTheme.Swatch.ink.cgColor(dark: dark))
                 ctx.setLineWidth(1.2)

@@ -1476,8 +1476,13 @@ public actor CodexAppServerClient: AgentChatClient {
         }
         cancelQuestions()
         activeTurn?.cancelRequested = true
-        guard let threadID, let turnID = activeTurn?.id else { return }
-        _ = try? await call("turn/interrupt", ["threadId": threadID, "turnId": turnID], timeout: Self.requestTimeout)
+        var turnIDs: [String] = []
+        if let activeID = activeTurn?.id { turnIDs.append(activeID) }
+        if let ownID = ownTurnID, ownID != activeTurn?.id { turnIDs.append(ownID) }
+        guard let threadID, !turnIDs.isEmpty else { return }
+        for turnID in turnIDs {
+            _ = try? await call("turn/interrupt", ["threadId": threadID, "turnId": turnID], timeout: Self.requestTimeout)
+        }
     }
 
     public func close() async {

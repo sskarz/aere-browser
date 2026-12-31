@@ -401,4 +401,80 @@ extension AgentPaneUnitTests {
         XCTAssertTrue(finished)
         XCTAssertEqual(log.exits.count, 1)
     }
+
+    /// (Finding 1) Pressing Stop when only an unsolicited Codex goal turn (`ownTurnID`) runs must send `turn/interrupt`
+    /// with that goal turn's ID even when `activeTurn` is nil.
+    func testCodexCancelInterruptsUnsolicitedGoalTurn() async throws {
+        let scratch = try makeScratch()
+        let scriptPath = scratch.path("goal-codex.py")
+        let interruptsPath = scratch.path("interrupts.jsonl")
+        let script = """
+        import json, sys
+
+        interrupts_path = sys.argv[1]
+        def send(obj):
+            sys.stdout.write(json.dumps(obj) + "\\n")
+            sys.stdout.flush()
+
+        for raw in sys.stdin:
+            msg = json.loads(raw)
+            mid = msg.get("id")
+            method = msg.get("method")
+            params = msg.get("params") or {}
+            if method == "initialize":
+                send({"id": mid, "result": {"userAgent": "fake"}})
+            elif method == "initialized":
+                pass
+            elif method == "thread/start":
+                send({"id": mid, "result": {"thread": {"id": "thr-1"}}})
+                send({"method": "turn/started", "params": {"threadId": "thr-1", "turn": {"id": "goal-1"}}})
+            elif method == "turn/interrupt":
+                with open(interrupts_path, "a") as f:
+                    f.write(json.dumps(params) + "\\n")
+                send({"id": mid, "result": {}})
+                send({"method": "turn/completed", "params": {"threadId": "thr-1", "turn": {"id": "goal-1", "status": "interrupted"}}})
+            elif method == "model/list":
+                send({"id": mid, "result": {"data": []}})
+            elif method == "skills/list":
+                send({"id": mid, "result": {"data": []}})
+            elif mid is not None:
+                send({"id": mid, "result": {}})
+        """
+        try Data(script.utf8).write(to: URL(fileURLWithPath: scriptPath))
+        let launch = AgentChatLaunch(protocolKind: .codexAppServer, executable: URL(fileURLWithPath: "/usr/bin/python3"),
+                                     arguments: [scriptPath, interruptsPath],
+                                     environment: ["PATH": "/usr/bin:/bin", "HOME": scratch.folder.path],
+                                     workingDirectory: scratch.folder)
+        let client = CodexAppServerClient(launch: launch)
+        var backgroundStates: [(Int, Bool)] = []
+        let log = Task {
+            for await event in client.events {
+                if case .background(let tasks, let inTurn) = event {
+                    backgroundStates.append((tasks, inTurn))
+                }
+            }
+        }
+        defer { log.cancel() }
+        _ = try await client.start()
+        _ = try await client.newSession(AgentChatSessionOptions(
+            mcpServer: AgentChatMCPServer(command: "/usr/bin/true", environment: [:]),
+            projectFolder: nil))
+        let startedGoal = await waitUntil {
+            backgroundStates.contains { $0 == (0, true) }
+        }
+        XCTAssertTrue(startedGoal, "expected unsolicited goal turn to emit .background(0, true)")
+
+        await client.cancel()
+
+        let interrupted = await waitUntil {
+            guard let text = try? String(contentsOfFile: interruptsPath, encoding: .utf8) else { return false }
+            return text.contains("\"goal-1\"")
+        }
+        XCTAssertTrue(interrupted, "CodexAppServerClient.cancel() must interrupt ownTurnID goal-1 when activeTurn is nil")
+        let cleared = await waitUntil {
+            backgroundStates.last.map { $0 == (0, false) } ?? false
+        }
+        XCTAssertTrue(cleared, "goal turn completion must clear background state")
+        await client.close()
+    }
 }

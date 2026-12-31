@@ -844,6 +844,8 @@ final class AgentPaneChat {
         case overdue
     }
     private var backgroundHold = BackgroundHold.none
+    /// The person asked Stop while background work or an unsolicited goal turn ran: keep showing it until the client settles.
+    private var backgroundStopPending = false
     /// The hold a message waiting for its slot took over: back if the message leaves the line, gone once its turn runs.
     private var holdBeforeMessage = BackgroundHold.none
     /// (Review) This turn's message came while background work was still to be told: its end tells that too, so a quiet
@@ -3552,6 +3554,7 @@ final class AgentPaneChat {
         // (Review) A `done` from a turn whose end was never told (its background work outlived it) isn't this turn's.
         resolvesWhenTurnEnds = false
         stopAskedThisTurn = false
+        backgroundStopPending = false
         turnTookOverHold = holdBeforeMessage != .none
         holdBeforeMessage = .none
         setPhase(.running)
@@ -3788,9 +3791,9 @@ final class AgentPaneChat {
         AgentPaneLastChat.save(last)
     }
 
-    /// Esc / Stop: cancels the active turn, background work, stale running indicator, and any active browser session.
+    /// Esc / Stop: cancels the active turn, interrupts background/goal turns through the client, and stops this chat's own browser session.
     func cancel() {
-        stopBrowserSessions()
+        let stoppedBrowser = stopBrowserSessions()
         if phase == .waiting {
             // Not started yet: it leaves the line.
             cancelCount += 1
@@ -3833,59 +3836,57 @@ final class AgentPaneChat {
             ProjectSpaces.changed()
             return
         }
-        // Idle/ready/resting with background work, an unsolicited agent turn, or a stale turnStartedAt:
-        // cancel active background tracking and clear stale indicators so Stop always resolves them.
+        // Idle/ready/resting with background work, an unsolicited goal turn, or a stale turnStartedAt.
         let hadBackground = backgroundHold != .none || holdBeforeMessage != .none || backgroundTasks > 0 || agentInTurn
         let hadStaleTurn = turnStartedAt != nil
-        guard hadBackground || hadStaleTurn else {
+        guard hadBackground || hadStaleTurn || stoppedBrowser else { return }
+        cancelCount += 1
+        if hadStaleTurn { turnStartedAt = nil }
+        if hadBackground, let client {
+            // Keep background/goal state live until the client acknowledges completion (e.g. Codex turn/completed).
+            backgroundStopPending = true
+            cancelAllPermissions(client)
+            Task { await client.cancel() }
+            onChange?(.phase)
             ProjectSpaces.changed()
             return
         }
-        cancelCount += 1
-        let wasWaitingHold = backgroundHold != .none
-        endBackgroundHold()
-        holdBeforeMessage = .none
-        backgroundTasks = 0
-        agentInTurn = false
-        lastWordsAt = nil
-        turnStartedAt = nil
-        if let client {
-            cancelAllPermissions(client)
-            Task { await client.cancel() }
+        if hadBackground {
+            let wasWaitingHold = backgroundHold != .none
+            endBackgroundHold()
+            holdBeforeMessage = .none
+            backgroundTasks = 0
+            agentInTurn = false
+            lastWordsAt = nil
+            finishActivity()
+            settleTurnTools(failed: true)
+            if wasWaitingHold {
+                tellAboutBackground(.stopped)
+            } else {
+                onChange?(.phase)
+            }
+            ProjectSpaces.changed()
+            return
         }
-        finishActivity()
-        settleTurnTools(failed: true)
-        if wasWaitingHold {
-            tellAboutBackground(.stopped)
-        } else {
-            onChange?(.phase)
-        }
+        onChange?(.phase)
         ProjectSpaces.changed()
     }
 
-    /// Stops this chat's own browser automation session (without permanently locking tabs behind `.pausedByUser`)
-    /// and fully stops any child CLI sessions started under its agent process.
-    func stopBrowserSessions() {
-        var childIDs: Set<AgentSessionID> = []
-        if let pid = agentProcessIdentifier {
-            for entry in AgentMonitorCenter.shared.entries where AgentSessionCallers.session(entry.sessionID, wasStartedUnder: pid) {
-                if entry.sessionID != openSessionID { childIDs.insert(entry.sessionID) }
-            }
+    /// Stops only this chat's directly owned browser session (`openSessionID`), never touching other sessions via
+    /// display-only caller-PID heuristics. Returns true when a live session or monitor entry was stopped/cleared.
+    @discardableResult
+    func stopBrowserSessions() -> Bool {
+        guard let id = openSessionID else { return false }
+        if let session = AgentSessionManager.shared.sessions[id] {
+            guard session.agent.kind == .pane, !session.isClosed else { return false }
+            session.stopTurn()
+            return true
         }
-        if let id = openSessionID {
-            if let session = AgentSessionManager.shared.sessions[id] {
-                session.stopTurn()
-            } else {
-                AgentAttentionModel.shared.stopped(id)
-            }
+        if AgentMonitorCenter.shared.entry(for: id) != nil {
+            AgentAttentionModel.shared.stopped(id)
+            return true
         }
-        for id in childIDs {
-            if let session = AgentSessionManager.shared.sessions[id] {
-                session.stop()
-            } else {
-                AgentAttentionModel.shared.stopped(id)
-            }
-        }
+        return false
     }
 
     /// Answers every waiting question `.cancelled` (Esc, a turn's end) and takes the card away.
@@ -4736,6 +4737,14 @@ final class AgentPaneChat {
         if agentInTurn, !inTurn { lastWordsAt = nil }
         agentInTurn = inTurn
         if phase == .ready { scheduleRest() }
+        if backgroundStopPending, tasks == 0, !inTurn, backgroundHold == .none, phase == .ready || phase == .resting {
+            backgroundStopPending = false
+            finishActivity()
+            settleTurnTools(failed: true)
+            onChange?(.phase)
+            ProjectSpaces.changed()
+            return
+        }
         guard backgroundHold != .none, phase == .ready || phase == .resting else { return }
         guard tasks == 0, !inTurn else {
             backgroundSettling?.cancel()
@@ -4753,10 +4762,11 @@ final class AgentPaneChat {
     /// Nothing runs any more and the agent has said its last word: the thread finished now.
     private func backgroundWorkEnded() {
         guard backgroundHold != .none else { return }
+        let stopped = backgroundStopPending
         endBackgroundHold()
         if phase == .ready { scheduleRest() }
         lastTurnEndedAt = Date()
-        tellAboutBackground(.none)
+        tellAboutBackground(stopped ? .stopped : .none)
         ProjectCoordinator.persist(self)
     }
 
@@ -4827,6 +4837,7 @@ final class AgentPaneChat {
         backgroundSettling?.cancel()
         backgroundSettling = nil
         backgroundHold = .none
+        backgroundStopPending = false
     }
 
     // MARK: Settings (model, mode, thinking)

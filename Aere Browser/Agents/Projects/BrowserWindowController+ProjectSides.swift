@@ -266,9 +266,7 @@ extension BrowserWindowController {
         let desk = ProjectDeskView()
         desk.onSelectTab = { [weak self] id in self?.selectTab(id: id) }
         desk.onCloseTab = { [weak self] id in
-            guard let self else { return }
-            self.closeTab(id: id)
-            self.refreshProjectDesk()
+            self?.requestCloseTab(id: id)
         }
         wireProjectPage(desk)
         wireTerminal(desk)
@@ -314,10 +312,10 @@ extension BrowserWindowController {
                 desk.apply(tabs: tabs)
                 desk.setColumnExpanded(false, animated: false)
             }
-        } else if (turnJustEnded && wasShowing && !desk.columnUserOpened) || (tabs.isEmpty && wasShowing) {
+        } else if (turnJustEnded && wasShowing) || (tabs.isEmpty && wasShowing) {
             desk.settling {
                 desk.apply(tabs: tabs)
-                if turnJustEnded && !desk.columnUserOpened { desk.setColumnExpanded(false, animated: false) }
+                if turnJustEnded { desk.setColumnExpanded(false, animated: false) }
             }
         } else {
             desk.apply(tabs: tabs)

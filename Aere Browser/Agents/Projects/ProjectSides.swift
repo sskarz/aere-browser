@@ -338,8 +338,6 @@ final class ProjectDeskView: FlippedDrawnView {
     var lastOwnerWasWorking = false
     /// Tracks `cancelCount` on the active chat so pressing Stop collapses the column smoothly.
     var lastCancelCount: Int?
-    /// Whether the user explicitly expanded the column (vs auto-shown).
-    private(set) var columnUserOpened = false
     /// Whether the "Pages it opened" column is currently expanded. Defaults to false (compact chip only).
     private(set) var isColumnExpanded = false
     private(set) var tabRows: [ProjectTabRowView] = []
@@ -425,7 +423,7 @@ final class ProjectDeskView: FlippedDrawnView {
         collapseButton.action = #selector(collapsePagesPressed)
         column.addSubview(heading)
         column.addSubview(collapseButton)
-        pagesToggle.onPress = { [weak self] in self?.setColumnExpanded(true, animated: true, byUser: true) }
+        pagesToggle.onPress = { [weak self] in self?.setColumnExpanded(true, animated: true) }
         [header, archivedStrip, terminal, column, pagesToggle, threadsPanel].forEach(addSubview)
         terminal.onHeight = { [weak self] in self?.needsLayout = true }
         updatePagesToggle()
@@ -434,29 +432,48 @@ final class ProjectDeskView: FlippedDrawnView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
+    /// Expands or collapses the "Pages it opened" column. Collapsing leaves the compact toggle chip while tabs remain.
+    func setColumnExpanded(_ expanded: Bool, animated: Bool = false) {
+        let target = expanded && !tabs.isEmpty
+        guard target != isColumnExpanded else {
+            refreshVisibility()
+            return
+        }
+        let responder = window?.firstResponder as? NSView
+        let focusWasOnToggle = responder === pagesToggle
+        let focusWasInColumn = responder?.isDescendant(of: column) == true
+        let apply = {
+            self.isColumnExpanded = target
+            self.refreshVisibility()
+            self.layoutSubtreeIfNeeded()
+            if target && focusWasOnToggle {
+                self.window?.makeFirstResponder(self.collapseButton)
+            } else if !target && focusWasInColumn {
+                self.transferFocusOutOfPagesControls()
+            }
+        }
+        if animated { settling(apply) } else { apply() }
+    }
+
+    private func transferFocusOutOfPagesControls() {
+        guard let window else { return }
+        if !pagesToggle.isHidden {
+            window.makeFirstResponder(pagesToggle)
+        } else if let composer = (chatView as? AgentPaneView)?.composer, !composer.isHiddenOrHasHiddenAncestor {
+            window.makeFirstResponder(composer)
+        } else if let chatView, !chatView.isHidden {
+            window.makeFirstResponder(chatView)
+        }
+    }
+
     @objc private func collapsePagesPressed() {
-        setColumnExpanded(false, animated: true, byUser: false)
+        setColumnExpanded(false, animated: true)
     }
 
     private func updatePagesToggle() {
         let count = tabs.count
         let who = columnOwner ?? "it"
         pagesToggle.apply(count: count, tip: "Pages \(who) opened")
-    }
-
-    /// Expands or collapses the "Pages it opened" column. Collapsing leaves the compact toggle chip while tabs remain.
-    func setColumnExpanded(_ expanded: Bool, animated: Bool = false, byUser: Bool = false) {
-        let target = expanded && !tabs.isEmpty
-        columnUserOpened = target ? byUser : false
-        guard target != isColumnExpanded else {
-            refreshVisibility()
-            return
-        }
-        let apply = {
-            self.isColumnExpanded = target
-            self.refreshVisibility()
-        }
-        if animated { settling(apply) } else { apply() }
     }
 
     /// Puts the chat (the pane's view) in the desk.
@@ -472,10 +489,14 @@ final class ProjectDeskView: FlippedDrawnView {
 
     func apply(tabs: [ProjectSectionModel.Tab]) {
         guard tabs != self.tabs else { return }
+        let responder = window?.firstResponder as? NSView
+        let focusedRow = tabRows.first { responder === $0 || responder === $0.closeButton }
+        let focusedTabID = focusedRow?.tab.id
+        let focusedClose = focusedRow.map { responder === $0.closeButton } ?? false
+        let focusWasInPages = responder === pagesToggle || responder?.isDescendant(of: column) == true
         self.tabs = tabs
         if tabs.isEmpty {
             isColumnExpanded = false
-            columnUserOpened = false
         }
         tabRows.forEach { $0.removeFromSuperview() }
         tabRows = tabs.map { tab in
@@ -488,6 +509,18 @@ final class ProjectDeskView: FlippedDrawnView {
         }
         updatePagesToggle()
         refreshVisibility()
+        if focusWasInPages {
+            layoutSubtreeIfNeeded()
+            if tabs.isEmpty {
+                transferFocusOutOfPagesControls()
+            } else if let focusedTabID, let replacement = tabRows.first(where: { $0.tab.id == focusedTabID }), !replacement.isHiddenOrHasHiddenAncestor {
+                window?.makeFirstResponder(focusedClose && !replacement.closeButton.isHidden ? replacement.closeButton : replacement)
+            } else if !column.isHidden {
+                window?.makeFirstResponder(collapseButton)
+            } else {
+                transferFocusOutOfPagesControls()
+            }
+        }
     }
 
     var showsColumn: Bool { !tabs.isEmpty && isColumnExpanded }
@@ -597,19 +630,21 @@ final class ProjectDeskView: FlippedDrawnView {
         // (PR C) The viewer takes the room of the pages column.
         let below = showsOnlyPanel ? 0 : terminal.height(in: max(0, bounds.height - top)), bottom = bounds.height - below
         terminal.frame = NSRect(x: 0, y: bottom, width: room, height: below)
-        let columnWidth = showsColumn && viewer == nil ? min(Self.columnWidth, room * 0.35) : 0
+        let overlayOpen = threadsPanel.isOverlay
+        let visibleRoom = overlayOpen ? max(0, min(room, threadsPanel.frame.minX)) : room
+        let columnWidth = showsColumn && viewer == nil && !overlayOpen ? min(Self.columnWidth, room * 0.35) : 0
         column.isHidden = columnWidth == 0 || showsOnlyPanel
-        let showChip = showsPagesChip && viewer == nil && !showsOnlyPanel
+        let chipSize = pagesToggle.preferredSize
+        let chipFits = !overlayOpen || visibleRoom >= chipSize.width + 28
+        let showChip = showsPagesChip && viewer == nil && !showsOnlyPanel && chipFits
         pagesToggle.isHidden = !showChip
         if let chatView, chatView.superview === self {
             chatView.frame = NSRect(x: 0, y: top, width: room - columnWidth, height: max(0, bottom - top))
-            (chatView as? AgentPaneView)?.coveredTrailing = threadsPanel.isOverlay ? max(0, chatView.frame.maxX - threadsPanel.frame.minX) : 0
+            (chatView as? AgentPaneView)?.coveredTrailing = overlayOpen ? max(0, chatView.frame.maxX - threadsPanel.frame.minX) : 0
         }
         if showChip {
-            let chipSize = pagesToggle.preferredSize
-            let overlayCover = threadsPanel.isOverlay ? max(0, room - threadsPanel.frame.minX) : 0
             let chipTop = top + (showsThreads ? 10 : AgentPaneView.tabHeaderHeight + 10)
-            let chipX = max(12, room - overlayCover - chipSize.width - 14)
+            let chipX = max(12, visibleRoom - chipSize.width - 14)
             pagesToggle.frame = NSRect(x: chipX, y: chipTop, width: chipSize.width, height: chipSize.height)
         }
         guard columnWidth > 0 else { return }
@@ -655,7 +690,7 @@ final class ProjectPagesToggleChip: ScribbleDrawnButton {
         title = ""
         setButtonType(.momentaryChange)
         focusRingType = .none
-        refusesFirstResponder = true
+        refusesFirstResponder = false
         target = self
         action = #selector(pressed)
         ScribbleLabels.identify(self, "aere.project.deskTabsToggle", label: "Pages it opened")
@@ -708,10 +743,15 @@ final class ProjectPagesToggleChip: ScribbleDrawnButton {
         ctx.addPath(ScribblePen.roughRoundedRect(face, radius: 12, seed: seed, wobble: 0.4, outline: false).cgPath)
         ctx.setFillColor((isHovering ? AereTheme.Swatch.card : AereTheme.Swatch.paper).cgColor(dark: dark))
         ctx.fillPath()
-        ctx.addPath(ScribblePen.roughRoundedRect(face, radius: 12, seed: seed, wobble: 0.4, outline: true).cgPath)
-        ctx.setStrokeColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark))
-        ctx.setLineWidth(1.2)
-        ctx.strokePath()
+        let outlinePath = ScribblePen.roughRoundedRect(face, radius: 12, seed: seed, wobble: 0.4, outline: true).cgPath
+        if showsKeyboardFocus {
+            ScribbleFlat.stroke(ctx, outlinePath, .accent, width: ScribbleFlat.focusLine, dark: dark)
+        } else {
+            ctx.addPath(outlinePath)
+            ctx.setStrokeColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark))
+            ctx.setLineWidth(1.2)
+            ctx.strokePath()
+        }
 
         let glyphRect = CGRect(x: face.minX + 8, y: face.midY - 7, width: 14, height: 14)
         ctx.addPath(ScribbleGlyph.agent.path(in: glyphRect, seed: seed))

@@ -1356,7 +1356,8 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
         XCTAssertFalse(chat.queue("deleted", delivery: .afterTurn))
     }
 
-    /// Pressing Stop while idle/ready with background tasks or an agent-initiated turn clears background tracking and cancels the client.
+    /// Pressing Stop while ready with background tasks or an agent-initiated goal turn forwards cancel to the client
+    /// and keeps background state live until the client actually finishes it (no premature hiding of a running goal turn).
     func testStopWhileReadyWithBackgroundWorkClearsStateAndCancelsClient() async {
         let agent = FakeAgent()
         let chat = await runningChat(.claude, steering: .none, agent: agent)
@@ -1374,11 +1375,45 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
         chat.cancel()
 
         XCTAssertEqual(chat.cancelCount, beforeCancels + 1)
-        XCTAssertEqual(chat.backgroundTasks, 0)
-        XCTAssertFalse(chat.worksInBackground)
-        XCTAssertGreaterThanOrEqual(phaseChanges, 1)
         let forwarded = await until { agent.cancels >= 1 }
         XCTAssertTrue(forwarded, "Stop while ready with active background work must forward cancel to the client")
+        XCTAssertTrue(chat.worksInBackground, "background/goal state stays live until client confirms completion")
+        XCTAssertGreaterThanOrEqual(phaseChanges, 1)
+
+        agent.say(.background(tasks: 0, inTurn: false))
+        let settled = await until { chat.backgroundTasks == 0 && !chat.worksInBackground }
+        XCTAssertTrue(settled, "client completion clears background/goal state")
+    }
+
+    /// (Finding 2) Stop must never cancel or clear another session matched only by the display-only latest-caller PID heuristic.
+    func testStopDoesNotTouchUnownedSessionMatchedByLatestCallerPID() async {
+        let agent = FakeAgent()
+        let chat = await runningChat(.claude, steering: .none, agent: agent)
+        agent.end(.success(.endTurn))
+        let ready = await until { chat.phase == .ready }
+        XCTAssertTrue(ready)
+
+        let otherSessionID = AgentSessionID.make()
+        let myPID = getpid()
+        AgentSessionCallers.note(otherSessionID, caller: AgentBridgeCaller(parentPID: myPID, name: "test", signature: AgentBridgeCaller.unverifiedSignature))
+        AgentMonitorCenter.shared.upsert(AgentMonitorEntry(
+            sessionID: otherSessionID,
+            agentName: "Other CLI",
+            colorHex: "#3D6ED9",
+            tabID: nil,
+            caption: "Using shared session",
+            state: .working,
+            isPaused: false,
+            startedAt: Date()
+        ))
+        addTeardownBlock {
+            MainActor.assumeIsolated {
+                AgentSessionCallers.forget(otherSessionID)
+                AgentAttentionModel.shared.stopped(otherSessionID)
+            }
+        }
+        chat.cancel()
+        XCTAssertNotNil(AgentMonitorCenter.shared.entry(for: otherSessionID), "Stop must not affect sessions matched only by latest-caller PID")
     }
 
     /// Pressing Stop while idle clears any active monitor entry for the chat's session.

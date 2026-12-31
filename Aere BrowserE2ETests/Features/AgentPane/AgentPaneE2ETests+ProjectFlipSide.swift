@@ -439,4 +439,50 @@ extension AgentPaneE2ETests {
         chat.answerPermission(requestID: chat.pendingPermission?.id, optionID: "allow")
         _ = await paneWaitTurn(controller)
     }
+
+    /// (Findings 3 & 4) Expanding "Pages it opened" during a turn auto-collapses back to the compact chip when the turn
+    /// completes normally; clicking a row's close button closes through `requestCloseTab` and collapses the desk when empty.
+    func testDeskColumnAutoCollapsesOnTurnEndAndCloseRefreshesDesk() async throws {
+        let rig = paneRig()
+        let folder = try makePlainFolder("pages-collapse-site")
+        let (controller, window) = try paneWindow()
+        frontDoorCleanup(controller)
+        let space = controller.currentSpace
+        paneMakeProject(controller, space.id, folder: folder)
+        ProjectSides.set(.agents, for: space.id)
+        controller.agentPaneController.threadBoxRequested = true
+        _ = try await paneOpenChat(rig, in: controller, window: window)
+        let panes = controller.agentPaneController
+        let chat = try XCTUnwrap(panes.chat)
+        try await paneSend("Open docs", controller: controller, window: window)
+        _ = await paneWaitTurn(controller)
+        let tab = try await projectAgentTab(chat)
+        controller.openProjectThread(ObjectIdentifier(chat))
+        _ = await waitUntil(timeout: 3) { controller.isShowingAgentChat }
+
+        // Start a turn that pauses on permission so we can expand the column mid-turn, then finish normally.
+        try await paneSend("[ask] continue", controller: controller, window: window)
+        _ = await waitUntil(timeout: 3) { chat.pendingPermission != nil && chat.isBusy }
+        let desk = try XCTUnwrap(controller.rootView.container.hostedEasel as? ProjectDeskView)
+        window.layoutIfNeeded()
+        let toggle = try XCTUnwrap(driver.findView(identifier: "aere.project.deskTabsToggle", in: window))
+        paneClick(toggle, in: window)
+        window.layoutIfNeeded()
+        XCTAssertTrue(desk.showsColumn, "column expands when user clicks the compact chip")
+
+        chat.answerPermission(requestID: chat.pendingPermission?.id, optionID: "allow")
+        _ = await paneWaitTurn(controller)
+        let autoCollapsed = await waitUntil(timeout: 3) { !desk.showsColumn && desk.showsPagesChip }
+        XCTAssertTrue(autoCollapsed, "normal turn completion must auto-collapse the column back to the compact chip")
+
+        // Expanding and closing the last page via its × button closes the tab and hides both column and chip.
+        paneClick(try XCTUnwrap(driver.findView(identifier: "aere.project.deskTabsToggle", in: window)), in: window)
+        window.layoutIfNeeded()
+        let closeButton = try XCTUnwrap(driver.findView(identifier: "aere.project.tabClose.\(tab.id.uuidString)", in: window))
+        paneClick(closeButton, in: window)
+        let cleared = await waitUntil(timeout: 3) {
+            controller.workspace.items[tab.id] == nil && desk.tabs.isEmpty && desk.column.isHidden && desk.pagesToggle.isHidden
+        }
+        XCTAssertTrue(cleared, "closing the last desk page must remove the tab and hide column + chip")
+    }
 }
