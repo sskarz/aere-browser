@@ -191,4 +191,36 @@ final class ArtifactRenderUnitTests: AereUnitTestCase {
         XCTAssertEqual(kept[ArtifactDesign.file], customDesign, "existing design.json is preserved untouched")
         XCTAssertEqual(ArtifactRender.viewURL(UUID(), version: 1, kind: .page, entry: "index.html").path, "/\(ArtifactRender.viewFile)")
     }
+
+    func testArtifactDesignPagesParsingAndBackwardsCompatibility() {
+        let withPages = Data(#"""
+        {
+          "pages": ["Mac", "iPhone", "Rust", "Mac"],
+          "frames": [
+            {"id": "mac-main", "name": "Main", "file": "mac.html", "width": 1280, "x": 0, "y": 0, "page": "Mac"},
+            {"id": "ios-main", "name": "Phone", "file": "iphone.html", "width": 393, "x": 0, "y": 0, "page": "iPhone"},
+            {"id": "linux-main", "name": "Linux", "file": "linux.html", "width": 1280, "x": 0, "y": 0, "page": "Rust"},
+            {"id": "extra", "name": "Extra", "file": "extra.html", "width": 800, "x": 0, "y": 0, "page": "Web"}
+          ]
+        }
+        """#.utf8)
+        let parsed = ArtifactDesign(reading: withPages)
+        XCTAssertEqual(parsed.pages, ["Mac", "iPhone", "Rust", "Web"])
+        XCTAssertTrue(parsed.showsPageTabs)
+        XCTAssertEqual(parsed.frames(on: "Mac").map(\.id), ["mac-main"])
+        XCTAssertEqual(parsed.frames(on: "iPhone").map(\.id), ["ios-main"])
+        XCTAssertEqual(parsed.frames(on: "Web").map(\.id), ["extra"])
+
+        let roundTripped = ArtifactDesign(reading: parsed.data)
+        XCTAssertEqual(roundTripped.pages, parsed.pages)
+        XCTAssertEqual(roundTripped.frames.map(\.page), ["Mac", "iPhone", "Rust", "Web"])
+
+        // Backwards compatibility: designs without "pages" / "page" show all frames with no tab bar.
+        let legacy = Data(#"{"frames":[{"id":"a","name":"A","file":"a.html","width":1280,"x":0,"y":0},{"id":"b","name":"B","file":"b.html","width":390,"x":1376,"y":0}]}"#.utf8)
+        let legacyDesign = ArtifactDesign(reading: legacy)
+        XCTAssertTrue(legacyDesign.pages.isEmpty)
+        XCTAssertFalse(legacyDesign.showsPageTabs)
+        XCTAssertEqual(legacyDesign.frames(on: nil).map(\.id), ["a", "b"])
+        XCTAssertFalse(String(decoding: legacyDesign.data, as: UTF8.self).contains("\"pages\""))
+    }
 }

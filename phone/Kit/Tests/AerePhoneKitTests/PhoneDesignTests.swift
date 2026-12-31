@@ -517,4 +517,25 @@ final class PhoneDesignTests: XCTestCase {
         XCTAssertEqual(played, ["index"])
         XCTAssertEqual(edits.first, .comment("Bigger", RemoteDesignPart(name: "Page", frame: "index", file: "index.html", at: [0.5, 0.5], on: [0.5, 0.5])))
     }
+
+    func testPhoneDesignTracksModeAndPages() async {
+        let paged = #"{"pages":["Mac","iPhone","Rust"],"frames":[{"id":"m","name":"Main","file":"mac.html","width":1280,"x":0,"y":0,"page":"Mac"},{"id":"i","name":"Phone","file":"phone.html","width":393,"x":0,"y":0,"page":"iPhone"}]}"#
+        stored(1, "pg1", design: paged)
+        let (_, design) = await open()
+        design.hear(try! JSONSerialization.data(withJSONObject: ["ready": true, "design": paged]))
+        XCTAssertEqual(design.mode, "interact")
+        XCTAssertEqual(design.pages, ["Mac", "iPhone", "Rust"])
+        XCTAssertEqual(design.activePage, "Mac")
+
+        design.setPage("iPhone")
+        XCTAssertEqual(design.activePage, "iPhone")
+        XCTAssertEqual(said.last?.name, "setPage")
+
+        design.setMode("edit")
+        XCTAssertEqual(design.mode, "edit")
+        XCTAssertEqual(said.last?.name, "setMode")
+
+        design.setMode("comment")
+        XCTAssertEqual(design.mode, "comment")
+    }
 }

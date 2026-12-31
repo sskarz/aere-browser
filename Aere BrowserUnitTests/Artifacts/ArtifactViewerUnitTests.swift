@@ -218,13 +218,24 @@ final class ArtifactViewerUnitTests: AereUnitTestCase {
         view.layoutSubtreeIfNeeded()
         XCTAssertTrue(view.isCanvas)
         XCTAssertFalse(view.modeToggle.isHidden)
-        XCTAssertTrue(view.playButton.isHidden, "slides use playButton; pages and designs use Edit/Play toggle")
-        XCTAssertFalse(view.modeToggle.isPlaying)
-        view.playing = "index.html"
+        XCTAssertTrue(view.playButton.isHidden, "slides use playButton; pages and designs use Interact/Edit/Comment toggle")
+        XCTAssertEqual(view.canvasMode, .interact, "boards open interactive by default")
+        XCTAssertEqual(view.modeToggle.mode, .interact)
+        view.setCanvasMode(.edit)
+        XCTAssertEqual(view.canvasMode, .edit)
+        XCTAssertEqual(view.modeToggle.mode, .edit)
+        view.setCanvasMode(.comment)
+        XCTAssertEqual(view.canvasMode, .comment)
+        XCTAssertEqual(view.modeToggle.mode, .comment)
+        XCTAssertTrue(view.pageTabsView.isHidden, "single-page designs hide page tabs")
+
+        view.designPages = ["Mac", "iPhone", "Rust"]
+        view.activeDesignPage = "Mac"
         view.refreshBar()
-        XCTAssertTrue(view.modeToggle.isPlaying)
-        view.endPlay()
-        XCTAssertFalse(view.modeToggle.isPlaying)
+        view.layoutSubtreeIfNeeded()
+        XCTAssertFalse(view.pageTabsView.isHidden, "designs with >= 2 pages show page tabs")
+        view.selectDesignPage("iPhone")
+        XCTAssertEqual(view.activeDesignPage, "iPhone")
 
         let slides = try await make("<h1>Slide 1</h1>", kind: .slides, title: "Deck")
         view.show(slides.id)

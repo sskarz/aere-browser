@@ -48,6 +48,7 @@ struct ArtifactScreen: View {
         let one = link.artifacts.item(artifact, in: chat), title = item?.title ?? one.about?.title ?? "Artifact", canShare = pages.contains(where: \.isThere)
         let isPlaceGone = isPlaceGone, isGone = one.isGone || isPlaceGone
         let currentCanvas = pages.last(where: \.isThere).flatMap { $0.design != nil && Self.usesCanvas($0.about) && $0.about.kind != ArtifactRules.slides ? $0 : nil }
+        let canvasPages = currentCanvas?.design?.pages ?? []
         ZStack {
             if isGone { GoneView(text: isPlaceGone ? "This \(isFromList ? "project" : "chat") isn\u{2019}t on \(link.name) any more." : "\(title) was deleted on \(link.name).").transition(.opacity) } else {
                 ForEach(pages) { ArtifactView(page: $0, asks: { leads = $0 }, comes: comes).opacity($0.isThere ? 1 : 0).accessibilityHidden(!$0.isThere).ignoresSafeArea(.container, edges: .bottom).transition(.opacity) }
@@ -55,11 +56,11 @@ struct ArtifactScreen: View {
             }
         }
         .overlay(alignment: .topTrailing) {
-            if !isGone, let currentCanvas {
-                CanvasModeToggle(isPlaying: played != nil) { wantsPlay in
-                    if wantsPlay { play("", of: one, on: currentCanvas) } else { played = nil }
+            if !isGone, let currentCanvas, let design = currentCanvas.design {
+                CanvasModeToggle(mode: design.mode) { next in
+                    design.setMode(next)
                 }
-                .padding(.top, 10)
+                .padding(.top, canvasPages.count >= 2 ? 44 : 10)
                 .padding(.trailing, 14)
                 .transition(.opacity)
             }
@@ -67,7 +68,16 @@ struct ArtifactScreen: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .animation(.fade, value: isGone)
         .animation(.fade, value: canShare)
-        .safeAreaInset(edge: .top, spacing: 0) { TopLine(title: title, rename: app.naming == Naming(chat: artifact, place: .top) ? { app.rename(artifact: artifact, of: project, $0, on: link) } : nil) { item.map { app.acts(for: $0, of: project, on: link, in: .top) } ?? [] } }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            VStack(spacing: 0) {
+                TopLine(title: title, rename: app.naming == Naming(chat: artifact, place: .top) ? { app.rename(artifact: artifact, of: project, $0, on: link) } : nil) { item.map { app.acts(for: $0, of: project, on: link, in: .top) } ?? [] }
+                if !isGone, let design = currentCanvas?.design, design.pages.count >= 2 {
+                    CanvasPageTabs(pages: design.pages, active: design.activePage ?? design.pages.first ?? "") { picked in
+                        design.setPage(picked)
+                    }
+                }
+            }
+        }
         .onPaper()
         .navigationTitle(title)
         .toolbar(.hidden, for: .navigationBar)
@@ -636,17 +646,23 @@ extension AppModel {
     }
 }
 
-/// Compact Edit / Play pill for unified canvas artifacts on iOS.
+/// Compact Interact / Edit / Comment pill for unified canvas artifacts on iOS.
 private struct CanvasModeToggle: View {
-    let isPlaying: Bool
-    let onSelect: (Bool) -> Void
+    let mode: String
+    let onSelect: (String) -> Void
+
+    private static let modes: [(id: String, title: String)] = [
+        ("interact", "Interact"),
+        ("edit", "Edit"),
+        ("comment", "Comment"),
+    ]
 
     var body: some View {
         HStack(spacing: 2) {
-            pill("Edit", active: !isPlaying) { onSelect(false) }
-                .accessibilityIdentifier("aere.artifact.mode.edit")
-            pill("Play", active: isPlaying) { onSelect(true) }
-                .accessibilityIdentifier("aere.artifact.mode.play")
+            ForEach(Self.modes, id: \.id) { entry in
+                pill(entry.title, active: mode == entry.id) { onSelect(entry.id) }
+                    .accessibilityIdentifier("aere.artifact.mode.\(entry.id)")
+            }
         }
         .padding(3)
         .background { Capsule().fill(Color.card).strokeBorder(Color.line, lineWidth: 1.5) }
@@ -659,11 +675,47 @@ private struct CanvasModeToggle: View {
             Text(verbatim: title)
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(active ? Color.card : Color.ink)
-                .padding(.horizontal, 11)
+                .padding(.horizontal, 10)
                 .padding(.vertical, 5)
                 .background { if active { Capsule().fill(Color.ink) } }
         }
         .buttonStyle(.press)
         .accessibilityAddTraits(active ? [.isSelected] : [])
+    }
+}
+
+/// Minimal horizontal page tab strip shown below the header when a design defines >= 2 `"pages"`.
+private struct CanvasPageTabs: View {
+    let pages: [String]
+    let active: String
+    let onSelect: (String) -> Void
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(pages, id: \.self) { page in
+                    let isOn = page == active
+                    Button { onSelect(page) } label: {
+                        Text(verbatim: page)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(isOn ? Color.ink : Color.inkSoft)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .overlay(alignment: .bottom) {
+                                if isOn { Capsule().fill(Color.accentColor).frame(height: 2).padding(.horizontal, 6) }
+                            }
+                    }
+                    .buttonStyle(.press)
+                    .accessibilityIdentifier("aere.artifact.page.\(page)")
+                    .accessibilityAddTraits(isOn ? [.isSelected] : [])
+                }
+            }
+            .padding(.horizontal, 12)
+        }
+        .frame(height: 34)
+        .background(Color.paper)
+        .overlay(alignment: .bottom) { Color.line.frame(height: 1) }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("aere.artifact.pages")
     }
 }

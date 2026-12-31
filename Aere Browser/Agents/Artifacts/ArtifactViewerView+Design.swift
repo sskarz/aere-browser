@@ -50,7 +50,22 @@ extension ArtifactViewerView {
     private func hear(_ canvas: ArtifactCanvas, _ message: [String: Any]) {
         if message["ready"] != nil {
             commentButtonIsOn = false  // (a new canvas has no tool in hand)
+            if let text = message["design"] as? String {
+                let parsed = ArtifactDesign(reading: Data(text.utf8))
+                designPages = parsed.showsPageTabs ? parsed.pages : []
+                activeDesignPage = designPages.contains(activeDesignPage ?? "") ? activeDesignPage : designPages.first
+                refreshBar()
+            }
             return tellCanvas(canvas, isNew: true)
+        }
+        if let rawMode = message["mode"] as? String, let next = CanvasMode(rawValue: rawMode), next != canvasMode {
+            canvasMode = next
+            modeToggle.mode = next
+            commentButtonIsOn = next == .comment
+        }
+        if let nextPage = message["page"] as? String, designPages.contains(nextPage), nextPage != activeDesignPage {
+            activeDesignPage = nextPage
+            pageTabsView.show(pages: designPages, active: activeDesignPage)
         }
         if message.keys.contains("picked"), let artifact {
             let part = AgentPanePickedPart(message["picked"], of: artifact)
@@ -82,10 +97,33 @@ extension ArtifactViewerView {
         if isNew {
             state["canEdit"] = canChange
             state["isStill"] = false
+            state["mode"] = canvasMode.rawValue
+            if let activeDesignPage { state["page"] = activeDesignPage }
             state["comments"] = toldComments()
             if let view = surface.carried as? [String: Any] { state.merge(["view": view, "pick": view["pick"] ?? NSNull(), "isTheirs": true]) { $1 } }
         }
         canvas.call("aereCanvas.load(state)", ["state": state])
+    }
+
+    func setCanvasMode(_ mode: CanvasMode) {
+        if playing != nil {
+            canvasMode = mode
+            modeToggle.mode = mode
+            endPlay()
+            return
+        }
+        canvasMode = mode
+        modeToggle.mode = mode
+        commentButtonIsOn = mode == .comment
+        surface.canvas?.call("aereCanvas.setMode(mode)", ["mode": mode.rawValue])
+        refreshBar()
+    }
+
+    func selectDesignPage(_ page: String) {
+        guard designPages.contains(page) else { return }
+        activeDesignPage = page
+        pageTabsView.show(pages: designPages, active: page)
+        surface.canvas?.call("aereCanvas.setPage(page)", ["page": page])
     }
 
     private func toldComments() -> [Any] {

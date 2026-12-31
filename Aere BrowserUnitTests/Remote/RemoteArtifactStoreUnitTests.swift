@@ -201,7 +201,28 @@ final class RemoteArtifactStoreUnitTests: AereUnitTestCase {
         XCTAssertEqual(viewer.version, 3)
         XCTAssertTrue(viewer.isCanvas)
         XCTAssertFalse(viewer.modeToggle.isHidden)
+        XCTAssertEqual(viewer.canvasMode, .interact)
         XCTAssertTrue(viewer.captionLabel.stringValue.contains("Mac mini"), viewer.captionLabel.stringValue)
         viewer.close()
+    }
+
+    func testRemoteArtifactStorePreservesDesignPages() async throws {
+        let store = RemoteArtifactStore(machine: machine, machineName: "Mac mini")
+        let designJSON = Data(#"{"pages":["Mac","iPhone","Rust"],"frames":[{"id":"m","name":"Main","file":"mac.html","width":1280,"x":0,"y":0,"page":"Mac"},{"id":"p","name":"Phone","file":"phone.html","width":393,"x":0,"y":0,"page":"iPhone"}]}"#.utf8)
+        let state = RemoteDesignState(["design.json": designJSON, "mac.html": Data("<h1>Mac</h1>".utf8), "phone.html": Data("<h1>iPhone</h1>".utf8)])
+        let encoded = try JSONEncoder().encode(state)
+        store.fetchOverride = { ask, _ in
+            guard let part = ask.part, part.file == ArtifactRules.designFile else { return RemoteArtifact(.missing) }
+            var reply = RemoteArtifact(.here)
+            reply.stamp = "pages-v1"
+            reply.part = RemoteArtifact.Part(from: 0, total: encoded.count, type: "application/json", data: encoded)
+            return reply
+        }
+
+        let loaded = await store.fetchDesignState(artifactID, version: 1, kind: .design, entry: ArtifactDesign.file, in: project)
+        let parsed = ArtifactDesign(reading: Data((loaded?.state.design ?? "").utf8))
+        XCTAssertEqual(parsed.pages, ["Mac", "iPhone", "Rust"])
+        XCTAssertEqual(parsed.frames(on: "Mac").map(\.file), ["mac.html"])
+        XCTAssertEqual(parsed.frames(on: "iPhone").map(\.file), ["phone.html"])
     }
 }

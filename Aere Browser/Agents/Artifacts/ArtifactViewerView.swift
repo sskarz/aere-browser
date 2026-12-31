@@ -28,7 +28,20 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
         }
     }
 
+    /// Mode on the unified pan/zoom canvas: Interact (live scripts, default), Edit (scripts paused for hand editing), Comment (pins over live state).
+    enum CanvasMode: String, CaseIterable {
+        case interact, edit, comment
+        var title: String {
+            switch self {
+            case .interact: "Interact"
+            case .edit: "Edit"
+            case .comment: "Comment"
+            }
+        }
+    }
+
     static let barHeight: CGFloat = 44
+    static let pageTabsHeight: CGFloat = 32
 
     let place: Place
     let surface = ArtifactSurfaceView()
@@ -42,8 +55,13 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
     /// Only this profile's artifacts show.
     var profileID: UUID?
     private(set) var pageWidth: PageWidth?
-    /// (Designs) The frame that is played, by its file; nil: the canvas.
+    /// (Designs) The frame that is played full-frame, by its file; nil: the pan/zoom canvas.
     var playing: String?
+    /// Active mode on the unified pan/zoom canvas (defaults to live interactive boards).
+    var canvasMode: CanvasMode = .interact
+    /// Optional page tabs defined in `design.json` (`"pages"` / per-frame `"page"`). Shown when count >= 2.
+    var designPages: [String] = []
+    var activeDesignPage: String?
     /// The content on screen: a design's version may be written again.
     private var shownHash: String?
     var isDrawingShown = false
@@ -101,6 +119,7 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
     let shareButton = ScribbleIconButton(glyph: .download, identifier: "aere.artifact.share", label: "Share")
     let moreButton = ScribbleIconButton(glyph: .sliders, identifier: "aere.artifact.more", label: "More")
     let modeToggle = ArtifactCanvasModeToggle()
+    let pageTabsView = ArtifactPageTabsView()
     let playButton = ScribbleIconButton(glyph: .play, identifier: "aere.artifact.play", label: "Play")
     let closeButton = ScribbleIconButton(glyph: .close, identifier: "aere.artifact.close", label: "Close the artifact")
     let messageLabel = ScribbleLabels.title("", size: 17)
@@ -166,19 +185,17 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
         }
         messageCloseButton.target = self
         messageCloseButton.action = #selector(closePressed)
-        modeToggle.onSelect = { [weak self] isPlaying in
-            guard let self else { return }
-            if isPlaying {
-                if self.playing == nil { self.playPressed() }
-            } else {
-                self.endPlay()
-            }
+        modeToggle.onSelect = { [weak self] mode in
+            self?.setCanvasMode(mode)
+        }
+        pageTabsView.onSelect = { [weak self] page in
+            self?.selectDesignPage(page)
         }
         surface.onLink = { [weak self] url in self?.openLink(url) }
         surface.onHoverLink = { [weak self] url in self?.showLink(url) }
         surface.onErrors = { [weak self] list in self?.errors = list }
         wireCanvas()
-        [surface, titleLabel, renameField, versionButton, captionLabel, widthButton, backButton, openInTabButton, shareButton, modeToggle, playButton,
+        [surface, titleLabel, renameField, versionButton, captionLabel, widthButton, backButton, openInTabButton, shareButton, modeToggle, pageTabsView, playButton,
          moreButton, closeButton, messageLabel, messageCloseButton, linkLabel].forEach(addSubview)
         comments = ArtifactCommentsController(viewer: self)
         refreshBar()
@@ -219,6 +236,9 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
             endRename(commit: false)
             leaveDesign()
             setPageWidth(nil)
+            canvasMode = .interact
+            designPages = []
+            activeDesignPage = nil
         }
         remote = nil
         remotePlace = nil
@@ -239,6 +259,9 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
             endRename(commit: false)
             leaveDesign()
             setPageWidth(nil)
+            canvasMode = .interact
+            designPages = []
+            activeDesignPage = nil
         }
         remote = store
         remotePlace = place
@@ -596,7 +619,8 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
             captionLabel.stringValue = caption(artifact)
             widthButton.title = pageWidth?.title ?? "Fit"
             widthButton.setAccessibilityValue(widthButton.title)
-            modeToggle.isPlaying = playing != nil
+            modeToggle.mode = canvasMode
+            pageTabsView.show(pages: designPages, active: activeDesignPage)
             playButton.glyph = playing == nil ? .play : .easel
             playButton.setAccessibilityLabel(isSlides ? "Present" : playing == nil ? "Play" : "Back to the design")
         } else {
@@ -665,10 +689,10 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
         place(moreButton, shown: showsArtifact)
         place(shareButton, shown: showsArtifact)
         place(openInTabButton, shown: showsArtifact && beside && onOpenInTab != nil)
-        let showsModeToggle = showsArtifact && isCanvas && !isSlides
+        let showsModeToggle = showsArtifact && isCanvas && !isSlides && playing == nil
         place(modeToggle, shown: showsModeToggle, width: ArtifactCanvasModeToggle.preferredSize.width, height: ArtifactCanvasModeToggle.preferredSize.height)
         place(playButton, shown: showsArtifact && isSlides)
-        if playing != nil { commentButton?.isHidden = true } else if let commentButton {
+        if playing != nil || showsModeToggle { commentButton?.isHidden = true } else if let commentButton {
             comments.button.isCompact = !beside || bounds.width < 560
             let size = commentButton.intrinsicContentSize
             place(commentButton, shown: showsArtifact, width: max(28, size.width), height: max(28, size.height))
@@ -697,6 +721,13 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
         captionLabel.isHidden = !showsArtifact || isRenaming || captionX + captionWidth > right
         center(captionLabel, x: captionX, width: captionWidth, height: ceil(captionLabel.fittingSize.height))
 
+        var contentTop = bar
+        let showsPages = showsArtifact && isCanvas && !isSlides && playing == nil && designPages.count >= 2
+        pageTabsView.isHidden = !showsPages
+        if showsPages {
+            pageTabsView.frame = NSRect(x: beside ? 1 : 0, y: contentTop, width: max(0, bounds.width - (beside ? 1 : 0)), height: Self.pageTabsHeight)
+            contentTop += Self.pageTabsHeight
+        }
         var tray: CGFloat = 0
         if let bottomTray, showsArtifact {
             tray = min(max(0, bottomTray.intrinsicContentSize.height), bounds.height * 0.4)
@@ -704,7 +735,7 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
         }
         bottomTray?.isHidden = !showsArtifact
         surface.isHidden = !showsArtifact
-        surface.frame = NSRect(x: beside ? 1 : 0, y: bar, width: max(0, bounds.width - (beside ? 1 : 0)), height: max(0, bounds.height - bar - tray))
+        surface.frame = NSRect(x: beside ? 1 : 0, y: contentTop, width: max(0, bounds.width - (beside ? 1 : 0)), height: max(0, bounds.height - contentTop - tray))
         comments.overlay.frame = surface.frame
         comments.overlay.isHidden = !showsArtifact
         let hasMessage = message != nil
@@ -796,36 +827,41 @@ final class ArtifactTitleLabel: NSTextField {
     }
 }
 
-/// Clean hand-drawn segmented pill for switching unified HTML/design artifacts between Edit (scripts paused) and Play (live scripts & links).
+/// Clean hand-drawn segmented pill for switching unified HTML/design canvas artifacts between Interact (default live mode), Edit (scripts paused), and Comment (pins over live state).
 final class ArtifactCanvasModeToggle: FlippedDrawnView {
-    static let preferredSize = NSSize(width: 96, height: 26)
+    static let preferredSize = NSSize(width: 176, height: 26)
 
-    var isPlaying = false {
+    var mode: ArtifactViewerView.CanvasMode = .interact {
         didSet {
-            guard isPlaying != oldValue else { return }
+            guard mode != oldValue else { return }
             refreshAccessibility()
             needsDisplay = true
         }
     }
-    var onSelect: ((Bool) -> Void)?
+    var isPlaying: Bool {
+        get { mode == .interact }
+        set { mode = newValue ? .interact : .edit }
+    }
+    var onSelect: ((ArtifactViewerView.CanvasMode) -> Void)?
 
-    private let editButton = NSButton(title: "Edit", target: nil, action: nil)
-    private let playButton = NSButton(title: "Play", target: nil, action: nil)
+    private let buttons: [(mode: ArtifactViewerView.CanvasMode, button: NSButton)]
 
     override init(frame frameRect: NSRect) {
+        buttons = ArtifactViewerView.CanvasMode.allCases.map { mode in
+            (mode, NSButton(title: mode.title, target: nil, action: nil))
+        }
         super.init(frame: NSRect(origin: frameRect.origin, size: Self.preferredSize))
         ScribbleLabels.identify(self, "aere.artifact.mode", label: "Canvas mode")
         setAccessibilityRole(.tabGroup)
-        for (button, id, label, action) in [
-            (editButton, "aere.artifact.mode.edit", "Edit", #selector(editPressed)),
-            (playButton, "aere.artifact.mode.play", "Play", #selector(playPressed)),
-        ] {
+        for (index, entry) in buttons.enumerated() {
+            let button = entry.button
             button.isBordered = false
             button.setButtonType(.momentaryChange)
             button.font = AereTheme.nsBodyFont(size: 11.5, weight: .semibold)
+            button.tag = index
             button.target = self
-            button.action = action
-            ScribbleLabels.identify(button, id, label: label)
+            button.action = #selector(segmentPressed(_:))
+            ScribbleLabels.identify(button, "aere.artifact.mode.\(entry.mode.rawValue)", label: entry.mode.title)
             addSubview(button)
         }
         refreshAccessibility()
@@ -833,30 +869,26 @@ final class ArtifactCanvasModeToggle: FlippedDrawnView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    isolated deinit {
-        remoteObserver.map(NotificationCenter.default.removeObserver)
-    }
-
-    @objc private func editPressed() {
-        guard isPlaying else { return }
-        onSelect?(false)
-    }
-
-    @objc private func playPressed() {
-        guard !isPlaying else { return }
-        onSelect?(true)
+    @objc private func segmentPressed(_ sender: NSButton) {
+        guard buttons.indices.contains(sender.tag) else { return }
+        let picked = buttons[sender.tag].mode
+        mode = picked
+        onSelect?(picked)
     }
 
     private func refreshAccessibility() {
-        editButton.setAccessibilityValue(isPlaying ? "0" : "1")
-        playButton.setAccessibilityValue(isPlaying ? "1" : "0")
+        for entry in buttons {
+            entry.button.setAccessibilityValue(entry.mode == mode ? "1" : "0")
+        }
     }
 
     override func layout() {
         super.layout()
-        let half = bounds.width / 2
-        editButton.frame = NSRect(x: 2, y: 2, width: half - 2, height: bounds.height - 4)
-        playButton.frame = NSRect(x: half, y: 2, width: half - 2, height: bounds.height - 4)
+        let count = CGFloat(buttons.count)
+        let segWidth = (bounds.width - 4) / max(1, count)
+        for (index, entry) in buttons.enumerated() {
+            entry.button.frame = NSRect(x: 2 + CGFloat(index) * segWidth, y: 2, width: segWidth, height: bounds.height - 4)
+        }
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -866,11 +898,94 @@ final class ArtifactCanvasModeToggle: FlippedDrawnView {
         ScribbleFlat.fill(ctx, pill, .card, dark: dark)
         ScribbleFlat.stroke(ctx, pill, .inkFaint, width: 1.2, dark: dark)
 
-        let active = (isPlaying ? playButton : editButton).frame.insetBy(dx: 1, dy: 1)
-        let thumb = CGPath(roundedRect: active, cornerWidth: 9.5, cornerHeight: 9.5, transform: nil)
-        ScribbleFlat.fill(ctx, thumb, .ink, dark: dark)
+        if let active = buttons.first(where: { $0.mode == mode })?.button {
+            let thumb = CGPath(roundedRect: active.frame.insetBy(dx: 1, dy: 1), cornerWidth: 9.5, cornerHeight: 9.5, transform: nil)
+            ScribbleFlat.fill(ctx, thumb, .ink, dark: dark)
+        }
 
-        editButton.contentTintColor = (isPlaying ? AereTheme.Swatch.inkSecondary : AereTheme.Swatch.onInk).resolved(dark: dark)
-        playButton.contentTintColor = (isPlaying ? AereTheme.Swatch.onInk : AereTheme.Swatch.inkSecondary).resolved(dark: dark)
+        for entry in buttons {
+            entry.button.contentTintColor = (entry.mode == mode ? AereTheme.Swatch.onInk : AereTheme.Swatch.inkSecondary).resolved(dark: dark)
+        }
+    }
+}
+
+/// Minimal page tab strip shown directly under the toolbar when a design's `design.json` defines >= 2 `"pages"`.
+final class ArtifactPageTabsView: FlippedDrawnView {
+    private var pages: [String] = []
+    private var active: String?
+    private var buttons: [(page: String, button: NSButton)] = []
+    var onSelect: ((String) -> Void)?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        ScribbleLabels.identify(self, "aere.artifact.pages", label: "Canvas pages")
+        setAccessibilityRole(.tabGroup)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    func show(pages: [String], active: String?) {
+        let changedPages = self.pages != pages
+        self.pages = pages
+        self.active = active ?? pages.first
+        if changedPages {
+            buttons.forEach { $0.button.removeFromSuperview() }
+            buttons = pages.enumerated().map { index, name in
+                let button = NSButton(title: name, target: self, action: #selector(tabPressed(_:)))
+                button.isBordered = false
+                button.setButtonType(.momentaryChange)
+                button.font = AereTheme.nsBodyFont(size: 12, weight: .semibold)
+                button.tag = index
+                ScribbleLabels.identify(button, "aere.artifact.page.\(name)", label: name)
+                addSubview(button)
+                return (name, button)
+            }
+        }
+        for entry in buttons {
+            entry.button.setAccessibilityValue(entry.page == self.active ? "1" : "0")
+        }
+        needsLayout = true
+        needsDisplay = true
+    }
+
+    @objc private func tabPressed(_ sender: NSButton) {
+        guard buttons.indices.contains(sender.tag) else { return }
+        let picked = buttons[sender.tag].page
+        guard picked != active else { return }
+        active = picked
+        for entry in buttons {
+            entry.button.setAccessibilityValue(entry.page == picked ? "1" : "0")
+        }
+        needsDisplay = true
+        onSelect?(picked)
+    }
+
+    override func layout() {
+        super.layout()
+        var x: CGFloat = 14
+        for entry in buttons {
+            let width = ceil(entry.button.attributedTitle.size().width) + 20
+            entry.button.frame = NSRect(x: x, y: 4, width: width, height: max(0, bounds.height - 8))
+            x += width + 6
+        }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        ctx.setFillColor(AereTheme.Swatch.paper.cgColor(dark: dark))
+        ctx.fill(bounds)
+        ctx.setFillColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark))
+        ctx.fill(NSRect(x: 0, y: bounds.height - 1, width: bounds.width, height: 1))
+        for entry in buttons {
+            let isOn = entry.page == active
+            entry.button.contentTintColor = (isOn ? AereTheme.Swatch.ink : AereTheme.Swatch.inkSecondary).resolved(dark: dark)
+            if isOn {
+                let underline = CGRect(x: entry.button.frame.minX + 8, y: bounds.height - 2.5, width: max(12, entry.button.frame.width - 16), height: 2)
+                ctx.setFillColor(AereTheme.Swatch.accent.cgColor(dark: dark))
+                ctx.addPath(CGPath(roundedRect: underline, cornerWidth: 1, cornerHeight: 1, transform: nil))
+                ctx.fillPath()
+            }
+        }
     }
 }

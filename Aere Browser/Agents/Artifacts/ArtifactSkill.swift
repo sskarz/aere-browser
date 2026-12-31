@@ -19,9 +19,14 @@ nonisolated enum ArtifactSkill {
     static let designs = """
     # Designs (aere-artifacts)
 
-    A design is a canvas with frames side by side (default for all HTML mockups, pages and prototypes). Each frame is an HTML page of its own, and the viewer has an Edit / Play toggle: in Edit, scripts pause so the person moves, rewords, recolours and comments by hand; in Play, scripts and frame links run live.
+    A design is an interactive pan/zoom canvas with full-size playable boards (default for all HTML mockups, pages, and prototypes). The viewer has **Interact** (default — real HTML/CSS/JS runs live inside each board right on the canvas), **Edit** (scripts pause so the person moves, rewords, recolours and edits by hand), and **Comment** (pins comments cleanly over any live state).
 
-    - The canvas runs no scripts, so what a script would draw is missing there. Inline SVG shows.
+    - One clean, full-size playable screen per board. Never cram 6 tiny static screenshots into one poster collage.
+    - Make boards genuinely interactive: clickable tabs, popovers, state switches (normal / warning / empty), and device/posture toggles (e.g. iPhone / Duo closed / Duo open / Landscape, Light / Dark) right inside the board.
+    - Split platforms and flows across `design.json` `"pages"` and per-frame `"page"` tabs so each view stays calm and uncluttered:
+      {"pages": ["Mac", "iPhone", "Rust"], "frames": [{"name": "Main", "file": "mac.html", "width": 1280, "page": "Mac", "x": 0, "y": 0}, {"name": "Phone", "file": "iphone.html", "width": 393, "page": "iPhone", "x": 0, "y": 0}]}
+      Without `"pages"` / `"page"`, all frames show together with no tab bar.
+    - Boards are sandboxed with no network (`fetch`, `XHR`, `WebSocket` blocked) and strict origin isolation. Inline HTML, CSS, JS and SVG work smoothly in Interact mode.
     - data-name="Price" on an element is its name for the person. A colour that is a CSS variable on :root is changed in one place.
     - Links between frames: <a href="pay.html">, or data-goes-to="pay.html" on any element. Play follows them.
     - One frame: create_artifact with content. Several: a folder with one .html per frame, and design.json if they shouldn't just stand in a row:
@@ -77,12 +82,12 @@ nonisolated enum ArtifactSkill {
 
     ## Kinds
 
-    - design: default for all HTML mockups, web pages, prototypes, screens, flows and posters — frames on the pan/zoom canvas with an Edit / Play toggle (in Edit, scripts pause so the person moves, rewords, recolours and comments; in Play, scripts and frame links run live). designs.md beside this file has its files, links and dials.
+    - design: default for all HTML mockups, web pages, prototypes, screens, flows and posters — interactive boards on the pan/zoom canvas with Interact (live JS by default), Edit (scripts paused for hand editing), and Comment (pins over live state). Put one full-size playable screen per board, split platforms/flows with `design.json` `"pages"` / `"page"` tabs (`Mac`, `iPhone`, `Rust`), and include interactive state/posture/light-dark controls inside the board. designs.md beside this file has its files, links, pages and dials.
     - slides: a design of 1280 by 720 pages, shown one after another. designs.md has these too.
     - doc: Markdown that the person can also type in and change. ```mermaid blocks become diagrams.
     - diagram: Mermaid source, or SVG.
     - image: a PNG, JPEG, WebP or GIF file, via path.
-    - page: kept for backwards compatibility with existing HTML artifacts (renders on the same Edit / Play canvas). Prefer design for new HTML artifacts.
+    - page: kept for backwards compatibility with existing HTML artifacts (renders on the same Interact / Edit / Comment canvas). Prefer design for new HTML artifacts.
 
     ## Pages that work in Aere
 

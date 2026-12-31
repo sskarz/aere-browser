@@ -52,6 +52,11 @@ public final class PhoneDesign {
     public private(set) var version: Int
     /// It is the newest one's, and stays it. An older one is only looked at.
     public let isLatest: Bool
+    /// Active canvas mode (`"interact"` default, `"edit"`, or `"comment"`).
+    public private(set) var mode: String = "interact"
+    /// Optional page tabs from `design.json` (`"pages"` / per-frame `"page"`). Shown when count >= 2.
+    public private(set) var pages: [String] = []
+    public private(set) var activePage: String?
     /// Runs `aereCanvas.<name>` with what the JSON says, and then `then`: false when the canvas said no.
     @ObservationIgnored public var call: (_ name: String, _ json: String, _ then: @escaping @MainActor (Bool) -> Void) -> Void = { $2(true) }
     /// Why something couldn't be done there.
@@ -108,6 +113,8 @@ public final class PhoneDesign {
         struct Play: Decodable { var frame: String }
         var ready: Bool?
         var design: String?
+        var mode: String?
+        var page: String?
         var changed: Changed?
         var ask: Ask?
         var fix: Fix?
@@ -132,9 +139,16 @@ public final class PhoneDesign {
         if !ArtifactRules.usesCanvas(artifact.about?.kind) { (told.fix, told.comment, told.play) = (nil, nil, nil) }
         if told.ready != nil {
             (isReady, base) = (true, told.design)
+            if let text = told.design { updatePages(from: text) }
             say(isNew: true)
             onReady()
             return follow()
+        }
+        if let rawMode = told.mode, ["interact", "edit", "comment"].contains(rawMode) {
+            mode = rawMode
+        }
+        if let nextPage = told.page, pages.contains(nextPage) {
+            activePage = nextPage
         }
         if let changed = told.changed { return take(changed) }
         if told.free != nil {
@@ -232,9 +246,34 @@ public final class PhoneDesign {
     }
     private struct First: Encodable {
         let isPhone = true, isStill = false
+        let mode: String
+        let page: String?
         let below: Double
     }
     private struct Below: Encodable { let below: Double }
+
+    /// Switches canvas mode (`"interact"`, `"edit"`, `"comment"`).
+    public func setMode(_ next: String) {
+        guard ["interact", "edit", "comment"].contains(next) else { return }
+        mode = next
+        guard isReady, let encoded = try? JSONEncoder().encode(next) else { return }
+        call("setMode", String(decoding: encoded, as: UTF8.self)) { _ in }
+    }
+
+    /// Switches the active page tab when `pages.count >= 2`.
+    public func setPage(_ page: String) {
+        guard pages.contains(page) else { return }
+        activePage = page
+        guard isReady, let encoded = try? JSONEncoder().encode(page) else { return }
+        call("setPage", String(decoding: encoded, as: UTF8.self)) { _ in }
+    }
+
+    private func updatePages(from designJSON: String) {
+        let parsed = ArtifactDesign(reading: Data(designJSON.utf8))
+        pages = parsed.showsPageTabs ? parsed.pages : []
+        if let current = activePage, pages.contains(current) { return }
+        activePage = pages.first
+    }
 
     /// How much of its bottom the app has bars of its own over: the canvas's stand above them.
     public var below = 0.0 {
@@ -245,7 +284,7 @@ public final class PhoneDesign {
         guard isReady, let about = artifact.about else { return }
         if isNew {
             told = nil
-            load(First(below: below))
+            load(First(mode: mode, page: activePage, below: below))
         }
         let canEdit = isLatest && link?.changesDesigns == true && link?.mayEditArtifacts(of: project) == true
         let now = Around(canEdit: canEdit, isWorking: isLatest && about.isWorking == true, comments: isLatest ? about.comments ?? [] : [])
@@ -279,6 +318,7 @@ public final class PhoneDesign {
             load(state) { [self] isShown in
                 guard isShown else { return (loading, isHeld) = (nil, true) }
                 loads += 1
+                updatePages(from: state.design)
                 (base, known, version, loading) = (state.design, file.stamp ?? stamp, newest, nil)
                 follow()
             }

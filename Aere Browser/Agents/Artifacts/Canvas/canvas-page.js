@@ -210,28 +210,42 @@ const Page = (() => {
       this.view = null;
       this.source = '';
       this.dials = [];
+      this.isInteractive = false;
     }
 
-    get doc() { return this.view?.contentDocument ?? null; }
+    get doc() {
+      if (this.isInteractive) return null;
+      try { return this.view?.contentDocument ?? null; } catch { return null; }
+    }
     get body() { return this.doc?.body ?? null; }
 
+    /// Wraps untrusted board HTML for an opaque-origin `sandbox="allow-scripts"` iframe (NO `allow-same-origin`).
+    static wrapInteractive(html, dials) {
+      const { css, attributes } = Design.dialled(dials ?? []);
+      const attrs = Object.entries(attributes).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([k, v]) => ` ${k}="${v}"`).join('');
+      const dialHTML = (attrs ? `<html${attrs}>` : '') + `<style ${own}>noscript{display:none!important}${css}</style>`;
+      const csp = "default-src 'none'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://unpkg.com https://cdnjs.cloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'";
+      const guard = `<meta http-equiv="Content-Security-Policy" content="${csp}"><script>for(const n of['RTCPeerConnection','webkitRTCPeerConnection','WebTransport']){try{delete window[n]}catch{}}</script>${dialHTML}`;
+      const trimmed = html.replace(/^\uFEFF/, '');
+      const doctype = /^\s*(?:<!--[\s\S]*?-->\s*)*<!doctype[^>]*>/i.exec(trimmed);
+      if (doctype) return trimmed.slice(0, doctype[0].length) + guard + trimmed.slice(doctype[0].length);
+      return guard + trimmed;
+    }
+
     /// Draws `html` in `place`. The page before stays on top until this one stands, so nothing blinks.
-    show(html, place, { width, height, ready }) {
+    /// `interactive`: runs live JS in an opaque-origin `sandbox="allow-scripts"` iframe (strictly NO `allow-same-origin`).
+    show(html, place, { width, height, ready, interactive = false }) {
       const before = this.view, view = document.createElement('iframe');
-      view.setAttribute('sandbox', 'allow-same-origin');
-      view.setAttribute('tabindex', '-1');
-      view.setAttribute('scrolling', 'no');
+      view.setAttribute('sandbox', interactive ? 'allow-scripts' : 'allow-same-origin');
+      view.setAttribute('tabindex', interactive ? '0' : '-1');
+      view.setAttribute('scrolling', interactive ? 'auto' : 'no');
       view.title = this.name;
       view.style.width = width + 'px';
       view.style.height = height + 'px';
       place.prepend(view);
       this.view = view;
       this.source = html;
-      const doc = view.contentDocument;
-      doc.open();
-      doc.write(html);
-      doc.close();
-      this.dial(this.dials);
+      this.isInteractive = interactive;
       let isDone = false;
       const done = () => {
         if (isDone) return;
@@ -239,6 +253,17 @@ const Page = (() => {
         before?.remove();
         if (this.view === view) ready?.();
       };
+      if (interactive) {
+        view.addEventListener('load', () => soon(done), { once: true });
+        setTimeout(done, 800);
+        view.srcdoc = Page.wrapInteractive(html, this.dials);
+        return;
+      }
+      const doc = view.contentDocument;
+      doc.open();
+      doc.write(html);
+      doc.close();
+      this.dial(this.dials);
       const waits = [...doc.querySelectorAll('link[rel~="stylesheet"], img')].filter((item) => item.localName === 'link' ? !item.sheet : !item.complete);
       if (!waits.length) { soon(done); return; }
       let left = waits.length;
@@ -292,6 +317,7 @@ const Page = (() => {
     get isEmpty() { return !!this.body && !this.body.children.length && !this.body.textContent.trim(); }
     /// Nothing that shows: an empty page, or one that its scripts would have to draw.
     get isBlank() {
+      if (this.isInteractive) return false;
       const body = this.body;
       if (!body) return true;
       if (words(body, 1)) return false;
