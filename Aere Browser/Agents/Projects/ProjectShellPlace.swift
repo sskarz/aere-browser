@@ -83,6 +83,9 @@ nonisolated struct ProjectShellPlace: Sendable {
 
     private static func trimmed(_ folder: String) -> Substring { folder.count > 1 && folder.hasSuffix("/") ? folder.dropLast() : folder[...] }
 
+    /// The whole path that `command` goes to first, written out, if any (`cd /a/folder && ...`).
+    static func startFolder(of command: String) -> String? { start(of: command)?.folder }
+
     /// The whole path that `command` goes to first, written out, and what follows its "&&".
     private static func start(of command: String) -> (folder: String, rest: String)? {
         let whole = NSRange(command.startIndex..., in: command)

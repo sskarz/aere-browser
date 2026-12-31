@@ -536,12 +536,12 @@ extension AgentPaneUnitTests {
         XCTAssertTrue(tidySource.contains("launcher.mcpServer(for: session.id, of: client, kind: run.kind)"))
     }
 
-    /// Claude, Antigravity, and Codex use native question routing and do not receive a competing `ask_person` tool.
-    /// OpenCode and Copilot retain `ask_person` until live-verified over ACP.
+    /// Claude and Antigravity always drop `ask_person`. Codex drops `ask_person` only when its live session mode
+    /// provides native questions (Plan mode); unconfigured/non-Plan Codex, OpenCode, and Copilot keep `ask_person`.
     func testHasOwnQuestionToolMatchesNativeRouting() {
         XCTAssertTrue(ProjectMCPTools.hasOwnQuestionTool(.claude))
         XCTAssertTrue(ProjectMCPTools.hasOwnQuestionTool(.antigravity))
-        XCTAssertTrue(ProjectMCPTools.hasOwnQuestionTool(.codex))
+        XCTAssertFalse(ProjectMCPTools.hasOwnQuestionTool(.codex))
         XCTAssertFalse(ProjectMCPTools.hasOwnQuestionTool(.opencode))
         XCTAssertFalse(ProjectMCPTools.hasOwnQuestionTool(.copilot))
 
@@ -554,9 +554,29 @@ extension AgentPaneUnitTests {
                 chat.projectSpaceID = project
                 chat.isCoordinator = isCoordinator
                 let offered = ProjectMCPTools.names(of: chat)
-                let expectsAsk = (kind == .opencode || kind == .copilot)
+                let expectsAsk = (kind == .codex || kind == .opencode || kind == .copilot)
                 XCTAssertEqual(offered.contains(ProjectMCPTools.askTool), expectsAsk, "\(kind.rawValue) coordinator=\(isCoordinator)")
             }
+        }
+
+        // Codex session capability checks: Plan mode drops ask_person; Auto/Ask/explanation/custom-profile keep it.
+        let codexChoice = AgentPaneAgentChoice(kind: .codex, displayName: "Codex", isAvailable: true, unavailableReason: nil, models: [])
+        func codexChat(modeValue: String, modeName: String) -> AgentPaneChat {
+            let chat = AgentPaneChat(choice: codexChoice, workplace: .sameFolder(folder), isProjectChat: true)
+            chat.projectSpaceID = project
+            chat.handle(.configOptions([
+                AgentChatConfigOption(id: "mode", name: "Mode", category: "mode", currentValue: modeValue,
+                                      choices: [.init(value: modeValue, name: modeName)]),
+            ]))
+            return chat
+        }
+        let planCodex = codexChat(modeValue: "plan", modeName: "Plan Mode")
+        XCTAssertTrue(ProjectMCPTools.hasOwnQuestionTool(for: planCodex))
+        XCTAssertFalse(ProjectMCPTools.names(of: planCodex).contains(ProjectMCPTools.askTool))
+        for (value, name) in [("auto", "Auto"), ("ask", "Ask for approval"), ("explain", "Explanation"), (AgentModeLook.ownProfile + "plan", "plan")] {
+            let unsupported = codexChat(modeValue: value, modeName: name)
+            XCTAssertFalse(ProjectMCPTools.hasOwnQuestionTool(for: unsupported), "\(value) / \(name)")
+            XCTAssertTrue(ProjectMCPTools.names(of: unsupported).contains(ProjectMCPTools.askTool), "\(value) / \(name)")
         }
 
         // Concise question guidance lives in ProjectSkill and ask_person tool description.

@@ -75,7 +75,7 @@ enum ProjectMCPTools {
         // (Project memory, 2026-12-17) Both roles keep the project's memory.
         let mayChange = chat.projectSpaceID.map { ProjectChanges.rule(in: $0) != .never } ?? false
         let base = (chat.isCoordinator ? coordinatorTools : threadTools).filter { $0 != setupTool || mayChange } + [ProjectMemoryTool.name]
-        return hasOwnQuestionTool(chat.choice.kind) ? base : base + [askTool]
+        return hasOwnQuestionTool(for: chat) ? base : base + [askTool]
     }
 
     /// (Decision cards) Aere's question card for agents, offered only to agents whose own question tool doesn't reach
@@ -83,16 +83,28 @@ enum ProjectMCPTools {
     static let askTool = "ask_person"
     static let maxAskChoices = 6
 
-    /// Whether `kind`'s own question tool reaches Aere as a card: Claude Code's AskUserQuestion and Antigravity's
-    /// ask_question come as ACP form elicitations once Aere offers forms (`question_<n>` + `question_<n>_custom` for
-    /// Claude, `q<n>` + `q<n>_other` for Antigravity). Codex uses `item/tool/requestUserInput` in Plan mode and
-    /// `request_user_input_async` (`AgentChatAsked`) on supporting models outside Plan mode. OpenCode 2.6.6 implements
-    /// ACP form elicitation (`<key>_custom`) and Copilot sends none; those keep `ask_person` until live-verified.
+    /// Whether `kind` always routes its own question tool to Aere as a card: Claude Code's AskUserQuestion and
+    /// Antigravity's ask_question come as ACP form elicitations (`question_<n>` + `question_<n>_custom`, `q<n>` +
+    /// `q<n>_other`). Codex, OpenCode, and Copilot keep `ask_person` unless the session itself has native questions
+    /// (`hasOwnQuestionTool(for:)`).
     static func hasOwnQuestionTool(_ kind: AgentPaneAgentKind) -> Bool {
         switch kind {
-        case .claude, .antigravity, .codex: true
-        case .opencode, .copilot: false
+        case .claude, .antigravity: true
+        case .codex, .opencode, .copilot: false
         }
+    }
+
+    /// Whether `chat` has a native question channel available on its current session.
+    /// Codex supports `item/tool/requestUserInput` in Plan mode; outside Plan mode, `request_user_input_async`
+    /// depends on model support not yet exposed in `model/list`, so non-Plan (or unconfigured) Codex sessions keep
+    /// `ask_person` as a fallback.
+    static func hasOwnQuestionTool(for chat: AgentPaneChat) -> Bool {
+        if hasOwnQuestionTool(chat.choice.kind) { return true }
+        guard chat.choice.kind == .codex,
+              let mode = AgentPanePermissionDefault.option(in: chat.configOptions),
+              !mode.currentValue.hasPrefix(AgentModeLook.ownProfile) else { return false }
+        let words = (mode.currentValue + " " + mode.currentName).lowercased().split { !$0.isLetter && !$0.isNumber }
+        return words.contains("plan")
     }
 
     static func definitions(for id: AgentSessionID?) -> [[String: Any]] {

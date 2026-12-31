@@ -518,7 +518,36 @@ enum ProjectCoordinator {
         return command
     }
 
-    /// True when `call` is one of Aere's own safe project tools (never `project_setup`, never cross-project
+    /// Whether `path` resolves inside one of `project`'s folders or `chat`'s own working folder.
+    static func isFolderInProject(_ path: String, chat: AgentPaneChat, project: UUID) -> Bool {
+        guard path.hasPrefix("/"), !path.split(separator: "/").contains("..") else { return false }
+        var folders = (AereProjects.project(project)?.folders ?? []).map(\.path)
+        if let own = chat.sessionWorkingFolder ?? chat.workplace.workingFolder?.path { folders.append(own) }
+        let roots = projectRoots(folders)
+        guard !roots.isEmpty else { return false }
+        return isCovered(resolved(path), by: roots, protectingConfig: false)
+    }
+
+    /// Whether `call`'s effective command folder (structured `cwd`, leading `cd <abs>` named folder, or `chat`'s
+    /// working folder) resolves inside `project`'s folders or `chat`'s own working folder.
+    static func isCommandInProject(_ call: AgentChatToolCall, in chat: AgentPaneChat, project: UUID) -> Bool {
+        guard let command = command(of: call) else { return false }
+        if let cut = command.range(of: folderSeparator) {
+            let cmdText = String(command[..<cut.lowerBound])
+            let cwd = String(command[cut.upperBound...])
+            guard isFolderInProject(cwd, chat: chat, project: project) else { return false }
+            if let named = ProjectShellPlace.startFolder(of: cmdText),
+               !isFolderInProject(named, chat: chat, project: project) { return false }
+            return true
+        }
+        if let named = ProjectShellPlace.startFolder(of: command) {
+            return isFolderInProject(named, chat: chat, project: project)
+        }
+        guard let folder = chat.sessionWorkingFolder ?? chat.workplace.workingFolder?.path else { return false }
+        return isFolderInProject(folder, chat: chat, project: project)
+    }
+
+    /// Whether `call` is one of Aere's own safe project tools (never `project_setup`, never cross-project
     /// `message_thread(project:)`, never `resolve_thread(stop: true)`, never spoofed shell commands or external MCP servers).
     private static func isSafeProjectTool(_ call: AgentChatToolCall) -> Bool {
         guard let parsed = AgentPanePermissionText.aereToolCall(call), safeProjectTools.contains(parsed.tool) else { return false }

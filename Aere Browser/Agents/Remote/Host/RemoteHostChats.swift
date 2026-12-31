@@ -222,7 +222,7 @@ enum RemoteHostChats {
                                     turn: started.map { Int($0.timeIntervalSinceReferenceDate * 1000) },
                                     waiting: waiting,
                                     ask: chat.pendingPermission.map {
-                                        let offersAlways = chat.projectSpaceID != nil && ProjectCoordinator.wouldHold($0, in: chat)
+                                        let offersAlways = RemoteHostActions.mayOfferAlwaysInProject($0, in: chat)
                                         return RemoteOut.ask($0, holdsTurn: !chat.localQuestions.contains($0.id), folder: workingFolder(of: chat.workplace), offersAlways: offersAlways)
                                     },
                                     asksMore: max(0, chat.permissionQueue.count - 1), closed: closed)

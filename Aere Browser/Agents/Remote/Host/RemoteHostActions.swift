@@ -327,13 +327,34 @@ enum RemoteHostActions {
 
     // MARK: Aere's cards
 
+    /// Shared host-side eligibility check for advertising (`RemoteAsk.offersAlways`) and accepting
+    /// ("Always allow in this project") over `.answer` and `.card` from a phone/remote device.
+    /// Rejects truncated input/changes (`isInputCut`, `areChangesCut`), requests that exceed the
+    /// remote projection budget (`RemoteWire.maxAskBytes`), and command rules whose effective folder
+    /// (`cwd`, named `cd <path>`, or chat working folder) falls outside resolved project/thread roots.
+    static func mayOfferAlwaysInProject(_ request: AgentChatPermissionRequest, in chat: AgentPaneChat) -> Bool {
+        guard request.question == nil, request.toolCall.plan == nil,
+              !request.toolCall.isInputCut, !request.toolCall.areChangesCut,
+              !request.isHeld, request.machine == nil,
+              let project = chat.projectSpaceID,
+              let rule = ProjectCoordinator.rule(for: request, in: chat),
+              ProjectCoordinator.wouldHold(request, in: chat) else { return false }
+        if rule.hasPrefix("execute:") {
+            guard ProjectCoordinator.isCommandInProject(request.toolCall, in: chat, project: project) else { return false }
+        }
+        var projected = RemoteOut.ask(request, holdsTurn: !chat.localQuestions.contains(request.id),
+                                      folder: RemoteHostChats.workingFolder(of: chat.workplace))
+        projected.tool.output = projected.tool.output.map { RemoteWire.clipped($0, to: RemoteWire.maxToolCharacters) }
+        guard projected.tool.isCut != true,
+              projected.tool.roughBytes <= RemoteWire.maxAskBytes else { return false }
+        return true
+    }
+
     /// Checks and applies "Always allow in this project" for `chat`'s waiting permission request.
-    /// Never downgrades a forbidden request to `allow_once`.
+    /// Never downgrades a forbidden or truncated request to `allow_once`.
     static func answerAlwaysInProject(requestID: String, in chat: AgentPaneChat, isPhone: Bool) -> String? {
-        guard let waiting = chat.pendingPermission, waiting.id == requestID,
-              waiting.question == nil, waiting.toolCall.plan == nil,
-              chat.projectSpaceID != nil,
-              ProjectCoordinator.wouldHold(waiting, in: chat),
+        guard let waiting = chat.pendingPermission, waiting.id == requestID else { return notWaiting }
+        guard mayOfferAlwaysInProject(waiting, in: chat),
               ProjectCoordinator.allowInProject(requestID: requestID, in: chat) else {
             return isPhone ? RemotePhoneLimits.onlyOnTheMac : notWaiting
         }

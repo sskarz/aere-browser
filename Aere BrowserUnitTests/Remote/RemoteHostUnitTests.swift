@@ -404,39 +404,71 @@ final class RemoteHostUnitTests: XCTestCase {
         }
 
         // Allowed 1: read inside project folder.
-        let (readChat, _) = await makeRunningChat()
+        let (readChat, readClient) = await makeRunningChat()
         let readReq = AgentChatPermissionRequest(id: "r-ok",
                                                  toolCall: AgentChatToolCall(id: "cr", title: "read", kind: "read", status: .pending, paths: [tempDir.appendingPathComponent("a.txt").path]),
                                                  options: options)
         readChat.handle(.permissionRequest(readReq))
         XCTAssertEqual(readChat.pendingPermission?.id, "r-ok")
-        XCTAssertTrue(ProjectCoordinator.wouldHold(readReq, in: readChat))
+        XCTAssertTrue(RemoteHostActions.mayOfferAlwaysInProject(readReq, in: readChat))
         XCTAssertNil(RemoteHostActions.answerAlwaysInProject(requestID: "r-ok", in: readChat, isPhone: true))
+        await Task.yield()
         XCTAssertNil(readChat.pendingPermission)
+        XCTAssertEqual(readClient.recorded.first?.0, "r-ok")
+        XCTAssertEqual(readClient.recorded.first?.1, .selected(optionID: "allow"))
         XCTAssertTrue(ProjectCoordinator.allowedKinds(in: project.id).contains("read"))
 
         // Allowed 2: safe command with BypassSandbox: false.
-        let (cmdChat, _) = await makeRunningChat()
+        let (cmdChat, cmdClient) = await makeRunningChat()
         let cmdReq = AgentChatPermissionRequest(id: "c-ok",
                                                 toolCall: AgentChatToolCall(id: "cc", title: "swift test", kind: "execute", status: .pending,
                                                                             detail: #"{"CommandLine":"swift test","BypassSandbox":false}"#),
                                                 options: options)
         cmdChat.handle(.permissionRequest(cmdReq))
         XCTAssertEqual(cmdChat.pendingPermission?.id, "c-ok")
-        XCTAssertTrue(ProjectCoordinator.wouldHold(cmdReq, in: cmdChat))
+        XCTAssertTrue(RemoteHostActions.mayOfferAlwaysInProject(cmdReq, in: cmdChat))
         XCTAssertNil(RemoteHostActions.answerAlwaysInProject(requestID: "c-ok", in: cmdChat, isPhone: true))
+        await Task.yield()
         XCTAssertNil(cmdChat.pendingPermission)
+        XCTAssertEqual(cmdClient.recorded.first?.0, "c-ok")
+        XCTAssertEqual(cmdClient.recorded.first?.1, .selected(optionID: "allow"))
         XCTAssertTrue(ProjectCoordinator.allowedKinds(in: project.id).contains("execute:swift test" + ProjectCoordinator.folderSeparator + tempDir.path))
 
         // Allowed 3: safe Aere project tool (`update_status`).
-        let (toolChat, _) = await makeRunningChat()
+        let (toolChat, toolClient) = await makeRunningChat()
         let toolReq = mcpReq("t-ok", "update_status", #"{"text":"Working"}"#)
         toolChat.handle(.permissionRequest(toolReq))
         XCTAssertEqual(toolChat.pendingPermission?.id, "t-ok")
-        XCTAssertTrue(ProjectCoordinator.wouldHold(toolReq, in: toolChat))
+        XCTAssertTrue(RemoteHostActions.mayOfferAlwaysInProject(toolReq, in: toolChat))
         XCTAssertNil(RemoteHostActions.answerAlwaysInProject(requestID: "t-ok", in: toolChat, isPhone: true))
+        await Task.yield()
         XCTAssertNil(toolChat.pendingPermission)
+        XCTAssertEqual(toolClient.recorded.first?.0, "t-ok")
+        XCTAssertEqual(toolClient.recorded.first?.1, .selected(optionID: "allow"))
         XCTAssertTrue(ProjectCoordinator.allowedKinds(in: project.id).contains(ProjectCoordinator.projectToolsRule))
+
+        // Allowed 4: subfolder cwd and named subfolder inside project root.
+        let subDir = tempDir.appendingPathComponent("sub", isDirectory: true)
+        try FileManager.default.createDirectory(at: subDir, withIntermediateDirectories: true)
+        let outsideDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("aere-phone-outside-\(UUID().uuidString)", isDirectory: true)
+            .standardizedFileURL
+        try FileManager.default.createDirectory(at: outsideDir, withIntermediateDirectories: true)
+        let symlinkEscape = tempDir.appendingPathComponent("escape-link")
+        try FileManager.default.createSymbolicLink(at: symlinkEscape, withDestinationURL: outsideDir)
+        addTeardownBlock { try? FileManager.default.removeItem(at: outsideDir) }
+
+        let (subChat, _) = await makeRunningChat()
+        let subCwdReq = AgentChatPermissionRequest(id: "sub-cwd",
+                                                   toolCall: AgentChatToolCall(id: "csc", title: "swift test", kind: "execute", status: .pending,
+                                                                               detail: "{\"CommandLine\":\"swift test\",\"cwd\":\"\(subDir.path)\"}"),
+                                                   options: options)
+        XCTAssertTrue(RemoteHostActions.mayOfferAlwaysInProject(subCwdReq, in: subChat))
+        let subNamedReq = AgentChatPermissionRequest(id: "sub-named",
+                                                     toolCall: AgentChatToolCall(id: "csn", title: "cd sub && swift test", kind: "execute", status: .pending,
+                                                                                 detail: "{\"command\":\"cd \(subDir.path) && swift test\"}"),
+                                                     options: options)
+        XCTAssertTrue(RemoteHostActions.mayOfferAlwaysInProject(subNamedReq, in: subChat))
 
         // Reset allowed rules before checking every forbidden exclusion.
         ProjectCoordinator.forget(project.id)
@@ -445,6 +477,18 @@ final class RemoteHostUnitTests: XCTestCase {
         var goesFurtherRead = readReq
         goesFurtherRead.id = "bad-further"
         goesFurtherRead.toolCall.goesFurther = true
+
+        var cutInputRead = readReq
+        cutInputRead.id = "bad-cut-input"
+        cutInputRead.toolCall.isInputCut = true
+
+        var cutChangesRead = readReq
+        cutChangesRead.id = "bad-cut-changes"
+        cutChangesRead.toolCall.areChangesCut = true
+
+        var oversizedRead = readReq
+        oversizedRead.id = "bad-oversized"
+        oversizedRead.toolCall.detail = String(repeating: "x", count: RemoteWire.maxAskBytes + 1024)
 
         var heldRead = readReq
         heldRead.id = "bad-held"
@@ -469,31 +513,61 @@ final class RemoteHostUnitTests: XCTestCase {
                                        toolCall: AgentChatToolCall(id: "cd", title: "sleep 10", kind: "execute", status: .pending,
                                                                    detail: #"{"CommandLine":"sleep 10","IsDaemon":true}"#),
                                        options: options),
+            AgentChatPermissionRequest(id: "bad-outside-cwd",
+                                       toolCall: AgentChatToolCall(id: "coc", title: "ls", kind: "execute", status: .pending,
+                                                                   detail: "{\"CommandLine\":\"ls\",\"cwd\":\"\(outsideDir.path)\"}"),
+                                       options: options),
+            AgentChatPermissionRequest(id: "bad-symlink-cwd",
+                                       toolCall: AgentChatToolCall(id: "csl", title: "ls", kind: "execute", status: .pending,
+                                                                   detail: "{\"CommandLine\":\"ls\",\"cwd\":\"\(symlinkEscape.path)\"}"),
+                                       options: options),
+            AgentChatPermissionRequest(id: "bad-outside-named",
+                                       toolCall: AgentChatToolCall(id: "con", title: "cd outside && ls", kind: "execute", status: .pending,
+                                                                   detail: "{\"command\":\"cd \(outsideDir.path) && ls\"}"),
+                                       options: options),
+            AgentChatPermissionRequest(id: "bad-mixed-named",
+                                       toolCall: AgentChatToolCall(id: "cmn", title: "cd outside && ls", kind: "execute", status: .pending,
+                                                                   detail: "{\"command\":\"cd \(outsideDir.path) && ls\",\"cwd\":\"\(tempDir.path)\"}"),
+                                       options: options),
             mcpReq("bad-cross-project", "message_thread", #"{"project":"other","text":"hi"}"#),
             mcpReq("bad-stop", "resolve_thread", #"{"thread":"t1","stop":true}"#),
             goesFurtherRead,
+            cutInputRead,
+            cutChangesRead,
+            oversizedRead,
             heldRead,
             machineRead,
             planReq,
             .asking(AgentChatQuestion(text: "Pick", options: [.init(label: "A")]), id: "bad-question"),
         ]
         for req in forbidden {
-            let (badChat, _) = await makeRunningChat()
+            let (badChat, badClient) = await makeRunningChat()
             badChat.handle(.permissionRequest(req))
             XCTAssertEqual(badChat.pendingPermission?.id, req.id, "must enqueue \(req.id)")
+            XCTAssertFalse(RemoteHostActions.mayOfferAlwaysInProject(req, in: badChat), "must not advertise \(req.id)")
             let result = RemoteHostActions.answerAlwaysInProject(requestID: req.id, in: badChat, isPhone: true)
             XCTAssertEqual(result, RemotePhoneLimits.onlyOnTheMac, "must refuse \(req.id)")
+            await Task.yield()
             XCTAssertEqual(badChat.pendingPermission?.id, req.id, "must not downgrade \(req.id) to allow_once")
+            XCTAssertTrue(badClient.recorded.isEmpty, "must not answer harness for \(req.id)")
             XCTAssertEqual(ProjectCoordinator.allowedKinds(in: project.id), [], "must not save a rule for \(req.id)")
         }
 
+        // Stale request ID returns notWaiting without touching pendingPermission or harness.
+        let (staleChat, staleClient) = await makeRunningChat()
+        staleChat.handle(.permissionRequest(readReq))
+        XCTAssertEqual(RemoteHostActions.answerAlwaysInProject(requestID: "stale-id", in: staleChat, isPhone: true), RemoteHostActions.notWaiting)
+        XCTAssertEqual(staleChat.pendingPermission?.id, "r-ok")
+        XCTAssertTrue(staleClient.recorded.isEmpty)
+
         // Non-project chat must also refuse.
-        let (plainChat, _) = await makeRunningChat(inProject: false)
+        let (plainChat, plainClient) = await makeRunningChat(inProject: false)
         var plainRead = readReq
         plainRead.id = "bad-plain"
         plainChat.handle(.permissionRequest(plainRead))
         XCTAssertEqual(plainChat.pendingPermission?.id, "bad-plain")
         XCTAssertEqual(RemoteHostActions.answerAlwaysInProject(requestID: "bad-plain", in: plainChat, isPhone: true), RemotePhoneLimits.onlyOnTheMac)
         XCTAssertEqual(plainChat.pendingPermission?.id, "bad-plain")
+        XCTAssertTrue(plainClient.recorded.isEmpty)
     }
 }
