@@ -517,7 +517,8 @@ final class ArtifactToolsUnitTests: AereUnitTestCase {
 
         let upgraded = try await AereStore.open(at: file).0
         defer { upgraded.close() }
-        let rows = try XCTUnwrap(await upgraded.artifacts())
+        let rawRows = await upgraded.artifacts()
+        let rows = try XCTUnwrap(rawRows)
         let row = try XCTUnwrap(rows.first { $0.id == artID })
         XCTAssertEqual(row.title, "Legacy")
         XCTAssertNil(row.basedOnArtifactID)
