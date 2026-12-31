@@ -36,7 +36,8 @@ enum RemoteHostOptions {
             }
             var choices = option.grouped.prefix(RemoteOption.maxChoices).map { choice in
                 RemoteOption.Choice(value: choice.value, name: choice.name, line: choice.description.map { AgentAttentionCaption.singleLine($0, limit: 160) }, group: choice.group,
-                                    onlyThere: kind != "mode" || AgentPanePermissionDefault.mayBePickedFromAfar(choice, usual: usual) ? nil : true, pay: choice.pay)
+                                    onlyThere: kind != "mode" || AgentPanePermissionDefault.mayBePickedFromAfar(choice, usual: usual) ? nil : true, pay: choice.pay,
+                                    supportedEfforts: choice.supportedEfforts, defaultEffort: choice.defaultEffort)
             }
             // What it is on is never the one that was left out.
             if !choices.contains(where: { $0.value == option.currentValue }) {

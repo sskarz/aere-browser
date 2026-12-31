@@ -16,6 +16,10 @@ extension BrowserWindowController {
             guard let self, let project = self.openProject, !project.isArchived else { return }
             self.popUpProjectMenu(self.projectModelMenu(role, for: project), from: view)
         }
+        context.onPressModelEffort = { [weak self] role, view in
+            guard let self, let project = self.openProject, !project.isArchived else { return }
+            self.popUpProjectMenu(self.projectEffortMenu(role, for: project), from: view)
+        }
         context.onResetModels = { [weak self] in
             guard let self, let project = self.openProject, !project.isArchived else { return }
             ProjectModels.clearCustomModels(in: project.id)
@@ -60,6 +64,21 @@ extension BrowserWindowController {
         ProjectModelMenus.addGroupedModels(of: kind, role: role, prefix: prefix, pick: pick, isUsed: isUsed, to: menu) { [weak self] value in
             self?.pickProjectModel(value, for: role, kind, in: project)
         }
+    }
+
+    func projectEffortMenu(_ role: ProjectModelRole, for project: AereProject) -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        guard let kind = ProjectModels.agent(for: role, of: project),
+              let modelValue = ProjectModels.effectiveModelValue(for: role, kind, in: project.id),
+              let effortOpt = AgentPaneOptionsMemory.effortOption(for: kind, model: modelValue) else { return menu }
+        let prefix = "aere.context.models.\(role.rawValue).effort.\(kind.rawValue)"
+        let pick = ProjectModels.pickedEffort(role, kind, model: modelValue, in: project.id)
+        ProjectModelMenus.addEffortChoices(for: effortOpt, prefix: prefix, pick: pick, to: menu) { [weak self] value in
+            ProjectModels.useEffort(value, for: role, kind, model: modelValue, in: project.id)
+            self?.refreshProjectDesk()
+        }
+        return menu
     }
 
     func pickProjectModel(_ value: String?, for role: ProjectModelRole, _ kind: AgentPaneAgentKind, in project: UUID) {

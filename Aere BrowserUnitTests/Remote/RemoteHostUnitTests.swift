@@ -325,8 +325,37 @@ final class RemoteHostUnitTests: XCTestCase {
 
         let projectOld = try JSONDecoder().decode(RemoteProjectSettings.self, from: Data(#"{"instructions":"","most":4000,"models":[]}"#.utf8))
         XCTAssertNil(projectOld.usesCustomModels)
-        let projectNew = RemoteProjectSettings(instructions: "", most: 4000, models: [], usesCustomModels: true)
-        XCTAssertEqual(try JSONDecoder().decode(RemoteProjectSettings.self, from: JSONEncoder().encode(projectNew)).usesCustomModels, true)
+        XCTAssertNil(projectOld.modelEfforts)
+        let effortOpt = RemoteOption(id: "coordinator.codex", name: "Reasoning", kind: "thought_level", value: "high", choices: [
+            .init(value: "", name: "Default"),
+            .init(value: "high", name: "High"),
+        ], line: "gpt-b")
+        let projectNew = RemoteProjectSettings(instructions: "", most: 4000, models: [], usesCustomModels: true,
+                                               modelEfforts: ["coordinator.codex": effortOpt])
+        let decodedProject = try JSONDecoder().decode(RemoteProjectSettings.self, from: JSONEncoder().encode(projectNew))
+        XCTAssertEqual(decodedProject.usesCustomModels, true)
+        XCTAssertEqual(decodedProject.modelEfforts?["coordinator.codex"]?.value, "high")
+
+        // Effort default change round-trips and updates optimistically per (role, agent, model).
+        let withEffort = updated.with(.defaultEffort(role: "coordinator", agent: "codex", model: "gpt-b", value: "high"))
+        XCTAssertEqual(withEffort.projectDefaults?.effort(for: "coordinator", agent: "codex", model: "gpt-b"), "high")
+        XCTAssertNil(withEffort.projectDefaults?.effort(for: "coordinator", agent: "codex", model: "gpt-a"))
+        XCTAssertTrue(RemoteSettingChange.defaultEffort(role: "coordinator", agent: "codex", model: "gpt-b", value: "low")
+            .isAbout(.defaultEffort(role: "coordinator", agent: "codex", model: "gpt-b", value: "high")))
+        XCTAssertFalse(RemoteSettingChange.defaultEffort(role: "coordinator", agent: "codex", model: "gpt-b", value: "low")
+            .isAbout(.defaultEffort(role: "coordinator", agent: "codex", model: "gpt-a", value: "low")))
+        let clearedEffort = withEffort.with(.defaultEffort(role: "coordinator", agent: "codex", model: "gpt-b", value: nil))
+        XCTAssertNil(clearedEffort.projectDefaults?.effort(for: "coordinator", agent: "codex", model: "gpt-b"))
+
+        // RemoteHostOptions forwards per-model supportedEfforts and defaultEffort verbatim.
+        let modelWithEfforts = AgentChatConfigOption(id: "model", name: "Model", category: "model", currentValue: "gpt-a", choices: [
+            .init(value: "gpt-a", name: "GPT A", supportedEfforts: [.init(value: "low", name: "Low")], defaultEffort: "low"),
+            .init(value: "gpt-plain", name: "GPT Plain", supportedEfforts: []),
+        ])
+        let wiredModel = try XCTUnwrap(RemoteHostOptions.wire([modelWithEfforts], of: .codex).first)
+        XCTAssertEqual(wiredModel.choices[0].supportedEfforts?.map(\.value), ["low"])
+        XCTAssertEqual(wiredModel.choices[0].defaultEffort, "low")
+        XCTAssertEqual(wiredModel.choices[1].supportedEfforts, [])
     }
 
     /// The ends of a real connection of this process, as the check reads them from `sshd`.

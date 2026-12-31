@@ -21,6 +21,7 @@ struct AgentSettingsScreen: View {
     @State private var warning: FreeMode?
     @State private var keyAsk: KeyAsk?
     @State private var rolePicker: RoleModelAsk?
+    @State private var effortPicker: RoleEffortAsk?
 
     var body: some View {
         let agent = link.shownSettings?.agent(kind), options = agent?.options ?? [], name = agent?.name ?? app.name(of: .agent(mac: link.id, kind))
@@ -41,8 +42,14 @@ struct AgentSettingsScreen: View {
             if signsIn { SignInCard(link: link, agent: kind).transition(.opacity) }
             if let defaults, let modelOption, !modelOption.offered.isEmpty {
                 SettingsGroup(title: "Project defaults") {
-                    roleRow(role: "coordinator", title: "Coordinator", agentName: name, modelOption: modelOption, defaults: defaults)
-                    roleRow(role: "thread", title: "Threads", agentName: name, modelOption: modelOption, defaults: defaults)
+                    roleRow(role: "coordinator", title: "Coordinator", agentName: name, modelOption: modelOption, allOptions: options, defaults: defaults)
+                    if let effort = effortRowModel(role: "coordinator", title: "Coordinator", agentName: name, modelOption: modelOption, allOptions: options, defaults: defaults) {
+                        effortRow(effort)
+                    }
+                    roleRow(role: "thread", title: "Threads", agentName: name, modelOption: modelOption, allOptions: options, defaults: defaults)
+                    if let effort = effortRowModel(role: "thread", title: "Threads", agentName: name, modelOption: modelOption, allOptions: options, defaults: defaults) {
+                        effortRow(effort)
+                    }
                 }
                 .disabled(!link.isOn)
                 .transition(.opacity)
@@ -81,6 +88,17 @@ struct AgentSettingsScreen: View {
             .fontDesign(.rounded)
             .tint(.ink)
         }
+        .sheet(item: $effortPicker) { ask in
+            EffortPickerSheet(
+                title: "\(ask.agentName) \u{00B7} \(ask.roleTitle) \(ask.name)",
+                choices: ask.choices,
+                selected: ask.selected
+            ) { chosen in
+                setDefaultEffort(chosen, role: ask.role, model: ask.model)
+            }
+            .fontDesign(.rounded)
+            .tint(.ink)
+        }
         .tells($problem)
     }
 
@@ -95,7 +113,18 @@ struct AgentSettingsScreen: View {
         var id: String { role }
     }
 
-    private func roleRow(role: String, title: String, agentName: String, modelOption: RemoteOption, defaults: RemoteAgentSettings.ProjectDefaults) -> some View {
+    private struct RoleEffortAsk: Identifiable {
+        let role: String
+        let roleTitle: String
+        let agentName: String
+        let model: String
+        let name: String
+        let choices: [AgentModelEffort]
+        let selected: String?
+        var id: String { "\(role).\(model)" }
+    }
+
+    private func roleRow(role: String, title: String, agentName: String, modelOption: RemoteOption, allOptions: [RemoteOption], defaults: RemoteAgentSettings.ProjectDefaults) -> some View {
         let picked = defaults.model(for: role, agent: kind)
         let choice = picked.flatMap { value in modelOption.offered.first { $0.value == value } }
         let label = choice.map { RemoteOption.short($0.name) } ?? "Automatic"
@@ -108,9 +137,36 @@ struct AgentSettingsScreen: View {
         .buttonStyle(.pressRow)
     }
 
+    private func effortRowModel(role: String, title: String, agentName: String, modelOption: RemoteOption, allOptions: [RemoteOption], defaults: RemoteAgentSettings.ProjectDefaults) -> RoleEffortAsk? {
+        let activeModel = defaults.model(for: role, agent: kind) ?? modelOption.value
+        guard let live = liveEffort(for: activeModel, in: modelOption, allOptions: allOptions) else { return nil }
+        let saved = defaults.effort(for: role, agent: kind, model: activeModel)
+            .flatMap { val in live.choices.contains { $0.value == val } ? val : nil }
+        return RoleEffortAsk(role: role, roleTitle: title, agentName: agentName, model: activeModel,
+                             name: live.name, choices: live.choices, selected: saved)
+    }
+
+    private func effortRow(_ ask: RoleEffortAsk) -> some View {
+        let valueLabel = ask.selected.flatMap { val in ask.choices.first { $0.value == val }?.name } ?? "Default"
+        return Button {
+            effortPicker = ask
+        } label: {
+            ModelSummaryLine(title: "\(ask.roleTitle) \(ask.name)", value: valueLabel)
+        }
+        .buttonStyle(.pressRow)
+    }
+
     private func setDefaultModel(_ value: String?, role: String) {
         Task {
             if let why = await link.change(.defaultModel(role: role, agent: kind, value: value)) {
+                problem = why
+            }
+        }
+    }
+
+    private func setDefaultEffort(_ value: String?, role: String, model: String) {
+        Task {
+            if let why = await link.change(.defaultEffort(role: role, agent: kind, model: model, value: value)) {
                 problem = why
             }
         }
@@ -186,6 +242,54 @@ struct AgentSettingsScreen: View {
 
     private func add(_ words: String, _ ask: KeyAsk) -> some View {
         Button { keyAsk = ask } label: { SettingsLine(name: words, leads: false) { PenMark(.plus, side: 20) } }.buttonStyle(.pressRow).disabled(!link.isOn)
+    }
+}
+
+/// Resolves live effort choices advertised by the harness for `modelValue` (never hardcoded).
+/// Returns `nil` when the model explicitly advertises no effort options (`[]`) or none exist.
+func liveEffort(for modelValue: String?, in modelOption: RemoteOption, allOptions: [RemoteOption]) -> (name: String, choices: [AgentModelEffort])? {
+    let effortOption = allOptions.first(where: \.isEffort)
+    let resolved = modelValue ?? modelOption.value
+    if let choice = modelOption.choices.first(where: { $0.value == resolved }),
+       let supported = choice.supportedEfforts {
+        guard !supported.isEmpty else { return nil }
+        return (effortOption?.name ?? "Reasoning", supported)
+    }
+    guard let effortOption, !effortOption.offered.isEmpty else { return nil }
+    return (effortOption.name, effortOption.offered.map { AgentModelEffort(value: $0.value, name: $0.name, description: $0.line) })
+}
+
+/// Bottom-sheet picker displaying `"Default"` + the harness's exact live effort labels (never hardcoded).
+struct EffortPickerSheet: View {
+    let title: String
+    let choices: [AgentModelEffort]
+    let selected: String?
+    let onPick: (String?) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                SettingsGroup {
+                    SettingsChoice(name: "Default", isPicked: selected == nil) { EmptyView() } action: {
+                        onPick(nil)
+                        dismiss()
+                    }
+                    ForEach(choices) { choice in
+                        SettingsChoice(name: choice.name, line: choice.description, isPicked: choice.value == selected) { EmptyView() } action: {
+                            onPick(choice.value)
+                            dismiss()
+                        }
+                    }
+                }
+                .padding(18)
+            }
+            .onPaper()
+            .navigationTitle(title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        }
+        .presentationDetents([.medium])
     }
 }
 

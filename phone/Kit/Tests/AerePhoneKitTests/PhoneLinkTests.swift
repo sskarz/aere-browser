@@ -1109,14 +1109,16 @@ final class PhoneLinkTests: XCTestCase {
         mac[\.isMute] = true
         let changeAgent = Task { await link.change(.defaultAgent(role: "coordinator", agent: "opencode")) }
         let changeModel = Task { await link.change(.defaultModel(role: "thread", agent: "opencode", value: "opencode-go/deepseek-v4.1-flash")) }
+        let changeEffort = Task { await link.change(.defaultEffort(role: "coordinator", agent: "opencode", model: "opencode-go/deepseek-v4.1-flash", value: "high")) }
         await wait("optimistic") {
             link.shownSettings?.projectDefaults?.coordinatorAgent == "opencode"
                 && link.shownSettings?.projectDefaults?.model(for: "thread", agent: "opencode") == "opencode-go/deepseek-v4.1-flash"
+                && link.shownSettings?.projectDefaults?.effort(for: "coordinator", agent: "opencode", model: "opencode-go/deepseek-v4.1-flash") == "high"
         }
         mac[\.isMute] = false
         for ask in mac.requests { if case .changeSetting(let id, _) = ask { mac.send(.done(id: id, problem: nil)) } }
-        let results = await [changeAgent.value, changeModel.value]
-        XCTAssertEqual(results, [nil, nil])
+        let results = await [changeAgent.value, changeModel.value, changeEffort.value]
+        XCTAssertEqual(results, [nil, nil, nil])
 
         let option = RemoteOption(id: "model", name: "Model", kind: "model", value: "opencode/pickle", choices: [
             .init(value: "anthropic/opus", name: "Opus", group: "Anthropic"),

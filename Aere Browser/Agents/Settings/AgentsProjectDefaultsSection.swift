@@ -28,6 +28,31 @@ enum ProjectModelMenus {
         return isGo ? "Go · \(name)" : name
     }
 
+    /// Display title for an effort pop-up button using the harness's exact live choice label (or `"Default"`).
+    static func effortButtonTitle(for option: AgentChatConfigOption, pick: String?) -> String {
+        guard let pick, let match = option.choices.first(where: { $0.value == pick }) else { return "Default" }
+        return match.name
+    }
+
+    /// Populates `menu` with `"Default"` and the harness's exact live effort choices (never hardcoded).
+    static func addEffortChoices(
+        for option: AgentChatConfigOption,
+        prefix: String,
+        pick: String?,
+        to menu: NSMenu,
+        onPick: @escaping (String?) -> Void
+    ) {
+        let validPick = pick.flatMap { value in option.choices.contains { $0.value == value } ? value : nil }
+        let defaultItem = menu.addAction("Default", "\(prefix).default") { onPick(nil) }
+        defaultItem.state = validPick == nil ? .on : .off
+        menu.addItem(.separator())
+        for choice in option.choices {
+            let item = menu.addAction(choice.name, "\(prefix).\(choice.value)") { onPick(choice.value) }
+            item.subtitle = choice.description
+            item.state = validPick == choice.value ? .on : .off
+        }
+    }
+
     /// Populates `menu` with the default option (`Automatic` or `Same as Other <Agent> Chats`) followed by
     /// provider-grouped sections (`OpenCode Go` above `Free`, then remaining groups).
     /// Item identifiers stay `<prefix>.automatic` and `<prefix>.<originalIndex>` so existing E2E hooks remain stable.
@@ -81,13 +106,14 @@ enum ProjectModelMenus {
 }
 
 /// **`Projects`** section in Settings ▸ AI Agents (`a2` Option A):
-///   - `Coordinator`: default harness + default model
-///   - `Threads`: default harness + default model
+///   - `Coordinator`: default harness + default model (+ live effort picker when supported)
+///   - `Threads`: default harness + default model (+ live effort picker when supported)
 final class AgentsProjectDefaultsSection: AgentsRowsSection {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     private(set) var agentPickers: [ProjectModelRole: ScribbleMenuButton] = [:]
     private(set) var modelPickers: [ProjectModelRole: ScribbleMenuButton] = [:]
+    private(set) var effortPickers: [ProjectModelRole: ScribbleMenuButton] = [:]
 
     init() {
         super.init(title: "Projects", identifier: "aere.settings.agents.projectDefaults")
@@ -97,10 +123,14 @@ final class AgentsProjectDefaultsSection: AgentsRowsSection {
             agentPicker.menuProvider = { [weak self] in self?.agentMenu(for: role) ?? NSMenu() }
             let modelPicker = ScribbleMenuButton.popUp(identifier: "\(base).model", title: "Automatic", label: "\(role.title) default model")
             modelPicker.menuProvider = { [weak self] in self?.modelMenu(for: role) ?? NSMenu() }
+            let effortPicker = ScribbleMenuButton.popUp(identifier: "\(base).effort", title: "Default", label: "\(role.title) default effort")
+            effortPicker.menuProvider = { [weak self] in self?.effortMenu(for: role) ?? NSMenu() }
+            effortPicker.isHidden = true
             agentPickers[role] = agentPicker
             modelPickers[role] = modelPicker
-            let row = SettingsRowView(rowID: base, label: role.title, controls: [agentPicker, modelPicker])
-            row.otherWords = "project pairing default harness model coordinator threads"
+            effortPickers[role] = effortPicker
+            let row = SettingsRowView(rowID: base, label: role.title, controls: [agentPicker, modelPicker, effortPicker])
+            row.otherWords = "project pairing default harness model effort thinking reasoning coordinator threads"
             return row
         })
         refresh()
@@ -123,6 +153,16 @@ final class AgentsProjectDefaultsSection: AgentsRowsSection {
             let pick = ProjectModels.defaultPicked(role, kind)
             modelPickers[role]?.title = ProjectModelMenus.buttonTitle(for: kind, role: role, pick: pick)
             modelPickers[role]?.button.isEnabled = enabled
+            if let modelValue = ProjectModels.effectiveModelValue(for: role, kind),
+               let effortOpt = AgentPaneOptionsMemory.effortOption(for: kind, model: modelValue) {
+                let effortPick = ProjectModels.defaultValidEffort(for: role, kind, model: modelValue, from: effortOpt)
+                effortPickers[role]?.isHidden = false
+                effortPickers[role]?.title = ProjectModelMenus.effortButtonTitle(for: effortOpt, pick: effortPick)
+                effortPickers[role]?.button.setAccessibilityLabel("\(role.title) \(effortOpt.name)")
+                effortPickers[role]?.button.isEnabled = enabled
+            } else {
+                effortPickers[role]?.isHidden = true
+            }
         }
         relayout()
     }
@@ -168,10 +208,29 @@ final class AgentsProjectDefaultsSection: AgentsRowsSection {
         }
         return menu
     }
+
+    private func effortMenu(for role: ProjectModelRole) -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        let kind = resolvedAgent(for: role)
+        guard let modelValue = ProjectModels.effectiveModelValue(for: role, kind),
+              let effortOpt = AgentPaneOptionsMemory.effortOption(for: kind, model: modelValue) else { return menu }
+        let pick = ProjectModels.defaultEffort(role, kind, model: modelValue)
+        ProjectModelMenus.addEffortChoices(
+            for: effortOpt,
+            prefix: "aere.settings.agents.default.\(role.rawValue).effort.\(kind.rawValue)",
+            pick: pick,
+            to: menu
+        ) { [weak self] value in
+            ProjectModels.setDefaultEffort(value, for: role, kind, model: modelValue)
+            self?.refresh()
+        }
+        return menu
+    }
 }
 
-/// Compact per-harness **`Coordinator`** / **`Threads`** default model pickers embedded inside each agent row
-/// of Settings ▸ AI Agents (`a2` Option A).
+/// Compact per-harness **`Coordinator`** / **`Threads`** default model (+ live effort) pickers embedded inside each
+/// agent row of Settings ▸ AI Agents (`a2` Option A). Effort pickers hide cleanly when unsupported.
 final class AgentRoleModelsAccessoryView: FlippedDrawnView {
     let kind: AgentPaneAgentKind
     private let labels: [ProjectModelRole: NSTextField] = [
@@ -179,17 +238,22 @@ final class AgentRoleModelsAccessoryView: FlippedDrawnView {
         .thread: ScribbleLabels.body("Threads", size: 11, swatch: .settingsInkSecondary, weight: .semibold),
     ]
     let pickers: [ProjectModelRole: ScribbleMenuButton]
+    let effortPickers: [ProjectModelRole: ScribbleMenuButton]
 
     init(kind: AgentPaneAgentKind) {
         self.kind = kind
         let name = AereAgent(kind: kind).displayName
-        var made: [ProjectModelRole: ScribbleMenuButton] = [:]
+        var madeModels: [ProjectModelRole: ScribbleMenuButton] = [:]
+        var madeEfforts: [ProjectModelRole: ScribbleMenuButton] = [:]
         for role in ProjectModelRole.allCases {
             let id = "aere.settings.agents.models.\(kind.rawValue).\(role.rawValue)"
-            let button = ScribbleMenuButton.popUp(identifier: id, title: "Automatic", label: "\(name) \(role.title) default model")
-            made[role] = button
+            madeModels[role] = ScribbleMenuButton.popUp(identifier: id, title: "Automatic", label: "\(name) \(role.title) default model")
+            let effortButton = ScribbleMenuButton.popUp(identifier: "\(id).effort", title: "Default", label: "\(name) \(role.title) effort")
+            effortButton.isHidden = true
+            madeEfforts[role] = effortButton
         }
-        pickers = made
+        pickers = madeModels
+        effortPickers = madeEfforts
         super.init(frame: .zero)
         ScribbleLabels.identify(self, "aere.settings.agents.models.\(kind.rawValue)", label: "\(name) default models")
         setAccessibilityElement(false)
@@ -198,6 +262,10 @@ final class AgentRoleModelsAccessoryView: FlippedDrawnView {
             if let picker = pickers[role] {
                 picker.menuProvider = { [weak self] in self?.menu(for: role) ?? NSMenu() }
                 addSubview(picker)
+            }
+            if let effortPicker = effortPickers[role] {
+                effortPicker.menuProvider = { [weak self] in self?.effortMenu(for: role) ?? NSMenu() }
+                addSubview(effortPicker)
             }
         }
         refresh()
@@ -211,6 +279,16 @@ final class AgentRoleModelsAccessoryView: FlippedDrawnView {
             let pick = ProjectModels.defaultPicked(role, kind)
             pickers[role]?.title = ProjectModelMenus.buttonTitle(for: kind, role: role, pick: pick)
             pickers[role]?.button.isEnabled = enabled && (hasOptions || pick != nil)
+            if let modelValue = ProjectModels.effectiveModelValue(for: role, kind),
+               let effortOpt = AgentPaneOptionsMemory.effortOption(for: kind, model: modelValue) {
+                let effortPick = ProjectModels.defaultValidEffort(for: role, kind, model: modelValue, from: effortOpt)
+                effortPickers[role]?.isHidden = false
+                effortPickers[role]?.title = ProjectModelMenus.effortButtonTitle(for: effortOpt, pick: effortPick)
+                effortPickers[role]?.button.setAccessibilityLabel("\(AereAgent(kind: kind).displayName) \(role.title) \(effortOpt.name)")
+                effortPickers[role]?.button.isEnabled = enabled
+            } else {
+                effortPickers[role]?.isHidden = true
+            }
         }
         needsLayout = true
     }
@@ -233,6 +311,25 @@ final class AgentRoleModelsAccessoryView: FlippedDrawnView {
         return menu
     }
 
+    private func effortMenu(for role: ProjectModelRole) -> NSMenu {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        guard let modelValue = ProjectModels.effectiveModelValue(for: role, kind),
+              let effortOpt = AgentPaneOptionsMemory.effortOption(for: kind, model: modelValue) else { return menu }
+        let pick = ProjectModels.defaultEffort(role, kind, model: modelValue)
+        ProjectModelMenus.addEffortChoices(
+            for: effortOpt,
+            prefix: "aere.settings.agents.models.\(kind.rawValue).\(role.rawValue).effort",
+            pick: pick,
+            to: menu
+        ) { [weak self] value in
+            guard let self else { return }
+            ProjectModels.setDefaultEffort(value, for: role, self.kind, model: modelValue)
+            self.refresh(enabled: AereSettings.shared.agentsEnabled)
+        }
+        return menu
+    }
+
     static let height: CGFloat = 46
 
     func height(forWidth width: CGFloat) -> CGFloat { Self.height }
@@ -240,11 +337,19 @@ final class AgentRoleModelsAccessoryView: FlippedDrawnView {
     override func layout() {
         super.layout()
         let gap: CGFloat = 10
+        let pairGap: CGFloat = 6
         let colWidth = max(60, (bounds.width - gap) / 2)
         for (index, role) in ProjectModelRole.allCases.enumerated() {
             let x = CGFloat(index) * (colWidth + gap)
             labels[role]?.frame = NSRect(x: x + 2, y: 0, width: colWidth - 4, height: 15)
-            pickers[role]?.frame = NSRect(x: x, y: 17, width: colWidth, height: 26)
+            if let effort = effortPickers[role], !effort.isHidden {
+                let effortWidth = min(max(72, ceil(effort.intrinsicContentSize.width)), max(72, colWidth * 0.42))
+                let modelWidth = max(40, colWidth - effortWidth - pairGap)
+                pickers[role]?.frame = NSRect(x: x, y: 17, width: modelWidth, height: 26)
+                effort.frame = NSRect(x: x + modelWidth + pairGap, y: 17, width: effortWidth, height: 26)
+            } else {
+                pickers[role]?.frame = NSRect(x: x, y: 17, width: colWidth, height: 26)
+            }
         }
     }
 }

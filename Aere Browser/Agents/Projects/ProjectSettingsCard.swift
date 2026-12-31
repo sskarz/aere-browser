@@ -237,6 +237,7 @@ final class ProjectSettingsCard: ProjectPanelCard {
         onSubmit = { [weak self] in self?.commitName() }
         instructions.save = { [weak self] text, before in self?.actions.onSaveInstructions?(text, before) }
         modelsView.onPress = { [weak self] role, view in self?.actions.onPressModel?(role, view) }
+        modelsView.onPressEffort = { [weak self] role, view in self?.actions.onPressModelEffort?(role, view) }
         modelsView.onResetToDefaults = { [weak self] in self?.actions.onResetModels?() }
         agentItems.onOpen = { [weak self] in self?.actions.onLookAtAgents?() }
         agentItems.onSwitch = { [weak self] item, isOn in

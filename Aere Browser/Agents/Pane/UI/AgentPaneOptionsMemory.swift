@@ -18,12 +18,20 @@ enum AgentPaneOptionsMemory {
     static let didChange = Notification.Name("aere.agentPane.optionsMemory.didChange")
 
     static func key(_ kind: AgentPaneAgentKind) -> String { "aere.agentPane.lastOptions.\(kind.rawValue)" }
+    static func modelEffortsKey(_ kind: AgentPaneAgentKind) -> String { "aere.agentPane.modelEfforts.\(kind.rawValue)" }
 
     /// A bound on what is kept per agent (an agent listing hundreds of models still fits; anything past it isn't kept).
     static let maxBytes = 64 * 1024
 
     private struct Stored: Codable {
-        struct Choice: Codable { var value: String; var name: String; var description: String?; var group: String? }
+        struct Choice: Codable {
+            var value: String
+            var name: String
+            var description: String?
+            var group: String?
+            var supportedEfforts: [AgentModelEffort]?
+            var defaultEffort: String?
+        }
         var id: String
         var name: String
         var category: String?
@@ -31,6 +39,37 @@ enum AgentPaneOptionsMemory {
         var currentValue: String
         var choices: [Choice]
         var isBoolean: Bool
+
+        init(_ option: AgentChatConfigOption) {
+            id = option.id
+            name = option.name
+            category = option.category
+            description = option.description
+            currentValue = option.currentValue
+            choices = option.choices.map {
+                .init(value: $0.value, name: $0.name, description: $0.description, group: $0.group,
+                      supportedEfforts: $0.supportedEfforts, defaultEffort: $0.defaultEffort)
+            }
+            isBoolean = option.isBoolean
+        }
+
+        var option: AgentChatConfigOption {
+            AgentChatConfigOption(
+                id: id, name: name, category: category, description: description,
+                currentValue: currentValue,
+                choices: choices.map {
+                    .init(value: $0.value, name: $0.name, description: $0.description, group: $0.group,
+                          supportedEfforts: $0.supportedEfforts, defaultEffort: $0.defaultEffort)
+                },
+                isBoolean: isBoolean
+            )
+        }
+    }
+
+    /// Cached per-model effort entry for ACP harnesses that advertise different effort options depending on the active model.
+    /// `option == nil` explicitly records that the harness advertised NO effort option for that model.
+    private struct StoredModelEffort: Codable {
+        var option: Stored?
     }
 
     /// Keeps `options` as the list `kind` last sent (nothing for an empty list). `asDefaults`: its current values are the
@@ -58,19 +97,75 @@ enum AgentPaneOptionsMemory {
             }
             if mode == nil, let known = AgentPanePermissionDefault.option(in: before) { options.append(known) }
         }
-        let stored = options.map { option in
-            Stored(id: option.id, name: option.name, category: option.category, description: option.description,
-                   currentValue: option.currentValue,
-                   choices: option.choices.map { .init(value: $0.value, name: $0.name, description: $0.description, group: $0.group) },
-                   isBoolean: option.isBoolean)
-        }
+        let stored = options.map(Stored.init)
         guard let data = try? JSONEncoder().encode(stored), data.count <= maxBytes else { return }
         let defaults = AereSettings.shared.defaults
+        var didChangeAny = false
         if defaults.data(forKey: key(kind)) != data {
             defaults.set(data, forKey: key(kind))
             read[kind] = (data, options)
+            didChangeAny = true
+        }
+        // Record per-model effort option (or its explicit absence) for harnesses that update effort options per active model.
+        if let modelOption = options.first(where: \.isModel), !modelOption.currentValue.isEmpty,
+           modelOption.choices.first(where: { $0.value == modelOption.currentValue })?.supportedEfforts == nil {
+            let effort = options.first(where: \.isEffort)
+            if rememberEffort(effort, for: kind, model: modelOption.currentValue) { didChangeAny = true }
+        }
+        if didChangeAny {
             NotificationCenter.default.post(name: didChange, object: kind.rawValue)
         }
+    }
+
+    private static func rememberEffort(_ effort: AgentChatConfigOption?, for kind: AgentPaneAgentKind, model: String) -> Bool {
+        let defaults = AereSettings.shared.defaults
+        var map = (defaults.data(forKey: modelEffortsKey(kind)).flatMap { try? JSONDecoder().decode([String: StoredModelEffort].self, from: $0) }) ?? [:]
+        let next = StoredModelEffort(option: effort.map(Stored.init))
+        let existing = map[model]
+        let existingJSON = existing.flatMap { try? JSONEncoder().encode($0) }
+        let nextJSON = try? JSONEncoder().encode(next)
+        guard existingJSON != nextJSON else { return false }
+        map[model] = next
+        guard let encoded = try? JSONEncoder().encode(map), encoded.count <= maxBytes else { return false }
+        defaults.set(encoded, forKey: modelEffortsKey(kind))
+        return true
+    }
+
+    /// Returns the live effort/thinking option advertised by `kind` for `model`, or `nil` if unsupported.
+    /// Never invents or hardcodes effort choices.
+    static func effortOption(for kind: AgentPaneAgentKind, model: String?) -> AgentChatConfigOption? {
+        let options = last(for: kind)
+        let modelOption = options.first(where: \.isModel)
+        let resolvedModel = (model?.isEmpty == false ? model : nil) ?? modelOption?.currentValue
+        let baseEffort = options.first(where: \.isEffort)
+
+        // 1. Per-model capabilities reported directly on the model choice (e.g. Codex `supportedReasoningEfforts`).
+        if let resolvedModel,
+           let choice = modelOption?.choices.first(where: { $0.value == resolvedModel }),
+           let supported = choice.supportedEfforts {
+            guard !supported.isEmpty else { return nil }
+            let defaultVal = choice.defaultEffort.flatMap { def in supported.contains { $0.value == def } ? def : nil } ?? supported[0].value
+            return AgentChatConfigOption(
+                id: baseEffort?.id ?? CodexAppServerClient.effortOptionID,
+                name: baseEffort?.name ?? "Reasoning",
+                category: baseEffort?.category ?? "thought_level",
+                currentValue: defaultVal,
+                choices: supported.map { .init(value: $0.value, name: $0.name, description: $0.description) }
+            )
+        }
+
+        // 2. Per-model effort option observed from a live ACP session for this exact model.
+        if let resolvedModel,
+           let data = AereSettings.shared.defaults.data(forKey: modelEffortsKey(kind)),
+           let map = try? JSONDecoder().decode([String: StoredModelEffort].self, from: data),
+           let recorded = map[resolvedModel] {
+            guard let option = recorded.option?.option, !option.choices.isEmpty else { return nil }
+            return option
+        }
+
+        // 3. Fallback to the harness's last live advertised effort option (only if it has choices).
+        guard let baseEffort, !baseEffort.choices.isEmpty else { return nil }
+        return baseEffort
     }
 
     /// What paid for each model when a chat last heard it. Kept only while Aere runs: whose turn it is to pay may change meanwhile.
@@ -88,8 +183,9 @@ enum AgentPaneOptionsMemory {
         forgetPay(of: kind)
         read[kind] = nil
         let defaults = AereSettings.shared.defaults
-        let hadData = defaults.data(forKey: key(kind)) != nil
+        let hadData = defaults.data(forKey: key(kind)) != nil || defaults.data(forKey: modelEffortsKey(kind)) != nil
         defaults.removeObject(forKey: key(kind))
+        defaults.removeObject(forKey: modelEffortsKey(kind))
         if hadData { NotificationCenter.default.post(name: didChange, object: kind.rawValue) }
     }
 
@@ -119,7 +215,10 @@ enum AgentPaneOptionsMemory {
     static func clear() {
         pays = [:]
         read = [:]
-        for kind in AgentPaneAgentKind.allCases { AereSettings.shared.defaults.removeObject(forKey: key(kind)) }
+        for kind in AgentPaneAgentKind.allCases {
+            AereSettings.shared.defaults.removeObject(forKey: key(kind))
+            AereSettings.shared.defaults.removeObject(forKey: modelEffortsKey(kind))
+        }
     }
 
     /// The list `kind` last sent, as it was sent.
@@ -128,12 +227,7 @@ enum AgentPaneOptionsMemory {
         guard let data = AereSettings.shared.defaults.data(forKey: key(kind)), data.count <= maxBytes else { return [] }
         if let read = read[kind], read.data == data { return read.options }
         guard let stored = try? JSONDecoder().decode([Stored].self, from: data) else { return [] }
-        let options = stored.map { s in
-            AgentChatConfigOption(id: s.id, name: s.name, category: s.category, description: s.description,
-                                  currentValue: s.currentValue,
-                                  choices: s.choices.map { .init(value: $0.value, name: $0.name, description: $0.description, group: $0.group) },
-                                  isBoolean: s.isBoolean)
-        }
+        let options = stored.map(\.option)
         read[kind] = (data, options)
         return options
     }

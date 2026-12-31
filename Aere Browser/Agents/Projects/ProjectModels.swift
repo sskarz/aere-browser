@@ -41,6 +41,10 @@ enum ProjectModels {
     static let key = "aere.projects.models"
     /// Global per-harness defaults set in Settings ▸ AI Agents (`["coordinator.claude": "opus", "thread.opencode": "opencode-go/deepseek"]`).
     static let defaultModelsKey = "aere.projects.defaultModels"
+    /// Global per-role, per-harness, per-model effort defaults (`["coordinator.codex": ["gpt-6": "high"]]`).
+    static let defaultEffortsKey = "aere.projects.defaultEfforts"
+    /// Per-project per-role, per-harness, per-model effort overrides (`[projectID: ["coordinator.codex": ["gpt-6": "high"]]]`).
+    static let effortsKey = "aere.projects.efforts"
     /// Global default project pairing set in Settings ▸ AI Agents.
     static let defaultCoordinatorAgentKey = "aere.projects.defaults.coordinatorAgent"
     static let defaultThreadAgentKey = "aere.projects.defaults.threadAgent"
@@ -104,20 +108,123 @@ enum ProjectModels {
         RemoteHostOptions.broadcastOptions()
     }
 
-    /// Whether this project stores any custom per-project override (models or threadAgent).
+    /// Whether this project stores any custom per-project override (models, threadAgent, or efforts).
     static func hasCustomModels(in project: UUID) -> Bool {
-        let all = AereSettings.shared.defaults.dictionary(forKey: key)
-        guard let mine = all?[project.uuidString] as? [String: String] else { return false }
-        return !mine.isEmpty
+        let defaults = AereSettings.shared.defaults
+        if let mine = defaults.dictionary(forKey: key)?[project.uuidString] as? [String: String], !mine.isEmpty { return true }
+        if let efforts = defaults.dictionary(forKey: effortsKey)?[project.uuidString] as? [String: [String: String]],
+           efforts.values.contains(where: { !$0.isEmpty }) { return true }
+        return false
     }
 
-    /// Removes all per-project model/agent overrides so the project goes back to using AI Agents defaults.
+    /// Removes all per-project model/agent/effort overrides so the project goes back to using AI Agents defaults.
     static func clearCustomModels(in project: UUID) {
-        guard var all = AereSettings.shared.defaults.dictionary(forKey: key), all[project.uuidString] != nil else { return }
-        all[project.uuidString] = nil
-        AereSettings.shared.defaults.set(all, forKey: key)
+        let defaults = AereSettings.shared.defaults
+        var didChange = false
+        if var all = defaults.dictionary(forKey: key), all[project.uuidString] != nil {
+            all[project.uuidString] = nil
+            defaults.set(all, forKey: key)
+            didChange = true
+        }
+        if var allEfforts = defaults.dictionary(forKey: effortsKey), allEfforts[project.uuidString] != nil {
+            allEfforts[project.uuidString] = nil
+            defaults.set(allEfforts, forKey: effortsKey)
+            didChange = true
+        }
+        guard didChange else { return }
         ProjectSpaces.changed()
         if let chat = ProjectSpaces.coordinator(in: project) { chat.takeProjectModel() }
+    }
+
+    // MARK: Per-model effort defaults (strictly live from harness)
+
+    /// All global per-role, per-harness, per-model effort picks.
+    static func allDefaultEfforts() -> [String: [String: String]] {
+        (AereSettings.shared.defaults.dictionary(forKey: defaultEffortsKey) as? [String: [String: String]]) ?? [:]
+    }
+
+    /// Global AI Agents default effort pick for `(role, kind, model)` (nil: harness/model default).
+    static func defaultEffort(_ role: ProjectModelRole, _ kind: AgentPaneAgentKind, model: String) -> String? {
+        allDefaultEfforts()[slot(role, kind)]?[model]
+    }
+
+    static func setDefaultEffort(_ value: String?, for role: ProjectModelRole, _ kind: AgentPaneAgentKind, model: String) {
+        guard defaultEffort(role, kind, model: model) != value else { return }
+        var all = allDefaultEfforts()
+        var byModel = all[slot(role, kind)] ?? [:]
+        byModel[model] = value
+        all[slot(role, kind)] = byModel.isEmpty ? nil : byModel
+        if all.isEmpty {
+            AereSettings.shared.defaults.removeObject(forKey: defaultEffortsKey)
+        } else {
+            AereSettings.shared.defaults.set(all, forKey: defaultEffortsKey)
+        }
+        defaultsChanged()
+    }
+
+    /// Per-project effort override for `(role, kind, model)` (nil: inherit global default / harness default).
+    static func pickedEffort(_ role: ProjectModelRole, _ kind: AgentPaneAgentKind, model: String, in project: UUID) -> String? {
+        let all = AereSettings.shared.defaults.dictionary(forKey: effortsKey) as? [String: [String: [String: String]]]
+        return all?[project.uuidString]?[slot(role, kind)]?[model]
+    }
+
+    static func pickEffort(_ value: String?, for role: ProjectModelRole, _ kind: AgentPaneAgentKind, model: String, in project: UUID) {
+        guard pickedEffort(role, kind, model: model, in: project) != value else { return }
+        let defaults = AereSettings.shared.defaults
+        var all = (defaults.dictionary(forKey: effortsKey) as? [String: [String: [String: String]]]) ?? [:]
+        var mine = all[project.uuidString] ?? [:]
+        var byModel = mine[slot(role, kind)] ?? [:]
+        byModel[model] = value
+        mine[slot(role, kind)] = byModel.isEmpty ? nil : byModel
+        all[project.uuidString] = mine.isEmpty ? nil : mine
+        if all.isEmpty {
+            defaults.removeObject(forKey: effortsKey)
+        } else {
+            defaults.set(all, forKey: effortsKey)
+        }
+        ProjectSpaces.changed()
+    }
+
+    /// Sets the project's effort override and notifies a live coordinator of `kind` to apply it immediately.
+    static func useEffort(_ value: String?, for role: ProjectModelRole, _ kind: AgentPaneAgentKind, model: String, in project: UUID) {
+        pickEffort(value, for: role, kind, model: model, in: project)
+        guard role == .coordinator, let chat = ProjectSpaces.coordinator(in: project), chat.choice.kind == kind else { return }
+        chat.takeProjectModel()
+    }
+
+    /// Effective model value for `(role, kind)` (using `project` if provided), or nil if unknown.
+    static func effectiveModelValue(for role: ProjectModelRole, _ kind: AgentPaneAgentKind, in project: UUID? = nil) -> String? {
+        guard let option = AgentPaneOptionsMemory.last(for: kind).first(where: \.isModel) else {
+            return project.flatMap { picked(role, kind, in: $0) } ?? defaultPicked(role, kind)
+        }
+        if let project {
+            return model(for: role, kind, in: project, from: option) ?? option.currentValue
+        }
+        return defaultModel(for: role, kind, from: option) ?? option.currentValue
+    }
+
+    /// Live effort option advertised by `kind` for the effective model of `role`, or `nil` when unsupported.
+    static func effortOption(for role: ProjectModelRole, _ kind: AgentPaneAgentKind, in project: UUID? = nil) -> AgentChatConfigOption? {
+        AgentPaneOptionsMemory.effortOption(for: kind, model: effectiveModelValue(for: role, kind, in: project))
+    }
+
+    /// Effective effort value to apply for `(role, kind, model)` against a live `effortOption`.
+    /// Returns `nil` when no effort is picked or the saved value is no longer offered by the model.
+    static func effort(for role: ProjectModelRole, _ kind: AgentPaneAgentKind, model: String, in project: UUID,
+                       from effortOption: AgentChatConfigOption) -> String? {
+        if let custom = pickedEffort(role, kind, model: model, in: project),
+           AgentPaneOptionsMemory.isValid(custom, for: effortOption) { return custom }
+        if let global = defaultEffort(role, kind, model: model),
+           AgentPaneOptionsMemory.isValid(global, for: effortOption) { return global }
+        return nil
+    }
+
+    /// Global default effort value to apply against a live `effortOption` (nil if unset or unsupported).
+    static func defaultValidEffort(for role: ProjectModelRole, _ kind: AgentPaneAgentKind, model: String,
+                                   from effortOption: AgentChatConfigOption) -> String? {
+        guard let global = defaultEffort(role, kind, model: model),
+              AgentPaneOptionsMemory.isValid(global, for: effortOption) else { return nil }
+        return global
     }
 
     /// The person's per-project pick (nil: inherits global default / Automatic).
@@ -215,6 +322,8 @@ enum ProjectModels {
         let defaults = AereSettings.shared.defaults
         defaults.removeObject(forKey: key)
         defaults.removeObject(forKey: defaultModelsKey)
+        defaults.removeObject(forKey: effortsKey)
+        defaults.removeObject(forKey: defaultEffortsKey)
         defaults.removeObject(forKey: defaultCoordinatorAgentKey)
         defaults.removeObject(forKey: defaultThreadAgentKey)
     }
@@ -265,6 +374,11 @@ enum ProjectModels {
         } else {
             "Automatic: a smaller \(agent) model."
         }
-        return .init(role: role, value: name(of: value, in: option), detail: detail)
+        let effortOpt = AgentPaneOptionsMemory.effortOption(for: kind, model: value)
+        let effortValue = effortOpt.flatMap { effort(for: role, kind, model: value, in: project, from: $0) }
+        let effortTitle = effortOpt.map { opt in
+            effortValue.flatMap { val in opt.choices.first { $0.value == val }?.name } ?? "Default"
+        }
+        return .init(role: role, value: name(of: value, in: option), detail: detail, effortTitle: effortTitle)
     }
 }

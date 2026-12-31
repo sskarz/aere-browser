@@ -705,9 +705,23 @@ public final class PhoneDemo: @unchecked Sendable {
                 }
             }
             done(press)
+        case .project(let press, .modelEffort(let id, let option, _, let value)):
+            setUp(id) { setup in
+                if var effort = setup.modelEfforts?[option], effort.takes(value) {
+                    effort.value = value
+                    setup.modelEfforts?[option] = effort
+                    setup.usesCustomModels = setup.models.contains { !$0.value.isEmpty }
+                        || (setup.modelEfforts?.values.contains { !$0.value.isEmpty } ?? false)
+                }
+            }
+            done(press)
         case .project(let press, .resetModels(let id)):
             setUp(id) { setup in
                 for index in setup.models.indices { setup.models[index].value = "" }
+                if var efforts = setup.modelEfforts {
+                    for key in efforts.keys { efforts[key]?.value = "" }
+                    setup.modelEfforts = efforts
+                }
                 setup.usesCustomModels = false
             }
             done(press)

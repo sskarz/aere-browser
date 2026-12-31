@@ -213,4 +213,33 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 8) { coordinator.phase == .ready && self.model(coordinator) == "sonnet" }
         XCTAssertEqual(model(coordinator), "sonnet")
     }
+
+    func testCoordinatorAndThreadsApplyConfiguredPerModelEffortOnLaunch() async throws {
+        addTeardownBlock { MainActor.assumeIsolated { ProjectSpaces.resetForTests() } }
+        let rig = paneRig()
+        rig.launcher.claudeKeepsSessions()
+        rig.launcher.listsOptionsOnLoad = true
+        rig.launcher.optionsByKind[.claude] = Self.models() + [
+            AgentChatConfigOption(id: "thought_level", name: "Thinking", category: "thought_level", currentValue: "medium", choices: [
+                .init(value: "low", name: "Low"),
+                .init(value: "medium", name: "Medium"),
+                .init(value: "high", name: "High"),
+            ]),
+        ]
+        paneUseProjectChatFolder()
+        let (controller, _) = try paneWindow()
+        let space = controller.currentSpace.id
+        paneMakeProject(controller, space, folders: [], name: "Effort site")
+        addTeardownBlock { MainActor.assumeIsolated { paneRemoveProject(controller, space) } }
+        AgentPaneLastAgent.save(.claude)
+        ProjectModels.setDefaultEffort("high", for: .coordinator, .claude, model: "opus")
+        ProjectModels.setDefaultEffort("low", for: .thread, .claude, model: "sonnet")
+        let coordinator = try await paneCoordinator(controller, space)
+        func effort(_ chat: AgentPaneChat) -> String? { chat.configOptions.first(where: \.isEffort)?.currentValue }
+        _ = await waitUntil(timeout: 5) { self.model(coordinator) == "opus" && effort(coordinator) == "high" }
+        XCTAssertEqual(effort(coordinator), "high")
+        let thread = try await startModelsThread(controller, space, "Check effort")
+        _ = await waitUntil(timeout: 5) { self.model(thread) == "sonnet" && effort(thread) == "low" }
+        XCTAssertEqual(effort(thread), "low")
+    }
 }

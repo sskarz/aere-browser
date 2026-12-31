@@ -19,9 +19,20 @@ struct ProjectSettingsScreen: View {
     @State private var isSilent = false
     /// The model whose choices are on screen.
     @State private var opened: String?
+    /// The effort sheet currently open for a role option.
+    @State private var openedEffort: EffortAsk?
     /// True once the user taps "Customize…" on the collapsed 1-row Models state (`a2` Option A).
     @State private var customizesModels = false
     @State private var picksIcon = false
+
+    private struct EffortAsk: Identifiable {
+        let optionID: String
+        let model: String
+        let title: String
+        let choices: [AgentModelEffort]
+        let selected: String?
+        var id: String { "\(optionID).\(model)" }
+    }
     /// How many changes are on their way: what that Mac says meanwhile is from before them.
     @State private var going = 0
     @State private var asksForNewChat = false
@@ -63,6 +74,13 @@ struct ProjectSettingsScreen: View {
             .onChange(of: link.setups[project]) { if going == 0, let new = link.setups[project] { take(new) } }
             .onAppear { link.beginSettings(of: project) }
             .onDisappear { link.endSettings(of: project) }
+            .sheet(item: $openedEffort) { ask in
+                EffortPickerSheet(title: ask.title, choices: ask.choices, selected: ask.selected) { chosen in
+                    pickEffort(chosen ?? "", for: ask.optionID, model: ask.model)
+                }
+                .fontDesign(.rounded)
+                .tint(.ink)
+            }
             .coversPages(removes != nil || asksForNewChat)
             .background {
                 Color.clear.alert("Remove \u{201C}\(app.short(removes?.name ?? ""))\u{201D} from this project?", isPresented: Binding { removes != nil } set: { if !$0 { removes = nil } }, presenting: removes) { folder in
@@ -308,7 +326,14 @@ struct ProjectSettingsScreen: View {
                 .buttonStyle(.word)
             }
             .padding(.bottom, 4)
-            ForEach(settings.models) { model($0) }
+            ForEach(settings.models) { option in
+                model(option)
+                if let effortOpt = settings.modelEfforts?[option.id],
+                   let modelValue = effortOpt.line,
+                   effortOpt.choices.contains(where: { !$0.value.isEmpty }) {
+                    effortRow(option: option, effort: effortOpt, model: modelValue)
+                }
+            }
         }
     }
 
@@ -327,6 +352,35 @@ struct ProjectSettingsScreen: View {
                 }
             }
             if let now = await link.settings(of: project) { self.settings = now }
+        }
+    }
+
+    private func effortRow(option: RemoteOption, effort: RemoteOption, model: String) -> some View {
+        let liveChoices = effort.choices.filter { !$0.value.isEmpty }.map {
+            AgentModelEffort(value: $0.value, name: $0.name, description: $0.line)
+        }
+        let selected = effort.value.isEmpty ? nil : effort.value
+        let label = selected.flatMap { val in liveChoices.first { $0.value == val }?.name } ?? "Default"
+        return Button {
+            Keyboard.putAway()
+            openedEffort = EffortAsk(optionID: option.id, model: model, title: "\(option.name) \(effort.name)",
+                                     choices: liveChoices, selected: selected)
+        } label: {
+            ModelSummaryLine(title: "\(option.name) \(effort.name)", value: label)
+        }
+        .buttonStyle(.pressRow)
+    }
+
+    private func pickEffort(_ value: String, for optionID: String, model: String) {
+        if var effort = settings?.modelEfforts?[optionID] {
+            effort.value = value
+            settings?.modelEfforts?[optionID] = effort
+        }
+        Task {
+            if let problem = await link.pick(effort: value, for: optionID, model: model, in: project) {
+                app.editProblem = problem
+            }
+            if let now = await link.settings(of: project) { settings = now }
         }
     }
 

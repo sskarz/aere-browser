@@ -31,6 +31,7 @@ final class ProjectContextActions {
     var onDeleteInstructions: (() -> Void)?
     // (Project models)
     var onPressModel: ((ProjectModelRole, NSView) -> Void)?
+    var onPressModelEffort: ((ProjectModelRole, NSView) -> Void)?
     var onResetModels: (() -> Void)?
     // (Project marketplace)
     var onOpenMarket: (() -> Void)?

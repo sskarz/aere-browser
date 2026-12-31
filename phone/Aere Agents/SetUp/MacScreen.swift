@@ -177,7 +177,15 @@ struct MacScreen: View {
         let modelOption = kind.flatMap { settings?.agent($0)?.options.first { $0.kind == "model" } }
         let modelPick = kind.flatMap { defaults.model(for: role, agent: $0) }
         let choice = modelPick.flatMap { val in modelOption?.offered.first { $0.value == val } }
-        let display = choice.map { RemoteOption.short($0.name) } ?? agentName
+        let baseName = choice.map { RemoteOption.short($0.name) } ?? agentName
+        let activeModel = modelPick ?? modelOption?.value
+        let effortLabel: String? = {
+            guard let kind, let activeModel, let modelOption,
+                  let saved = defaults.effort(for: role, agent: kind, model: activeModel),
+                  let live = liveEffort(for: activeModel, in: modelOption, allOptions: settings?.agent(kind)?.options ?? []) else { return nil }
+            return live.choices.first { $0.value == saved }?.name
+        }()
+        let display = effortLabel.map { "\(baseName) \u{00B7} \($0)" } ?? baseName
         let isGo = choice.map(RemoteOption.isGoModel) ?? false
         return Button { pairingPicker = PairingAsk(role: role, title: title) } label: {
             ModelSummaryLine(title: title, value: display, isGo: isGo, agentKind: kind)
@@ -193,7 +201,14 @@ struct MacScreen: View {
             guard let choice = pick.flatMap({ val in modelOption?.offered.first { $0.value == val } }) else {
                 return ("Automatic", false)
             }
-            return (RemoteOption.short(choice.name), RemoteOption.isGoModel(choice))
+            let base = RemoteOption.short(choice.name)
+            let effortLabel: String? = {
+                guard let modelOption,
+                      let saved = defaults?.effort(for: role, agent: agent.kind, model: choice.value),
+                      let live = liveEffort(for: choice.value, in: modelOption, allOptions: settings?.agent(agent.kind)?.options ?? []) else { return nil }
+                return live.choices.first { $0.value == saved }?.name
+            }()
+            return (effortLabel.map { "\(base) \u{00B7} \($0)" } ?? base, RemoteOption.isGoModel(choice))
         }
         let coord = label(for: "coordinator")
         let thread = label(for: "thread")

@@ -242,6 +242,9 @@ nonisolated public enum RemoteProjectChange: Codable, Equatable, Sendable {
     case instruct(project: UUID, String, before: String)
     /// (The same) One of the models it uses: a `RemoteOption.id` of `RemoteProjectSettings.models`, and one of its choices.
     case model(project: UUID, option: String, value: String)
+    /// Sets a project's effort override for `option` (a `RemoteOption.id` in `RemoteProjectSettings.models`) on `model`.
+    /// Empty `value` clears the override back to the AI Agents default / harness default.
+    case modelEffort(project: UUID, option: String, model: String, value: String)
     /// Clears all per-project model overrides so the project uses global AI Agents defaults again.
     case resetModels(project: UUID)
     /// (Only where `RemoteProjectSettings.agentsMay` is said, and so for the next) Whether its agents may change it: a `RemoteProjectSettings.AgentsMay`.
@@ -348,14 +351,21 @@ nonisolated public struct RemoteOption: Codable, Equatable, Sendable, Identifiab
         public var onlyThere: Bool?
         /// A model: what pays for it, where that Mac knows.
         public var pay: AgentPay?
+        /// Per-model effort choices advertised live by the harness. Nil: not reported per model; empty: explicitly unsupported.
+        public var supportedEfforts: [AgentModelEffort]?
+        /// Harness-reported default effort value for this model choice (when provided).
+        public var defaultEffort: String?
         public var id: String { value }
-        public init(value: String, name: String, line: String? = nil, group: String? = nil, onlyThere: Bool? = nil, pay: AgentPay? = nil) {
+        public init(value: String, name: String, line: String? = nil, group: String? = nil, onlyThere: Bool? = nil, pay: AgentPay? = nil,
+                    supportedEfforts: [AgentModelEffort]? = nil, defaultEffort: String? = nil) {
             self.value = value
             self.name = name
             self.line = line
             self.group = group
             self.onlyThere = onlyThere
             self.pay = pay
+            self.supportedEfforts = supportedEfforts
+            self.defaultEffort = defaultEffort
         }
     }
     public var id: String
@@ -388,6 +398,10 @@ nonisolated public struct RemoteOption: Codable, Equatable, Sendable, Identifiab
     }
 
     public var choice: Choice? { choices.first { $0.value == value } }
+    public var isEffort: Bool {
+        isBoolean != true && (kind == "thought_level" || kind == "reasoning_effort"
+            || ["thought_level", "reasoning_effort", "effort"].contains(id.lowercased()))
+    }
     public func takes(_ value: String) -> Bool {
         if isBoolean == true { return value == "true" || value == "false" }
         return choices.contains { $0.value == value }

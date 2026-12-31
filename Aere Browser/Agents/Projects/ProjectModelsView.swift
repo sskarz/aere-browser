@@ -21,6 +21,8 @@ final class ProjectModelsView: FlippedView, SettingsRowStack {
         var value: String
         /// "Automatic: Claude Code’s biggest model."
         var detail: String
+        /// Live effort label ("High", "Default"), or nil when the harness/model advertises no effort options.
+        var effortTitle: String? = nil
     }
 
     struct Summary: Equatable {
@@ -32,12 +34,14 @@ final class ProjectModelsView: FlippedView, SettingsRowStack {
     }
 
     var onPress: ((ProjectModelRole, NSView) -> Void)?
+    var onPressEffort: ((ProjectModelRole, NSView) -> Void)?
     var onResetToDefaults: (() -> Void)?
     private(set) var models: [Row] = []
     private(set) var summary = Summary(isCustomized: false, title: "Using AI Agents defaults", detail: "")
     private(set) var isExpanded = false
     private(set) var rows: [SettingsRowView] = []
     private(set) var buttons: [ScribbleNSButton] = []
+    private(set) var effortButtons: [ScribbleNSButton] = []
     private(set) var customizeButton: ScribbleNSButton!
     private(set) var useDefaultsButton: ScribbleNSButton!
     private let summaryRow: SettingsRowView
@@ -50,14 +54,19 @@ final class ProjectModelsView: FlippedView, SettingsRowStack {
     override init(frame frameRect: NSRect) {
         var madeRows: [SettingsRowView] = []
         var madeButtons: [ScribbleNSButton] = []
+        var madeEfforts: [ScribbleNSButton] = []
         var madeDetails: [NSTextField] = []
         for role in ProjectModelRole.allCases {
             let button = ScribbleNSButton.make("", identifier: "aere.context.models.\(role.rawValue)", target: nil, action: nil)
             button.look = .popUp
+            let effort = ScribbleNSButton.make("Default", identifier: "aere.context.models.\(role.rawValue).effort", target: nil, action: nil)
+            effort.look = .popUp
+            effort.isHidden = true
             let detail = SettingsText.note("")
             madeButtons.append(button)
+            madeEfforts.append(effort)
             madeDetails.append(detail)
-            madeRows.append(SettingsRowView(rowID: "aere.context.models.\(role.rawValue)", label: role.title, notes: [detail], controls: [button]))
+            madeRows.append(SettingsRowView(rowID: "aere.context.models.\(role.rawValue)", label: role.title, notes: [detail], controls: [button, effort]))
         }
         let customize = ScribbleNSButton.flat("Customize…", identifier: "aere.context.models.customize", target: nil, action: nil)
         let useDefaults = ScribbleNSButton.flat("Use defaults", identifier: "aere.context.models.useDefaults", target: nil, action: nil)
@@ -66,6 +75,7 @@ final class ProjectModelsView: FlippedView, SettingsRowStack {
         roleRows = madeRows
         super.init(frame: frameRect)
         buttons = madeButtons
+        effortButtons = madeEfforts
         details = madeDetails
         customizeButton = customize
         useDefaultsButton = useDefaults
@@ -75,6 +85,10 @@ final class ProjectModelsView: FlippedView, SettingsRowStack {
         for button in buttons {
             button.target = self
             button.action = #selector(pressed(_:))
+        }
+        for effort in effortButtons {
+            effort.target = self
+            effort.action = #selector(effortPressed(_:))
         }
         customizeButton.target = self
         customizeButton.action = #selector(customizePressed)
@@ -90,6 +104,11 @@ final class ProjectModelsView: FlippedView, SettingsRowStack {
     @objc private func pressed(_ sender: ScribbleNSButton) {
         guard !isReadOnly, let index = buttons.firstIndex(where: { $0 === sender }) else { return }
         onPress?(ProjectModelRole.allCases[index], sender)
+    }
+
+    @objc private func effortPressed(_ sender: ScribbleNSButton) {
+        guard !isReadOnly, let index = effortButtons.firstIndex(where: { $0 === sender }) else { return }
+        onPressEffort?(ProjectModelRole.allCases[index], sender)
     }
 
     @objc private func customizePressed() {
@@ -138,6 +157,18 @@ final class ProjectModelsView: FlippedView, SettingsRowStack {
             buttons[index].setAccessibilityLabel("\(model.role.title) model")
             buttons[index].setAccessibilityValue(model.value)
             buttons[index].invalidateIntrinsicContentSize()
+            if effortButtons.indices.contains(index) {
+                if let effortTitle = model.effortTitle {
+                    effortButtons[index].isHidden = false
+                    effortButtons[index].title = effortTitle
+                    effortButtons[index].isEnabled = !isReadOnly
+                    effortButtons[index].setAccessibilityLabel("\(model.role.title) effort")
+                    effortButtons[index].setAccessibilityValue(effortTitle)
+                    effortButtons[index].invalidateIntrinsicContentSize()
+                } else {
+                    effortButtons[index].isHidden = true
+                }
+            }
             details[index].stringValue = model.detail
         }
         updateVisibility()

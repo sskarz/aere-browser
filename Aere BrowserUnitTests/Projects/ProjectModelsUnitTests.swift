@@ -138,4 +138,93 @@ final class ProjectModelsUnitTests: AereUnitTestCase {
         view.useDefaultsButton.performClick(nil)
         XCTAssertTrue(didReset)
     }
+
+    func testPerModelEffortOptionsAppearOnlyWhenSupportedAndIgnoreStaleValues() {
+        let modelOption = AgentChatConfigOption(id: "model", name: "Model", category: "model", currentValue: "gpt-a", choices: [
+            .init(value: "gpt-a", name: "GPT A", supportedEfforts: [
+                .init(value: "low", name: "Low", description: "Fast"),
+                .init(value: "medium", name: "Medium", description: "Balanced"),
+            ], defaultEffort: "medium"),
+            .init(value: "gpt-b", name: "GPT B", supportedEfforts: [
+                .init(value: "medium", name: "Medium"),
+                .init(value: "high", name: "High"),
+            ], defaultEffort: "high"),
+            .init(value: "gpt-plain", name: "GPT Plain", supportedEfforts: []),
+        ])
+        let effortOption = AgentChatConfigOption(id: CodexAppServerClient.effortOptionID, name: "Reasoning",
+                                                 category: "thought_level", currentValue: "medium", choices: [
+            .init(value: "low", name: "Low"),
+            .init(value: "medium", name: "Medium"),
+        ])
+        AgentPaneOptionsMemory.remember([modelOption, effortOption], for: .codex)
+
+        let optA = AgentPaneOptionsMemory.effortOption(for: .codex, model: "gpt-a")
+        XCTAssertEqual(optA?.choices.map(\.value), ["low", "medium"])
+        let optB = AgentPaneOptionsMemory.effortOption(for: .codex, model: "gpt-b")
+        XCTAssertEqual(optB?.choices.map(\.value), ["medium", "high"])
+        XCTAssertNil(AgentPaneOptionsMemory.effortOption(for: .codex, model: "gpt-plain"), "explicitly empty hides picker")
+
+        // Scoped per model + graceful ignore when unsupported.
+        let project = UUID()
+        ProjectModels.setDefaultEffort("low", for: .coordinator, .codex, model: "gpt-a")
+        ProjectModels.setDefaultEffort("high", for: .coordinator, .codex, model: "gpt-b")
+        XCTAssertEqual(ProjectModels.effort(for: .coordinator, .codex, model: "gpt-a", in: project, from: optA!), "low")
+        XCTAssertNil(ProjectModels.effort(for: .coordinator, .codex, model: "gpt-a", in: project,
+                                          from: optB!), "stale/unsupported value ignored")
+        XCTAssertEqual(ProjectModels.effort(for: .coordinator, .codex, model: "gpt-b", in: project, from: optB!), "high")
+
+        // Per-project override wins, counts as customized, and clearCustomModels resets it without touching global defaults.
+        ProjectModels.pickEffort("medium", for: .coordinator, .codex, model: "gpt-b", in: project)
+        XCTAssertTrue(ProjectModels.hasCustomModels(in: project))
+        XCTAssertEqual(ProjectModels.effort(for: .coordinator, .codex, model: "gpt-b", in: project, from: optB!), "medium")
+        ProjectModels.clearCustomModels(in: project)
+        XCTAssertFalse(ProjectModels.hasCustomModels(in: project))
+        XCTAssertEqual(ProjectModels.effort(for: .coordinator, .codex, model: "gpt-b", in: project, from: optB!), "high")
+
+        // Mac Settings & Project General effort popups hide cleanly when unsupported.
+        ProjectModels.setDefaultPick("gpt-plain", for: .thread, .codex)
+        let defaultsSection = AgentsProjectDefaultsSection()
+        ProjectModels.setDefaultAgent(.codex, for: .coordinator)
+        ProjectModels.setDefaultAgent(.codex, for: .thread)
+        defaultsSection.refresh()
+        XCTAssertFalse(defaultsSection.effortPickers[.coordinator]?.isHidden ?? true)
+        XCTAssertTrue(defaultsSection.effortPickers[.thread]?.isHidden ?? false)
+
+        let accessory = AgentRoleModelsAccessoryView(kind: .codex)
+        accessory.refresh()
+        XCTAssertFalse(accessory.effortPickers[.coordinator]?.isHidden ?? true)
+        XCTAssertTrue(accessory.effortPickers[.thread]?.isHidden ?? false)
+
+        let view = ProjectModelsView(frame: NSRect(x: 0, y: 0, width: 420, height: 200))
+        view.apply([
+            .init(role: .coordinator, value: "GPT A", detail: "AI Agents default", effortTitle: "Low"),
+            .init(role: .thread, value: "GPT Plain", detail: "AI Agents default", effortTitle: nil),
+        ], summary: .init(isCustomized: true, title: "Custom", detail: "Codex"), isReadOnly: false)
+        XCTAssertFalse(view.effortButtons[0].isHidden)
+        XCTAssertEqual(view.effortButtons[0].title, "Low")
+        XCTAssertTrue(view.effortButtons[1].isHidden)
+    }
+
+    func testACPEffortIsCachedPerActiveModelIncludingExplicitAbsence() {
+        let withEffort = [
+            AgentChatConfigOption(id: "model", name: "Model", category: "model", currentValue: "m-thinking", choices: [
+                .init(value: "m-thinking", name: "Thinking"),
+                .init(value: "m-fast", name: "Fast"),
+            ]),
+            AgentChatConfigOption(id: "thought_level", name: "Thinking", category: "thought_level", currentValue: "high", choices: [
+                .init(value: "low", name: "Low"),
+                .init(value: "high", name: "High"),
+            ]),
+        ]
+        let withoutEffort = [
+            AgentChatConfigOption(id: "model", name: "Model", category: "model", currentValue: "m-fast", choices: [
+                .init(value: "m-thinking", name: "Thinking"),
+                .init(value: "m-fast", name: "Fast"),
+            ]),
+        ]
+        AgentPaneOptionsMemory.remember(withEffort, for: .claude)
+        AgentPaneOptionsMemory.remember(withoutEffort, for: .claude, asDefaults: false)
+        XCTAssertEqual(AgentPaneOptionsMemory.effortOption(for: .claude, model: "m-thinking")?.choices.map(\.value), ["low", "high"])
+        XCTAssertNil(AgentPaneOptionsMemory.effortOption(for: .claude, model: "m-fast"))
+    }
 }

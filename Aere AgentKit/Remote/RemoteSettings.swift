@@ -37,11 +37,16 @@ nonisolated public struct RemoteAgentSettings: Codable, Equatable, Sendable {
         public var threadAgent: String?
         /// Keys are `"<role>.<kind>"` (e.g. `"coordinator.claude"`, `"thread.opencode"`). Absent = Automatic / agent's own.
         public var models: [String: String]
+        /// Per-role, per-harness, per-model effort defaults: `["coordinator.codex": ["gpt-6": "high"]]`.
+        /// Nil on older Macs that predate per-model effort defaults.
+        public var efforts: [String: [String: String]]?
 
-        public init(coordinatorAgent: String? = nil, threadAgent: String? = nil, models: [String: String] = [:]) {
+        public init(coordinatorAgent: String? = nil, threadAgent: String? = nil, models: [String: String] = [:],
+                    efforts: [String: [String: String]]? = nil) {
             self.coordinatorAgent = coordinatorAgent
             self.threadAgent = threadAgent
             self.models = models
+            self.efforts = efforts
         }
 
         public func agent(for role: String) -> String? {
@@ -50,6 +55,10 @@ nonisolated public struct RemoteAgentSettings: Codable, Equatable, Sendable {
 
         public func model(for role: String, agent kind: String) -> String? {
             models["\(role).\(kind)"]
+        }
+
+        public func effort(for role: String, agent kind: String, model: String) -> String? {
+            efforts?["\(role).\(kind)"]?[model]
         }
     }
 
@@ -85,6 +94,14 @@ nonisolated public struct RemoteAgentSettings: Codable, Equatable, Sendable {
             var defaults = new.projectDefaults ?? ProjectDefaults()
             defaults.models["\(role).\(agent)"] = value
             new.projectDefaults = defaults
+        case .defaultEffort(let role, let agent, let model, let value):
+            var defaults = new.projectDefaults ?? ProjectDefaults()
+            var all = defaults.efforts ?? [:]
+            var byModel = all["\(role).\(agent)"] ?? [:]
+            byModel[model] = value
+            all["\(role).\(agent)"] = byModel.isEmpty ? nil : byModel
+            defaults.efforts = all
+            new.projectDefaults = defaults
         }
         return new
     }
@@ -99,6 +116,8 @@ nonisolated public enum RemoteSettingChange: Codable, Equatable, Sendable {
     case defaultAgent(role: String, agent: String?)
     /// Global default model for a harness role (`role`: "coordinator" | "thread", `value`: nil resets to Automatic).
     case defaultModel(role: String, agent: String, value: String?)
+    /// Global default effort for a specific `(role, harness, model)`. `value` nil resets to the model's default.
+    case defaultEffort(role: String, agent: String, model: String, value: String?)
 
     /// Both are about the same thing: the later one counts.
     public func isAbout(_ other: RemoteSettingChange) -> Bool {
@@ -107,6 +126,8 @@ nonisolated public enum RemoteSettingChange: Codable, Equatable, Sendable {
         case (.answersProjects, .answersProjects): true
         case (.defaultAgent(let role, _), .defaultAgent(let otherRole, _)): role == otherRole
         case (.defaultModel(let role, let agent, _), .defaultModel(let otherRole, let otherAgent, _)): role == otherRole && agent == otherAgent
+        case (.defaultEffort(let role, let agent, let model, _), .defaultEffort(let otherRole, let otherAgent, let otherModel, _)):
+            role == otherRole && agent == otherAgent && model == otherModel
         default: false
         }
     }

@@ -4599,6 +4599,7 @@ final class AgentPaneChat {
             var picks = pendingPicks
             let list = AgentPaneOptionsMemory.last(for: choice.kind)
             if let ours = projectModel(in: list), picks[ours.id] == nil { picks[ours.id] = ours.value }
+            if let effort = projectEffort(in: list, forModel: projectModel(in: list)?.value), picks[effort.id] == nil { picks[effort.id] = effort.value }
             if let mode = reopenedMode(in: list), picks[mode.id] == nil { picks[mode.id] = mode.value }
             return AgentPaneOptionsMemory.predicted(for: choice.kind, picks: picks, mustAsk: mustAsk(in: list))
         }
@@ -4651,11 +4652,24 @@ final class AgentPaneChat {
             .map { (option.id, $0) }
     }
 
+    /// (Project models) The effort this chat's project wants on the active (or target) model, when the harness's live
+    /// options offer it. Returns nil outside projects, when unset, or when the model doesn't support that value.
+    private func projectEffort(in options: [AgentChatConfigOption], forModel modelValue: String? = nil) -> (id: String, value: String)? {
+        guard let projectSpaceID, model == nil, let effortOpt = options.first(where: \.isEffort) else { return nil }
+        let targetModel = modelValue
+            ?? options.first(where: \.isModel)?.currentValue
+            ?? ProjectModels.effectiveModelValue(for: isCoordinator ? .coordinator : .thread, choice.kind, in: projectSpaceID)
+        guard let targetModel else { return nil }
+        return ProjectModels.effort(for: isCoordinator ? .coordinator : .thread, choice.kind, model: targetModel,
+                                    in: projectSpaceID, from: effortOpt)
+            .map { (effortOpt.id, $0) }
+    }
+
     /// (Project models) A model change waits for the agent: another change is on its way, or it is starting or queued.
     private var takesProjectModelLater = false
 
-    /// (Project models) The model this chat should be on changed (the project's setting, or this thread's pick): it is
-    /// used from the next message on. Resting, it shows now and is set when the chat wakes. `onRefusal`: the agent said no.
+    /// (Project models) The model (or effort) this chat should be on changed (the project's setting, or this thread's pick):
+    /// it is used from the next message on. Resting, it shows now and is set when the chat wakes. `onRefusal`: the agent said no.
     func takeProjectModel(onRefusal: (() -> Void)? = nil) {
         // No say any more (an agent without Automatic): what a new chat with this agent would use.
         let usual = AgentPaneOptionsMemory.predicted(for: choice.kind).first(where: \.isModel).map { (id: $0.id, value: $0.currentValue) }
@@ -4663,8 +4677,14 @@ final class AgentPaneChat {
         // Taken once that is over (`setPhase`, or the other change's end), so the newest choice wins.
         takesProjectModelLater = changingOption != nil || phase == .waiting || (phase == .starting && !beforeFirstList)
         if !takesProjectModelLater {
-            if beforeFirstList { pendingPicks[ours.id] = nil }  // the box already shows the project's
-            changeOption(ours.id, value: ours.value, keeps: false, onRefusal: onRefusal)
+            let modelMatches = configOptions.first(where: { $0.id == ours.id })?.currentValue == ours.value
+            if modelMatches, let effort = projectEffort(in: configOptions, forModel: ours.value),
+               configOptions.first(where: { $0.id == effort.id })?.currentValue != effort.value {
+                changeOption(effort.id, value: effort.value, keeps: false)
+            } else {
+                if beforeFirstList { pendingPicks[ours.id] = nil }  // the box already shows the project's
+                changeOption(ours.id, value: ours.value, keeps: false, onRefusal: onRefusal)
+            }
         }
         onChange?(.options)
     }
@@ -4786,7 +4806,16 @@ final class AgentPaneChat {
         // (Instant agent switch) whatever was picked in the box before the agent answered.
         let mustAsk = mustAsk(in: configOptions)
         var picks = AgentPaneOptionsMemory.startingPicks(for: choice.kind, in: options, mustAsk: mustAsk)
-        if let ours = projectModel(in: options) { picks[ours.id] = ours.value }
+        let pickedProjectModel = projectModel(in: options)
+        if let ours = pickedProjectModel { picks[ours.id] = ours.value }
+        // Project effort overrides any standalone-chat remembered effort (applied after model switch so live choices match the model).
+        let targetModelForEffort = pickedProjectModel?.value ?? options.first(where: \.isModel)?.currentValue
+        if let effort = projectEffort(in: options, forModel: targetModelForEffort) {
+            picks[effort.id] = effort.value
+        } else if projectSpaceID != nil, let effortID = options.first(where: \.isEffort)?.id {
+            // Never leak a standalone-chat effort into a project chat that uses default/model-default effort.
+            picks[effortID] = nil
+        }
         // The agent went back to a mode that never asks, and nothing here says another one: as a new chat of its.
         let neverAsks = modeOption.map { mode in
             guard resume != nil, !reopenFailed, AgentPanePermissionDefault.reopened(mode.currentValue, in: mode) == nil else { return false }
@@ -4803,10 +4832,17 @@ final class AgentPaneChat {
         for (id, value) in pendingPicks where options.first(where: { $0.id == id }).map({ AgentPaneOptionsMemory.isValid(value, for: $0) }) ?? false {
             picks[id] = value
         }
-        let wanted = options.compactMap { option -> (String, String)? in
+        var wanted = options.compactMap { option -> (String, String)? in
             guard let value = picks[option.id], value != option.currentValue, AgentPaneOptionsMemory.isValid(value, for: option)
             else { return nil }
             return (option.id, value)
+        }
+        // Apply model first because changing models on Codex / ACP can change the supported effort choices.
+        let modelOptionID = options.first(where: \.isModel)?.id
+        wanted.sort { lhs, rhs in
+            if lhs.0 == modelOptionID && rhs.0 != modelOptionID { return true }
+            if rhs.0 == modelOptionID && lhs.0 != modelOptionID { return false }
+            return false
         }
         // The chips show the picks while they go (no flip to the agent's defaults and back).
         // One for a mode that isn't listed yet waits for it.
@@ -4818,8 +4854,9 @@ final class AgentPaneChat {
         guard !wanted.isEmpty else { return }
         let kind = choice.kind
         let modeID = AgentPanePermissionDefault.option(in: configOptions)?.id
-        // (Project models) A project chat's model never becomes the model of the chats outside projects.
+        // (Project models) A project chat's model and effort never overwrite standalone chats outside projects.
         let projectModelID = projectSpaceID == nil ? nil : configOptions.first(where: \.isModel)?.id
+        let projectEffortID = projectSpaceID == nil ? nil : configOptions.first(where: \.isEffort)?.id
         let generation = clientGeneration
         Task {
             for (id, value) in wanted {
@@ -4831,9 +4868,18 @@ final class AgentPaneChat {
                     self.configOptions = updated
                     AgentPaneOptionsMemory.remember(updated, for: kind, asDefaults: false)
                     // A pick made while it started is kept for this agent's next chats once the agent took it (never
-                    // the permission mode, which is per chat).
-                    if id != modeID, id != projectModelID, updated.first(where: { $0.id == id })?.currentValue == value {
+                    // the permission mode, which is per chat, and never project model/effort settings).
+                    if id != modeID, id != projectModelID, id != projectEffortID, updated.first(where: { $0.id == id })?.currentValue == value {
                         AereSettings.shared.defaults.set(value, forKey: Self.rememberedKey(kind, id))
+                    }
+                    // After switching to the project's model, check live effort choices for THAT model and apply if supported.
+                    if id == projectModelID, let effort = self.projectEffort(in: updated),
+                       updated.first(where: { $0.id == effort.id })?.currentValue != effort.value,
+                       self.pendingPicks[effort.id] == nil {
+                        if let afterEffort = try? await client.setConfigOption(effort.id, value: effort.value), !afterEffort.isEmpty {
+                            self.configOptions = afterEffort
+                            AgentPaneOptionsMemory.remember(afterEffort, for: kind, asDefaults: false)
+                        }
                     }
                 } else if self.clientGeneration != generation, !self.hasFailed, self.phase != .closed {
                     return

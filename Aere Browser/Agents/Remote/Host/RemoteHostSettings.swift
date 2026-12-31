@@ -19,7 +19,8 @@ enum RemoteHostSettings {
         let defaults = RemoteAgentSettings.ProjectDefaults(
             coordinatorAgent: ProjectModels.defaultAgent(for: .coordinator)?.rawValue,
             threadAgent: ProjectModels.defaultAgent(for: .thread)?.rawValue,
-            models: ProjectModels.allDefaultPicks()
+            models: ProjectModels.allDefaultPicks(),
+            efforts: ProjectModels.allDefaultEfforts()
         )
         return RemoteAgentSettings(agents: (ready + signedOut).map { agent in
             guard let kind = AgentPaneAgentKind(rawValue: agent.kind) else { return .init(kind: agent.kind, name: agent.name, options: []) }
@@ -68,6 +69,18 @@ enum RemoteHostSettings {
                 ProjectModels.setDefaultPick(value, for: role, kind)
             } else {
                 ProjectModels.setDefaultPick(nil, for: role, kind)
+            }
+        case .defaultEffort(let role, let agent, let model, let value):
+            guard let role = ProjectModelRole(rawValue: role),
+                  let kind = AgentPaneAgentKind(rawValue: agent) else { return notPossible }
+            if let value {
+                guard let effortOption = AgentPaneOptionsMemory.effortOption(for: kind, model: model),
+                      AgentPaneOptionsMemory.isValid(value, for: effortOption) else {
+                    return "\(AereAgent(kind: kind).displayName) doesn\u{2019}t offer that effort level for this model."
+                }
+                ProjectModels.setDefaultEffort(value, for: role, kind, model: model)
+            } else {
+                ProjectModels.setDefaultEffort(nil, for: role, kind, model: model)
             }
         }
         // Before the answer: until then the phone shows it as it wants it to be.
