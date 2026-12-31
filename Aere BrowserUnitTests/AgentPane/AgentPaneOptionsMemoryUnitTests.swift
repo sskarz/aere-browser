@@ -226,4 +226,56 @@ final class AgentPaneOptionsMemoryUnitTests: XCTestCase {
         RemoteHostOptions.refreshStaleAgents(now: now)
         XCTAssertTrue(RemoteHostOptions.asking.isEmpty)
     }
+
+    func testStaleProbeWriteWithOldGenerationIsDroppedAfterInvalidation() {
+        AgentPaneOptionsMemory.remember(options, for: .opencode)
+        let oldGen = AgentPaneOptionsMemory.generation(for: .opencode)
+        AgentPaneOptionsMemory.forget(of: .opencode)
+        XCTAssertGreaterThan(AgentPaneOptionsMemory.generation(for: .opencode), oldGen)
+
+        // Late response from pre-invalidation probe cannot repopulate options or fetchedAt.
+        AgentPaneOptionsMemory.remember(options, for: .opencode, expectedGeneration: oldGen)
+        XCTAssertTrue(AgentPaneOptionsMemory.last(for: .opencode).isEmpty)
+        XCTAssertNil(AgentPaneOptionsMemory.fetchedAt(for: .opencode))
+
+        // Response from current generation writes normally.
+        let newGen = AgentPaneOptionsMemory.generation(for: .opencode)
+        AgentPaneOptionsMemory.remember(options, for: .opencode, expectedGeneration: newGen)
+        XCTAssertEqual(AgentPaneOptionsMemory.last(for: .opencode), options)
+        XCTAssertNotNil(AgentPaneOptionsMemory.fetchedAt(for: .opencode))
+    }
+
+    func testObservedAuthFailureAndExplicitSignOutObeySharedRetrySchedule() {
+        defer {
+            AgentPaneSignInMemory.clear()
+            RemoteHostOptions.resetForTests()
+        }
+        AgentPaneSignInMemory.clear()
+        let base = Date(timeIntervalSince1970: 1_700_000_000)
+
+        // Observed auth failure (NOT explicit sign-out) stays eligible for external CLI sign-in detection.
+        AgentPaneSignInMemory.foundSignedOut(.codex)
+        XCTAssertEqual(RemoteHostOptions.staleKinds(from: [.codex], now: base), [.codex])
+
+        // Explicit sign-out stays skipped even when stale and retry window is open.
+        RemoteHostOptions.markExplicitSignOut(.claude, true)
+        AgentPaneOptionsMemory.remember(options, for: .claude)
+        AgentPaneOptionsMemory.setFetchedAtForTests(base.addingTimeInterval(-600), for: .claude)
+        XCTAssertTrue(RemoteHostOptions.staleKinds(from: [.claude], now: base).isEmpty)
+
+        // After 3 failed probes, shared backoff holds off for 3600 s (not just 60 s).
+        RemoteHostOptions.recordRetryForTests(.codex, times: 3, last: base)
+        XCTAssertTrue(RemoteHostOptions.staleKinds(from: [.codex], now: base.addingTimeInterval(65)).isEmpty,
+                      "TTL refresh respects 3600 s backoff after 3 failures")
+        XCTAssertFalse(RemoteHostOptions.shouldAsk(.codex, now: base.addingTimeInterval(65)))
+        XCTAssertEqual(RemoteHostOptions.staleKinds(from: [.codex], now: base.addingTimeInterval(3601)), [.codex],
+                       "TTL refresh resumes once shared 3600 s backoff expires")
+
+        // Before 3 failures, backoff is 60 s.
+        RemoteHostOptions.recordRetryForTests(.opencode, times: 2, last: base)
+        AgentPaneOptionsMemory.remember(options, for: .opencode)
+        AgentPaneOptionsMemory.setFetchedAtForTests(base.addingTimeInterval(-600), for: .opencode)
+        XCTAssertTrue(RemoteHostOptions.staleKinds(from: [.opencode], now: base.addingTimeInterval(30)).isEmpty)
+        XCTAssertEqual(RemoteHostOptions.staleKinds(from: [.opencode], now: base.addingTimeInterval(65)), [.opencode])
+    }
 }

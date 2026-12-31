@@ -17,6 +17,11 @@ enum AgentPaneOptionsMemory {
     /// Posted on the main actor when an agent's cached options list changes or is cleared.
     static let didChange = Notification.Name("aere.agentPane.optionsMemory.didChange")
 
+    /// Monotonic per-harness invalidation counter. In-flight probes capture this before starting so a stale
+    /// pre-invalidation response can never overwrite a cleared cache or fresh timestamp after sign-in/sign-out.
+    private static var generations: [AgentPaneAgentKind: Int] = [:]
+    static func generation(for kind: AgentPaneAgentKind) -> Int { generations[kind] ?? 0 }
+
     static func key(_ kind: AgentPaneAgentKind) -> String { "aere.agentPane.lastOptions.\(kind.rawValue)" }
     static func modelEffortsKey(_ kind: AgentPaneAgentKind) -> String { "aere.agentPane.modelEfforts.\(kind.rawValue)" }
     static func fetchedAtKey(_ kind: AgentPaneAgentKind) -> String { "aere.agentPane.optionsFetchedAt.\(kind.rawValue)" }
@@ -81,7 +86,9 @@ enum AgentPaneOptionsMemory {
     /// agent's own defaults (a fresh session's first list); otherwise (a chat's picks, a reopened session) the values
     /// kept earlier stay, so one chat's mode or model never shows as the next chat's. Such a list can leave out the modes at
     /// first (they stay as they were), and a mode that never asks is never taken for the agent's default.
-    static func remember(_ options: [AgentChatConfigOption], for kind: AgentPaneAgentKind, asDefaults: Bool = true) {
+    static func remember(_ options: [AgentChatConfigOption], for kind: AgentPaneAgentKind, asDefaults: Bool = true,
+                         expectedGeneration: Int? = nil) {
+        if let expectedGeneration, expectedGeneration != generation(for: kind) { return }
         guard !options.isEmpty else { return }
         let paid = options.first(where: \.isModel)?.choices.compactMap { choice in choice.pay.map { (choice.value, $0) } } ?? []
         // (Codex says it with its list, or it isn't known.)
@@ -143,8 +150,20 @@ enum AgentPaneOptionsMemory {
         return true
     }
 
-    /// Returns the live effort/thinking option advertised by `kind` for `model`, or `nil` if unsupported.
-    /// Never invents or hardcodes effort choices.
+    /// Returns the observed ACP per-model effort entry for `(kind, model)`:
+    /// - `nil`: never observed for this model
+    /// - `.some(nil)`: explicitly observed with no effort option for this model
+    /// - `.some(.some(option))`: observed with that exact effort option
+    static func observedEffort(for kind: AgentPaneAgentKind, model: String) -> AgentChatConfigOption?? {
+        guard let data = AereSettings.shared.defaults.data(forKey: modelEffortsKey(kind)),
+              let map = try? JSONDecoder().decode([String: StoredModelEffort].self, from: data),
+              let recorded = map[model] else { return nil }
+        guard let option = recorded.option?.option, !option.choices.isEmpty else { return .some(nil) }
+        return .some(option)
+    }
+
+    /// Returns the live effort/thinking option advertised by `kind` for `model`, or `nil` if unsupported or unobserved.
+    /// Never invents or hardcodes effort choices, and never inherits another model's effort choices for an unobserved model.
     static func effortOption(for kind: AgentPaneAgentKind, model: String?) -> AgentChatConfigOption? {
         let options = last(for: kind)
         let modelOption = options.first(where: \.isModel)
@@ -167,15 +186,15 @@ enum AgentPaneOptionsMemory {
         }
 
         // 2. Per-model effort option observed from a live ACP session for this exact model.
-        if let resolvedModel,
-           let data = AereSettings.shared.defaults.data(forKey: modelEffortsKey(kind)),
-           let map = try? JSONDecoder().decode([String: StoredModelEffort].self, from: data),
-           let recorded = map[resolvedModel] {
-            guard let option = recorded.option?.option, !option.choices.isEmpty else { return nil }
-            return option
+        if let resolvedModel, let recorded = observedEffort(for: kind, model: resolvedModel) {
+            return recorded
         }
 
-        // 3. Fallback to the harness's last live advertised effort option (only if it has choices).
+        // 3. Fallback to the harness's last live advertised effort option ONLY for the active model itself
+        // (an unobserved different model must return nil until a live probe establishes support).
+        if let resolvedModel, let activeModel = modelOption?.currentValue, !activeModel.isEmpty, resolvedModel != activeModel {
+            return nil
+        }
         guard let baseEffort, !baseEffort.choices.isEmpty else { return nil }
         return baseEffort
     }
@@ -192,6 +211,7 @@ enum AgentPaneOptionsMemory {
     /// Clears pay tags, cached models, per-model effort cache, and `fetchedAt` for `kind` so the next probe
     /// fetches live options (works uniformly for every harness: Claude Code, Codex, Antigravity, OpenCode, Copilot).
     static func forget(of kind: AgentPaneAgentKind) {
+        generations[kind, default: 0] += 1
         forgetPay(of: kind)
         read[kind] = nil
         let defaults = AereSettings.shared.defaults
@@ -251,6 +271,7 @@ enum AgentPaneOptionsMemory {
                     if now.contains(kind) {
                         forget(of: kind)
                     } else {
+                        RemoteHostOptions.markExplicitSignOut(kind, false)
                         RemoteHostOptions.resetRetries(for: kind)
                         RemoteHostOptions.signInsChanged(for: kind)
                     }
@@ -274,6 +295,7 @@ enum AgentPaneOptionsMemory {
     static func clear() {
         pays = [:]
         read = [:]
+        generations = [:]
         lastSignedOut = AgentPaneSignInMemory.signedOutInSettings
         for kind in AgentPaneAgentKind.allCases {
             AereSettings.shared.defaults.removeObject(forKey: key(kind))

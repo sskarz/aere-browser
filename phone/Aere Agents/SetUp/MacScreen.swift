@@ -172,7 +172,7 @@ struct MacScreen: View {
     private var hasPlugins: Bool { link.pluginAgents?.isEmpty == false }
 
     private func pairingRow(role: String, title: String, defaults: RemoteAgentSettings.ProjectDefaults, settings: RemoteAgentSettings?) -> some View {
-        let kind = defaults.agent(for: role) ?? agents.first?.kind
+        let kind = defaults.resolvedAgent(for: role, fallback: agents.first?.kind)
         let agentName = kind.flatMap { id in agents.first { $0.kind == id }?.name } ?? "Automatic"
         let modelOption = kind.flatMap { settings?.agent($0)?.options.first { $0.kind == "model" } }
         let modelPick = kind.flatMap { defaults.model(for: role, agent: $0) }

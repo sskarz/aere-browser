@@ -246,7 +246,8 @@ struct AgentSettingsScreen: View {
 }
 
 /// Resolves live effort choices advertised by the harness for `modelValue` (never hardcoded).
-/// Returns `nil` when the model explicitly advertises no effort options (`[]`) or none exist.
+/// Returns `nil` when the model explicitly advertises no effort options (`[]`), or when `modelValue`
+/// is an unobserved model other than the active model.
 func liveEffort(for modelValue: String?, in modelOption: RemoteOption, allOptions: [RemoteOption]) -> (name: String, choices: [AgentModelEffort])? {
     let effortOption = allOptions.first(where: \.isEffort)
     let resolved = modelValue ?? modelOption.value
@@ -255,7 +256,7 @@ func liveEffort(for modelValue: String?, in modelOption: RemoteOption, allOption
         guard !supported.isEmpty else { return nil }
         return (effortOption?.name ?? "Reasoning", supported)
     }
-    guard let effortOption, !effortOption.offered.isEmpty else { return nil }
+    guard resolved == modelOption.value, let effortOption, !effortOption.offered.isEmpty else { return nil }
     return (effortOption.name, effortOption.offered.map { AgentModelEffort(value: $0.value, name: $0.name, description: $0.line) })
 }
 

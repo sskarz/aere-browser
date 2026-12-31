@@ -35,9 +35,10 @@ enum RemoteHostOptions {
                 kind = "option"
             }
             var choices = option.grouped.prefix(RemoteOption.maxChoices).map { choice in
-                RemoteOption.Choice(value: choice.value, name: choice.name, line: choice.description.map { AgentAttentionCaption.singleLine($0, limit: 160) }, group: choice.group,
+                let observed = kind == "model" ? observedModelEfforts(for: choice, of: agent) : (choice.supportedEfforts, choice.defaultEffort)
+                return RemoteOption.Choice(value: choice.value, name: choice.name, line: choice.description.map { AgentAttentionCaption.singleLine($0, limit: 160) }, group: choice.group,
                                     onlyThere: kind != "mode" || AgentPanePermissionDefault.mayBePickedFromAfar(choice, usual: usual) ? nil : true, pay: choice.pay,
-                                    supportedEfforts: choice.supportedEfforts, defaultEffort: choice.defaultEffort)
+                                    supportedEfforts: observed.0, defaultEffort: observed.1)
             }
             // What it is on is never the one that was left out.
             if !choices.contains(where: { $0.value == option.currentValue }) {
@@ -72,13 +73,35 @@ enum RemoteHostOptions {
     private(set) static var open: Set<AgentPaneAgentKind> = []
     private static var toAsk: [AgentPaneAgentChoice] = []
     private static var tries: [AgentPaneAgentKind: (times: Int, last: Date)] = [:]
-    /// Those that said they aren't signed in.
+    /// Enriches a model choice with host-observed ACP per-model effort metadata (including explicit absence `[]`)
+    /// when the choice does not already carry direct per-model metadata (e.g. Codex).
+    static func observedModelEfforts(for choice: AgentChatConfigOption.Choice, of kind: AgentPaneAgentKind) -> ([AgentModelEffort]?, String?) {
+        if choice.supportedEfforts != nil { return (choice.supportedEfforts, choice.defaultEffort) }
+        guard let observed = AgentPaneOptionsMemory.observedEffort(for: kind, model: choice.value) else { return (nil, choice.defaultEffort) }
+        guard let option = observed else { return ([], nil) }
+        return (option.choices.map { AgentModelEffort(value: $0.value, name: $0.name, description: $0.description) }, option.currentValue)
+    }
+
+    /// Those that said they aren't signed in (observed auth failure).
     private static var signedOut: Set<AgentPaneAgentKind> = []
+    /// Those the person explicitly signed out of in Settings (stays quiet until signed back in).
+    private(set) static var explicitlySignedOut: Set<AgentPaneAgentKind> = []
+    /// Sign-in invalidations that arrived while a probe for that harness was already in flight.
+    private static var pendingSignInReprobe: Set<AgentPaneAgentKind> = []
     /// Last time a silent TTL refresh attempted each harness (prevents repeated background spawns).
     private static var lastRefreshAttempt: [AgentPaneAgentKind: Date] = [:]
     static let refreshCooldown: TimeInterval = 60
     /// (Tests) Off there, so that no agent starts that the test didn't start.
     static var asksInTests = false
+
+    static func markExplicitSignOut(_ kind: AgentPaneAgentKind, _ isExplicit: Bool) {
+        if isExplicit {
+            explicitlySignedOut.insert(kind)
+            pendingSignInReprobe.remove(kind)
+        } else {
+            explicitlySignedOut.remove(kind)
+        }
+    }
 
     /// Aere knows what an agent offers from its last chat here. One that never had a chat on this Mac left the phone with nothing to pick, so it
     /// is started once for its list, two at a time, and closed again with nothing said.
@@ -100,11 +123,18 @@ enum RemoteHostOptions {
 
     private static var isDeviceHere: Bool { !RemoteHost.shared.connections.isEmpty }
 
+    /// Shared bounded retry schedule across remote probes and TTL background refreshes:
+    /// 60 s between the first three attempts, then 3600 s thereafter.
+    static func isRetryAllowed(for kind: AgentPaneAgentKind, now: Date = Date()) -> Bool {
+        guard let record = tries[kind] else { return true }
+        return now.timeIntervalSince(record.last) > (record.times < 3 ? 60 : 3600)
+    }
+
     /// A list without models is one that came incomplete (Codex' just after the Mac woke). Three tries an hour: some agent may have none
     /// to list, and this Mac may have been without internet.
-    private static func shouldAsk(_ kind: AgentPaneAgentKind) -> Bool {
+    static func shouldAsk(_ kind: AgentPaneAgentKind, now: Date = Date()) -> Bool {
         guard !AgentPaneOptionsMemory.last(for: kind).contains(where: \.isModel) else { return false }
-        return tries[kind].map { Date().timeIntervalSince($0.last) > ($0.times < 3 ? 60 : 3600) } ?? true
+        return isRetryAllowed(for: kind, now: now)
     }
 
     private static func askNext(_ profile: UUID) async {
@@ -115,21 +145,33 @@ enum RemoteHostOptions {
             asking.remove(choice.kind)
             open.remove(choice.kind)
             RemoteHost.shared.projectsChanged()
+            drainPendingReprobe(for: choice.kind, profile: profile)
         }
     }
 
-    private static func ask(_ choice: AgentPaneAgentChoice, profile: UUID) async {
+    private static func ask(_ choice: AgentPaneAgentChoice, profile: UUID, now: Date = Date()) async {
+        let generation = AgentPaneOptionsMemory.generation(for: choice.kind)
         let times = tries[choice.kind]?.times ?? 0
-        tries[choice.kind] = (times < 3 ? times + 1 : 1, Date())
-        let chat = await startUnseen(choice, profile: profile)
+        tries[choice.kind] = (times < 3 ? times + 1 : 1, now)
+        let chat = await startUnseen(choice, profile: profile, optionsGeneration: generation)
         // The list comes right behind, if it has one, and the modes may come after the models.
         let end = Date().addingTimeInterval(5)
         func isWhole() -> Bool { chat.configOptions.contains(where: \.isModel) && AgentPanePermissionDefault.option(in: chat.configOptions) != nil }
-        while chat.phase == .ready, !isWhole(), Date() < end { try? await Task.sleep(for: .milliseconds(50)) }
+        while chat.phase == .ready, !isWhole(), AgentPaneOptionsMemory.generation(for: choice.kind) == generation, Date() < end {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
         // What pays comes a moment later, or never: the list is there meanwhile.
-        if isWhole(), asking.remove(choice.kind) != nil { RemoteHost.shared.projectsChanged() }
-        while chat.phase == .ready, AgentPaneOptionsMemory.saysPayLater(choice.kind), isWhole(), !chat.hasSaidWhoPays, Date() < end { try? await Task.sleep(for: .milliseconds(50)) }
-        if AgentPaneSignInMemory.signedOutInSettings.contains(choice.kind) { signedOut.insert(choice.kind) }
+        if isWhole(), AgentPaneOptionsMemory.generation(for: choice.kind) == generation, asking.remove(choice.kind) != nil {
+            RemoteHost.shared.projectsChanged()
+        }
+        while chat.phase == .ready, AgentPaneOptionsMemory.saysPayLater(choice.kind), isWhole(), !chat.hasSaidWhoPays,
+              AgentPaneOptionsMemory.generation(for: choice.kind) == generation, Date() < end {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        if AgentPaneOptionsMemory.generation(for: choice.kind) == generation,
+           AgentPaneSignInMemory.signedOutInSettings.contains(choice.kind) {
+            signedOut.insert(choice.kind)
+        }
         chat.close()
     }
 
@@ -143,12 +185,13 @@ enum RemoteHostOptions {
     }
 
     /// In no window's list: nobody here sees it. It is ready when this returns, or won't be.
-    static func startUnseen(_ choice: AgentPaneAgentChoice, profile: UUID) async -> AgentPaneChat {
+    static func startUnseen(_ choice: AgentPaneAgentChoice, profile: UUID, optionsGeneration: Int? = nil) async -> AgentPaneChat {
         let chat = AgentPaneChat(choice: choice, model: choice.models.first)
         chat.homeWindow = RemoteHostActions.pane(for: nil, opensWindow: false)?.browser
         chat.profileID = profile
         chat.isOnlyRead = true
         chat.isUnseen = true
+        chat.optionsGeneration = optionsGeneration ?? AgentPaneOptionsMemory.generation(for: choice.kind)
         Task { await chat.start() }
         let end = Date().addingTimeInterval(60)
         while [.idle, .starting].contains(chat.phase), Date() < end { try? await Task.sleep(for: .milliseconds(50)) }
@@ -163,14 +206,18 @@ enum RemoteHostOptions {
     }
 
     /// Returns the subset of `kinds` eligible for a silent background TTL refresh right now.
-    /// Excludes signed-out agents, agents already being probed, fresh caches, and those inside `refreshCooldown`.
+    /// Skips explicit sign-outs and agents already being probed, while allowing observed auth failures to be
+    /// re-checked for external CLI sign-ins under the shared bounded retry schedule (`isRetryAllowed`).
     static func staleKinds(from kinds: [AgentPaneAgentKind],
                            olderThan ttl: TimeInterval = AgentPaneOptionsMemory.defaultStaleAfter,
                            now: Date = Date()) -> [AgentPaneAgentKind] {
         kinds.filter { kind in
             guard !asking.contains(kind),
-                  !AgentPaneSignInMemory.signedOutInSettings.contains(kind),
-                  AgentPaneOptionsMemory.isStale(for: kind, olderThan: ttl, now: now) else { return false }
+                  !explicitlySignedOut.contains(kind),
+                  isRetryAllowed(for: kind, now: now) else { return false }
+            let needsProbe = AgentPaneOptionsMemory.isStale(for: kind, olderThan: ttl, now: now)
+                || AgentPaneSignInMemory.signedOutInSettings.contains(kind)
+            guard needsProbe else { return false }
             if let last = lastRefreshAttempt[kind], now.timeIntervalSince(last) < refreshCooldown { return false }
             return true
         }
@@ -178,7 +225,7 @@ enum RemoteHostOptions {
 
     /// Silent, throttled background refresh for ready harnesses whose cached options are stale (catches external
     /// CLI sign-ins like `claude login`, `codex login`, `agy acp --login`, `opencode auth login` without reading
-    /// any harness config/secret files). Respects `readsSavedKeys` and never spawns processes in XCTest.
+    /// any harness config/secret files). Respects `readsSavedKeys`, shared retry backoff, and XCTest guard.
     static func refreshStaleAgents(olderThan ttl: TimeInterval = AgentPaneOptionsMemory.defaultStaleAfter,
                                    now: Date = Date()) {
         guard AereSettings.shared.agentsEnabled else { return }
@@ -198,14 +245,16 @@ enum RemoteHostOptions {
                     open.remove(kind)
                 }
                 broadcastOptions()
+                for kind in stale { drainPendingReprobe(for: kind, profile: profile) }
             }
             let readsKeys = await AgentPaneLauncher.readsSavedKeys(profileID: profile)
             let choices = await AgentPaneServices.launcher?.choices() ?? []
             for kind in stale {
                 guard !(kind == .opencode && readsKeys),
-                      !AgentPaneSignInMemory.signedOutInSettings.contains(kind),
+                      !explicitlySignedOut.contains(kind),
+                      isRetryAllowed(for: kind, now: now),
                       let choice = choices.first(where: { $0.kind == kind && $0.isAvailable }) else { continue }
-                await ask(choice, profile: profile)
+                await ask(choice, profile: profile, now: now)
                 broadcastOptions()
             }
         }
@@ -242,14 +291,28 @@ enum RemoteHostOptions {
         }
     }
 
-    /// Sign-ins for `kind` changed (e.g. OpenCode Go connected or disconnected): drop the stale cached model list,
-    /// reset retry state, immediately re-probe live models (without requiring a dummy chat), and broadcast updates.
+    /// Sign-ins for `kind` changed (e.g. OpenCode Go connected or disconnected): drop the stale cached model list
+    /// (bumping the cache generation so any in-flight probe cannot overwrite it), reset retry state, queue a
+    /// replacement probe if one is already running, and broadcast updates.
     static func signInsChanged(for kind: AgentPaneAgentKind) {
+        explicitlySignedOut.remove(kind)
         resetRetries(for: kind)
         AgentPaneOptionsMemory.forget(of: kind)
         broadcastOptions()
         guard asksInTests || !AereBuildIdentity.isTestProcess, let profile = RemoteHostProjects.profile else { return }
-        guard !asking.contains(kind) else { return }
+        if asking.contains(kind) {
+            pendingSignInReprobe.insert(kind)
+            return
+        }
+        startSignInReprobe(kind, profile: profile)
+    }
+
+    private static func drainPendingReprobe(for kind: AgentPaneAgentKind, profile: UUID) {
+        guard pendingSignInReprobe.remove(kind) != nil, !explicitlySignedOut.contains(kind), !asking.contains(kind) else { return }
+        startSignInReprobe(kind, profile: profile)
+    }
+
+    private static func startSignInReprobe(_ kind: AgentPaneAgentKind, profile: UUID) {
         asking.insert(kind)
         open.insert(kind)
         Task {
@@ -257,6 +320,7 @@ enum RemoteHostOptions {
                 asking.remove(kind)
                 open.remove(kind)
                 broadcastOptions()
+                drainPendingReprobe(for: kind, profile: profile)
             }
             await RemoteHostProjects.lookForAgents()
             let readsKeys = await AgentPaneLauncher.readsSavedKeys(profileID: profile)
@@ -265,8 +329,7 @@ enum RemoteHostOptions {
             if found == nil {
                 found = await AgentPaneServices.launcher?.choices().first(where: { $0.kind == kind && $0.isAvailable })
             }
-            guard let choice = found else { return }
-            guard shouldAsk(kind) else { return }
+            guard let choice = found, shouldAsk(kind) else { return }
             broadcastOptions()
             await ask(choice, profile: profile)
         }
@@ -279,6 +342,8 @@ enum RemoteHostOptions {
         tries = [:]
         lastRefreshAttempt = [:]
         signedOut = []
+        explicitlySignedOut = []
+        pendingSignInReprobe = []
         asksInTests = false
     }
 

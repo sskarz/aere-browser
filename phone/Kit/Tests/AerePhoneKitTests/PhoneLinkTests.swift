@@ -1128,6 +1128,14 @@ final class PhoneLinkTests: XCTestCase {
         let groups = option.menuGroups(of: option.choices)
         XCTAssertEqual(groups.map(\.title), ["OpenCode Go", "Free", "Anthropic"])
         XCTAssertEqual(groups.map(\.isGo), [true, false, false])
+
+        // Threads "Same as Coordinator" (nil) inherits the resolved Coordinator agent, not the first agent.
+        let inherited = RemoteAgentSettings.ProjectDefaults(coordinatorAgent: "opencode", threadAgent: nil, models: [:])
+        XCTAssertEqual(inherited.resolvedAgent(for: "coordinator", fallback: "claude"), "opencode")
+        XCTAssertEqual(inherited.resolvedAgent(for: "thread", fallback: "claude"), "opencode")
+        let automatic = RemoteAgentSettings.ProjectDefaults(coordinatorAgent: nil, threadAgent: nil, models: [:])
+        XCTAssertEqual(automatic.resolvedAgent(for: "coordinator", fallback: "claude"), "claude")
+        XCTAssertEqual(automatic.resolvedAgent(for: "thread", fallback: "claude"), "claude")
         page.cancel()
     }
 

@@ -3092,6 +3092,48 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(panes.chats.count, held)
     }
 
+    func testMidProbeInvalidationDropsStaleResultAndQueuesReplacement() async throws {
+        let (rig, _, _, _, _, _) = try await machinesRig()
+        rig.launcher.choiceList = [.init(kind: .opencode, displayName: "OpenCode", isAvailable: true, unavailableReason: nil, models: [])]
+        let oldOptions = [
+            AgentChatConfigOption(id: "model", name: "Model", category: "model", currentValue: "opencode/free-old", choices: [
+                .init(value: "opencode/free-old", name: "Old Free"),
+            ]),
+        ]
+        let newOptions = [
+            AgentChatConfigOption(id: "model", name: "Model", category: "model", currentValue: "opencode-go/new-model", choices: [
+                .init(value: "opencode-go/new-model", name: "New Go"),
+            ]),
+        ]
+        rig.launcher.optionsByKind[.opencode] = oldOptions
+        rig.launcher.holdsStart = true
+        AgentPaneOptionsMemory.clear()
+        RemoteHostOptions.asksInTests = true
+        addTeardownBlock { @MainActor in
+            AgentPaneOptionsMemory.clear()
+            RemoteHostOptions.resetForTests()
+        }
+
+        let before = rig.launcher.clients.count
+        _ = try await allowedPhone()
+        _ = await waitUntil(timeout: 5) { rig.launcher.clients.count == before + 1 }
+        let staleClient = rig.launcher.clients.last!
+
+        // Account changes while the first probe is suspended: invalidate cache & queue replacement.
+        rig.launcher.optionsByKind[.opencode] = newOptions
+        rig.launcher.holdsStart = false
+        RemoteHostOptions.signInsChanged(for: .opencode)
+
+        // Release the suspended pre-invalidation probe: its old model list must be dropped, then replacement runs.
+        staleClient.releaseStart()
+        _ = await waitUntil(timeout: 8) {
+            rig.launcher.clients.count >= before + 2
+                && AgentPaneOptionsMemory.last(for: .opencode).first?.choices.first?.value == "opencode-go/new-model"
+        }
+        XCTAssertEqual(rig.launcher.clients.count, before + 2, "replacement probe ran after suspended probe drained")
+        XCTAssertEqual(AgentPaneOptionsMemory.last(for: .opencode).first?.choices.map(\.value), ["opencode-go/new-model"])
+    }
+
     /// (Media in chats) A phone gets what the chat names and nothing else, and a website is asked only after a press.
     func testThePhoneGetsTheChatsPicturesAndNothingElse() async throws {
         let (_, _, _, _, coordinator, _) = try await machinesRig()

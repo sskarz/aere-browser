@@ -53,6 +53,13 @@ nonisolated public struct RemoteAgentSettings: Codable, Equatable, Sendable {
             role == "coordinator" ? coordinatorAgent : role == "thread" ? threadAgent : nil
         }
 
+        /// Resolves the effective harness for `role`, inheriting the Coordinator's resolved harness when
+        /// Threads is set to "Same as Coordinator" (and falling back to `fallback` when Coordinator is automatic).
+        public func resolvedAgent(for role: String, fallback: String?) -> String? {
+            let coordinator = coordinatorAgent ?? fallback
+            return role == "thread" ? (threadAgent ?? coordinator) : coordinator
+        }
+
         public func model(for role: String, agent kind: String) -> String? {
             models["\(role).\(kind)"]
         }

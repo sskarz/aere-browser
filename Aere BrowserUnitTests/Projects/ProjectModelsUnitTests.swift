@@ -210,6 +210,7 @@ final class ProjectModelsUnitTests: AereUnitTestCase {
             AgentChatConfigOption(id: "model", name: "Model", category: "model", currentValue: "m-thinking", choices: [
                 .init(value: "m-thinking", name: "Thinking"),
                 .init(value: "m-fast", name: "Fast"),
+                .init(value: "m-unseen", name: "Unseen"),
             ]),
             AgentChatConfigOption(id: "thought_level", name: "Thinking", category: "thought_level", currentValue: "high", choices: [
                 .init(value: "low", name: "Low"),
@@ -220,11 +221,46 @@ final class ProjectModelsUnitTests: AereUnitTestCase {
             AgentChatConfigOption(id: "model", name: "Model", category: "model", currentValue: "m-fast", choices: [
                 .init(value: "m-thinking", name: "Thinking"),
                 .init(value: "m-fast", name: "Fast"),
+                .init(value: "m-unseen", name: "Unseen"),
             ]),
         ]
         AgentPaneOptionsMemory.remember(withEffort, for: .claude)
+        // Unseen model must NOT inherit m-thinking's effort option before observation.
+        XCTAssertNil(AgentPaneOptionsMemory.effortOption(for: .claude, model: "m-unseen"))
+        XCTAssertEqual(AgentPaneOptionsMemory.effortOption(for: .claude, model: "m-thinking")?.choices.map(\.value), ["low", "high"])
+
         AgentPaneOptionsMemory.remember(withoutEffort, for: .claude, asDefaults: false)
         XCTAssertEqual(AgentPaneOptionsMemory.effortOption(for: .claude, model: "m-thinking")?.choices.map(\.value), ["low", "high"])
         XCTAssertNil(AgentPaneOptionsMemory.effortOption(for: .claude, model: "m-fast"))
+        XCTAssertNil(AgentPaneOptionsMemory.effortOption(for: .claude, model: "m-unseen"))
+
+        // Host wire output carries per-model ACP observations including explicit absence ([]), leaving unseen nil.
+        let wired = RemoteHostOptions.wire(AgentPaneOptionsMemory.last(for: .claude), of: .claude)
+        let wiredModel = wired.first { $0.kind == "model" }
+        XCTAssertEqual(wiredModel?.choices.first { $0.value == "m-thinking" }?.supportedEfforts?.map(\.value), ["low", "high"])
+        XCTAssertEqual(wiredModel?.choices.first { $0.value == "m-fast" }?.supportedEfforts, [])
+        XCTAssertNil(wiredModel?.choices.first { $0.value == "m-unseen" }?.supportedEfforts)
+    }
+
+    func testHarnessOwnModelRowStillShowsLiveEffort() {
+        let modelOption = AgentChatConfigOption(id: "model", name: "Model", category: "model", currentValue: "own-model", choices: [
+            .init(value: "own-model", name: "Own Model", supportedEfforts: [
+                .init(value: "low", name: "Low"),
+                .init(value: "high", name: "High"),
+            ], defaultEffort: "low"),
+        ])
+        let effortOption = AgentChatConfigOption(id: "thought_level", name: "Thinking", category: "thought_level", currentValue: "low", choices: [
+            .init(value: "low", name: "Low"),
+            .init(value: "high", name: "High"),
+        ])
+        // OpenCode has no Automatic selection, so model(...) returns nil when nothing is picked.
+        AgentPaneOptionsMemory.remember([modelOption, effortOption], for: .opencode)
+        let project = UUID()
+        let defaultRow = ProjectModels.row(.coordinator, .opencode, in: project)
+        XCTAssertEqual(defaultRow.effortTitle, "Default")
+
+        ProjectModels.pickEffort("high", for: .coordinator, .opencode, model: "own-model", in: project)
+        let customRow = ProjectModels.row(.coordinator, .opencode, in: project)
+        XCTAssertEqual(customRow.effortTitle, "High")
     }
 }

@@ -133,7 +133,7 @@ enum ProjectModels {
         }
         guard didChange else { return }
         ProjectSpaces.changed()
-        if let chat = ProjectSpaces.coordinator(in: project) { chat.takeProjectModel() }
+        if let chat = ProjectSpaces.coordinator(in: project) { chat.takeProjectModel(clearingEffort: true) }
     }
 
     // MARK: Per-model effort defaults (strictly live from harness)
@@ -189,7 +189,7 @@ enum ProjectModels {
     static func useEffort(_ value: String?, for role: ProjectModelRole, _ kind: AgentPaneAgentKind, model: String, in project: UUID) {
         pickEffort(value, for: role, kind, model: model, in: project)
         guard role == .coordinator, let chat = ProjectSpaces.coordinator(in: project), chat.choice.kind == kind else { return }
-        chat.takeProjectModel()
+        chat.takeProjectModel(clearingEffort: value == nil)
     }
 
     /// Effective model value for `(role, kind)` (using `project` if provided), or nil if unknown.
@@ -358,10 +358,17 @@ enum ProjectModels {
                          detail: "\(agent) lists its models once it has started.")
         }
         guard let value = model(for: role, kind, in: project, from: option) else {
+            let fallbackModel = effectiveModelValue(for: role, kind, in: project) ?? option.currentValue
+            let effortOpt = AgentPaneOptionsMemory.effortOption(for: kind, model: fallbackModel)
+            let effortValue = effortOpt.flatMap { effort(for: role, kind, model: fallbackModel, in: project, from: $0) }
+            let effortTitle = effortOpt.map { opt in
+                effortValue.flatMap { val in opt.choices.first { $0.value == val }?.name } ?? "Default"
+            }
             return .init(role: role, value: "\(agent)’s own",
                          detail: pick.map { "\(agent) doesn’t offer \($0) any more." }
                              ?? global.map { "\(agent) doesn’t offer \($0) any more." }
-                             ?? "The model your other \(agent) chats use.")
+                             ?? "The model your other \(agent) chats use.",
+                         effortTitle: effortTitle)
         }
         let detail = if let pick, pick != value {
             "Automatic. \(agent) doesn’t offer \(pick) any more."

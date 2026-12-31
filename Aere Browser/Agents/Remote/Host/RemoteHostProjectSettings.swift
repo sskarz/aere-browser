@@ -258,8 +258,9 @@ enum RemoteHostProjectSettings {
         let first = itsOwn(kind, now: itself)
         let pick = ProjectModels.picked(role, kind, in: project).flatMap { AgentPaneOptionsMemory.isValid($0, for: option) ? $0 : nil }
         var choices = option.choices.prefix(RemoteOption.maxChoices).map { choice in
-            RemoteOption.Choice(value: choice.value, name: choice.name, line: choice.description.map { AgentAttentionCaption.singleLine($0, limit: 160) }, group: choice.group,
-                                supportedEfforts: choice.supportedEfforts, defaultEffort: choice.defaultEffort)
+            let observed = RemoteHostOptions.observedModelEfforts(for: choice, of: kind)
+            return RemoteOption.Choice(value: choice.value, name: choice.name, line: choice.description.map { AgentAttentionCaption.singleLine($0, limit: 160) }, group: choice.group,
+                                supportedEfforts: observed.0, defaultEffort: observed.1)
         }
         if let pick, !choices.contains(where: { $0.value == pick }) { choices.append(.init(value: pick, name: ProjectModels.name(of: pick, in: option))) }
         return RemoteOption(id: "\(role.rawValue).\(kind.rawValue)", name: name, kind: "model", value: pick ?? "", choices: [first] + choices)
