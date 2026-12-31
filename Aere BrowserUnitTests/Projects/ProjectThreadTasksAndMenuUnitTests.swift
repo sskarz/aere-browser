@@ -187,6 +187,40 @@ final class ProjectThreadTasksAndMenuUnitTests: AereUnitTestCase {
         XCTAssertEqual(result?[2].status, .completed)
     }
 
+    func testACPTaskTrackerCachedAndDirectTaskUpdateNeverDiverge() {
+        func seed() -> ACPTaskTracker {
+            var t = ACPTaskTracker()
+            _ = t.applyPlanUpdate([["id": "7", "content": "Ship it", "status": "completed"]])
+            return t
+        }
+
+        // Repro 1: {"taskId":"7","status":" "} sets task 7 to pending in BOTH cached and direct completion paths.
+        let blankStatus: [String: Any] = ["taskId": "7", "status": " "]
+        var cached1 = seed()
+        XCTAssertNil(cached1.applyToolUpdate(["_meta": ["claudeCode": ["toolName": "TaskUpdate"]], "rawInput": blankStatus],
+                                             call: AgentChatToolCall(id: "u1", title: "Update task", kind: "other", status: .inProgress)))
+        let res1Cached = cached1.applyToolUpdate([:], call: AgentChatToolCall(id: "u1", title: "Update task", kind: "other", status: .completed))
+
+        var direct1 = seed()
+        let res1Direct = direct1.applyToolUpdate(["_meta": ["claudeCode": ["toolName": "TaskUpdate"]], "rawInput": blankStatus],
+                                                 call: AgentChatToolCall(id: "u1", title: "Update task", kind: "other", status: .completed))
+        XCTAssertEqual(res1Cached?.first?.status, .pending)
+        XCTAssertEqual(res1Cached, res1Direct)
+
+        // Repro 2: {"taskId":" ","id":"7","status":"deleted"} must be ignored in BOTH cached and direct completion paths (no fallthrough delete!).
+        let blankPriorityID: [String: Any] = ["taskId": " ", "id": "7", "status": "deleted"]
+        var cached2 = seed()
+        XCTAssertNil(cached2.applyToolUpdate(["_meta": ["claudeCode": ["toolName": "TaskUpdate"]], "rawInput": blankPriorityID],
+                                             call: AgentChatToolCall(id: "u2", title: "Update task", kind: "other", status: .inProgress)))
+        XCTAssertNil(cached2.applyToolUpdate([:], call: AgentChatToolCall(id: "u2", title: "Update task", kind: "other", status: .completed)))
+        XCTAssertEqual(cached2.tasks.map(\.id), ["7"], "cached blank taskId must never fall through to id and delete task 7")
+
+        var direct2 = seed()
+        XCTAssertNil(direct2.applyToolUpdate(["_meta": ["claudeCode": ["toolName": "TaskUpdate"]], "rawInput": blankPriorityID],
+                                             call: AgentChatToolCall(id: "u2", title: "Update task", kind: "other", status: .completed)))
+        XCTAssertEqual(cached2.tasks, direct2.tasks)
+    }
+
     func testFocusedHeaderMenuContainsOnlyApprovedItems() {
         let key = UUID()
         let tasks = [

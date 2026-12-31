@@ -1499,16 +1499,22 @@ public actor ACPClient: AgentChatClient {
 nonisolated public struct ACPTaskTracker {
     public private(set) var tasks: [AgentTaskItem] = []
     private var toolNames: [String: String] = [:]
-    /// Bounded task-specific `rawInput` cached for open task tool calls so status-only completions still apply
-    /// even when the merged `AgentChatToolCall` truncated large JSON (>64 KiB) to a 4 KiB prefix.
-    private var pendingInputs: [String: [String: Any]] = [:]
-    private static let maxPendingInputs = 50
+    /// Bounded, already-parsed task operation cached for open task tool calls so status-only completions
+    /// and completions that repeat `rawInput` share the exact same single execution path and can never diverge.
+    private var pendingOps: [String: PendingTaskOp] = [:]
+    private static let maxPendingOps = 50
+
+    private enum PendingTaskOp {
+        case replace([AgentTaskItem])
+        case taskCreate(title: String, status: AgentTaskItem.Status, detail: String?, explicitID: String?)
+        case taskUpdate(id: String, status: AgentTaskItem.Status?, isDeleted: Bool, title: String?, detail: String?)
+    }
 
     public init() {}
 
     public mutating func forget(_ callID: String) {
         toolNames[callID] = nil
-        pendingInputs[callID] = nil
+        pendingOps[callID] = nil
     }
 
     public mutating func applyPlanUpdate(_ rawEntries: [[String: Any]]) -> [AgentChatPlanEntry] {
@@ -1545,123 +1551,126 @@ nonisolated public struct ACPTaskTracker {
         if call.isByHelper {
             if call.status == .completed || call.status == .failed {
                 toolNames[call.id] = nil
-                pendingInputs[call.id] = nil
+                pendingOps[call.id] = nil
             }
             return nil
         }
 
         if call.status == .failed {
             toolNames[call.id] = nil
-            pendingInputs[call.id] = nil
+            pendingOps[call.id] = nil
             return nil
         }
 
         let currentName = toolNames[call.id] ?? call.title
         if call.status != .completed {
             if let rawInput = update["rawInput"] as? [String: Any],
-               let bounded = Self.boundedTaskInput(rawInput, toolName: currentName) {
-                if pendingInputs[call.id] == nil, pendingInputs.count >= Self.maxPendingInputs,
-                   let victim = pendingInputs.keys.first {
-                    pendingInputs[victim] = nil
+               let op = Self.parseOp(rawInput, toolName: currentName) {
+                if pendingOps[call.id] == nil, pendingOps.count >= Self.maxPendingOps,
+                   let victim = pendingOps.keys.first {
+                    pendingOps[victim] = nil
                 }
-                pendingInputs[call.id] = bounded
+                pendingOps[call.id] = op
             }
             return nil
         }
 
-        // Completed: prefer this event's rawInput, then the bounded cached payload, then merged JSON fallback.
+        // Completed: both repeated-rawInput and status-only completions execute through the exact same `PendingTaskOp`.
         let resolvedName = toolNames.removeValue(forKey: call.id) ?? call.title
-        let cachedInput = pendingInputs.removeValue(forKey: call.id)
-        let updated: [AgentTaskItem]?
+        let cachedOp = pendingOps.removeValue(forKey: call.id)
+        let op: PendingTaskOp?
         if let rawInput = update["rawInput"] as? [String: Any] {
-            updated = AgentTaskItem.normalize(toolName: resolvedName, rawInput: rawInput, output: call.output, existing: tasks)
-        } else if let cachedInput {
-            updated = AgentTaskItem.normalize(toolName: resolvedName, rawInput: cachedInput, output: call.output, existing: tasks)
-        } else if let json = call.input ?? call.detail {
-            updated = AgentTaskItem.normalize(toolName: resolvedName, jsonInput: json, output: call.output, existing: tasks)
+            op = Self.parseOp(rawInput, toolName: resolvedName)
+        } else if let cachedOp {
+            op = cachedOp
+        } else if let json = call.input ?? call.detail,
+                  let data = json.data(using: .utf8),
+                  let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+            op = Self.parseOp(object, toolName: resolvedName)
         } else {
-            updated = nil
+            op = nil
         }
-        guard let updated, updated != tasks else { return nil }
+        guard let op, let updated = apply(op, output: call.output), updated != tasks else { return nil }
         tasks = updated
         return updated
     }
 
-    /// Returns a compact, task-only copy of `rawInput` if it belongs to a recognized task tool; `nil` otherwise
-    /// so large unrelated tool payloads (file writes, shell commands) are never retained.
-    private static func boundedTaskInput(_ rawInput: [String: Any], toolName: String) -> [String: Any]? {
+    private func apply(_ op: PendingTaskOp, output: String?) -> [AgentTaskItem]? {
+        switch op {
+        case .replace(let items):
+            return items
+        case .taskCreate(let title, let status, let detail, let explicitID):
+            var raw: [String: Any] = ["subject": title, "status": status.rawValue]
+            if let detail { raw["activeForm"] = detail }
+            if let explicitID { raw["id"] = explicitID }
+            return AgentTaskItem.normalize(toolName: "TaskCreate", rawInput: raw, output: output, existing: tasks)
+        case .taskUpdate(let id, let status, let isDeleted, let title, let detail):
+            var raw: [String: Any] = ["taskId": id]
+            if isDeleted {
+                raw["status"] = "deleted"
+            } else if let status {
+                raw["status"] = status.rawValue
+            }
+            if let title { raw["subject"] = title }
+            if let detail { raw["activeForm"] = detail }
+            return AgentTaskItem.normalize(toolName: "TaskUpdate", rawInput: raw, output: output, existing: tasks)
+        }
+    }
+
+    /// Parses `rawInput` once into a bounded, typed `PendingTaskOp` matching `AgentTaskItem.normalize` exactly.
+    /// No raw JSON dictionaries, unbounded strings, or non-scalar objects are ever retained.
+    private static func parseOp(_ rawInput: [String: Any], toolName: String) -> PendingTaskOp? {
         let lower = toolName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let tail = lower.split(whereSeparator: { ":./ ".contains($0) }).last.map(String.init) ?? lower
-        let knownNames = ["todowrite", "taskcreate", "taskupdate", "update_steps", "update_plan"]
-        let isKnown = knownNames.contains { lower == $0 || tail == $0 || lower.hasPrefix($0 + " ") }
-        guard isKnown else { return nil }
+        let canonical: String? = ["todowrite", "taskcreate", "taskupdate", "update_steps", "update_plan"].first {
+            lower == $0 || tail == $0 || lower.hasPrefix($0 + " ")
+        }
+        guard let canonical else { return nil }
 
-        func boundedIDValue(_ raw: Any?) -> String? {
-            if let s = raw as? String {
-                let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
-                return trimmed.isEmpty ? nil : AgentTaskItem.boundedID(trimmed)
+        switch canonical {
+        case "todowrite", "update_steps", "update_plan":
+            return AgentTaskItem.normalize(toolName: canonical, rawInput: rawInput).map(PendingTaskOp.replace)
+        case "taskcreate":
+            let rawTitle = (rawInput["subject"] as? String)
+                ?? (rawInput["title"] as? String)
+                ?? (rawInput["content"] as? String)
+                ?? (rawInput["description"] as? String)
+            guard let rawTitle else { return nil }
+            let title = AgentTaskItem.cleanLine(rawTitle)
+            guard !title.isEmpty else { return nil }
+            let status = AgentTaskItem.parseStatus(rawInput["status"] as? String) ?? .pending
+            let detail = (rawInput["activeForm"] as? String)
+                .map { AgentTaskItem.cleanLine($0, limit: AgentTaskItem.maxDetailCharacters) }
+                .flatMap { $0.isEmpty ? nil : $0 }
+            let explicitID = boundedScalarID(rawInput["id"])
+            return .taskCreate(title: title, status: status, detail: detail, explicitID: explicitID)
+        case "taskupdate":
+            // Exact precedence match with `AgentTaskItem.normalize`: `??` stops at a present blank/non-scalar higher-priority key.
+            guard let id = boundedScalarID(rawInput["taskId"] ?? rawInput["task_id"] ?? rawInput["id"]) else { return nil }
+            let rawStatus = rawInput["status"] as? String
+            if let rawStatus, AgentTaskItem.parseStatus(rawStatus) == nil {
+                return .taskUpdate(id: id, status: nil, isDeleted: true, title: nil, detail: nil)
             }
-            if let n = raw as? Int { return String(n) }
-            if let n = raw as? NSNumber { return AgentTaskItem.boundedID(n.stringValue) }
+            let updatedStatus = rawStatus.flatMap(AgentTaskItem.parseStatus)
+            let updatedTitle = ((rawInput["subject"] as? String) ?? (rawInput["title"] as? String) ?? (rawInput["content"] as? String))
+                .map { AgentTaskItem.cleanLine($0) }
+                .flatMap { $0.isEmpty ? nil : $0 }
+            let updatedDetail = (rawInput["activeForm"] as? String)
+                .map { AgentTaskItem.cleanLine($0, limit: AgentTaskItem.maxDetailCharacters) }
+                .flatMap { $0.isEmpty ? nil : $0 }
+            return .taskUpdate(id: id, status: updatedStatus, isDeleted: false, title: updatedTitle, detail: updatedDetail)
+        default:
             return nil
         }
+    }
 
-        func boundedStatusValue(_ raw: Any?) -> String? {
-            guard let s = raw as? String else { return nil }
-            let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            return trimmed.isEmpty ? nil : String(trimmed.prefix(32))
+    private static func boundedScalarID(_ raw: Any?) -> String? {
+        if let s = raw as? String {
+            let trimmed = s.trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : AgentTaskItem.boundedID(trimmed)
         }
-
-        func clipList(_ raw: Any?, textKeys: [String]) -> [[String: Any]]? {
-            guard let items = raw as? [[String: Any]] else { return nil }
-            return items.prefix(AgentTaskItem.maxItems).map { item in
-                var kept: [String: Any] = [:]
-                if let id = boundedIDValue(item["id"]) { kept["id"] = id }
-                if let status = boundedStatusValue(item["status"]) { kept["status"] = status }
-                if let activeForm = item["activeForm"] as? String {
-                    let cleaned = AgentTaskItem.cleanLine(activeForm, limit: AgentTaskItem.maxDetailCharacters)
-                    if !cleaned.isEmpty { kept["activeForm"] = cleaned }
-                }
-                for key in textKeys {
-                    if let text = item[key] as? String {
-                        let cleaned = AgentTaskItem.cleanLine(text, limit: AgentTaskItem.maxTitleCharacters)
-                        if !cleaned.isEmpty {
-                            kept[key] = cleaned
-                            break
-                        }
-                    }
-                }
-                return kept
-            }
-        }
-
-        if let todos = clipList(rawInput["todos"], textKeys: ["content", "title", "step"]) {
-            return ["todos": todos]
-        }
-        if let steps = clipList(rawInput["steps"], textKeys: ["title", "content", "step"]) {
-            return ["steps": steps]
-        }
-        if let plan = clipList(rawInput["plan"], textKeys: ["step", "content", "title"]) {
-            return ["plan": plan]
-        }
-        // TaskCreate / TaskUpdate scalar fields (bounded, normalized primitives only)
-        var kept: [String: Any] = [:]
-        for key in ["id", "taskId", "task_id"] {
-            if let v = boundedIDValue(rawInput[key]) { kept[key] = v }
-        }
-        if let status = boundedStatusValue(rawInput["status"]) {
-            kept["status"] = status
-        }
-        for key in ["subject", "title", "content", "description"] {
-            if let v = rawInput[key] as? String {
-                let cleaned = AgentTaskItem.cleanLine(v, limit: AgentTaskItem.maxTitleCharacters)
-                if !cleaned.isEmpty { kept[key] = cleaned }
-            }
-        }
-        if let v = rawInput["activeForm"] as? String {
-            let cleaned = AgentTaskItem.cleanLine(v, limit: AgentTaskItem.maxDetailCharacters)
-            if !cleaned.isEmpty { kept["activeForm"] = cleaned }
-        }
-        return kept.isEmpty ? nil : kept
+        if let n = raw as? Int { return String(n) }
+        if let n = raw as? NSNumber { return AgentTaskItem.boundedID(n.stringValue) }
+        return nil
     }
 }
