@@ -309,6 +309,54 @@ final class SyncMacsUnitTests: SyncMacsTestCase {
         XCTAssertFalse(TabTitleFile.hasLostNames(root: root, profile: profile))
     }
 
+    func testClearThenRenameCrashWindowNeverResurrectsOldJSONName() async throws {
+        let (a, b) = try await pair()
+        let coffee = a.pin("coffee")
+        TabTitleCenter.center(for: a.workspace).setName("A", of: coffee)
+        rounds()
+        let thereCoffee = try XCTUnwrap(b.item("coffee"))
+        let root = try XCTUnwrap(TabTitleCenter.center(for: b.workspace).storageRoot)
+        let profile = thereCoffee.profileID
+
+        // Start with Sync off and the profile recovering while the valid JSON still holds old name "A".
+        await b.center.turnOff()
+        try await b.relaunch { _ in
+            TabTitleIO.queue.sync {}
+            XCTAssertTrue(TabTitleFile.write(root: root, profile: profile, entries: [
+                thereCoffee.id: .init(title: "A", source: "", named: true),
+            ]))
+            TabTitleFile.markLostNames(root: root, profile: profile)
+        }
+
+        // Clear the name, then rename it to "B", and simulate a crash before the debounced title JSON write runs.
+        let bTitles = TabTitleCenter.center(for: b.workspace)
+        bTitles.setName(nil, of: thereCoffee.id)
+        bTitles.setName("B", of: thereCoffee.id)
+        TabTitleIO.queue.sync {}
+        XCTAssertEqual(TabTitleFile.read(root: root, profile: profile)[thereCoffee.id]?.title, "A",
+                       "precondition: stale JSON still holds A before debounced write")
+        XCTAssertEqual(TabTitleFile.loadLostState(root: root, profile: profile).renamed[thereCoffee.id], "B")
+
+        // Relaunch directly from the crashed on-disk pair (stale JSON = "A", `.lost` = renamed {"B"}).
+        // (Write JSON = "A" inside relaunch's meanwhile closure because normal quit would flush "B".)
+        try await b.relaunch { _ in
+            TabTitleIO.queue.sync {}
+            XCTAssertTrue(TabTitleFile.write(root: root, profile: profile, entries: [
+                thereCoffee.id: .init(title: "A", source: "", named: true),
+            ]))
+            TabTitleFile.markLostNames(root: root, profile: profile, renamed: [thereCoffee.id: "B"])
+        }
+
+        XCTAssertEqual(TabTitleCenter.center(for: b.workspace).name(of: thereCoffee.id), "B",
+                       "crash after clear-then-rename must keep B and never resurrect A")
+        try await b.turnOn()
+        rounds()
+        XCTAssertEqual(TabTitleCenter.center(for: b.workspace).name(of: thereCoffee.id), "B")
+        XCTAssertEqual(TabTitleCenter.center(for: a.workspace).name(of: coffee), "B")
+        XCTAssertEqual(TabTitleFile.read(root: root, profile: profile)[thereCoffee.id]?.title, "B")
+        XCTAssertFalse(TabTitleFile.hasLostNames(root: root, profile: profile))
+    }
+
     func testADamagedFileOfNamesWhileSyncIsOffIsRestoredOnReconnect() async throws {
         let (a, b) = try await pair()
         let bread = a.pin("bread"), tea = a.pin("tea")

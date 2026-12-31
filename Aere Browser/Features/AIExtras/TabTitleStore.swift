@@ -35,10 +35,12 @@ nonisolated enum TabTitleFile {
         folder(root: root).appendingPathComponent("\(profile.uuidString.lowercased()).json", isDirectory: false)
     }
 
-    /// Persisted recovery state for a profile whose title file couldn't be read, including tabs whose names the
-    /// person explicitly cleared while Sync was off or still catching up.
+    /// Persisted recovery state for a profile whose title file couldn't be read, including every explicit clear and
+    /// replacement rename made while Sync was off or still catching up (so clear-then-rename never resurrects a stale
+    /// JSON entry after a crash or failed write).
     struct LostState: Codable, Equatable, Sendable {
         var cleared: [String] = []
+        var renamed: [String: String]? = nil
     }
 
     static func lostMarkerURL(root: URL, profile: UUID) -> URL {
@@ -50,25 +52,39 @@ nonisolated enum TabTitleFile {
         FileManager.default.fileExists(atPath: lostMarkerURL(root: root, profile: profile).path)
     }
 
-    /// Loads the persisted lost-name recovery state for `profile` (legacy empty marker files decode with no clears).
-    static func loadLostState(root: URL, profile: UUID) -> (isLost: Bool, cleared: Set<UUID>) {
+    /// Loads the persisted lost-name recovery state for `profile` (legacy empty marker files decode with no changes).
+    static func loadLostState(root: URL, profile: UUID) -> (isLost: Bool, cleared: Set<UUID>, renamed: [UUID: String]) {
         let marker = lostMarkerURL(root: root, profile: profile)
-        guard FileManager.default.fileExists(atPath: marker.path) else { return (false, []) }
+        guard FileManager.default.fileExists(atPath: marker.path) else { return (false, [], [:]) }
         guard let data = try? Data(contentsOf: marker), !data.isEmpty,
               let state = try? JSONDecoder().decode(LostState.self, from: data) else {
-            return (true, [])
+            return (true, [], [:])
         }
-        return (true, Set(state.cleared.compactMap(UUID.init(uuidString:))))
+        let cleared = Set(state.cleared.compactMap(UUID.init(uuidString:)))
+        var renamed: [UUID: String] = [:]
+        for (key, rawName) in state.renamed ?? [:] {
+            guard key.utf8.count == 36, let id = UUID(uuidString: key), !cleared.contains(id) else { continue }
+            let entry = Entry(title: rawName, source: "", named: true)
+            guard isUsable(entry) else { continue }
+            renamed[id] = rawName
+        }
+        return (true, cleared, renamed)
     }
 
-    static func markLostNames(root: URL, profile: UUID, cleared: Set<UUID> = []) {
+    static func markLostNames(root: URL, profile: UUID, cleared: Set<UUID> = [], renamed: [UUID: String] = [:]) {
         let marker = lostMarkerURL(root: root, profile: profile)
         let manager = FileManager.default
         if let attributes = try? manager.attributesOfItem(atPath: folder(root: root).path),
            (attributes[.type] as? FileAttributeType) == .typeSymbolicLink { return }
         try? manager.createDirectory(at: folder(root: root), withIntermediateDirectories: true,
                                      attributes: [.posixPermissions: 0o700])
-        let state = LostState(cleared: cleared.map { $0.uuidString.lowercased() }.sorted())
+        var encodedRenamed: [String: String]? = nil
+        if !renamed.isEmpty {
+            var dict: [String: String] = [:]
+            for (id, name) in renamed where !cleared.contains(id) { dict[id.uuidString.lowercased()] = name }
+            if !dict.isEmpty { encodedRenamed = dict }
+        }
+        let state = LostState(cleared: cleared.map { $0.uuidString.lowercased() }.sorted(), renamed: encodedRenamed)
         let data = (try? JSONEncoder().encode(state)) ?? Data()
         try? data.write(to: marker, options: .atomic)
         try? manager.setAttributes([.posixPermissions: 0o600], ofItemAtPath: marker.path)
@@ -89,7 +105,7 @@ nonisolated enum TabTitleFile {
         let copy = file.deletingPathExtension().appendingPathExtension("unreadable")
         if !FileManager.default.fileExists(atPath: copy.path) { try? FileManager.default.copyItem(at: file, to: copy) }
         let existing = loadLostState(root: root, profile: profile)
-        markLostNames(root: root, profile: profile, cleared: existing.cleared)
+        markLostNames(root: root, profile: profile, cleared: existing.cleared, renamed: existing.renamed)
         return ([:], true)
     }
 

@@ -49,6 +49,9 @@ final class TabTitleCenter {
     /// Tabs whose names the person explicitly cleared while their profile still waits on iCloud recovery (persisted in `<uuid>.lost`).
     private(set) var clearedNamesWhileLost: Set<UUID> = []
     private var clearedByProfile: [UUID: Set<UUID>] = [:]
+    /// Latest replacement names set while a profile still waits on recovery (committed atomically in `<uuid>.lost`
+    /// alongside `clearedByProfile` so clear-then-rename never resurrects a stale JSON entry after a crash or failed write).
+    private var renamedByProfile: [UUID: [UUID: String]] = [:]
 
     /// Whether Sync should publish this tab's `name` field (including `nil` for clearing it).
     /// While a profile waits on recovery after an unreadable file, missing names are omitted so Sync never deletes them.
@@ -71,10 +74,12 @@ final class TabTitleCenter {
             if let ids = clearedByProfile.removeValue(forKey: profile) {
                 clearedNamesWhileLost.subtract(ids)
             }
+            renamedByProfile.removeValue(forKey: profile)
         }
         if profilesWithLostNames.isEmpty {
             clearedNamesWhileLost.removeAll()
             clearedByProfile.removeAll()
+            renamedByProfile.removeAll()
         }
         if let root = storageRoot {
             TabTitleIO.queue.sync {
@@ -88,8 +93,9 @@ final class TabTitleCenter {
     func markLostNames(in profile: UUID) {
         profilesWithLostNames.insert(profile)
         let cleared = clearedByProfile[profile] ?? []
+        let renamed = renamedByProfile[profile] ?? [:]
         guard let root = storageRoot else { return }
-        TabTitleIO.queue.async { TabTitleFile.markLostNames(root: root, profile: profile, cleared: cleared) }
+        TabTitleIO.queue.async { TabTitleFile.markLostNames(root: root, profile: profile, cleared: cleared, renamed: renamed) }
     }
     private var loadingProfiles: Set<UUID> = []
     private var dirtyProfiles: Set<UUID> = []
@@ -151,23 +157,30 @@ final class TabTitleCenter {
         guard let workspace, let item = workspace.items[id], item.kind == .tab, let tab = workspace.tab(for: item) else { return }
         let override = name.map(TabTitleOverride.name)
         tab.state.titleOverride = override
-        var clearChanged = false
+        var markerChanged = false
         if profilesWithLostNames.contains(item.profileID) {
-            if name == nil {
-                clearChanged = clearedNamesWhileLost.insert(id).inserted
-                clearedByProfile[item.profileID, default: []].insert(id)
-            } else {
-                clearChanged = clearedNamesWhileLost.remove(id) != nil
+            if let name {
+                let clearedRemoved = clearedNamesWhileLost.remove(id) != nil
                 clearedByProfile[item.profileID]?.remove(id)
                 if clearedByProfile[item.profileID]?.isEmpty == true { clearedByProfile[item.profileID] = nil }
+                let renamedChanged = renamedByProfile[item.profileID]?[id] != name
+                renamedByProfile[item.profileID, default: [:]][id] = name
+                markerChanged = clearedRemoved || renamedChanged
+            } else {
+                let clearedAdded = clearedNamesWhileLost.insert(id).inserted
+                clearedByProfile[item.profileID, default: []].insert(id)
+                let renamedRemoved = renamedByProfile[item.profileID]?.removeValue(forKey: id) != nil
+                if renamedByProfile[item.profileID]?.isEmpty == true { renamedByProfile[item.profileID] = nil }
+                markerChanged = clearedAdded || renamedRemoved
             }
-            if clearChanged, let root = storageRoot {
+            if markerChanged, let root = storageRoot {
                 let cleared = clearedByProfile[item.profileID] ?? []
+                let renamed = renamedByProfile[item.profileID] ?? [:]
                 let profile = item.profileID
-                TabTitleIO.queue.async { TabTitleFile.markLostNames(root: root, profile: profile, cleared: cleared) }
+                TabTitleIO.queue.async { TabTitleFile.markLostNames(root: root, profile: profile, cleared: cleared, renamed: renamed) }
             }
         }
-        guard stored[id]?.override != override || clearChanged else { return }
+        guard stored[id]?.override != override || markerChanged else { return }
         if let old = stored[id], old.profileID != item.profileID { markDirty(old.profileID) }
         stored[id] = override.map { Stored(profileID: item.profileID, override: $0) }
         markDirty(item.profileID)
@@ -265,6 +278,7 @@ final class TabTitleCenter {
         if let ids = clearedByProfile.removeValue(forKey: profile) {
             clearedNamesWhileLost.subtract(ids)
         }
+        renamedByProfile.removeValue(forKey: profile)
         if let workspace {
             clearedNamesWhileLost = clearedNamesWhileLost.filter { workspace.items[$0]?.profileID != profile }
         }
@@ -296,7 +310,7 @@ final class TabTitleCenter {
     }
 
     private func finishLoad(profile: UUID, _ loaded: (entries: [UUID: TabTitleFile.Entry], isUnreadable: Bool),
-                            lostState: (isLost: Bool, cleared: Set<UUID>) = (false, [])) {
+                            lostState: (isLost: Bool, cleared: Set<UUID>, renamed: [UUID: String]) = (false, [], [:])) {
         let entries = loaded.entries
         loadingProfiles.remove(profile)
         // Freshness guard: an async load finishing after a synchronous flush load must never overwrite newer state
@@ -310,11 +324,14 @@ final class TabTitleCenter {
                 clearedNamesWhileLost.formUnion(lostState.cleared)
                 clearedByProfile[profile, default: []].formUnion(lostState.cleared)
             }
+            if !lostState.renamed.isEmpty {
+                renamedByProfile[profile, default: [:]].merge(lostState.renamed) { _, new in new }
+            }
         }
         for (id, entry) in entries where stored[id] == nil {
-            // A crash between persisting an explicit clear in `.lost` and flushing the title JSON leaves the stale
-            // entry on disk: honor the clear so Sync never re-exports the removed name.
-            if lostState.isLost && lostState.cleared.contains(id) {
+            // A crash between persisting an explicit clear or replacement rename in `.lost` and flushing the title JSON
+            // leaves the stale entry on disk: honor `.lost` so Sync never resurrects the replaced name.
+            if lostState.isLost && (lostState.cleared.contains(id) || lostState.renamed[id] != nil) {
                 dirtyProfiles.insert(profile)
                 continue
             }
@@ -322,6 +339,13 @@ final class TabTitleCenter {
             if let item = workspace?.items[id], item.profileID != profile { continue }
             stored[id] = Stored(profileID: profile, override: TabTitleOverride(title: entry.title, source: entry.source,
                                                                                  isName: entry.named == true))
+        }
+        if lostState.isLost {
+            for (id, name) in lostState.renamed where stored[id] == nil {
+                if let item = workspace?.items[id], item.profileID != profile { continue }
+                stored[id] = Stored(profileID: profile, override: TabTitleOverride.name(name))
+                dirtyProfiles.insert(profile)
+            }
         }
         sync()
         forgetLostNames(in: profile)
