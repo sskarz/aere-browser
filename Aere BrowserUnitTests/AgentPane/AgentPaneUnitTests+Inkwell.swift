@@ -1359,7 +1359,7 @@ extension AgentPaneUnitTests {
                 program: URL(fileURLWithPath: "/usr/bin/true"),
                 environment: ["HOME": "/tmp/oc-gate-test"],
                 workingDirectory: FileManager.default.temporaryDirectory,
-                canStart: { gate.isOpen }
+                gate: gate
             )
         }
         await enteredTask.value
@@ -1370,6 +1370,80 @@ extension AgentPaneUnitTests {
         let launches = await spy.launches
         XCTAssertNil(result)
         XCTAssertEqual(launches, 0, "detached OpenCode launch must not start after gate cancellation")
+    }
+
+    func testAgentChatProcessLaunchGateBlocksSpawnAndTearsDownAfterSpawn() async throws {
+        // 1. Atomic gate ordering: cancel winning first prevents spawn; spawn winning first fires teardown on cancel.
+        let blockedGate = AgentLaunchGate()
+        blockedGate.cancel()
+        var blockedSpawns = 0
+        let blockedValue: Int? = try blockedGate.performSpawn({ blockedSpawns += 1; return 1 })
+        XCTAssertNil(blockedValue)
+        XCTAssertEqual(blockedSpawns, 0)
+
+        let wonGate = AgentLaunchGate()
+        var wonSpawns = 0
+        final class Counter: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value = 0
+            func inc() { lock.withLock { value += 1 } }
+            func get() -> Int { lock.withLock { value } }
+        }
+        let teardowns = Counter()
+        let wonValue = try wonGate.performSpawn({ wonSpawns += 1; return 42 }, onCancel: { teardowns.inc() })
+        XCTAssertEqual(wonValue, 42)
+        XCTAssertEqual(wonSpawns, 1)
+        XCTAssertEqual(teardowns.get(), 0)
+        wonGate.cancel()
+        XCTAssertEqual(teardowns.get(), 1, "post-spawn cancel must invoke teardown exactly once")
+        wonGate.cancel()
+        XCTAssertEqual(teardowns.get(), 1)
+
+        // 2. Real AgentChatProcess.start(gate:) with cancelled gate never runs posix_spawn.
+        let marker = FileManager.default.temporaryDirectory.appendingPathComponent("aere-gate-marker-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: marker) }
+        let blockedProc = AgentChatProcess()
+        let markerLaunch = AgentChatLaunch(
+            protocolKind: .acp,
+            executable: URL(fileURLWithPath: "/bin/sh"),
+            arguments: ["-c", "touch '\(marker.path)'; sleep 5"],
+            environment: [:],
+            workingDirectory: FileManager.default.temporaryDirectory
+        )
+        XCTAssertThrowsError(try blockedProc.start(markerLaunch, gate: blockedGate)) { error in
+            XCTAssertTrue(error is CancellationError, "expected CancellationError, got \(error)")
+        }
+        XCTAssertEqual(blockedProc.processIdentifier, 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path))
+
+        // 3. Real OpenCodeSignInServer.start(gate:) propagates cancellation without launching.
+        let server = OpenCodeSignInServer(
+            program: URL(fileURLWithPath: "/bin/sh"),
+            environment: [:],
+            workingDirectory: FileManager.default.temporaryDirectory
+        )
+        do {
+            try await server.start(gate: blockedGate)
+            XCTFail("expected AgentSignInError.cancelled")
+        } catch let error as AgentSignInError {
+            if case .cancelled = error {} else { XCTFail("expected .cancelled, got \(error)") }
+        }
+
+        // 4. Spawn winning first followed by gate.cancel() terminates the real child cleanly without leaking.
+        let liveGate = AgentLaunchGate()
+        let liveProc = AgentChatProcess()
+        let sleepLaunch = AgentChatLaunch(
+            protocolKind: .acp,
+            executable: URL(fileURLWithPath: "/bin/sleep"),
+            arguments: ["30"],
+            environment: [:],
+            workingDirectory: FileManager.default.temporaryDirectory
+        )
+        try liveProc.start(sleepLaunch, gate: liveGate)
+        XCTAssertGreaterThan(liveProc.processIdentifier, 0)
+        liveGate.cancel()
+        await liveProc.close()
+        XCTAssertTrue(liveProc.hasExited, "cancelling after spawn must cleanly terminate child process")
     }
 
     func testProjectTokenRollupExcludesDeletedThreadsDuringUndoAndRestoresOnUndo() {

@@ -53,13 +53,13 @@ public actor OpenCodeGoLook {
     }
 
     /// Nil: it didn't answer, so what it said before stands. `since`: what it said before then is too old.
-    /// `canStart`: checked before scheduling AND inside the detached task right before launching OpenCode.
+    /// `gate`: checked before scheduling AND shared atomically with `posix_spawn` inside `OpenCodeSignInServer.start(gate:)`.
     public func plan(program: URL, environment: [String: String], workingDirectory: URL?, since: Date = .distantPast,
-                     canStart: (@Sendable () -> Bool)? = nil) async -> OpenCodeGoPlan? {
-        if let canStart, !canStart() { return nil }
+                     gate: AgentLaunchGate? = nil) async -> OpenCodeGoPlan? {
+        if let gate, !gate.isOpen { return nil }
         let asked = Case(program: program.path, home: environment["HOME"])
         while true {
-            if let canStart, !canStart() { return nil }
+            if let gate, !gate.isOpen { return nil }
             if let known = known[asked], Date().timeIntervalSince(known.began) < (known.plan == nil ? Self.failureKeptFor : Self.keptFor), known.plan == nil || known.began >= since { return known.plan }
             let turn = turn
             let isNew = looking[asked] == nil
@@ -67,16 +67,13 @@ public actor OpenCodeGoLook {
             let beforeLaunch = beforeLaunchForTests
             let now = looking[asked] ?? (Task.detached {
                 if let beforeLaunch { await beforeLaunch() }
-                if let canStart, !canStart() { return nil }
+                if let gate, !gate.isOpen { return nil }
                 if let starter { return await starter(program, environment, workingDirectory) }
                 let server = OpenCodeSignInServer(program: program, environment: environment, workingDirectory: workingDirectory)
-                var plan: OpenCodeGoPlan?
-                if canStart?() != false {
-                    plan = try? await {
-                        try await server.start()
-                        return try await server.goPlan()
-                    }()
-                }
+                let plan = try? await {
+                    try await server.start(gate: gate)
+                    return try await server.goPlan()
+                }()
                 await server.close()
                 return plan
             }, Date())
@@ -86,9 +83,9 @@ public actor OpenCodeGoLook {
             if looking[asked]?.look == now.look {
                 looking[asked] = nil
                 // Never cache a cancelled probe's nil result (would suppress legitimate retries after sign-in).
-                if canStart?() != false { known[asked] = (found, now.began) }
+                if gate?.isOpen != false { known[asked] = (found, now.began) }
             }
-            if let canStart, !canStart() { return nil }
+            if let gate, !gate.isOpen { return nil }
             // (One that was already running may have asked before `since`.)
             if found == nil || isNew || now.began >= since { return found }
         }

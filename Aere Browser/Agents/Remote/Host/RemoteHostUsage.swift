@@ -22,13 +22,8 @@ enum RemoteHostUsage {
         /// It would say them of an account it isn't signed in to (`OpenCodeGoPlan.needsAccount`).
         var needsAccount = false
     }
-    /// Thread-safe launch gate passed into detached probes (e.g. `OpenCodeGoLook`) so sign-out cancels right before spawn.
-    final class ProbeGate: @unchecked Sendable {
-        private let lock = NSLock()
-        private var open = true
-        func cancel() { lock.lock(); open = false; lock.unlock() }
-        var isOpen: Bool { lock.lock(); defer { lock.unlock() }; return open }
-    }
+    /// Atomic launch gate shared with `OpenCodeSignInServer.start(gate:)` / `AgentChatProcess.start(_:gate:)`.
+    typealias ProbeGate = AgentLaunchGate
 
     private struct QueuedProbe {
         var choice: AgentPaneAgentChoice
@@ -209,7 +204,7 @@ enum RemoteHostUsage {
             plan = await openCodePlanProbe(program, environment, folder)
         } else {
             plan = await OpenCodeGoLook.shared.plan(program: program, environment: environment, workingDirectory: folder,
-                                                    canStart: { gate.isOpen })
+                                                    gate: gate)
         }
         guard stillAllowed(.opencode, generation: generation), let plan else { return }
         var usage = AgentChatUsage()
