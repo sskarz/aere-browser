@@ -798,12 +798,15 @@ nonisolated public struct RemoteProject: Codable, Equatable, Sendable, Identifia
     public var coordinatorModels: [String: String]?
     /// It sends no alerts.
     public var isMuted: Bool?
+    /// Cumulative normalized token totals across coordinator and threads (nil from older Macs or before any usage).
+    public var tokenTotals: RemoteUsage.TokenTotals?
 
     public init(id: UUID, name: String, icon: String? = nil, folderLine: String = "", profile: String? = nil, needsYou: Int = 0,
                 coordinator: RemoteThread? = nil, threads: [RemoteThread] = [], threadAgent: String? = nil, threadModels: [String: String]? = nil, isMuted: Bool? = nil,
-                coordinatorModels: [String: String]? = nil) {
+                coordinatorModels: [String: String]? = nil, tokenTotals: RemoteUsage.TokenTotals? = nil) {
         self.coordinatorModels = coordinatorModels
         self.isMuted = isMuted
+        self.tokenTotals = tokenTotals
         self.id = id
         self.name = name
         self.icon = icon

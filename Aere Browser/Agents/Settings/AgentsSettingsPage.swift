@@ -50,6 +50,7 @@ final class AgentsSettingsPageView: SettingsFormView {
     private(set) var enabledToggle: ScribbleToggle!
     let noteLabel = SettingsText.note("They browse only the sites you allow. What they read goes to their AI service.")
     let projectDefaults = AgentsProjectDefaultsSection()
+    let usageRow = AgentsUsageRow()
     let connect = AgentsConnectSection()
     /// Codex's ChatGPT sign-in, inside the Codex row of "Your agents".
     let accounts = AgentAccountsSectionView(frame: .zero)
@@ -76,7 +77,7 @@ final class AgentsSettingsPageView: SettingsFormView {
     /// What is under "More", for search while it is folded.
     static let moreWords = "Connect automatically · Running now · Activity log · Apps that connect without asking · Saved copies"
     private var sections: [AgentsSectionView] {
-        [projectDefaults, connect, keys, browse, sites, remember, memory, profile, strict, pane, newChats, monitor, autoConnect, activeSessions, audit, allowedClients, copies]
+        [projectDefaults, usageRow, connect, keys, browse, sites, remember, memory, profile, strict, pane, newChats, monitor, autoConnect, activeSessions, audit, allowedClients, copies]
     }
     private var mainGroups: [SettingsGroupView] = []
     /// The groups behind "More", in page order.
@@ -145,6 +146,7 @@ final class AgentsSettingsPageView: SettingsFormView {
             SettingsGroupView([SettingsRowView(rowID: "aere.settings.agents.enabled", label: "Let AI agents use Aere", notes: [noteLabel],
                                                controls: [enabledToggle])]),
             SettingsGroupView("Projects", [projectDefaults]),
+            SettingsGroupView("Usage", [usageRow]),
             SettingsGroupView("Your agents", accessory: connect.refreshButton, [AgentsSectionBox(connect, words: AereAgent.allCases.map(\.displayName) + ["ChatGPT plan", "Sign in"])]),
             SettingsGroupView("Your own keys", [AgentsSectionBox(keys, words: AgentKeyService.allCases.map(\.title) + ["API key", "Add a service"])]),
             permissions,

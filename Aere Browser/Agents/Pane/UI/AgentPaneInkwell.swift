@@ -43,7 +43,7 @@ final class AgentInkwellButton: FlippedDrawnView {
 
     private enum Source {
         case none
-        case local(AgentChatUsage)
+        case local(AgentChatUsage, sessionTokens: RemoteUsage.TokenTotals?, projectTokens: RemoteUsage.TokenTotals?)
         case remote(usage: RemoteUsage?, limits: RemoteUsage?)
     }
 
@@ -58,8 +58,9 @@ final class AgentInkwellButton: FlippedDrawnView {
     }
 
     /// Shows `usage` (nil or nothing worth showing: the ring hides).
-    func show(_ usage: AgentChatUsage?, now: Date = Date()) {
-        source = usage.map(Source.local) ?? .none
+    func show(_ usage: AgentChatUsage?, sessionTokens: RemoteUsage.TokenTotals? = nil,
+              projectTokens: RemoteUsage.TokenTotals? = nil, now: Date = Date()) {
+        source = usage.map { .local($0, sessionTokens: sessionTokens, projectTokens: projectTokens) } ?? .none
         recompute(at: now)
     }
 
@@ -86,8 +87,8 @@ final class AgentInkwellButton: FlippedDrawnView {
             next = RemoteUsageIndicator(mode: .none)
             nextContext = nil
             nextReset = nil
-        case .local(let usage):
-            shows = AgentInkwell.hasSomethingToShow(usage)
+        case .local(let usage, let sessionTokens, let projectTokens):
+            shows = AgentInkwell.hasSomethingToShow(usage, sessionTokens: sessionTokens, projectTokens: projectTokens)
             let limits = AgentInkwell.remoteLimits(usage)
             next = shows ? RemoteUsageIndicator.make(limits: limits, contextFraction: usage.contextFraction, now: now) : RemoteUsageIndicator(mode: .none)
             nextContext = shows ? usage.contextFraction : nil
@@ -216,17 +217,25 @@ final class AgentInkwellButton: FlippedDrawnView {
 /// What the Inkwell menu says, in words (no AppKit beyond the menu rows; unit-tested).
 enum AgentInkwell {
     static let detailsID = "aere.agentPane.usage.details"
+    static let sessionTotalID = "aere.agentPane.usage.sessionTotal"
+    static let projectTotalID = "aere.agentPane.usage.projectTotal"
     static let contextCommandID = "aere.agentPane.usage.contextCommand"
     static let updateAgentID = "aere.agentPane.usage.updateAgent"
+    static let allAgentsID = "aere.agentPane.usage.allAgents"
 
     /// The agent reported something the ring and its menu can show.
-    static func hasSomethingToShow(_ usage: AgentChatUsage) -> Bool {
+    static func hasSomethingToShow(_ usage: AgentChatUsage, sessionTokens: RemoteUsage.TokenTotals? = nil,
+                                   projectTokens: RemoteUsage.TokenTotals? = nil) -> Bool {
         usage.contextFraction != nil || usage.hasLimits || usage.cost != nil || usage.lastTurn != nil || usage.chatTotal != nil
+            || sessionTokens.map { !$0.isEmpty } == true || projectTokens.map { !$0.isEmpty } == true
     }
 
     /// Remote usage reported something worth showing.
-    static func hasSomethingToShow(remote usage: RemoteUsage?, limits: RemoteUsage?) -> Bool {
+    static func hasSomethingToShow(remote usage: RemoteUsage?, limits: RemoteUsage?,
+                                   projectTokens: RemoteUsage.TokenTotals? = nil) -> Bool {
         usage?.full != nil || usage?.reply != nil || usage?.whole != nil || usage?.spent != nil || usage?.atRates != nil
+            || usage?.sessionTokens.map { !$0.isEmpty } == true
+            || (usage?.projectTokens ?? projectTokens).map { !$0.isEmpty } == true
             || limits?.limits.contains(where: { !$0.meters.isEmpty }) == true || limits?.needsSignIn == true
     }
 
@@ -257,7 +266,8 @@ enum AgentInkwell {
     }
 
     /// Inkwell menu rows for a remote chat on another Mac (plan limits first, Context cleanly below).
-    static func items(remote usage: RemoteUsage?, limits: RemoteUsage?, agent: String, details: Bool, span: RemoteUsage.Span = .reply, now: Date = Date()) -> [AgentPaneMenuItem] {
+    static func items(remote usage: RemoteUsage?, limits: RemoteUsage?, agent: String, details: Bool, span: RemoteUsage.Span = .reply,
+                      projectTokensFallback: RemoteUsage.TokenTotals? = nil, showAllAgents: Bool = false, now: Date = Date()) -> [AgentPaneMenuItem] {
         var items: [AgentPaneMenuItem] = []
         let hasLimits = limits?.limits.contains(where: { !$0.meters.isEmpty }) == true
         if let limits, hasLimits {
@@ -286,16 +296,32 @@ enum AgentInkwell {
             items.append(.heading("Spent"))
             items.append(.meter("aere.agentPane.usage.cost", "This chat", value: spent, fraction: nil, tone: .ink))
         }
+        let sessionTotals = usage?.sessionTokens.flatMap { $0.isEmpty ? nil : $0 }
+        let projectTotals = (usage?.projectTokens ?? projectTokensFallback).flatMap { $0.isEmpty ? nil : $0 }
+        var showedSessionLine = false
         if let usage {
             let shown = usage.span(span).flatMap { usage.tokens($0) }
             if (shown != nil || usage.days != nil) && usage.hasDetails {
                 items += AgentPaneMenuItem.fold(detailsID, "Tokens", value: shown.map { count($0.total) } ?? "", isOpen: details, usage: usage, span: span)
+            } else if let sessionTotals {
+                items.append(.meter(sessionTotalID, "This session", value: sessionTotals.compactValue, fraction: nil, tone: .ink))
+                showedSessionLine = true
+                if let price = usage.atRates { items.append(.meter("aere.agentPane.usage.atRates", "This chat at API rates", value: price, fraction: nil, tone: .ink)) }
             } else {
                 if let shown { items.append(.meter("aere.agentPane.usage.total", "Tokens", value: count(shown.total), fraction: nil, tone: .ink)) }
                 if let price = usage.atRates { items.append(.meter("aere.agentPane.usage.atRates", "This chat at API rates", value: price, fraction: nil, tone: .ink)) }
             }
         }
+        if let sessionTotals, !showedSessionLine {
+            items.append(.meter(sessionTotalID, "This session", value: sessionTotals.compactValue, fraction: nil, tone: .ink))
+        }
+        if let projectTotals {
+            items.append(.meter(projectTotalID, "Project total", value: projectTotals.compactValue, fraction: nil, tone: .ink))
+        }
         if items.isEmpty { items.append(.note("No usage reported by \(agent) yet.")) }
+        if showAllAgents {
+            items.append(AgentPaneMenuItem(kind: .action, id: allAgentsID, title: "All agents", isApart: true))
+        }
         return items
     }
 
@@ -380,7 +406,8 @@ enum AgentInkwell {
     /// `notesMissingLimits`: false for OpenCode, whose limits depend on the chat's model and on its website answering.
     /// `updateNote`: an update started from here runs or ran ("Updating Antigravity…"): said instead of the offer.
     static func items(_ usage: AgentChatUsage, agent: String, details: Bool, span: RemoteUsage.Span = .reply, offersContextCommand: Bool, tooOldForLimits: String? = nil, notesMissingLimits: Bool = true,
-                      updateNote: String? = nil, now: Date = Date()) -> [AgentPaneMenuItem] {
+                      updateNote: String? = nil, sessionTokens: RemoteUsage.TokenTotals? = nil, projectTokens: RemoteUsage.TokenTotals? = nil,
+                      showAllAgents: Bool = false, now: Date = Date()) -> [AgentPaneMenuItem] {
         var items: [AgentPaneMenuItem] = []
         if usage.hasLimits {
             for pool in usage.pools where !pool.meters.isEmpty || pool.description != nil {
@@ -415,15 +442,31 @@ enum AgentInkwell {
         }
         let said = report(usage, of: "")
         let shown = said.span(span).flatMap { said.tokens($0) }
+        let sessionTotals = sessionTokens.flatMap { $0.isEmpty ? nil : $0 }
+        let projectTotals = projectTokens.flatMap { $0.isEmpty ? nil : $0 }
+        var showedSessionLine = false
         if (shown != nil || said.days != nil) && said.hasDetails {
             items += AgentPaneMenuItem.fold(detailsID, "Tokens", value: shown.map { count($0.total) } ?? "", isOpen: details, usage: said, span: span)
+        } else if let sessionTotals {
+            items.append(.meter(sessionTotalID, "This session", value: sessionTotals.compactValue, fraction: nil, tone: .ink))
+            showedSessionLine = true
+            if let price = said.atRates { items.append(.meter("aere.agentPane.usage.atRates", "This chat at API rates", value: price, fraction: nil, tone: .ink)) }
         } else {
             if let shown { items.append(.meter("aere.agentPane.usage.total", "Tokens", value: count(shown.total), fraction: nil, tone: .ink)) }
             if let price = said.atRates { items.append(.meter("aere.agentPane.usage.atRates", "This chat at API rates", value: price, fraction: nil, tone: .ink)) }
         }
+        if let sessionTotals, !showedSessionLine {
+            items.append(.meter(sessionTotalID, "This session", value: sessionTotals.compactValue, fraction: nil, tone: .ink))
+        }
+        if let projectTotals {
+            items.append(.meter(projectTotalID, "Project total", value: projectTotals.compactValue, fraction: nil, tone: .ink))
+        }
         if offersContextCommand {
             items.append(AgentPaneMenuItem(kind: .action, id: contextCommandID, title: "See what fills the context",
                                            help: "Runs \(agent)'s own /context in this chat", isApart: true))
+        }
+        if showAllAgents {
+            items.append(AgentPaneMenuItem(kind: .action, id: allAgentsID, title: "All agents", isApart: true))
         }
         return items
     }

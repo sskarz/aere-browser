@@ -257,6 +257,103 @@ nonisolated public struct AgentChatUsage: Sendable, Equatable {
     }
 }
 
+/// Monotonic cumulative token ledger for one chat, safe across process restarts, session resumes, agent switches,
+/// per-turn-only agents, and zero-reporting turns.
+nonisolated public struct AgentChatTokenLedger: Codable, Equatable, Sendable {
+    /// Totals banked from prior sessions (e.g. before an agent switch) or from per-turn-only reports, plus `unreportedTurns`.
+    public var base: RemoteUsage.TokenTotals
+    /// Session ID associated with `current` (prevents double-counting when resuming the same session after relaunch).
+    public var sessionID: String?
+    /// Latest cumulative snapshot reported by `sessionID` (replaced monotonically, never added).
+    public var current: RemoteUsage.TokenTotals?
+    /// Whether the active session ever emitted a cumulative `chatTotal`.
+    public var usesCumulative: Bool
+
+    public init(base: RemoteUsage.TokenTotals = .zero, sessionID: String? = nil,
+                current: RemoteUsage.TokenTotals? = nil, usesCumulative: Bool = false) {
+        self.base = base
+        self.sessionID = sessionID
+        self.current = current
+        self.usesCumulative = usesCumulative
+    }
+
+    public var isEmpty: Bool { base.isEmpty && (current?.isEmpty ?? true) }
+
+    public var total: RemoteUsage.TokenTotals {
+        guard let current else { return base }
+        return base + current
+    }
+
+    /// Moves `current` into `base` when starting a genuinely different session (e.g. agent switch or new session ID).
+    public mutating func bankCurrent(newSessionID: String?) {
+        if let current, !current.isEmpty {
+            base = base + current
+        }
+        self.current = nil
+        self.sessionID = newSessionID
+        self.usesCumulative = false
+    }
+
+    /// Records a cumulative `chatTotal` snapshot (`AgentChatUsage.chatTotal`).
+    /// Returns true when the ledger changed (caller can refresh UI / project rollup).
+    @discardableResult
+    public mutating func recordCumulative(_ tokens: AgentChatUsage.Tokens, models: [AgentChatUsage.ModelTokens] = [],
+                                          agent: String, model: String? = nil, sessionID incomingSession: String? = nil) -> Bool {
+        guard tokens.total > 0 else { return false }
+        let incoming = RemoteUsage.TokenTotals.from(tokens, models: models, agent: agent, model: model)
+        if let incomingSession, !incomingSession.isEmpty {
+            if let existing = sessionID, !existing.isEmpty, existing != incomingSession {
+                bankCurrent(newSessionID: incomingSession)
+            } else {
+                sessionID = incomingSession
+            }
+        }
+        usesCumulative = true
+        // Monotonic per session: resuming a saved session must never lower or double-count totals.
+        if let existing = current, incoming.total < existing.total {
+            return false
+        }
+        if current == incoming { return false }
+        current = incoming
+        return true
+    }
+
+    /// Finalizes a completed turn:
+    /// - For cumulative agents (`usesCumulative`), only verifies whether cumulative tokens grew.
+    /// - For per-turn-only agents, adds `turnTokens` once into `base`.
+    /// - If a real turn finished with zero reported token activity, increments `unreportedTurns`.
+    @discardableResult
+    public mutating func finishTurn(agent: String, model: String? = nil, sessionID incomingSession: String? = nil,
+                                    turnTokens: AgentChatUsage.Tokens? = nil, turnModels: [AgentChatUsage.ModelTokens] = [],
+                                    cumulativeGrew: Bool, countsIfUnreported: Bool = true) -> Bool {
+        if let incomingSession, !incomingSession.isEmpty {
+            if sessionID == nil { sessionID = incomingSession }
+        }
+        if usesCumulative {
+            if cumulativeGrew { return false }
+            if let turnTokens, turnTokens.total > 0 {
+                // Rare fallback if a cumulative agent emitted only turn tokens on this turn.
+                return false
+            }
+            if countsIfUnreported {
+                base.unreportedTurns += 1
+                return true
+            }
+            return false
+        }
+        if let turnTokens, turnTokens.total > 0 {
+            let delta = RemoteUsage.TokenTotals.from(turnTokens, models: turnModels, agent: agent, model: model)
+            base = base + delta
+            return true
+        }
+        if countsIfUnreported {
+            base.unreportedTurns += 1
+            return true
+        }
+        return false
+    }
+}
+
 // MARK: - Reading ACP
 
 nonisolated public enum AgentChatUsageParsing {

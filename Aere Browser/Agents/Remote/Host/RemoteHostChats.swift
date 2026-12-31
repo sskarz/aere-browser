@@ -22,6 +22,7 @@ enum RemoteHostChats {
             // No page of this project needs to be open here for that (`RemoteHost.followPullStates`).
             model.askForPullStates()
             let rows = travelling(model)
+            let projectTotals = ProjectTokenRollup.totals(in: project.id)
             return RemoteProject(id: project.id, name: project.name, icon: RemoteOut.icon(project.icon),
                                  folderLine: AgentPaneController.folderLine(of: project),
                                  profile: profiles.count > 1 ? profiles.first { $0.id == project.profileID }?.name : nil,
@@ -31,7 +32,8 @@ enum RemoteHostChats {
                 if let chat = ProjectSpaces.allChats.first(where: { $0.projectKey == thread.id }) { sayProblem(of: chat, in: &thread) }
                 return thread
             }, threadAgent: ProjectModels.threadAgent(of: project)?.rawValue, threadModels: models(for: .thread, in: project.id), isMuted: ProjectSpaces.isMuted(project.id) ? true : nil,
-                                 coordinatorModels: models(for: .coordinator, in: project.id))
+                                 coordinatorModels: models(for: .coordinator, in: project.id),
+                                 tokenTotals: projectTotals.isEmpty ? nil : projectTotals)
         }, opensPorts: true, agents: RemoteHostProjects.agents ?? [], looksForAgents: RemoteHostProjects.agents == nil ? true : nil,
            about: RemoteDirectCenter.shared.about, chats: plain(), takesPicks: true, showsMedia: true, saysUsage: true, keepsNotes: true, switchesAgents: true, takesEdits: true, takesFiles: true, startsThreads: true, makesProjects: true, changesProjects: true, showsArtifacts: true, listsArtifacts: true, setsUpProjects: true,
            archived: archived(), signIns: RemoteHostSignIns.shared.offers, switchesProjectAgents: true, makesFolders: true, takesFreeModes: true, takesSettings: true, takesFolders: true, changesDesigns: true, pluginAgents: RemoteHostPlugins.agents, macSharesAll: true)

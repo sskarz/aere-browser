@@ -629,6 +629,24 @@ final class AgentPaneChat {
     var onForked: ((String) -> Void)?
     /// (Inkwell) What the agent last reported about its usage (context, cost, tokens, plan limits); empty until it does.
     private(set) var usage = AgentChatUsage()
+    /// Monotonic cumulative token ledger across turns, resumes, and agent switches for this chat.
+    private(set) var tokenLedger = AgentChatTokenLedger()
+    private var cumulativeGrewThisTurn = false
+    private var turnTokensReportedThisTurn: AgentChatUsage.Tokens?
+    private var turnModelsReportedThisTurn: [AgentChatUsage.ModelTokens] = []
+
+    /// Restores persisted token totals when reopening a saved project chat.
+    func restoreTokenLedger(_ ledger: AgentChatTokenLedger) {
+        tokenLedger = ledger
+    }
+
+    /// Best known human/ID model name for token rollups when a harness doesn't emit per-model breakdowns.
+    private var tokenModelLabel: String? {
+        if let option = modelOption {
+            return option.currentName.isEmpty ? option.currentValue : option.currentName
+        }
+        return model ?? pickedModel
+    }
     /// (2026-12-19) How an update of its agent started from this chat went ("Antigravity is up to date."): said in the menu it was
     /// started from instead of offering it again.
     var agentUpdateNote: String? { didSet { agentUpdateNotedAt = Date() } }
@@ -3478,6 +3496,9 @@ final class AgentPaneChat {
         turnEndedEarly = false
         answeredWhileWriting = false
         turnStartedAt = Date()
+        cumulativeGrewThisTurn = false
+        turnTokensReportedThisTurn = nil
+        turnModelsReportedThisTurn = []
         if commandsSince == nil { commandsSince = turnStartedAt }
         ProjectInbox.turnStarted(self)
         lastChunkAt = nil
@@ -4470,6 +4491,24 @@ final class AgentPaneChat {
         // (PR 2) The agent's own turn started during ours (Codex's goal turn, begun as "/goal …" was answered): what
         // it says next is a reply of its own, not more of this turn's answer.
         if agentInTurn { startsNewReply = true }
+        if !isSetAside, outcome == .finished, commandTurn?.housekeeping != true, !endsQuietCommandTurn {
+            let changed = tokenLedger.finishTurn(
+                agent: choice.kind.rawValue,
+                model: tokenModelLabel,
+                sessionID: agentSessionID,
+                turnTokens: turnTokensReportedThisTurn,
+                turnModels: turnModelsReportedThisTurn,
+                cumulativeGrew: cumulativeGrewThisTurn,
+                countsIfUnreported: true
+            )
+            if changed {
+                onChange?(.usage)
+                if projectSpaceID != nil { ProjectSpaces.changed() }
+            }
+        }
+        cumulativeGrewThisTurn = false
+        turnTokensReportedThisTurn = nil
+        turnModelsReportedThisTurn = []
         ProjectCoordinator.persist(self)
         if let fork = forkedTo {
             forkedTo = nil
@@ -5340,11 +5379,31 @@ final class AgentPaneChat {
             backgroundChanged(tasks: tasks, inTurn: inTurn)
         case .usage(let reported):
             RemoteHostUsage.heard(reported, before: usage, from: choice.kind)
+            let beforeTotal = tokenLedger.total.total
+            var ledgerChanged = false
+            if let chatTotal = reported.chatTotal {
+                let recorded = tokenLedger.recordCumulative(
+                    chatTotal,
+                    models: reported.chatTotalModels,
+                    agent: choice.kind.rawValue,
+                    model: tokenModelLabel,
+                    sessionID: agentSessionID
+                )
+                if recorded {
+                    ledgerChanged = true
+                    if tokenLedger.total.total > beforeTotal { cumulativeGrewThisTurn = true }
+                }
+            }
+            if let turn = reported.lastTurn, turn.total > 0 {
+                turnTokensReportedThisTurn = turn
+                turnModelsReportedThisTurn = reported.lastTurnModels
+            }
             let next = reported.filled(from: usageBeforeWake)
             usageBeforeWake = usageBeforeWake.dropping(whatIsIn: reported)
-            guard next != usage else { return }
+            guard next != usage || ledgerChanged else { return }
             usage = next
             onChange?(.usage)
+            if ledgerChanged, projectSpaceID != nil { ProjectSpaces.changed() }
         case .failed(let message):
             appendEntry(.notice(text: AgentAttentionCaption.singleLine(message, limit: 300), isProblem: true))
         case .notice(let message):

@@ -3172,9 +3172,15 @@ final class AgentPaneController {
 
     private func usageMenuItems() -> [AgentPaneMenuItem] {
         guard let chat else { return [] }
+        let sessionTokens = chat.tokenLedger.isEmpty ? nil : chat.tokenLedger.total
+        let projectTokens = chat.projectSpaceID.flatMap { projectID -> RemoteUsage.TokenTotals? in
+            let totals = ProjectTokenRollup.totals(in: projectID)
+            return totals.isEmpty ? nil : totals
+        }
         return AgentInkwell.items(chat.usage, agent: chat.choice.displayName, details: usageDetails, span: usageSpan,
                                   offersContextCommand: Self.canRunContextCommand(chat), tooOldForLimits: Self.tooOldForLimits(chat), notesMissingLimits: chat.choice.kind != .opencode,
-                                  updateNote: Self.updateNote(chat))
+                                  updateNote: Self.updateNote(chat), sessionTokens: sessionTokens, projectTokens: projectTokens,
+                                  showAllAgents: true)
     }
 
     /// (2026-12-19) Antigravity before 1.5.31 has no `/usage`, so no plan limits: its version ("" when unknown but its
@@ -3254,11 +3260,17 @@ final class AgentPaneController {
     private func refreshUsage() {
         guard let pane = view else { return }
         refreshMachines()
+        let sessionTokens = chat.flatMap { $0.tokenLedger.isEmpty ? nil : $0.tokenLedger.total }
+        let projectTokens = chat?.projectSpaceID.flatMap { projectID -> RemoteUsage.TokenTotals? in
+            let totals = ProjectTokenRollup.totals(in: projectID)
+            return totals.isEmpty ? nil : totals
+        }
         if isThreadPane {
-            browser?.projectDeskStorage?.threadsPanel.threadBar.showUsage(chat?.usage)
+            browser?.projectDeskStorage?.threadsPanel.threadBar.usageButton.show(chat?.usage, sessionTokens: sessionTokens, projectTokens: projectTokens)
+            browser?.projectDeskStorage?.threadsPanel.threadBar.needsLayout = true
         } else {
-            pane.usageButton.show(chat?.usage)
-            browser?.projectDeskStorage?.header.usageButton.show(chat?.usage)
+            pane.usageButton.show(chat?.usage, sessionTokens: sessionTokens, projectTokens: projectTokens)
+            browser?.projectDeskStorage?.header.usageButton.show(chat?.usage, sessionTokens: sessionTokens, projectTokens: projectTokens)
         }
         if openMenuName == "usage" {
             if chat == nil { pane.closeMenu() } else { reopenMenu("usage") }
@@ -4399,6 +4411,9 @@ final class AgentPaneController {
         case AgentInkwell.updateAgentID:
             pane.closeMenu()
             updateAgentForLimits()
+        case AgentInkwell.allAgentsID:
+            pane.closeMenu()
+            AgentUsageSettingsPageView.open(machineID: nil)
         case Self.updateForModelsID:
             updateAgentForModels()
         case "aere.agentPane.add.files":

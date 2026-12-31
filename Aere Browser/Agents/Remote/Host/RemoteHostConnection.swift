@@ -555,6 +555,13 @@ final class RemoteHostConnection {
         let agent = chat.choice.kind.rawValue
         var usage = AgentInkwell.report(chat.usage, of: agent, chat: key)
         usage.full = chat.usage.contextFraction.map(RemoteUsageText.inSteps)
+        if !chat.tokenLedger.isEmpty {
+            usage.sessionTokens = chat.tokenLedger.total
+        }
+        if let projectID = chat.projectSpaceID {
+            let projectTotal = ProjectTokenRollup.totals(in: projectID)
+            if !projectTotal.isEmpty { usage.projectTokens = projectTotal }
+        }
         if usage != RemoteUsage(agent: agent, chat: key) || saidUsage[key.uuidString] != nil { say(usage) }
     }
 

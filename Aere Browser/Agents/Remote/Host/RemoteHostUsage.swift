@@ -12,6 +12,9 @@ import Foundation
 
 @MainActor
 enum RemoteHostUsage {
+    /// Posted whenever cached plan usage, asking state, or sign-in status changes (observed by local Mac `All agents` UI).
+    static let didChange = Notification.Name("aere.remoteHostUsage.didChange")
+
     private struct Known {
         var plan: String?
         var limits: [RemoteUsage.Limits]
@@ -24,6 +27,8 @@ enum RemoteHostUsage {
     private static var asking: Set<AgentPaneAgentKind> = []
     private static var toAsk: [AgentPaneAgentChoice] = []
     private static var askedAt: [AgentPaneAgentKind: Date] = [:]
+    /// True while a local Mac `All agents` view requested usage (so `askNext` proceeds even with zero remote connections).
+    private static var localDemand = false
     /// (Tests) Off there, as `RemoteHostOptions.asksInTests`.
     static var asksInTests = false
 
@@ -43,9 +48,17 @@ enum RemoteHostUsage {
 
     /// Nil: nothing is known, and nobody is asking.
     static func limits(of kind: AgentPaneAgentKind) -> RemoteUsage? {
-        let isSignedOut = AgentPaneSignInMemory.signedOutInSettings.contains(kind) || known[kind]?.needsAccount == true
+        let isSignedOut = AgentPaneSignInMemory.signedOutInSettings.contains(kind)
+            || RemoteHostOptions.explicitlySignedOut.contains(kind)
+            || known[kind]?.needsAccount == true
         guard known[kind] != nil || asking.contains(kind) || isSignedOut else { return nil }
-        return RemoteUsage(agent: kind.rawValue, plan: known[kind]?.plan, limits: known[kind]?.limits ?? [], isComing: asking.contains(kind) ? true : nil, needsSignIn: isSignedOut ? true : nil)
+        return RemoteUsage(agent: kind.rawValue, plan: known[kind]?.plan, limits: isSignedOut ? [] : (known[kind]?.limits ?? []),
+                           isComing: asking.contains(kind) && !isSignedOut ? true : nil, needsSignIn: isSignedOut ? true : nil)
+    }
+
+    /// Always returns a snapshot for `All agents` UI (even when nothing has been reported yet).
+    static func snapshot(of kind: AgentPaneAgentKind) -> RemoteUsage {
+        limits(of: kind) ?? RemoteUsage(agent: kind.rawValue)
     }
 
     /// A chat's agent `reported` this; `before` is what that chat knew. What only came along unchanged may be older than what another chat heard.
@@ -63,11 +76,14 @@ enum RemoteHostUsage {
     /// Known to have none, so that the phones take theirs away too. It may be asked again at once.
     private static func forget(_ kind: AgentPaneAgentKind) { (known[kind], askedAt[kind]) = (Known(plan: nil, limits: [], at: .distantPast), nil) }
 
-    private static func say() { RemoteHost.shared.connections.forEach { $0.sayLimits() } }
+    private static func say() {
+        RemoteHost.shared.connections.forEach { $0.sayLimits() }
+        NotificationCenter.default.post(name: didChange, object: nil)
+    }
 
     // MARK: Asking
 
-    private static func shouldAsk(_ kind: AgentPaneAgentKind) -> Bool {
+    static func shouldAsk(_ kind: AgentPaneAgentKind) -> Bool {
         guard !asking.contains(kind),
               !AgentPaneSignInMemory.signedOutInSettings.contains(kind),
               !RemoteHostOptions.explicitlySignedOut.contains(kind) else { return false }
@@ -76,8 +92,9 @@ enum RemoteHostUsage {
         return [known[kind]?.at, askedAt[kind]].compactMap { $0 }.max().map { Date().timeIntervalSince($0) >= wait } ?? true
     }
 
-    /// The person looks at it on a phone.
-    static func askAgents() async {
+    /// The person looks at usage (on a phone, another Mac, or locally in `All agents`).
+    static func askAgents(forLocalUI: Bool = false) async {
+        if forLocalUI { localDemand = true }
         // It just started here.
         if RemoteHostProjects.agents == nil { await RemoteHostProjects.lookForAgents() }
         guard asksInTests || !AereBuildIdentity.isTestProcess, let profile = RemoteHostProjects.profile else { return say() }
@@ -90,12 +107,13 @@ enum RemoteHostUsage {
         let second = Task { await askNext(profile) }
         await askNext(profile)
         await second.value
+        if forLocalUI && toAsk.isEmpty { localDemand = false }
     }
 
     private static func askNext(_ profile: UUID) async {
         while !toAsk.isEmpty {
             let choice = toAsk.removeFirst()
-            if !RemoteHost.shared.connections.isEmpty { await ask(choice, profile: profile) }
+            if localDemand || !RemoteHost.shared.connections.isEmpty { await ask(choice, profile: profile) }
             asking.remove(choice.kind)
             say()
         }
@@ -156,6 +174,7 @@ enum RemoteHostUsage {
         asking = []
         toAsk = []
         askedAt = [:]
+        localDemand = false
         asksInTests = false
     }
 }

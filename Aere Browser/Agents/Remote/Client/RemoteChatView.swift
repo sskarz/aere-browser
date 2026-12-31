@@ -1117,7 +1117,11 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
     private func usageMenuItems() -> [AgentPaneMenuItem] {
         let chatUsage = place?.chat.flatMap { link?.chatUsage(for: $0) }
         let limits = effectiveAgentKind.flatMap { link?.limits(for: $0) }
-        return AgentInkwell.items(remote: chatUsage, limits: limits, agent: effectiveAgentName ?? "Agent", details: usageDetails, span: usageSpan)
+        let projectFallback = place.flatMap { p in
+            p.project == RemoteWire.noProject ? nil : link?.shownProjects.first(where: { $0.id == p.project })?.tokenTotals
+        }
+        return AgentInkwell.items(remote: chatUsage, limits: limits, agent: effectiveAgentName ?? "Agent", details: usageDetails, span: usageSpan,
+                                  projectTokensFallback: projectFallback, showAllAgents: true)
     }
 
     private func emitUsage() {
@@ -1130,6 +1134,11 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
         if item.id == AgentInkwell.detailsID {
             usageDetails.toggle()
             reopenMenu("usage")
+            return
+        }
+        if item.id == AgentInkwell.allAgentsID {
+            closeMenu()
+            AgentUsageSettingsPageView.open(machineID: link?.id)
             return
         }
         if item.id.hasPrefix("aere.remote.agent.") {

@@ -1020,4 +1020,176 @@ extension AgentPaneUnitTests {
         button.show(nil)
         XCTAssertNil(button.scheduledResetDate)
     }
+
+    // MARK: Token Totals & All Agents Usage
+
+    func testTokenTotalsNormalizationAndRollup() {
+        // Anthropic (cache beside input): 2k + 6k + 80k + 2k = 90k
+        let claude = RemoteUsage.TokenTotals.from(
+            .init(total: 90_000, input: 2_000, output: 6_000, thought: 1_500, cacheRead: 80_000, cacheWrite: 2_000),
+            agent: "claude", model: "Claude Opus"
+        )
+        XCTAssertEqual(claude.input, 2_000)
+        XCTAssertEqual(claude.output, 6_000)
+        XCTAssertEqual(claude.cacheRead, 80_000)
+        XCTAssertEqual(claude.cacheWrite, 2_000)
+        XCTAssertEqual(claude.total, 90_000)
+        XCTAssertEqual(claude.cached, 82_000)
+        XCTAssertNil(claude.unreportedNote)
+        XCTAssertEqual(claude.compactValue, "90k")
+
+        // ACP / OpenAI (cache inside input): input 84k minus 80k read minus 2k write = 2k new input
+        let codex = RemoteUsage.TokenTotals.from(
+            .init(total: 90_000, input: 84_000, output: 6_000, cacheRead: 80_000, cacheWrite: 2_000),
+            agent: "codex", model: "GPT-5"
+        )
+        XCTAssertEqual(codex.input, 2_000)
+        XCTAssertEqual(codex.output, 6_000)
+        XCTAssertEqual(codex.total, 90_000)
+
+        // OpenCode (thought beside output): output 2k + thought 3k = 5k; 1k + 5k + 3.5k + 500 = 10k
+        let openCode = RemoteUsage.TokenTotals.from(
+            .init(total: 10_000, input: 1_000, output: 2_000, thought: 3_000, cacheRead: 3_500, cacheWrite: 500),
+            agent: "opencode", model: "Go model", unreportedTurns: 1
+        )
+        XCTAssertEqual(openCode.input, 1_000)
+        XCTAssertEqual(openCode.output, 5_000)
+        XCTAssertEqual(openCode.thought, 3_000)
+        XCTAssertEqual(openCode.total, 10_000)
+        XCTAssertEqual(openCode.unreportedNote, "1 turn unreported")
+        XCTAssertEqual(openCode.compactValue, "10k \u{B7} 1 turn unreported")
+
+        // Unknown shape keeps exact reported values without fabricating counts.
+        let unknown = RemoteUsage.TokenTotals.from(.init(total: 500), agent: "antigravity")
+        XCTAssertEqual(unknown.total, 500)
+        XCTAssertEqual(unknown.input, 0)
+        XCTAssertEqual(unknown.output, 0)
+        XCTAssertNil(unknown.byModel)
+
+        // Rollup sums normalized counts and merges duplicate (agent, model) entries largest first.
+        let claudeMore = RemoteUsage.TokenTotals.from(
+            .init(total: 10_000, input: 1_000, output: 1_000, cacheRead: 8_000),
+            agent: "claude", model: "Claude Opus"
+        )
+        let rollup = RemoteUsage.TokenTotals.sum([claude, codex, openCode, claudeMore])
+        XCTAssertEqual(rollup.total, 200_000)
+        XCTAssertEqual(rollup.input, 6_000)
+        XCTAssertEqual(rollup.output, 18_000)
+        XCTAssertEqual(rollup.cacheRead, 171_500)
+        XCTAssertEqual(rollup.cacheWrite, 4_500)
+        XCTAssertEqual(rollup.unreportedTurns, 1)
+        XCTAssertEqual(rollup.byModel?.map(\.model), ["Claude Opus", "GPT-5", "Go model"])
+        XCTAssertEqual(rollup.byModel?.first?.total, 100_000)
+        XCTAssertEqual(rollup.compactValue, "200k \u{B7} 1 turn unreported")
+        XCTAssertEqual(rollup.breakdownLine, "In 6k \u{B7} Cache read 172k \u{B7} Cache write 4.5k \u{B7} Out 18k")
+
+        // Unreported-only total (e.g. only local model turns).
+        let localOnly = RemoteUsage.TokenTotals(unreportedTurns: 2)
+        XCTAssertFalse(localOnly.isEmpty)
+        XCTAssertEqual(localOnly.compactValue, "2 turns unreported")
+    }
+
+    func testAgentChatTokenLedgerResumeAndAgentSwitch() {
+        var ledger = AgentChatTokenLedger()
+        XCTAssertTrue(ledger.isEmpty)
+
+        // Turn 1: cumulative report from Claude session s1.
+        XCTAssertTrue(ledger.recordCumulative(.init(total: 100_000, input: 10_000, output: 10_000, cacheRead: 80_000),
+                                              agent: "claude", model: "Opus", sessionID: "s1"))
+        XCTAssertFalse(ledger.finishTurn(agent: "claude", model: "Opus", sessionID: "s1", cumulativeGrew: true))
+        XCTAssertEqual(ledger.total.total, 100_000)
+        XCTAssertEqual(ledger.total.unreportedTurns, 0)
+
+        // Resume same session s1 with identical or lower total: must never double-count or regress.
+        XCTAssertFalse(ledger.recordCumulative(.init(total: 100_000, input: 10_000, output: 10_000, cacheRead: 80_000),
+                                               agent: "claude", model: "Opus", sessionID: "s1"))
+        XCTAssertFalse(ledger.recordCumulative(.init(total: 80_000, input: 8_000, output: 8_000, cacheRead: 64_000),
+                                               agent: "claude", model: "Opus", sessionID: "s1"))
+        XCTAssertEqual(ledger.total.total, 100_000)
+
+        // Turn 2 grows cumulative total monotonically.
+        XCTAssertTrue(ledger.recordCumulative(.init(total: 150_000, input: 15_000, output: 15_000, cacheRead: 120_000),
+                                              agent: "claude", model: "Opus", sessionID: "s1"))
+        XCTAssertEqual(ledger.total.total, 150_000)
+
+        // Unsolicited turn with no token growth increments unreportedTurns.
+        XCTAssertTrue(ledger.finishTurn(agent: "claude", model: "Opus", sessionID: "s1", cumulativeGrew: false, countsIfUnreported: true))
+        XCTAssertEqual(ledger.total.unreportedTurns, 1)
+
+        // Housekeeping turn does not increment unreportedTurns.
+        XCTAssertFalse(ledger.finishTurn(agent: "claude", model: "Opus", sessionID: "s1", cumulativeGrew: false, countsIfUnreported: false))
+        XCTAssertEqual(ledger.total.unreportedTurns, 1)
+
+        // Switching to a different session (e.g. OpenCode per-turn agent) banks s1 cleanly.
+        ledger.bankCurrent(newSessionID: "oc1")
+        XCTAssertTrue(ledger.finishTurn(agent: "opencode", model: "Go", sessionID: "oc1",
+                                        turnTokens: .init(total: 12_000, input: 2_000, output: 4_000, thought: 6_000),
+                                        cumulativeGrew: false))
+        XCTAssertEqual(ledger.total.total, 162_000)
+        XCTAssertEqual(ledger.total.byModel?.map(\.agent), ["claude", "opencode"])
+
+        // Local OpenCode turn reporting zero increments unreportedTurns.
+        XCTAssertTrue(ledger.finishTurn(agent: "opencode", model: "Local", sessionID: "oc1", turnTokens: nil, cumulativeGrew: false))
+        XCTAssertEqual(ledger.total.unreportedTurns, 2)
+    }
+
+    func testInkwellMenuShowsSessionProjectTotalsAndAllAgentsLink() {
+        var usage = AgentChatUsage()
+        usage.contextUsed = 40_000
+        usage.contextSize = 200_000
+        let session = RemoteUsage.TokenTotals(total: 90_000, input: 2_000, output: 6_000, cacheRead: 80_000, cacheWrite: 2_000)
+        let project = RemoteUsage.TokenTotals(total: 420_000, input: 40_000, output: 30_000, cacheRead: 350_000, unreportedTurns: 1)
+        let localItems = AgentInkwell.items(usage, agent: "Claude Code", details: false, offersContextCommand: false,
+                                            sessionTokens: session, projectTokens: project, showAllAgents: true)
+        XCTAssertEqual(localItems.first { $0.id == AgentInkwell.sessionTotalID }?.value, "90k")
+        XCTAssertEqual(localItems.first { $0.id == AgentInkwell.projectTotalID }?.value, "420k \u{B7} 1 turn unreported")
+        let allAgents = localItems.last
+        XCTAssertEqual(allAgents?.id, AgentInkwell.allAgentsID)
+        XCTAssertEqual(allAgents?.title, "All agents")
+        XCTAssertEqual(allAgents?.isApart, true)
+
+        var remoteChat = RemoteUsage(agent: "codex", chat: UUID(), full: 0.25)
+        remoteChat.sessionTokens = session
+        let remoteItems = AgentInkwell.items(remote: remoteChat, limits: RemoteUsage(agent: "codex"), agent: "Codex",
+                                             details: false, projectTokensFallback: project, showAllAgents: true)
+        XCTAssertEqual(remoteItems.first { $0.id == AgentInkwell.sessionTotalID }?.value, "90k")
+        XCTAssertEqual(remoteItems.first { $0.id == AgentInkwell.projectTotalID }?.value, "420k \u{B7} 1 turn unreported")
+        XCTAssertEqual(remoteItems.last?.id, AgentInkwell.allAgentsID)
+    }
+
+    func testRemoteHostUsageExplicitSignOutGuard() {
+        RemoteHostUsage.resetForTests()
+        RemoteHostOptions.markExplicitSignOut(.codex, true)
+        defer {
+            RemoteHostOptions.markExplicitSignOut(.codex, false)
+            RemoteHostUsage.resetForTests()
+        }
+        XCTAssertFalse(RemoteHostUsage.shouldAsk(.codex))
+        let snapshot = RemoteHostUsage.limits(of: .codex)
+        XCTAssertEqual(snapshot?.needsSignIn, true)
+        XCTAssertEqual(snapshot?.limits, [])
+        let entries = AgentUsageSettingsPageView.localEntries()
+        XCTAssertTrue(entries.contains { $0.kind == "codex" && $0.usage.needsSignIn == true })
+    }
+
+    func testProjectChatRecordBackwardsCompatibleTokenLedger() throws {
+        let key = UUID(), projectID = UUID()
+        let legacyJSON = """
+        {"key":"\(key.uuidString)","projectID":"\(projectID.uuidString)","role":"thread","kind":"claude","startedByCoordinator":false,"resolved":false,"updatedAt":0,"entries":[]}
+        """
+        let decoder = JSONDecoder()
+        let legacy = try decoder.decode(ProjectChatRecord.self, from: Data(legacyJSON.utf8))
+        XCTAssertNil(legacy.tokens)
+        XCTAssertNil(legacy.tokenLedger)
+
+        var modern = legacy
+        var ledger = AgentChatTokenLedger()
+        ledger.recordCumulative(.init(total: 120_000, input: 10_000, output: 10_000, cacheRead: 100_000),
+                                agent: "claude", model: "Sonnet", sessionID: "sess-1")
+        modern.tokenLedger = ledger
+        modern.tokens = ledger.total
+        let roundTrip = try decoder.decode(ProjectChatRecord.self, from: JSONEncoder().encode(modern))
+        XCTAssertEqual(roundTrip.tokenLedger, ledger)
+        XCTAssertEqual(roundTrip.tokens, ledger.total)
+    }
 }
