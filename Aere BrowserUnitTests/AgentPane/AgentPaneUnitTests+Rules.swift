@@ -1301,10 +1301,16 @@ extension AgentPaneUnitTests {
         XCTAssertEqual(reopened.pickedModel, "m-one")
 
         // 2. Final snapshot drift: mode switch silently resets model back to `m-one` -> `.refused`, nothing persisted.
-        let modeOpt = AgentChatConfigOption(id: "mode", name: "Mode", category: "mode", currentValue: "plan", choices: [
-            .init(value: "plan", name: "Plan"), .init(value: "ask", name: "Ask"),
+        let prevMode = AereSettings.shared.defaults.string(forKey: AgentPanePermissionDefault.usualKey(.codex))
+        AereSettings.shared.defaults.set("auto", forKey: AgentPanePermissionDefault.usualKey(.codex))
+        defer {
+            if let prevMode { AereSettings.shared.defaults.set(prevMode, forKey: AgentPanePermissionDefault.usualKey(.codex)) }
+            else { AereSettings.shared.defaults.removeObject(forKey: AgentPanePermissionDefault.usualKey(.codex)) }
+        }
+        let modeOpt = AgentChatConfigOption(id: "mode", name: "Mode", category: "mode", currentValue: "ask", choices: [
+            .init(value: "ask", name: "Ask"), .init(value: "auto", name: "Auto"),
         ])
-        let modeAsk = AgentChatConfigOption(id: "mode", name: "Mode", category: "mode", currentValue: "ask", choices: modeOpt.choices)
+        let modeAuto = AgentChatConfigOption(id: "mode", name: "Mode", category: "mode", currentValue: "auto", choices: modeOpt.choices)
         let driftChat = AgentPaneChat(choice: choice, workplace: .sameFolder(folder), isProjectChat: true)
         driftChat.projectSpaceID = project
         driftChat.startupOverrides = ExplicitStartupOverrides(model: "m-two", effort: "e-b", effortTargetModel: "m-two")
@@ -1312,7 +1318,7 @@ extension AgentPaneUnitTests {
             switch (id, value) {
             case ("model", "m-two"): [modelTwo, effortOpt, modeOpt]
             case ("effort", "e-b"): [modelTwo, effortB, modeOpt]
-            default: [modelOpt, effortB, modeAsk] // model drifted back to m-one!
+            default: [modelOpt, effortB, modeAuto] // model drifted back to m-one!
             }
         })
         driftChat.handle(.configOptions([modelOpt, effortOpt, modeOpt]))
