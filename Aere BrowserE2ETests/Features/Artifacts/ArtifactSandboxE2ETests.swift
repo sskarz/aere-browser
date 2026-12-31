@@ -123,7 +123,9 @@ final class ArtifactSandboxE2ETests: AereE2ETestCase {
         window.contentView?.addSubview(view)
         var loaded = false
         view.onLoaded = { loaded = true }
-        view.show(artifact.id, version: nil)
+        // `.page` opens on the unified canvas inside `ArtifactViewerView`; a bare surface tests the direct Play-mode sandbox.
+        let entry = artifact.kind.usesCanvas ? AereArtifacts.version(artifact.latestVersion, of: artifact.id)?.entry : nil
+        view.show(artifact.id, version: nil, playing: entry)
         let finished = await waitUntil(timeout: 15) { loaded }
         XCTAssertTrue(finished, "the artifact loads")
         if let web = view.webView { WebKitTab.ignoreWindowOcclusion(web) }
@@ -296,7 +298,7 @@ final class ArtifactSandboxE2ETests: AereE2ETestCase {
         XCTAssertGreaterThan(try XCTUnwrap(picture.colorAt(x: 240, y: 200)?.usingColorSpace(.sRGB)).redComponent, 0.7, "it shows the page")
         try await evaluateJavaScript("scrollTo(0, 1200)", in: XCTUnwrap(view.webView))
         _ = try await AereArtifacts.update(artifact.id, payload: page("two"), note: "Two", title: nil, summary: nil, by: maker)
-        view.show(artifact.id, version: nil, keepingScroll: true)
+        view.show(artifact.id, version: nil, keepingScroll: true, playing: AereArtifacts.version(2, of: artifact.id)?.entry)
         let moved = await waitUntilAsync(timeout: 10) {
             guard let web = view.webView else { return false }
             return (try? await self.evaluateJavaScript("document.title === 'two' && Math.abs(scrollY - 1200) < 2", in: web)) as? Bool == true

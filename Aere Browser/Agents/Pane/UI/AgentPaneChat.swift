@@ -5108,12 +5108,16 @@ final class AgentPaneChat {
         // that advertise no effort option at all) are re-validated only after the target model switch is confirmed.
         var explicitStandaloneEffortValue: String?
         var rememberedStandaloneEffortFallback: String?
+        var deferredEffortValues: [String: String] = [:]
         if switchesModel {
             if projectSpaceID == nil {
                 explicitStandaloneEffortValue = pendingPicks.first { effortOptionIDs.contains($0.key) }?.value
                 rememberedStandaloneEffortFallback = effortOptionIDs.lazy.compactMap {
                     AereSettings.shared.defaults.string(forKey: Self.rememberedKey(self.choice.kind, $0))
                 }.first
+            }
+            for (id, value) in wanted where effortOptionIDs.contains(id) {
+                deferredEffortValues[id] = value
             }
             wanted.removeAll { effortOptionIDs.contains($0.0) }
         }
@@ -5123,12 +5127,13 @@ final class AgentPaneChat {
             return false
         }
         // The chips show the picks while they go (no flip to the agent's defaults and back).
+        // Deferred effort picks stay displayed until the model switch confirms whether the target model supports them.
         // One for a mode that isn't listed yet waits for it.
         let known = Set(options.map(\.id)), laterMode = modeOption == nil ? knownMode?.id : nil
         pendingPicks = pendingPicks.filter { key, _ in
-            if switchesModel && effortOptionIDs.contains(key) { return false }
+            if switchesModel && effortOptionIDs.contains(key) { return deferredEffortValues[key] != nil }
             return isFirst ? key == laterMode : !known.contains(key)
-        }.merging(wanted) { _, new in new }
+        }.merging(wanted) { _, new in new }.merging(deferredEffortValues) { _, new in new }
         if let mode = reopenedMode(in: options), pendingPicks[mode.id] == mode.value { owedMode = mode.value }
         // (In a mode that never asks no message goes before the other one is there.)
         if neverAsks, let modeOption, let value = pendingPicks[modeOption.id] { owedMode = value }
@@ -5159,10 +5164,15 @@ final class AgentPaneChat {
                         if self.projectSpaceID != nil {
                             if let effort = self.projectEffort(in: updated, forModel: value),
                                updated.first(where: { $0.id == effort.id })?.currentValue != effort.value,
-                               self.pendingPicks[effort.id] == nil {
+                               self.pendingPicks[effort.id] == nil || (deferredEffortValues[effort.id] != nil && self.pendingPicks[effort.id] == deferredEffortValues[effort.id]) {
+                                let heldValue = self.pendingPicks[effort.id]
+                                self.pendingPicks[effort.id] = effort.value
                                 if let afterEffort = try? await client.setConfigOption(effort.id, value: effort.value), !afterEffort.isEmpty {
                                     self.configOptions = afterEffort
                                     AgentPaneOptionsMemory.remember(afterEffort, for: kind, asDefaults: false, expectedGeneration: self.optionsGeneration)
+                                }
+                                if self.pendingPicks[effort.id] == effort.value || (heldValue != nil && self.pendingPicks[effort.id] == heldValue) {
+                                    self.pendingPicks[effort.id] = nil
                                 }
                             }
                         } else if let freshEffort = updated.first(where: \.isEffort),
@@ -5171,7 +5181,9 @@ final class AgentPaneChat {
                                       ?? rememberedStandaloneEffortFallback,
                                   AgentPaneOptionsMemory.isValid(desired, for: freshEffort),
                                   freshEffort.currentValue != desired,
-                                  self.pendingPicks[freshEffort.id] == nil {
+                                  self.pendingPicks[freshEffort.id] == nil || (deferredEffortValues[freshEffort.id] != nil && self.pendingPicks[freshEffort.id] == deferredEffortValues[freshEffort.id]) {
+                            let heldValue = self.pendingPicks[freshEffort.id]
+                            self.pendingPicks[freshEffort.id] = desired
                             if let afterEffort = try? await client.setConfigOption(freshEffort.id, value: desired), !afterEffort.isEmpty {
                                 self.configOptions = afterEffort
                                 AgentPaneOptionsMemory.remember(afterEffort, for: kind, asDefaults: false, expectedGeneration: self.optionsGeneration)
@@ -5179,10 +5191,24 @@ final class AgentPaneChat {
                                     AereSettings.shared.defaults.set(desired, forKey: Self.rememberedKey(kind, freshEffort.id))
                                 }
                             }
+                            if self.pendingPicks[freshEffort.id] == desired || (heldValue != nil && self.pendingPicks[freshEffort.id] == heldValue) {
+                                self.pendingPicks[freshEffort.id] = nil
+                            }
+                        }
+                        for (effortKey, heldValue) in deferredEffortValues where self.pendingPicks[effortKey] == heldValue {
+                            self.pendingPicks[effortKey] = nil
+                        }
+                    } else if id == modelOptionID {
+                        for (effortKey, heldValue) in deferredEffortValues where self.pendingPicks[effortKey] == heldValue {
+                            self.pendingPicks[effortKey] = nil
                         }
                     }
                 } else if self.clientGeneration != generation, !self.hasFailed, self.phase != .closed {
                     return
+                } else if id == modelOptionID {
+                    for (effortKey, heldValue) in deferredEffortValues where self.pendingPicks[effortKey] == heldValue {
+                        self.pendingPicks[effortKey] = nil
+                    }
                 }
                 if self.pendingPicks[id] == value { self.pendingPicks[id] = nil }
                 if self.configOptions.first(where: { $0.id == id })?.currentValue == value { self.keepMode() }

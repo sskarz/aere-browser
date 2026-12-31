@@ -219,6 +219,11 @@ final class AwayCatchUpPillButton: ScribbleDrawnButton {
     override func mouseEntered(with event: NSEvent) { isHovering = true }
     override func mouseExited(with event: NSEvent) { isHovering = false }
 
+    override func accessibilityPerformPress() -> Bool {
+        sendAction(action, to: target)
+        return true
+    }
+
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
