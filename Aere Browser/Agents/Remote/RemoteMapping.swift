@@ -195,7 +195,16 @@ enum RemoteIn {
         case "agent": kind = .agent(text: remote.text)
         case "activity": kind = .activity(activity(remote.activity ?? RemoteActivity(), clock: clock))
         case "card":
-            if let card = card(remote) { kind = .card(card) } else { kind = .notice(text: remote.text, isProblem: false) }
+            if let card = card(remote) {
+                if case .artifact(var artifact) = card.kind {
+                    artifact.isRemote = true
+                    kind = .card(AgentPaneCard(id: card.id, kind: .artifact(artifact)))
+                } else {
+                    kind = .card(card)
+                }
+            } else {
+                kind = .notice(text: remote.text, isProblem: false)
+            }
         // "notice", and anything a newer Aere adds: its words.
         default: kind = .notice(text: remote.text, isProblem: remote.isProblem ?? false)
         }
