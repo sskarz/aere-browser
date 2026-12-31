@@ -215,7 +215,9 @@ final class RemoteArtifactStore {
     }
 
     var canEditDesigns: Bool { editOverride != nil || (link?.isOn == true && link?.capabilities.changesDesigns == true) }
+    var canPinArtifacts: Bool { editOverride != nil || (link?.isOn == true && link?.capabilities.pinsArtifacts == true) }
     var isConnected: Bool { connectedOverride ?? (fetchOverride != nil || link?.isOn == true) }
+    func coverage(for id: UUID) -> RemoteArtifactCoverage? { metadata[id]?.coverage }
 
     // MARK: Listing & Cards
 
@@ -246,7 +248,8 @@ final class RemoteArtifactStore {
                 chatKey: entry.chat,
                 madeBy: entry.by,
                 maker: entry.by.isEmpty ? "on \(machineName)" : "by \(entry.by)",
-                thumbnail: entry.picture
+                thumbnail: entry.picture,
+                isPinned: entry.isPinned
             )
         })
     }
@@ -377,6 +380,7 @@ final class RemoteArtifactStore {
         model.latestVersion = latest
         model.thumbnail = thumbCache.object(forKey: id as NSUUID)?.data
         model.updatedAt = listItem?.changed ?? info?.versions?.first?.made ?? model.updatedAt
+        model.pinned = info?.pinned == true || listItem?.isPinned == true
         return model
     }
 
@@ -649,6 +653,18 @@ final class RemoteArtifactStore {
 
     func duplicate(_ id: UUID, in place: UUID, as newID: UUID = UUID()) async -> String? {
         await performEdit(.duplicate(as: newID), artifact: id, in: place)
+    }
+
+    func setPinned(_ id: UUID, _ pinned: Bool, in place: UUID) async -> String? {
+        let problem = await performEdit(.pin(pinned), artifact: id, in: place)
+        if problem == nil {
+            if var info = metadata[id] {
+                info.pinned = pinned ? true : nil
+                metadata[id] = info
+            }
+            NotificationCenter.default.post(name: Self.changed, object: self, userInfo: ["artifact": id, "project": place])
+        }
+        return problem
     }
 
     func saveDesignChange(_ id: UUID, _ change: ArtifactDesign.Change, steps: Int, base: Data?, known: String, in place: UUID) async -> String? {

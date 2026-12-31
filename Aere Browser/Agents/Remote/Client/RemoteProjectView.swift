@@ -1374,6 +1374,13 @@ final class RemoteThreadList: FlippedView, NSTextFieldDelegate {
         menu.addAction("Open in Tab", "aere.menu.remote.artifact.openInTab") { [weak self] in self?.onOpenArtifactInTab?(item) }
         if let store = remoteStore {
             menu.addItem(.separator())
+            if store.canPinArtifacts {
+                let pinned = item.isPinned
+                menu.addAction(pinned ? "Unpin" : "Pin", "aere.menu.remote.artifact.pin") { [weak self] in
+                    guard let self else { return }
+                    Task { @MainActor in _ = await store.setPinned(id, !pinned, in: self.remoteProjectID) }
+                }
+            }
             menu.addAction("Rename\u{2026}", "aere.menu.remote.artifact.rename") { [weak self] in
                 guard let self, let window = self.window else { return }
                 RemoteSettings.askName("Rename Artifact", note: "It is called that on \(store.machineName).", name: item.title, in: window) { newName in
@@ -1438,7 +1445,8 @@ final class RemoteThreadList: FlippedView, NSTextFieldDelegate {
                 chatKey: entry.chat,
                 madeBy: entry.by,
                 maker: entry.by.isEmpty ? "on \(remoteStore?.machineName ?? "other Mac")" : "by \(entry.by)",
-                thumbnail: entry.picture
+                thumbnail: entry.picture,
+                isPinned: entry.isPinned
             )
         })
         guard items != artifacts || nextModel != shelfModel else { return }

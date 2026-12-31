@@ -86,8 +86,46 @@ nonisolated public struct RemoteArtifact: Codable, Equatable, Sendable {
     public var isWorking: Bool?
     /// A doc whose page can be typed in (`ArtifactRules.docFile`). Nil also from an Aere that only shows docs.
     public var isTypedIn: Bool?
+    /// Whether the person pinned this artifact as a living foundation. Nil from older hosts.
+    public var pinned: Bool?
+    /// Project spec coverage summary for this version, present only when a spec exists for its kind. Nil from older hosts.
+    public var coverage: RemoteArtifactCoverage?
+
+    public var isPinned: Bool { pinned == true }
 
     public init(_ state: State) { self.state = state }
+}
+
+/// Coverage summary for an artifact against its project's optional Artifact Spec.
+nonisolated public struct RemoteArtifactCoverage: Codable, Equatable, Sendable {
+    public struct Item: Codable, Equatable, Sendable {
+        /// "surfaces", "modes", "states", or "sections".
+        public var group: String
+        public var name: String
+        public var matched: Bool
+
+        public init(group: String, name: String, matched: Bool) {
+            self.group = group
+            self.name = name
+            self.matched = matched
+        }
+    }
+
+    public var kind: String
+    public var matched: Int
+    public var total: Int
+    public var items: [Item]
+
+    public var isComplete: Bool { total == 0 || matched >= total }
+    public var missing: [Item] { items.filter { !$0.matched } }
+    public var pillText: String { "\(matched)/\(total)" }
+
+    public init(kind: String, matched: Int, total: Int, items: [Item]) {
+        self.kind = kind
+        self.matched = matched
+        self.total = total
+        self.items = items
+    }
 }
 
 nonisolated public struct RemoteArtifactVersion: Codable, Equatable, Sendable, Identifiable {
@@ -125,6 +163,8 @@ nonisolated public enum RemoteArtifactEdit: Codable, Equatable, Sendable {
     case duplicate(as: UUID)
     /// What the person does on a design's canvas. Only where `RemoteProjects.changesDesigns` is said.
     case design(RemoteDesignEdit)
+    /// Pins or unpins an artifact as a living foundation. Only where `RemoteProjects.pinsArtifacts` is said.
+    case pin(Bool)
 }
 
 /// One of a list (`RemoteEvent.artifacts`).
@@ -144,8 +184,12 @@ nonisolated public struct RemoteArtifactItem: Codable, Equatable, Sendable, Iden
     public var changed: Date
     /// Another one whenever its small picture is. 0: there is none yet.
     public var picture: Int
+    /// Whether the person pinned this artifact. Nil from older hosts.
+    public var pinned: Bool?
 
-    public init(id: UUID, number: Int, title: String, kind: String, version: Int = 1, by: String, chat: UUID, changed: Date, picture: Int = 0) {
+    public var isPinned: Bool { pinned == true }
+
+    public init(id: UUID, number: Int, title: String, kind: String, version: Int = 1, by: String, chat: UUID, changed: Date, picture: Int = 0, pinned: Bool? = nil) {
         self.id = id
         self.number = number
         self.title = title
@@ -155,6 +199,7 @@ nonisolated public struct RemoteArtifactItem: Codable, Equatable, Sendable, Iden
         self.chat = chat
         self.changed = changed
         self.picture = picture
+        self.pinned = pinned
     }
 }
 

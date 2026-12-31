@@ -114,7 +114,10 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
     let renameField = NSTextField(string: "")
     let versionButton = ProjectHeaderTitleButton(identifier: "aere.artifact.versions", label: "Versions")
     let widthButton = ProjectHeaderTitleButton(identifier: "aere.artifact.width", label: "Page width")
+    let coveragePill = ArtifactCoveragePill()
     let captionLabel = ScribbleLabels.body("", size: 12)
+    private var cachedCoverage: (key: String, value: RemoteArtifactCoverage?)?
+    private var coverageTask: Task<Void, Never>?
     let backButton = ProjectHeaderTextButton(identifier: "aere.artifact.back", label: "Back to the chat")
     let openInTabButton = ScribbleIconButton(glyph: .expand, identifier: "aere.artifact.openInTab", label: "Open in tab")
     let shareButton = ScribbleIconButton(glyph: .download, identifier: "aere.artifact.share", label: "Share")
@@ -147,6 +150,7 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
         center.addObserver(self, selector: #selector(artifactsChanged(_:)), name: AereArtifacts.changed, object: nil)
         // A project renamed (the tab's address), a thread deleted ("by t1 (deleted)").
         center.addObserver(self, selector: #selector(projectsChanged), name: ProjectSpaces.didChangeNotification, object: nil)
+        center.addObserver(self, selector: #selector(specChanged(_:)), name: ArtifactSpecStore.changed, object: nil)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -178,6 +182,10 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
         for button in [versionButton, widthButton] { button.titleFont = AereTheme.nsBodyFont(size: 12, weight: .semibold) }
         versionButton.onPress = { [weak self] in self?.popUp { $0.versionMenu() } from: { $0.versionButton } }
         widthButton.onPress = { [weak self] in self?.popUp { $0.widthMenu() } from: { $0.widthButton } }
+        coveragePill.onPress = { [weak self] anchor in
+            guard let coverage = self?.coveragePill.coverage else { return }
+            ArtifactCoveragePopoverController.present(coverage, from: anchor)
+        }
         backButton.title = "← Chat"
         backButton.onPress = { [weak self] in self?.onClose?() }
         shareButton.iconImage = Self.shareIcon
@@ -201,7 +209,7 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
         surface.onHoverLink = { [weak self] url in self?.showLink(url) }
         surface.onErrors = { [weak self] list in self?.errors = list }
         wireCanvas()
-        [surface, titleLabel, renameField, versionButton, captionLabel, widthButton, backButton, openInTabButton, shareButton, modeToggle, pageTabsView, playButton,
+        [surface, titleLabel, renameField, versionButton, coveragePill, captionLabel, widthButton, backButton, openInTabButton, shareButton, modeToggle, pageTabsView, playButton,
          moreButton, closeButton, messageLabel, messageRetryButton, messageCloseButton, linkLabel].forEach(addSubview)
         comments = ArtifactCommentsController(viewer: self)
         refreshBar()
@@ -330,6 +338,8 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
         NotificationCenter.default.removeObserver(self)
         remoteObserver = nil
         comments.close()
+        coverageTask?.cancel()
+        coverageTask = nil
         leaveDesign()
         surface.close()
         version = nil
@@ -413,6 +423,48 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
         guard artifactID != nil else { return }
         refreshBar()
         refreshCanvas()
+    }
+
+    @objc private func specChanged(_ note: Notification) {
+        guard !isRemote, let artifact else { return }
+        if let project = note.object as? UUID, project != artifact.projectID { return }
+        cachedCoverage = nil
+        refreshCoverage(for: artifact)
+    }
+
+    private func refreshCoverage(for artifact: AereArtifact?) {
+        guard let artifact, let shown = shownVersion else {
+            coverageTask?.cancel()
+            coveragePill.show(nil)
+            return
+        }
+        if let remote {
+            coveragePill.show(remote.coverage(for: artifact.id))
+            return
+        }
+        guard let projectID = artifact.projectID, let spec = ArtifactSpecStore.spec(for: projectID, kind: artifact.kind), spec.hasChecklist else {
+            coverageTask?.cancel()
+            cachedCoverage = nil
+            coveragePill.show(nil)
+            return
+        }
+        let key = "\(artifact.id)|\(shown.version)|\(shown.sha256)|\(ArtifactSpecStore.revision)"
+        if let cachedCoverage, cachedCoverage.key == key {
+            coveragePill.show(cachedCoverage.value)
+            return
+        }
+        coverageTask?.cancel()
+        let (id, number, entry, kind, storage) = (artifact.id, shown.version, shown.entry, artifact.kind, AereArtifacts.storage)
+        coverageTask = Task { @MainActor [weak self] in
+            let evaluated = await Task.detached(priority: .utility) { () -> RemoteArtifactCoverage? in
+                guard let payload = try? ArtifactFiles.payload(of: id, version: number, entry: entry, storage: storage) else { return nil }
+                return ArtifactSpecEvaluator.evaluate(spec, kind: kind, payload: payload).remote
+            }.value
+            guard !Task.isCancelled, let self, self.artifactID == id, self.version == number else { return }
+            self.cachedCoverage = (key, evaluated)
+            self.coveragePill.show(evaluated)
+            self.relayout()
+        }
     }
 
     private func refresh() {
@@ -650,7 +702,9 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
             pageTabsView.show(pages: designPages, active: activeDesignPage)
             playButton.glyph = playing == nil ? .play : .easel
             playButton.setAccessibilityLabel(isSlides ? "Present" : playing == nil ? "Play" : "Back to the design")
+            refreshCoverage(for: artifact)
         } else {
+            coveragePill.show(nil)
             setAccessibilityLabel(message ?? "Artifact")
         }
         messageLabel.stringValue = message ?? ""
@@ -744,10 +798,20 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
         center(titleLabel, x: left, width: titleWidth, height: titleHeight)
         center(versionButton, x: left + titleWidth + 6, width: versionWidth, height: 26)
         if isRenaming { center(renameField, x: left, width: right - left, height: ceil(renameField.fittingSize.height)) }
-        let captionX = versionButton.frame.maxX + 8
+        var afterVersion = versionButton.frame.maxX + 8
+        let showsCoverage = showsArtifact && !isRenaming && !coveragePill.isHidden
+        if showsCoverage {
+            let pillWidth = coveragePill.preferredWidth
+            if afterVersion + pillWidth <= right {
+                center(coveragePill, x: afterVersion, width: pillWidth, height: 22)
+                afterVersion += pillWidth + 8
+            } else {
+                coveragePill.isHidden = true
+            }
+        }
         let captionWidth = ceil(captionLabel.fittingSize.width)
-        captionLabel.isHidden = !showsArtifact || isRenaming || captionX + captionWidth > right
-        center(captionLabel, x: captionX, width: captionWidth, height: ceil(captionLabel.fittingSize.height))
+        captionLabel.isHidden = !showsArtifact || isRenaming || afterVersion + captionWidth > right
+        center(captionLabel, x: afterVersion, width: captionWidth, height: ceil(captionLabel.fittingSize.height))
 
         var contentTop = bar
         let showsPages = showsArtifact && isCanvas && !isSlides && playing == nil && designPages.count >= 2

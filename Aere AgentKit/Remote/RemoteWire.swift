@@ -730,11 +730,14 @@ nonisolated public struct RemoteProjects: Codable, Equatable, Sendable {
     /// This host also answers desktop Macs for options, commands, usage, project settings, notes, artifacts, media and files
     /// (earlier Mac hosts answered only phones for these).
     public var macSharesAll: Bool?
+    /// This host supports pinning and unpinning artifacts (`RemoteArtifactEdit.pin`).
+    public var pinsArtifacts: Bool?
     public init(_ projects: [RemoteProject], opensPorts: Bool? = nil, agents: [RemoteAgent]? = nil, linuxProgram: String? = nil, looksForAgents: Bool? = nil,
                 about: RemoteAbout? = nil, chats: [RemoteThread]? = nil, addresses: [String]? = nil, takesPicks: Bool? = nil, showsMedia: Bool? = nil, saysUsage: Bool? = nil,
                 keepsNotes: Bool? = nil, switchesAgents: Bool? = nil, takesEdits: Bool? = nil, takesPins: Bool? = nil, takesFiles: Bool? = nil, startsThreads: Bool? = nil, makesProjects: Bool? = nil, changesProjects: Bool? = nil,
                 showsArtifacts: Bool? = nil, listsArtifacts: Bool? = nil, setsUpProjects: Bool? = nil, archived: [RemoteProject]? = nil, signIns: [RemoteSignInOffer]? = nil,
-                switchesProjectAgents: Bool? = nil, makesFolders: Bool? = nil, takesFreeModes: Bool? = nil, takesSettings: Bool? = nil, takesFolders: Bool? = nil, changesDesigns: Bool? = nil, pluginAgents: [RemoteAgent]? = nil, macSharesAll: Bool? = nil) {
+                switchesProjectAgents: Bool? = nil, makesFolders: Bool? = nil, takesFreeModes: Bool? = nil, takesSettings: Bool? = nil, takesFolders: Bool? = nil, changesDesigns: Bool? = nil, pluginAgents: [RemoteAgent]? = nil, macSharesAll: Bool? = nil, pinsArtifacts: Bool? = nil) {
+        self.pinsArtifacts = pinsArtifacts
         self.macSharesAll = macSharesAll
         self.takesFolders = takesFolders
         self.changesDesigns = changesDesigns

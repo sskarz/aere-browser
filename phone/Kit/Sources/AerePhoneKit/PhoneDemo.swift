@@ -584,6 +584,7 @@ public final class PhoneDemo: @unchecked Sendable {
             case .rename(let title): if let index = artifacts.firstIndex(where: { $0.item.id == id }) { artifacts[index].item.title = title }
             case .delete: artifacts.removeAll { $0.item.id == id }
             case .makeLatest, .design: break
+            case .pin(let isPinned): if let index = artifacts.firstIndex(where: { $0.item.id == id }) { artifacts[index].item.pinned = isPinned ? true : nil }
             case .duplicate(let new): if let one = artifacts.first(where: { $0.item.id == id }) { artifacts.insert(one.copy(new, number: (artifacts.map(\.item.number).max() ?? 0) + 1), at: 0) }
             }
             sayArtifacts()

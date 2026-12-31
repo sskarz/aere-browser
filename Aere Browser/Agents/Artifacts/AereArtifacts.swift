@@ -37,6 +37,8 @@ struct AereArtifact: Equatable, Identifiable, Sendable {
     /// Optional lineage recorded when created via `create_artifact(based_on: ...)`.
     var basedOnArtifactID: UUID? = nil
     var basedOnVersion: Int? = nil
+    /// Pinned as a living foundation (sorted first in shelf & `list_artifacts`).
+    var pinned: Bool = false
 
     /// "a4".
     var handle: String { "a\(number)" }
@@ -50,7 +52,7 @@ struct AereArtifact: Equatable, Identifiable, Sendable {
         ArtifactRecord(id: id, profileID: profileID, projectID: projectID, chatKey: chatKey, number: number, title: title,
                        kind: kind.rawValue, summary: summary, madeBy: madeBy, madeByAgent: madeByAgent,
                        latestVersion: latestVersion, thumbnail: thumbnail, createdAt: createdAt, updatedAt: updatedAt,
-                       basedOnArtifactID: basedOnArtifactID, basedOnVersion: basedOnVersion)
+                       basedOnArtifactID: basedOnArtifactID, basedOnVersion: basedOnVersion, pinned: pinned)
     }
 
     init(record: ArtifactRecord) {
@@ -70,11 +72,12 @@ struct AereArtifact: Equatable, Identifiable, Sendable {
         updatedAt = record.updatedAt
         basedOnArtifactID = record.basedOnArtifactID
         basedOnVersion = record.basedOnVersion
+        pinned = record.pinned
     }
 
     init(id: UUID, profileID: UUID, projectID: UUID?, chatKey: UUID, number: Int, title: String, kind: ArtifactKind,
          summary: String, madeBy: String, madeByAgent: String, at now: Date,
-         basedOnArtifactID: UUID? = nil, basedOnVersion: Int? = nil) {
+         basedOnArtifactID: UUID? = nil, basedOnVersion: Int? = nil, pinned: Bool = false) {
         self.id = id
         self.profileID = profileID
         self.projectID = projectID
@@ -90,6 +93,7 @@ struct AereArtifact: Equatable, Identifiable, Sendable {
         updatedAt = now
         self.basedOnArtifactID = basedOnArtifactID
         self.basedOnVersion = basedOnVersion
+        self.pinned = pinned
     }
 }
 
@@ -207,10 +211,10 @@ enum AereArtifacts {
     /// The artifact was there and isn't any more (the person deleted it, or is about to: the Undo still runs).
     static func isGone(_ id: UUID) -> Bool { all[id].map(isHidden) ?? (isLoaded || deleted.contains(id)) }
 
-    /// A project's artifacts, newest change first (`projectID` nil: the profile's chats outside projects).
+    /// A project's artifacts, pinned first then newest change first (`projectID` nil: the profile's chats outside projects).
     static func list(projectID: UUID?, profileID: UUID) -> [AereArtifact] {
         all.values.filter { $0.profileID == profileID && $0.projectID == projectID && !isHidden($0) }
-            .sorted { $0.updatedAt > $1.updatedAt }
+            .sorted { a, b in a.pinned != b.pinned ? a.pinned : a.updatedAt > b.updatedAt }
     }
 
     /// Every artifact of a profile (Library › Artifacts), newest change first.
@@ -275,7 +279,8 @@ enum AereArtifacts {
     /// Saves a new artifact as version 1.
     static func create(title: String, kind: ArtifactKind, summary: String, payload: ArtifactPayload,
                        by maker: ArtifactMaker, id: UUID = UUID(),
-                       basedOn: (artifactID: UUID, version: Int)? = nil) async throws -> AereArtifact {
+                       basedOn: (artifactID: UUID, version: Int)? = nil,
+                       note: String = "") async throws -> AereArtifact {
         try ArtifactFiles.check(payload)
         await waitUntilLoaded()
         if let why = sourceRefusal(basedOn, maker: maker, kind: kind) { throw ArtifactRefusal(why) }
@@ -330,7 +335,7 @@ enum AereArtifacts {
             throw ArtifactRefusal(why)
         }
         let version = AereArtifactVersion(artifactID: artifact.id, version: 1, madeBy: maker.label, madeByAgent: maker.agent,
-                                          note: "", payload: payload, sha256: hash, at: now)
+                                          note: clip(note, ArtifactLimits.noteCharacters), payload: payload, sha256: hash, at: now)
         artifact.updatedAt = Date()
         all[artifact.id] = artifact
         versions[artifact.id] = [version]
@@ -516,6 +521,15 @@ enum AereArtifacts {
         post(id)
     }
 
+    /// (The person) Pins or unpins it as a living foundation; no new version.
+    static func setPinned(_ id: UUID, _ pinned: Bool) {
+        guard var artifact = all[id], artifact.pinned != pinned else { return }
+        artifact.pinned = pinned
+        all[id] = artifact
+        store?.setArtifactPinned(id: id, pinned: pinned)
+        post(id)
+    }
+
     static func setThumbnail(_ id: UUID, png: Data?) {
         guard var artifact = all[id] else { return }
         artifact.thumbnail = png
@@ -696,6 +710,7 @@ enum AereArtifacts {
         ArtifactComments.resetForTests()
         ArtifactDesignEdits.resetForTests()
         ArtifactThumbnailer.resetForTests()
+        ArtifactSpecStore.resetForTests()
     }
 
     // MARK: Helpers
