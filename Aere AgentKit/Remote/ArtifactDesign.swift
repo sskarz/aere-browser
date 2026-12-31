@@ -346,14 +346,20 @@ nonisolated public struct ArtifactDesign: Equatable, Sendable {
     fileprivate typealias Fields = [(key: String, value: JSON)]
 
     private var fields: [(name: String, items: [Fields])] {
-        [("frames", frames.map { frame in
-            let start: Fields = [("id", .string(frame.id)), ("name", .string(frame.name)), ("file", .string(frame.file))]
-            return isSlides ? start : start + (frame.awaitsWidth ? [] : [("width", .number(frame.width))])
-                + (frame.awaitsPlace ? [] : [("x", .number(frame.x))]) + [("y", .number(frame.y))]
-                + (frame.height.map { [("height", .number($0))] } ?? [])
-                + (frame.page.map { [("page", .string($0))] } ?? [])
-                + (frame.covers.flatMap { $0.isEmpty ? nil : [("covers", .array($0.map(JSON.string)))] } ?? [])
-        }),
+        let frameItems: [Fields] = frames.map { frame in
+            var item: Fields = [("id", .string(frame.id)), ("name", .string(frame.name)), ("file", .string(frame.file))]
+            guard !isSlides else { return item }
+            if !frame.awaitsWidth { item.append(("width", .number(frame.width))) }
+            if !frame.awaitsPlace { item.append(("x", .number(frame.x))) }
+            item.append(("y", .number(frame.y)))
+            if let height = frame.height { item.append(("height", .number(height))) }
+            if let page = frame.page { item.append(("page", .string(page))) }
+            if let covers = frame.covers, !covers.isEmpty {
+                item.append(("covers", .array(covers.map(JSON.string))))
+            }
+            return item
+        }
+        return [("frames", frameItems),
         ("notes", notes.map { note in
             [("id", .string(note.id)), ("x", .number(note.x)), ("y", .number(note.y)), ("width", .number(note.width)), ("height", .number(note.height)),
              ("text", .string(note.text))]
