@@ -547,19 +547,30 @@ extension BrowserWindowController {
         }
     }
 
+    /// Builds a project folder entry with synchronous git detection so a thread started right after adding
+    /// a git folder gets its own copy instead of working in the real checkout.
+    static func initialProjectFolder(for url: URL) -> AereProject.Folder {
+        let isGit = AgentWorktrees.projectTopSync(of: url) != nil
+        return .init(path: url.path, mode: isGit ? .ownCopy : .inPlace, isGit: isGit)
+    }
+
     /// Adds folders to the open project (a git folder gets each thread its own copy).
     func addProjectFolders(_ urls: [URL]) {
         guard let id = openProjectID else { return }
         let paths = urls.map { $0.standardizedFileURL }.filter { AgentWorkplaceMemory.isFolder($0.path) }
         guard !paths.isEmpty else { return }
+        var needsGitCheck: [URL] = []
         AereProjects.edit(id) { project in
             for url in paths where !project.folders.contains(where: { $0.path == url.path }) {
-                project.folders.append(.init(path: url.path, mode: .inPlace, isGit: false))
+                let entry = Self.initialProjectFolder(for: url)
+                project.folders.append(entry)
+                if !entry.isGit { needsGitCheck.append(url) }
             }
         }
-        // Git folders: their own copy per thread, once known.
+        guard !needsGitCheck.isEmpty else { return }
+        // Fallback confirmation via git for folders without an obvious `.git` ancestor (e.g. GIT_DIR).
         Task { @MainActor in
-            for url in paths {
+            for url in needsGitCheck {
                 guard case .project = await AgentWorktrees.kind(of: url) else { continue }
                 AereProjects.edit(id) { project in
                     guard let index = project.folders.firstIndex(where: { $0.path == url.path }), !project.folders[index].isGit else { return }

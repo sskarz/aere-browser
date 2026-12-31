@@ -473,4 +473,171 @@ final class ProjectNoteLineUnitTests: AereUnitTestCase {
             XCTAssertEqual(ProjectNoteFlightView.ease(ProjectNoteFlightView.moment(share)), share, accuracy: 0.001)
         }
     }
+
+    func testReadReportsConsumesMatchingInboxNotes() throws {
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent("aere-inbox-\(UUID().uuidString)", isDirectory: true)
+        let prevFolder = ProjectInbox.folderOverride
+        ProjectInbox.folderOverride = temp
+        ProjectSpaces.resetForTests()
+        let project = AereProjects.create(name: "Reports", icon: .stamp(.star, .ink), folders: [],
+                                          coordinator: nil, profileID: UUID())
+        let restartedProject = AereProjects.create(name: "Restarted", icon: .stamp(.star, .ink), folders: [],
+                                                   coordinator: nil, profileID: UUID())
+        defer {
+            ProjectSpaces.resetForTests()
+            ProjectInbox.flushNow()
+            ProjectInbox.folderOverride = prevFolder
+            if AereProjects.project(project.id) != nil { AereProjects.delete(project.id) }
+            if AereProjects.project(restartedProject.id) != nil { AereProjects.delete(restartedProject.id) }
+            try? FileManager.default.removeItem(at: temp)
+        }
+
+        let codex = AgentPaneAgentChoice(kind: .codex, displayName: "Codex", isAvailable: true, unavailableReason: nil, models: [])
+        let t1 = AgentPaneChat(choice: codex, workplace: .sameFolder(temp), isProjectChat: true)
+        t1.projectSpaceID = project.id
+        t1.projectThreadNumber = 1
+        t1.rename("First")
+        let t2 = AgentPaneChat(choice: codex, workplace: .sameFolder(temp), isProjectChat: true)
+        t2.projectSpaceID = project.id
+        t2.projectThreadNumber = 2
+        t2.rename("Second")
+
+        ProjectSpaces.addReport(from: t1, text: "First report done.")
+        ProjectSpaces.addReport(from: t2, text: "Stuck waiting on API.", isStuck: true)
+        ProjectInbox.tellCoordinator(about: t2, what: "failed", text: "Process exited")
+        XCTAssertEqual(ProjectInbox.waitingNotes(in: project.id).count, 3)
+
+        // Reading only the newest report removes only that report's pending notice.
+        let one = ProjectMCPTools.readReports(in: project.id, ["last": 1])
+        let oneText = ((one["content"] as? [[String: Any]])?.first?["text"] as? String) ?? ""
+        XCTAssertTrue(oneText.contains("Stuck waiting on API."), oneText)
+        let afterOne = ProjectInbox.waitingNotes(in: project.id)
+        XCTAssertEqual(afterOne.count, 2, "\(afterOne)")
+        XCTAssertTrue(afterOne.contains { $0.contains("First report done.") })
+        XCTAssertTrue(afterOne.contains { $0.contains("failed. Outcome: Process exited") })
+
+        // Reading all reports clears the remaining report notice while keeping non-report notices.
+        _ = ProjectMCPTools.readReports(in: project.id, ["last": 10])
+        let afterAll = ProjectInbox.waitingNotes(in: project.id)
+        XCTAssertEqual(afterAll.count, 1, "\(afterAll)")
+        XCTAssertTrue(afterAll[0].contains("failed. Outcome: Process exited"), afterAll[0])
+
+        // Legacy string-only entries have no reportID provenance (report history trims independently of notes),
+        // so read_reports leaves them pending instead of guessing by rendered text.
+        let t3 = AgentPaneChat(choice: codex, workplace: .sameFolder(temp), isProjectChat: true)
+        t3.projectSpaceID = restartedProject.id
+        t3.projectThreadNumber = 3
+        t3.rename("Restored")
+        let restored = ProjectSpaces.Report(chatKey: t3.projectKey, from: "Restored · Codex", text: "Restored summary.", at: Date())
+        let legacySaved = ProjectInbox.Saved(
+            projectID: restartedProject.id,
+            notes: [ProjectInbox.noteLine(thread: "t3 · Restored", agent: "Codex", what: "reported", waits: false, outcome: "Restored summary.")],
+            noteEntries: nil,
+            reports: [restored]
+        )
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
+        try encoder.encode(legacySaved).write(to: temp.appendingPathComponent("\(restartedProject.id.uuidString).json"))
+        ProjectSpaces.resetForTests()
+        ProjectInbox.loadNow()
+        XCTAssertEqual(ProjectInbox.waitingNotes(in: restartedProject.id).count, 1)
+        _ = ProjectMCPTools.readReports(in: restartedProject.id, ["last": 1])
+        XCTAssertEqual(ProjectInbox.waitingNotes(in: restartedProject.id).count, 1, "legacy string-only line without reportID stays pending")
+
+        // Surviving legacy failure line preserves problem state across consuming another report AND across save/reload,
+        // including when the thread title itself contains `" Outcome: "`.
+        let legacyFailID = UUID()
+        let legacyFailSaved = ProjectInbox.Saved(
+            projectID: legacyFailID,
+            notes: [ProjectInbox.noteLine(thread: "t9 · Build Outcome: macOS", agent: "Codex", what: "failed", waits: false, outcome: "Exit 1")],
+            noteEntries: nil,
+            reports: [],
+            hasProblem: true
+        )
+        try encoder.encode(legacyFailSaved).write(to: temp.appendingPathComponent("\(legacyFailID.uuidString).json"))
+        ProjectSpaces.resetForTests()
+        ProjectInbox.loadNow()
+        XCTAssertTrue(ProjectInbox.pendingHasProblem(in: legacyFailID))
+        let newer = AgentPaneChat(choice: codex, workplace: .sameFolder(temp), isProjectChat: true)
+        newer.projectSpaceID = legacyFailID
+        newer.projectThreadNumber = 10
+        newer.rename("Newer")
+        ProjectSpaces.addReport(from: newer, text: "Unrelated ok report.")
+        _ = ProjectMCPTools.readReports(in: legacyFailID, ["last": 1])
+        XCTAssertEqual(ProjectInbox.waitingNotes(in: legacyFailID).count, 1, "legacy failed line stays pending")
+        XCTAssertTrue(ProjectInbox.pendingHasProblem(in: legacyFailID), "legacy problem state survives partial consumption")
+        ProjectInbox.saveNow(legacyFailID)
+        ProjectInbox.flushNow()
+        ProjectSpaces.resetForTests()
+        ProjectInbox.loadNow()
+        XCTAssertTrue(ProjectInbox.pendingHasProblem(in: legacyFailID), "legacy problem state survives structured save and reload")
+
+        // Mixed legacy batch: a successful report whose outcome contains `") failed. Outcome: "` must not inherit
+        // `isProblem` once the actual failed thread is deleted.
+        let legacyMixedID = UUID()
+        let legacyMixedSaved = ProjectInbox.Saved(
+            projectID: legacyMixedID,
+            notes: [
+                ProjectInbox.noteLine(thread: "t9 · Build Outcome: macOS", agent: "Codex", what: "failed", waits: false, outcome: "Exit 1"),
+                ProjectInbox.noteLine(thread: "t2 · Build", agent: "Codex", what: "reported", waits: false,
+                                      outcome: "Old attempt (worker) failed. Outcome: retry passed"),
+            ],
+            noteEntries: nil,
+            reports: [],
+            hasProblem: true
+        )
+        try encoder.encode(legacyMixedSaved).write(to: temp.appendingPathComponent("\(legacyMixedID.uuidString).json"))
+        ProjectSpaces.resetForTests()
+        ProjectInbox.loadNow()
+        XCTAssertTrue(ProjectInbox.pendingHasProblem(in: legacyMixedID))
+        ProjectInbox.forget(thread: UUID(), label: "t9", in: legacyMixedID)
+        XCTAssertEqual(ProjectInbox.waitingNotes(in: legacyMixedID).count, 1)
+        XCTAssertFalse(ProjectInbox.pendingHasProblem(in: legacyMixedID),
+                       "successful report with ') failed. Outcome: ' in outcome text must not keep problem flag")
+
+        // Duplicate & clipped outcomes survive restart with persisted report IDs; rereading never drops the older one.
+        let dupProject = AereProjects.create(name: "Dup", icon: .stamp(.star, .ink), folders: [], coordinator: nil, profileID: UUID())
+        defer { if AereProjects.project(dupProject.id) != nil { AereProjects.delete(dupProject.id) } }
+        ProjectSpaces.resetForTests()
+        let t4 = AgentPaneChat(choice: codex, workplace: .sameFolder(temp), isProjectChat: true)
+        t4.projectSpaceID = dupProject.id
+        t4.projectThreadNumber = 4
+        t4.rename("Clipped")
+        let sharedPrefix = String(repeating: "A", count: ProjectInbox.noteCharacters + 20)
+        ProjectSpaces.addReport(from: t4, text: sharedPrefix + " FIRST")
+        ProjectSpaces.addReport(from: t4, text: sharedPrefix + " SECOND")
+        ProjectInbox.saveNow(dupProject.id)
+        ProjectInbox.flushNow()
+        ProjectSpaces.resetForTests()
+        ProjectInbox.loadNow()
+        XCTAssertEqual(ProjectInbox.waitingNoteEntries(in: dupProject.id).count, 2)
+        _ = ProjectMCPTools.readReports(in: dupProject.id, ["last": 1])
+        XCTAssertEqual(ProjectInbox.waitingNoteEntries(in: dupProject.id).count, 1, "only newest report removed")
+        _ = ProjectMCPTools.readReports(in: dupProject.id, ["last": 1])
+        XCTAssertEqual(ProjectInbox.waitingNoteEntries(in: dupProject.id).count, 1, "rereading never drops the older colliding report")
+
+        // Partial consumption recomputes sender and problem/urgency state from surviving entries, not outcome text.
+        let stateProject = AereProjects.create(name: "State", icon: .stamp(.star, .ink), folders: [], coordinator: nil, profileID: UUID())
+        defer { if AereProjects.project(stateProject.id) != nil { AereProjects.delete(stateProject.id) } }
+        ProjectSpaces.resetForTests()
+        let s1 = AgentPaneChat(choice: codex, workplace: .sameFolder(temp), isProjectChat: true)
+        s1.projectSpaceID = stateProject.id
+        s1.projectThreadNumber = 1
+        s1.rename("StuckOne")
+        let s2 = AgentPaneChat(choice: codex, workplace: .sameFolder(temp), isProjectChat: true)
+        s2.projectSpaceID = stateProject.id
+        s2.projectThreadNumber = 2
+        s2.rename("QuietTwo")
+        ProjectSpaces.addReport(from: s2, text: "Mentioned is stuck. and failed. in outcome text.")
+        ProjectSpaces.addReport(from: s1, text: "Actually stuck.", isStuck: true)
+        XCTAssertTrue(ProjectInbox.pendingHasProblem(in: stateProject.id))
+        XCTAssertNotNil(ProjectInbox.pendingUrgent(in: stateProject.id))
+        XCTAssertEqual(Set(ProjectInbox.pendingHeldFrom(in: stateProject.id).keys), [s1.projectKey, s2.projectKey])
+        _ = ProjectMCPTools.readReports(in: stateProject.id, ["last": 1]) // consumes s1's stuck report
+        XCTAssertFalse(ProjectInbox.pendingHasProblem(in: stateProject.id), "problem flag cleared despite surviving outcome text")
+        XCTAssertNil(ProjectInbox.pendingUrgent(in: stateProject.id), "urgent flag cleared despite surviving outcome text")
+        XCTAssertEqual(Set(ProjectInbox.pendingHeldFrom(in: stateProject.id).keys), [s2.projectKey])
+        XCTAssertEqual(ProjectInbox.pendingHeardThemselves(in: stateProject.id), [s2.projectKey])
+    }
 }

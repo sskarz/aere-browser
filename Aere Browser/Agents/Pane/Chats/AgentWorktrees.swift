@@ -234,10 +234,9 @@ nonisolated enum AgentWorktrees {
         return .project(root: URL(fileURLWithPath: top, isDirectory: true).standardizedFileURL)
     }
 
-    /// The top folder of the project that `folder` is or is in, without asking git: the nearest one with a `.git` file (a worktree
-    /// or a submodule), or a `.git` folder with a HEAD in it (git passes over any other).
-    @concurrent
-    nonisolated static func projectTop(of folder: URL) async -> URL? {
+    /// Synchronous fast check for the top folder of the git project that `folder` is or is in: the nearest ancestor
+    /// with a `.git` file (worktree/submodule) or a `.git` directory containing a `HEAD` file.
+    nonisolated static func projectTopSync(of folder: URL) -> URL? {
         let fm = FileManager.default
         var top = folder.resolvingSymlinksInPath().standardizedFileURL
         while true {
@@ -248,6 +247,13 @@ nonisolated enum AgentWorktrees {
             guard top.path != "/" else { return nil }
             top = top.deletingLastPathComponent().standardizedFileURL
         }
+    }
+
+    /// The top folder of the project that `folder` is or is in, without asking git: the nearest one with a `.git` file (a worktree
+    /// or a submodule), or a `.git` folder with a HEAD in it (git passes over any other).
+    @concurrent
+    nonisolated static func projectTop(of folder: URL) async -> URL? {
+        projectTopSync(of: folder)
     }
 
     /// Whether the git project at `root` has no commit at all yet (a fresh `git init`). Any git failure answers false,

@@ -24,6 +24,11 @@ nonisolated enum AgentWorkbench {
         folder.standardizedFileURL.deletingLastPathComponent().deletingLastPathComponent().path == root.standardizedFileURL.path
     }
 
+    struct RequiredCopyError: LocalizedError, Equatable, Sendable {
+        var message: String
+        var errorDescription: String? { message }
+    }
+
     /// Makes the workbench of `workplace` (a `.workbench` not made yet) for an agent named `agent`.
     static func make(_ workplace: AgentChatWorkplace, agent: String) async throws -> AgentChatWorkplace {
         guard workplace.mode == .workbench, var parts = workplace.parts, !parts.isEmpty else { return workplace }
@@ -60,18 +65,28 @@ nonisolated enum AgentWorkbench {
                 }
                 used.insert(unique.lowercased())
                 let entry = bench.appendingPathComponent(unique, isDirectory: true)
-                if parts[index].ownCopy, case .project(let top) = await AgentWorktrees.kind(of: folder),
-                   !(await AgentWorktrees.hasNoCommitsYet(top)) {
-                    let copy = try await AgentWorktrees.makeCopy(of: top, agent: agent, in: bench, named: unique)
-                    // A folder inside a bigger git project: the copy is of the whole project; the folder is inside it.
-                    parts[index].subpath = subpath(of: folder, in: top) ?? parts[index].subpath
-                    parts[index].folder = top.standardizedFileURL
-                    parts[index].entry = copy.copy
-                    parts[index].branch = copy.branch
-                    parts[index].baseCommit = copy.baseCommit
-                    if let copy = copy.copy { await MainActor.run { AgentWorkplaceMemory.rememberCopy(copy, of: top) } }
+                if parts[index].ownCopy {
+                    if case .project(let top) = await AgentWorktrees.kind(of: folder),
+                       !(await AgentWorktrees.hasNoCommitsYet(top)) {
+                        let copy = try await AgentWorktrees.makeCopy(of: top, agent: agent, in: bench, named: unique)
+                        // A folder inside a bigger git project: the copy is of the whole project; the folder is inside it.
+                        parts[index].subpath = subpath(of: folder, in: top) ?? parts[index].subpath
+                        parts[index].folder = top.standardizedFileURL
+                        parts[index].entry = copy.copy
+                        parts[index].branch = copy.branch
+                        parts[index].baseCommit = copy.baseCommit
+                        if let copy = copy.copy { await MainActor.run { AgentWorkplaceMemory.rememberCopy(copy, of: top) } }
+                    } else if parts[index].requiresOwnCopy == true {
+                        throw RequiredCopyError(
+                            message: "\(folder.lastPathComponent) requires its own copy, but Aere couldn't create one (git couldn't open it or it has no commits yet)."
+                        )
+                    } else {
+                        parts[index].copyFellBack = true
+                        parts[index].ownCopy = false
+                        try fm.createSymbolicLink(at: entry, withDestinationURL: folder)
+                        parts[index].entry = entry
+                    }
                 } else {
-                    if parts[index].ownCopy { parts[index].copyFellBack = true }
                     parts[index].ownCopy = false
                     try fm.createSymbolicLink(at: entry, withDestinationURL: folder)
                     parts[index].entry = entry

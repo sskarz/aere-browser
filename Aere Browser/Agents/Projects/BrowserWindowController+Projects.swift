@@ -372,7 +372,15 @@ extension BrowserWindowController {
                 // (Review) Only while that project is still on screen (the person may have moved on during the wait: to
                 // another Space, or (2026-12-22) to their tabs).
                 if self.currentSpace.id == space.id, self.projectInFront?.id == project.id { pane.openAsDesk() }
-                let (place, notice) = await ProjectSpaces.workplaceSaying(for: current)
+                let place: AgentChatWorkplace
+                let notice: String?
+                switch await ProjectSpaces.resolveWorkplace(for: current) {
+                case .failure(let refusal):
+                    self.rootView.pageNotice.show(refusal.message, kind: .problem)
+                    return
+                case .success(let resolved):
+                    (place, notice) = resolved
+                }
                 let isStillHere = self.currentSpace.id == space.id && self.projectInFront?.id == project.id
                 // An empty thread nobody would see isn't started.
                 guard isStillHere || first != nil else { return }
@@ -474,7 +482,14 @@ extension BrowserWindowController {
                 place = .sameFolder(folder)
                 place.foldersBehind = source.foldersBehind
             } else if let project = AereProjects.project(spaceID) {
-                let found = await ProjectSpaces.workplaceSaying(for: project)
+                let found: (place: AgentChatWorkplace, notice: String?)
+                switch await ProjectSpaces.resolveWorkplace(for: project) {
+                case .failure(let refusal):
+                    self.rootView.pageNotice.show(refusal.message, kind: .problem)
+                    return
+                case .success(let resolved):
+                    found = resolved
+                }
                 place = found.place
                 notice = found.notice
                 AereProjects.makeThreadScratch(place)  // (2026-12-18, thread safety) the new thread's own scratch folder
