@@ -264,7 +264,14 @@ final class SettingsRowView: FlippedDrawnView, SettingsMeasured, SettingsFindabl
     private static let leastText: CGFloat = 180
 
     private func plan(width: CGFloat, apply: Bool) -> CGFloat {
-        let picture = leading?.intrinsicContentSize ?? .zero
+        let picture: NSSize = {
+            guard let leading else { return .zero }
+            let intrinsic = leading.intrinsicContentSize
+            return NSSize(
+                width: intrinsic.width == NSView.noIntrinsicMetric ? max(0, leading.bounds.width) : max(0, intrinsic.width),
+                height: intrinsic.height == NSView.noIntrinsicMetric ? max(0, leading.bounds.height) : max(0, intrinsic.height)
+            )
+        }()
         let edge = SettingsMetrics.rowInset + (isIndented ? SettingsMetrics.indent : 0), right = width - SettingsMetrics.rowInset
         let left = edge + (leading == nil ? 0 : picture.width + SettingsMetrics.textGap)
         let shown = ((playButton.map { [$0 as NSView] } ?? []) + controls).filter { !$0.isHidden }

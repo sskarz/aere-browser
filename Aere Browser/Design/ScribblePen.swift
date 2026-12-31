@@ -27,8 +27,11 @@ nonisolated enum ScribbleNoise {
 
     /// Smooth 1-D value noise in about -1...1.
     static func value(_ x: Double, seed: Int) -> Double {
-        let i = Int(floor(x))
-        let f = x - floor(x)
+        guard x.isFinite else { return 0 }
+        let floored = floor(x)
+        guard floored >= Double(Int.min / 2), floored <= Double(Int.max / 2) else { return 0 }
+        let i = Int(floored)
+        let f = x - floored
         let u = f * f * (3 - 2 * f)
         return hash(i, seed) * (1 - u) + hash(i + 1, seed) * u
     }
@@ -40,6 +43,15 @@ nonisolated enum ScribbleNoise {
 }
 
 nonisolated enum ScribblePen {
+    private static let maxSegments = 10_000
+
+    /// True when `rect` is non-null, non-empty, non-infinite, and all of its coordinates and dimensions are finite.
+    static func isFiniteRect(_ rect: CGRect) -> Bool {
+        !rect.isNull && !rect.isEmpty && !rect.isInfinite
+            && rect.origin.x.isFinite && rect.origin.y.isFinite
+            && rect.size.width.isFinite && rect.size.height.isFinite
+    }
+
     // MARK: Smoothing
 
     /// A Catmull-Rom curve through `points` (as one new subpath).
@@ -64,26 +76,44 @@ nonisolated enum ScribblePen {
         return path
     }
 
+    /// Adds `sub` to `path`, skipping empty SwiftUI paths whose `.cgPath` on macOS 27 degenerates to `CGRect.null`
+    /// and injects `(nan, nan)` elements into `CGMutablePath`.
+    static func add(_ sub: Path, to path: CGMutablePath) {
+        guard !sub.isEmpty else { return }
+        path.addPath(sub.cgPath)
+    }
+
     static func jitter(_ seed: Int, _ salt: Int) -> CGFloat { CGFloat(ScribbleNoise.hash(salt, seed)) }
 
     // MARK: Lines
 
     /// Adds a hand-drawn straight stroke from `a` to `b` to `path` (the glyphs' line).
     static func stroke(_ path: CGMutablePath, _ a: CGPoint, _ b: CGPoint, seed: Int, wobble: CGFloat = 0.3) {
-        path.addPath(curve(through: linePoints(from: a, to: b, seed: seed, wobble: wobble, step: 3)).cgPath)
+        let points = linePoints(from: a, to: b, seed: seed, wobble: wobble, step: 3)
+        guard !points.isEmpty else { return }
+        add(curve(through: points), to: path)
     }
 
     /// Points along a hand-drawn line: endpoints nudged, a gentle bow, a low-frequency wobble.
     static func linePoints(from a: CGPoint, to b: CGPoint, seed: Int, wobble: CGFloat = AereTheme.wobble,
                            wavelength: CGFloat = 46, overshoot: CGFloat = 0, bow: CGFloat = 0, step: CGFloat = 8) -> [CGPoint] {
+        guard a.x.isFinite, a.y.isFinite, b.x.isFinite, b.y.isFinite,
+              wobble.isFinite, wavelength.isFinite, wavelength != 0,
+              overshoot.isFinite, bow.isFinite, step.isFinite, step > 0
+        else { return [] }
         let dx = b.x - a.x, dy = b.y - a.y
-        let length = max(hypot(dx, dy), 0.001)
+        let rawLength = hypot(dx, dy)
+        guard rawLength.isFinite else { return [] }
+        let length = max(rawLength, 0.001)
         let ux = dx / length, uy = dy / length
         let nx = -uy, ny = ux
         let startPad = overshoot * (0.4 + 0.6 * abs(jitter(seed, 1)))
         let endPad = overshoot * (0.4 + 0.6 * abs(jitter(seed, 2)))
         let total = length + startPad + endPad
-        let n = max(2, Int(total / step))
+        guard total.isFinite, total >= 0 else { return [] }
+        let rawCount = total / step
+        guard rawCount.isFinite else { return [] }
+        let n = max(2, Int(min(rawCount, CGFloat(maxSegments))))
         let bend = bow * (0.6 + 0.4 * jitter(seed, 3))
         var points: [CGPoint] = []
         points.reserveCapacity(n + 1)
@@ -128,7 +158,7 @@ nonisolated enum ScribblePen {
         func unit(_ salt: Int) -> CGFloat { (jitter(seed, 40 + salt) + 1) / 2 }   // 0...1
         var second: BoxVariant.SecondPass?
         if unit(20) < 0.35 {
-            second = BoxVariant.SecondPass(side: min(3, Int(unit(21) * 4)), from: 0.12 + 0.3 * unit(22),
+            second = BoxVariant.SecondPass(side: max(0, min(3, Int(unit(21) * 4))), from: 0.12 + 0.3 * unit(22),
                                            length: 0.3 + 0.2 * unit(23))
         }
         return BoxVariant(
@@ -230,23 +260,32 @@ nonisolated enum ScribblePen {
     /// never clips it. Results are cached per (seed, size, radius, wobble).
     static func roughRoundedRect(_ rect: CGRect, radius: CGFloat, seed: Int, wobble: CGFloat = AereTheme.wobble,
                                  outline: Bool, overlap: CGFloat? = nil, anchored: Bool = false) -> Path {
-        guard rect.width > 1, rect.height > 1 else { return Path() }
-        func q(_ v: CGFloat) -> Int { Int((v * 100).rounded()) }
-        let key = BoxKey(seed: seed, width: q(rect.width), height: q(rect.height), radius: q(radius), wobble: q(wobble),
-                         lap: overlap.map { q($0) } ?? -1, outline: outline, anchored: anchored)
-        boxCacheLock.lock()
-        let cached = boxCache[key]
-        boxCacheLock.unlock()
+        guard isFiniteRect(rect), radius.isFinite, wobble.isFinite, overlap.map(\.isFinite) ?? true,
+              rect.width > 1, rect.height > 1
+        else { return Path() }
+        let cacheable = rect.width <= 1_000_000 && rect.height <= 1_000_000 && abs(radius) <= 1_000_000
+            && abs(wobble) <= 1_000_000 && (overlap.map { abs($0) <= 1_000_000 } ?? true)
         let local: CGPath
-        if let cached {
-            local = cached
+        if cacheable {
+            func q(_ v: CGFloat) -> Int { Int((v * 100).rounded()) }
+            let key = BoxKey(seed: seed, width: q(rect.width), height: q(rect.height), radius: q(radius), wobble: q(wobble),
+                             lap: overlap.map { q($0) } ?? -1, outline: outline, anchored: anchored)
+            boxCacheLock.lock()
+            let cached = boxCache[key]
+            boxCacheLock.unlock()
+            if let cached {
+                local = cached
+            } else {
+                local = buildBox(CGRect(origin: .zero, size: rect.size), radius: radius, seed: seed, wobble: wobble,
+                                 outline: outline, overlap: overlap, anchored: anchored)
+                boxCacheLock.lock()
+                if boxCache.count > 800 { boxCache.removeAll(keepingCapacity: true) }
+                boxCache[key] = local
+                boxCacheLock.unlock()
+            }
         } else {
             local = buildBox(CGRect(origin: .zero, size: rect.size), radius: radius, seed: seed, wobble: wobble,
                              outline: outline, overlap: overlap, anchored: anchored)
-            boxCacheLock.lock()
-            if boxCache.count > 800 { boxCache.removeAll(keepingCapacity: true) }
-            boxCache[key] = local
-            boxCacheLock.unlock()
         }
         var move = CGAffineTransform(translationX: rect.minX, y: rect.minY)
         return Path(local.copy(using: &move) ?? local)
@@ -263,7 +302,7 @@ nonisolated enum ScribblePen {
         let radii = (0..<4).map { roundish ? base : min(maxR, base * v.corner[$0]) }
         let segments = boxSegments(rect, radii: radii)
         let p = segments.reduce(0) { $0 + $1.length }
-        guard p > 1 else { return CGMutablePath() }
+        guard p.isFinite, p > 1 else { return CGMutablePath() }
         // Small boxes wobble less than big cards.
         let scale = max(0.6, min(1.4, minSide / 40))
         let amp = wobble * scale
@@ -275,7 +314,10 @@ nonisolated enum ScribblePen {
         let lapDefault = anchored ? 16 + 150 * (v.lap - 0.04) : min(40, p * v.lap)
         let lap = outline ? max(3, min(overlap ?? lapDefault, p * 0.3)) : 0
         let total = p + lap
-        let n = anchored ? max(12, Int((total / 5).rounded(.up))) : max(12, Int(total / 5))
+        guard total.isFinite, total > 0 else { return CGMutablePath() }
+        let rawCount = anchored ? (total / 5).rounded(.up) : total / 5
+        guard rawCount.isFinite else { return CGMutablePath() }
+        let n = max(12, Int(min(rawCount, CGFloat(maxSegments))))
 
         // Offset of the pen from the true outline at distance `u` travelled: a slow wobble biased inward, plus a
         // per-side bow. Outward is capped so the stroke stays inside a 1 pt inset; inward at ~1 pt.
@@ -355,6 +397,7 @@ nonisolated enum ScribblePen {
     /// A hand-drawn ellipse that overshoots its start by `extraTurn` of a turn and drifts outward.
     static func loop(in rect: CGRect, seed: Int, extraTurn: Double = 0.16, tilt: Double = -4, drift: Double = 0.07,
                      wobble: Double = 0.035) -> Path {
+        guard isFiniteRect(rect), extraTurn.isFinite, tilt.isFinite, drift.isFinite, wobble.isFinite else { return Path() }
         let cx = rect.midX, cy = rect.midY, rx = rect.width / 2, ry = rect.height / 2
         let a0 = -Double.pi * 0.62 + Double(jitter(seed, 5)) * 0.25
         let total = 2 * Double.pi * (1 + extraTurn)
@@ -375,6 +418,7 @@ nonisolated enum ScribblePen {
 
     /// Hand-drawn tick: a short down-stroke then a long, slightly bowed up-stroke that overshoots the box.
     static func checkmark(in rect: CGRect, seed: Int) -> Path {
+        guard isFiniteRect(rect) else { return Path() }
         let j = { (salt: Int) in jitter(seed, salt) * rect.width * 0.03 }
         let p0 = CGPoint(x: rect.minX + rect.width * 0.08 + j(1), y: rect.minY + rect.height * 0.52 + j(2))
         let p1 = CGPoint(x: rect.minX + rect.width * 0.38 + j(3), y: rect.minY + rect.height * 0.86 + j(4))
@@ -388,6 +432,7 @@ nonisolated enum ScribblePen {
 
     /// Two strokes crossing out a box.
     static func cross(in rect: CGRect, seed: Int) -> Path {
+        guard isFiniteRect(rect) else { return Path() }
         var path = Path()
         addCurve(&path, through: linePoints(from: CGPoint(x: rect.minX, y: rect.minY + rect.height * 0.05),
                                             to: CGPoint(x: rect.maxX, y: rect.maxY), seed: seed, wobble: 0.8, bow: 1.5))
@@ -399,6 +444,7 @@ nonisolated enum ScribblePen {
 
     /// Marker underline: a slightly rising swoosh; `returnStroke` adds the quick flick back.
     static func underline(in rect: CGRect, seed: Int, returnStroke: Bool = false) -> Path {
+        guard isFiniteRect(rect) else { return Path() }
         let a = CGPoint(x: rect.minX, y: rect.minY + rect.height * 0.7)
         let b = CGPoint(x: rect.maxX, y: rect.minY + rect.height * 0.3)
         var path = Path()
@@ -414,13 +460,14 @@ nonisolated enum ScribblePen {
 
     /// Back-and-forth hatching that fills a rect, like colouring in with a marker. Pen order: left → right.
     static func zigzag(in rect: CGRect, spacing: CGFloat, seed: Int, slant: CGFloat = 0.35) -> Path {
+        guard isFiniteRect(rect), spacing.isFinite, spacing > 0, slant.isFinite else { return Path() }
         var path = Path()
         let lean = rect.height * slant
         var x = rect.minX - lean - spacing
         var top = true
         var i = 0
         path.move(to: CGPoint(x: x + lean, y: rect.minY - 1))
-        while x < rect.maxX + spacing {
+        while x < rect.maxX + spacing, i < maxSegments {
             x += spacing / 2
             i += 1
             let j = jitter(seed, i) * spacing * 0.18
@@ -433,8 +480,10 @@ nonisolated enum ScribblePen {
 
     /// Curved arrow: shaft from `a` to `b`, then the two head strokes.
     static func arrow(from a: CGPoint, to b: CGPoint, bend: CGFloat, head: CGFloat = 9, seed: Int) -> Path {
-        var path = Path()
+        guard a.x.isFinite, a.y.isFinite, b.x.isFinite, b.y.isFinite, bend.isFinite, head.isFinite else { return Path() }
         let shaft = linePoints(from: a, to: b, seed: seed, wobble: 0.7, wavelength: 50, bow: bend)
+        guard !shaft.isEmpty else { return Path() }
+        var path = Path()
         addCurve(&path, through: shaft)
         let tail = shaft[max(0, shaft.count - 3)]
         let angle = atan2(b.y - tail.y, b.x - tail.x)
@@ -450,14 +499,16 @@ nonisolated enum ScribblePen {
 
     /// Cursive-looking squiggle standing in for a word or line of handwriting ("ellee"), between x0 and x1.
     static func cursive(from x0: CGFloat, to x1: CGFloat, midY: CGFloat, height: CGFloat, seed: Int) -> [CGPoint] {
+        guard x0.isFinite, x1.isFinite, midY.isFinite, height.isFinite, height > 0 else { return [] }
         let adv = height * 0.2
         let tEnd = Double((x1 - x0) / adv)
-        guard tEnd > 0.5 else { return [CGPoint(x: x0, y: midY), CGPoint(x: x1, y: midY)] }
+        guard tEnd.isFinite, tEnd > 0.5 else { return [CGPoint(x: x0, y: midY), CGPoint(x: x1, y: midY)] }
+        let clampedEnd = min(tEnd, 2_000)
         var points: [CGPoint] = []
         var t = 0.0
-        while t <= tEnd {
+        while t <= clampedEnd {
             let d = Double(height) / 2 * (0.55 + 0.45 * abs(ScribbleNoise.value(t * 0.45, seed: seed)))
-            let ramp = min(1, t / 1.2, (tEnd - t) / 1.2)
+            let ramp = min(1, t / 1.2, (clampedEnd - t) / 1.2)
             let x = Double(x0) + Double(adv) * t - d * ramp * sin(t) * 0.7
             let y = Double(midY) - d * ramp * cos(t) + d * ramp * 0.25
             points.append(CGPoint(x: x, y: y))
@@ -474,6 +525,7 @@ nonisolated struct ScribbleBlob: Shape {
     var seed: Int = 1
 
     func path(in rect: CGRect) -> Path {
+        guard ScribblePen.isFiniteRect(rect) else { return Path() }
         var points: [CGPoint] = []
         let n = 28
         for i in 0..<n {
@@ -491,6 +543,7 @@ nonisolated struct ScribbleBlob: Shape {
 nonisolated struct ScribbleChevronShape: Shape {
     var seed: Int = 1
     func path(in rect: CGRect) -> Path {
+        guard ScribblePen.isFiniteRect(rect) else { return Path() }
         let j = { (s: Int) in ScribblePen.jitter(seed, s) * 0.6 }
         var path = Path()
         path.move(to: CGPoint(x: rect.minX + j(1), y: rect.minY + j(2)))

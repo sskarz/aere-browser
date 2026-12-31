@@ -82,9 +82,10 @@ final class RemoteFolderRow: KeyedItemView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let faceRect = bounds.insetBy(dx: 1, dy: 1)
+        guard ScribblePen.isFiniteRect(faceRect), let ctx = NSGraphicsContext.current?.cgContext else { return }
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        let face = CGPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), cornerWidth: 8, cornerHeight: 8, transform: nil)
+        let face = CGPath(roundedRect: faceRect, cornerWidth: 8, cornerHeight: 8, transform: nil)
         if isChosen || isHovering { ScribbleFlat.fill(ctx, face, .rowPicked, dark: dark) }
         if isChosen { ScribbleFlat.stroke(ctx, face, .ink, width: AereTheme.line, dark: dark) }
         let y = bounds.midY
@@ -511,7 +512,8 @@ final class RemoteFolderSheet: FlippedDrawnView {
             words.frame = NSRect(x: pad + 20, y: bottom - height, width: inner - 40, height: height)
         }
         box = NSRect(x: pad, y: top, width: inner, height: bottom - top - (hasWords && !rows.isEmpty ? height + 8 : 0))
-        scroll.frame = box.insetBy(dx: 5, dy: 5)
+        let scrollFrame = box.insetBy(dx: 5, dy: 5)
+        scroll.frame = scrollFrame.isNull || scrollFrame.isEmpty ? .zero : scrollFrame
         let width = scroll.contentSize.width
         for (index, row) in rows.enumerated() { row.frame = NSRect(x: 0, y: CGFloat(index) * RemoteFolderRow.height, width: width, height: RemoteFolderRow.height) }
         document.frame = NSRect(x: 0, y: 0, width: width, height: max(scroll.contentSize.height, CGFloat(rows.count) * RemoteFolderRow.height))

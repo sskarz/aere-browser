@@ -21,6 +21,7 @@ enum RemoteMachinePicture {
 
     /// Fills `rect`, keeping its proportions.
     static func draw(_ kind: RemoteMachineKind, in rect: CGRect, _ ctx: CGContext, dark: Bool) {
+        guard ScribblePen.isFiniteRect(rect) else { return }
         let scale = min(rect.width / size.width, rect.height / size.height)
         ctx.saveGState()
         defer { ctx.restoreGState() }

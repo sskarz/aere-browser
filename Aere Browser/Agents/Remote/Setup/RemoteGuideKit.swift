@@ -296,9 +296,10 @@ final class RemoteGuideChoice: ScribbleDrawnButton, SettingsMeasured {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let edgeRect = bounds.insetBy(dx: 1.2, dy: 1.2)
+        guard ScribblePen.isFiniteRect(edgeRect), let ctx = NSGraphicsContext.current?.cgContext else { return }
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        let edge = CGPath(roundedRect: bounds.insetBy(dx: 1.2, dy: 1.2), cornerWidth: 12, cornerHeight: 12, transform: nil)
+        let edge = CGPath(roundedRect: edgeRect, cornerWidth: 12, cornerHeight: 12, transform: nil)
         if isHovering || isHighlighted { ScribbleFlat.fill(ctx, edge, .settingsHover, dark: dark) }
         ScribbleFlat.stroke(ctx, edge, .ink, width: showsKeyboardFocus ? ScribbleFlat.focusLine : ScribbleFlat.line, dark: dark)
         let arrow = CGMutablePath()
@@ -395,9 +396,10 @@ final class RemoteGuideLinkBox: FlippedDrawnView, SettingsMeasured {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let edgeRect = bounds.insetBy(dx: 1.2, dy: 1.2)
+        guard ScribblePen.isFiniteRect(edgeRect), let ctx = NSGraphicsContext.current?.cgContext else { return }
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        let edge = CGPath(roundedRect: bounds.insetBy(dx: 1.2, dy: 1.2), cornerWidth: 12, cornerHeight: 12, transform: nil)
+        let edge = CGPath(roundedRect: edgeRect, cornerWidth: 12, cornerHeight: 12, transform: nil)
         ScribbleFlat.fill(ctx, edge, .settingsHover, dark: dark)
         ScribbleFlat.stroke(ctx, edge, .ink, width: ScribbleFlat.line, dark: dark)
     }

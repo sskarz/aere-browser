@@ -190,6 +190,14 @@ final class RemoteMachineLink {
 
     func project(_ id: UUID) -> RemoteProject? { shownProjects.first { $0.id == id } }
 
+    #if DEBUG
+    func seedProjectSettingsForTesting(project: UUID, name: String = "Aere", settings: RemoteProjectSettings) {
+        capabilities.macSharesAll = true
+        projects = [RemoteProject(id: project, name: name)]
+        projectSettings[project] = settings
+    }
+    #endif
+
     // MARK: Connecting
 
     /// Now, also when it waits to try again by itself.
