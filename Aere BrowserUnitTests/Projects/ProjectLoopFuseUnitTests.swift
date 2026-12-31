@@ -319,8 +319,8 @@ final class ProjectLoopFuseUnitTests: AereUnitTestCase {
     }
 
     /// Finding 2: A true serial chain of autonomous threads trips at `maxCausalThreadDepth` even when spaced slowly
-    /// (e.g., 101s apart, below burst rate), while 25 parallel siblings started in the same turn pass cleanly even
-    /// when finishing in staggered batches 45s apart (or with identical success summaries).
+    /// (e.g., 101s apart, below burst rate), while parallel siblings pass both staggered and in a single identical-success batch,
+    /// and a known user-started root contributes depth 0 even after an unrelated deep chain.
     func testFreshAutonomousThreadLoopTripsBelowBurstRateAndBatchesPass() {
         let start = Date(timeIntervalSince1970: 1_700_000_000)
 
@@ -341,8 +341,36 @@ final class ProjectLoopFuseUnitTests: AereUnitTestCase {
         }
         XCTAssertEqual(depth, 10)
 
-        // 2. Parallel fan-out: 25 independent siblings started in the same coordinator turn finish in 25 staggered
-        // batches 45s apart — including identical non-problem success summaries — and NEVER trip.
+        // 2. A known user-started root (no recorded depth) contributes depth 0 even after depth 9 ran in the same project.
+        ProjectInbox.personWrote(in: project.id)
+        var chainKey = UUID()
+        for i in 1...9 {
+            let next = UUID()
+            ProjectInbox.noteAutonomousThreadStarted(next, causedBy: chainKey, in: project.id)
+            let at = start.addingTimeInterval(1_000 + Double(i) * 10)
+            XCTAssertNil(ProjectInbox.checkAndRecordDelivery([entry(thread: next, label: "c\(i)", outcome: "Step \(i)", at: at)],
+                                                             in: project.id, now: at))
+            chainKey = next
+        }
+        let userRoot = UUID()
+        let childOfUserRoot = UUID()
+        ProjectInbox.noteAutonomousThreadStarted(childOfUserRoot, causedBy: userRoot, in: project.id)
+        XCTAssertNil(ProjectInbox.checkAndRecordDelivery(
+            [entry(thread: childOfUserRoot, label: "root-child", outcome: "Fresh start", at: start.addingTimeInterval(1_200))],
+            in: project.id, now: start.addingTimeInterval(1_200)
+        ))
+
+        // 3. Same-batch identical success summaries from 6+ depth-1 siblings NEVER falsely trip.
+        ProjectInbox.personWrote(in: project.id)
+        let sameBatchTime = start.addingTimeInterval(1_500)
+        let sameBatch = (1...8).map { i -> ProjectInbox.NoteEntry in
+            let key = UUID()
+            ProjectInbox.noteAutonomousThreadStarted(key, in: project.id)
+            return entry(thread: key, label: "s\(i) · Check \(i)", outcome: "Checks passed", at: sameBatchTime)
+        }
+        XCTAssertNil(ProjectInbox.checkAndRecordDelivery(sameBatch, in: project.id, now: sameBatchTime))
+
+        // 4. Staggered parallel fan-out: 25 independent siblings finishing 45s apart with identical success summaries NEVER trip.
         ProjectInbox.personWrote(in: project.id)
         let siblingKeys = (1...25).map { _ in UUID() }
         for key in siblingKeys {
@@ -354,7 +382,7 @@ final class ProjectLoopFuseUnitTests: AereUnitTestCase {
             XCTAssertNil(ProjectInbox.checkAndRecordDelivery([item], in: project.id, now: at), "sibling \(idx + 1) should pass")
         }
 
-        // 3. Cross-thread identical errors (isProblem: true) DO trip at 6 consecutive matches.
+        // 5. Cross-thread identical errors (isProblem: true) DO trip at 6 consecutive matches.
         ProjectInbox.personWrote(in: project.id)
         var repeatResult: ProjectLoopFuse.Reason?
         for i in 1...6 {
@@ -420,13 +448,15 @@ final class ProjectLoopFuseUnitTests: AereUnitTestCase {
         XCTAssertTrue(recording.currentNotes.isEmpty)
     }
 
-    /// Finding 4: Queued iPhone alert forwarding respects `stillValid` after entering the queue,
-    /// retries once on failure, and permanent pair deletion cancels pending alert state & tasks.
+    /// Finding 4: Deterministically verifies queued-send revalidation via `onQueueEnteredForTests`,
+    /// carrier failure/retry through `ProjectInbox.noteMessageFuseTripped`, and cancellation when a latched pair is deleted.
     func testQueuedPhoneAlertRevalidatesTripAndTracksFailure() async {
         let prevCarrier = RemoteHostAlerts.shared.carrier
         let prevSharing = RemoteHost.shared.isSharing
         let prevDevices = RemoteHost.shared.devices
         let prevAgents = AereSettings.shared.agentsEnabled
+        let prevVisible = ProjectInbox.phoneTargetIsVisibleForTests
+        let prevTarget = ProjectInbox.phoneAlertTargetForTests
         @MainActor final class StubCarrier: RemoteAlertCarrier {
             var sendResults: [Bool] = []
             var sentCount = 0
@@ -439,74 +469,83 @@ final class ProjectLoopFuseUnitTests: AereUnitTestCase {
             func withdrawAll(startingWith prefix: String) async {}
         }
         let stub = StubCarrier()
-        stub.sendResults = [false, true]
         RemoteHostAlerts.shared.carrier = stub
         RemoteHost.shared.setSharing(true)
         AereSettings.shared.setAgentsEnabled(true)
         RemoteHostAlerts.shared.setIdentityForTests(RemoteIdentity())
         RemoteHost.shared.setDevices([RemoteAllowedDevice(id: "phone-1", name: "iPhone", allowedAt: Date(),
                                                           kind: RemoteDeviceKind.phone.rawValue, alerts: true)])
-        let thread = makeChat(number: 1, title: "Target")
+        let coordinator = makeChat(number: 0, title: "Coord", isCoordinator: true)
+        coordinator.say("Started")
+        let t1 = makeChat(number: 1, title: "PairA")
+        let t2 = makeChat(number: 2, title: "PairB")
         ProjectInbox.phoneRetryDelay = .milliseconds(10)
+        ProjectInbox.phoneTargetIsVisibleForTests = { _ in true }
+        ProjectInbox.phoneAlertTargetForTests = coordinator
+        ProjectMessageGuard.perMinute = 100
         defer {
             RemoteHostAlerts.shared.carrier = prevCarrier
             RemoteHostAlerts.shared.setIdentityForTests(nil)
+            RemoteHostAlerts.shared.onQueueEnteredForTests = nil
             RemoteHost.shared.setSharing(prevSharing)
             RemoteHost.shared.setDevices(prevDevices)
             AereSettings.shared.setAgentsEnabled(prevAgents)
             RemoteHostAlerts.shared.resetForTests()
+            ProjectInbox.phoneTargetIsVisibleForTests = prevVisible
+            ProjectInbox.phoneAlertTargetForTests = prevTarget
         }
 
-        // 1. Explicitly typed Void gate ensures sendPersonNotification passes initial check, waits in queue,
-        //    then re-evaluates stillValid == false right before sending.
+        func latchPair(_ a: AgentPaneChat, _ b: AgentPaneChat) -> ProjectLoopFuse.Reason {
+            let base = Date(timeIntervalSince1970: 1_700_000_000)
+            for i in 1...9 {
+                let from = i.isMultiple(of: 2) ? b : a
+                let to = i.isMultiple(of: 2) ? a : b
+                ProjectMessageGuard.record(from: from, to: to.projectKey, text: "m\(i)", project: project.id, now: base.addingTimeInterval(Double(i)))
+            }
+            guard case .tripped(let reason) = ProjectMessageGuard.check(from: b, to: a.projectKey, text: "m10",
+                                                                         project: project.id, now: base.addingTimeInterval(10)) else {
+                fatalError("Expected pair to latch")
+            }
+            return reason
+        }
+
+        // 1. Real latched pair fails first send, retries once, succeeds, and releases its completed task handle.
+        stub.sendResults = [false, true]
+        let retryReason = latchPair(t1, t2)
+        ProjectInbox.noteMessageFuseTripped(retryReason, pair: [t1.projectKey, t2.projectKey], in: project.id)
+        let retriedOK = await waitUntil(timeout: 2) { ProjectInbox.lastLoopPhoneDelivered[self.project.id] == true }
+        XCTAssertTrue(retriedOK)
+        XCTAssertEqual(stub.sentCount, 2, "must retry once after initial failure")
+        let afterRetry = await waitUntil(timeout: 1) { ProjectInbox.trackedAlertCountsForTests(in: self.project.id).tasks == 0 }
+        XCTAssertTrue(afterRetry, "completed task handle must remove itself")
+
+        // 2. Deterministic queue-entry signal: delete latched pair while its phone alert waits in queue.
+        ProjectMessageGuard.personWrote(in: project.id)
+        stub.sentCount = 0
+        stub.sendResults = [true]
         var releaseGate: CheckedContinuation<Void, Never>?
-        var gateStarted: CheckedContinuation<Void, Never>?
+        var queueEntered: CheckedContinuation<Void, Never>?
+        RemoteHostAlerts.shared.onQueueEnteredForTests = {
+            queueEntered?.resume()
+            queueEntered = nil
+        }
         let gate = Task<Void, Never> {
-            gateStarted?.resume()
-            gateStarted = nil
             await withCheckedContinuation { continuation in releaseGate = continuation }
         }
+        RemoteHostAlerts.shared.enqueueWorkForTests(gate)
+        let deleteReason = latchPair(t1, t2)
         await withCheckedContinuation { continuation in
-            gateStarted = continuation
-            RemoteHostAlerts.shared.enqueueWorkForTests(gate)
+            queueEntered = continuation
+            ProjectInbox.noteMessageFuseTripped(deleteReason, pair: [t1.projectKey, t2.projectKey], in: project.id)
         }
-        var valid = true
-        var validChecks = 0
-        let sendTask = Task { @MainActor in
-            await RemoteHostAlerts.shared.sendPersonNotification(
-                for: thread,
-                title: "Loop paused",
-                message: "Paused.",
-                isChatVisible: { true },
-                stillValid: {
-                    validChecks += 1
-                    return valid
-                }
-            )
-        }
-        // Let sendTask run its initial synchronous eligibility checks and suspend behind gate.
-        await Task.yield()
-        let checksBeforeInvalidate = validChecks
-        XCTAssertGreaterThanOrEqual(checksBeforeInvalidate, 1)
-        valid = false
+        ProjectInbox.forget(thread: t1.projectKey, label: "t1", in: project.id)
         releaseGate?.resume()
-        let sent = await sendTask.value
-        XCTAssertFalse(sent)
-        XCTAssertGreaterThan(validChecks, checksBeforeInvalidate, "must recheck stillValid after queue wait")
-        XCTAssertEqual(stub.sentCount, 0, "stale alert must be skipped when trip was cleared while queued")
-
-        // 2. Permanent pair deletion clears notification dedup state, Mac note IDs, and pending retry tasks.
-        let t1 = makeChat(number: 10, title: "PairA")
-        let t2 = makeChat(number: 11, title: "PairB")
-        let pair: Set<UUID> = [t1.projectKey, t2.projectKey]
-        ProjectInbox.noteMessageFuseTripped(.rapidPairBounce(count: 10, windowSeconds: 300), pair: pair, in: project.id)
-        XCTAssertEqual(ProjectInbox.trackedAlertCountsForTests(in: project.id).tripKeys, 1)
-        XCTAssertEqual(ProjectInbox.trackedAlertCountsForTests(in: project.id).noteIDs, 1)
-        ProjectInbox.forget(thread: t1.projectKey, label: "t10", in: project.id)
+        await RemoteHostAlerts.shared.settled()
         let afterDelete = ProjectInbox.trackedAlertCountsForTests(in: project.id)
         XCTAssertEqual(afterDelete.tripKeys, 0)
         XCTAssertEqual(afterDelete.noteIDs, 0)
         XCTAssertEqual(afterDelete.tasks, 0)
+        XCTAssertEqual(stub.sentCount, 0, "queued phone alert must be skipped after latched pair is deleted")
     }
 
     /// Finding 5: Inactive history entries are bounded and permanent thread/project deletion clears all fuse & guard state.

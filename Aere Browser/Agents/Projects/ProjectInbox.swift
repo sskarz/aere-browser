@@ -116,8 +116,8 @@ enum ProjectInbox {
         var deliveries: [Date] = []
         /// Causal spawn depth of each autonomously started thread (parallel siblings share one depth).
         var threadDepth: [UUID: Int] = [:]
-        /// Highest causal depth delivered in the most recent batch (parent depth for newly spawned threads).
-        var lastDeliveredDepth = 0
+        /// Causal depth bound to each delivered inbox note entry id (bounded to recent notes).
+        var noteDepths: [Int: Int] = [:]
         var threadUpdates: [UUID: [Date]] = [:]
         var threadStreaks: [UUID: (normalized: String, count: Int)] = [:]
         var threadLastSeen: [UUID: Date] = [:]
@@ -536,11 +536,23 @@ enum ProjectInbox {
     /// Tripped fuse reason for `project`, if automatic deliveries are currently paused.
     static func trippedFuse(in project: UUID) -> ProjectLoopFuse.Reason? { fuseState[project]?.tripped }
 
+    /// (Tests) Overrides `RemoteHostAlerts` visibility check and target chat lookup so unit tests can drive phone forwarding without a window.
+    static var phoneTargetIsVisibleForTests: ((AgentPaneChat) -> Bool)?
+    static var phoneAlertTargetForTests: AgentPaneChat?
     /// Records a thread started by the coordinator while answering a note or another thread (not the person's message).
-    /// Parallel siblings spawned in the same turn share `parentDepth + 1`; only a true serial chain advances depth.
-    static func noteAutonomousThreadStarted(_ threadKey: UUID, causedBy parentKey: UUID? = nil, in project: UUID) {
+    /// A known `parentKey` uses its own recorded depth (0 for a user-started root, never unrelated batch state);
+    /// otherwise `triggeringNoteID` uses the exact depth bound to that inbox relay entry.
+    static func noteAutonomousThreadStarted(_ threadKey: UUID, causedBy parentKey: UUID? = nil,
+                                            triggeringNoteID: Int? = nil, in project: UUID) {
         var state = fuseState[project] ?? ProjectFuseState()
-        let parentDepth = parentKey.flatMap { state.threadDepth[$0] } ?? state.lastDeliveredDepth
+        let parentDepth: Int
+        if let parentKey {
+            parentDepth = state.threadDepth[parentKey] ?? 0
+        } else if let triggeringNoteID {
+            parentDepth = state.noteDepths[triggeringNoteID] ?? 0
+        } else {
+            parentDepth = 0
+        }
         state.threadDepth[threadKey] = parentDepth + 1
         state.threadLastSeen[threadKey] = Date()
         state.prune(in: project, now: Date())
@@ -668,8 +680,19 @@ enum ProjectInbox {
             tripFuse(reason, in: project, coordinator: coordinator)
             return false
         case .allow(let nextState):
-            guard tell(coordinator, lines, in: project) else { return false }
-            fuseState[project] = nextState
+            guard let deliveredNoteID = tell(coordinator, lines, in: project) else { return false }
+            var committed = nextState
+            let maxDepthInBatch = goEntries.compactMap { entry -> Int? in
+                guard entry.acknowledgedByPerson != true, entry.isFromThread, let key = entry.threadKey else { return nil }
+                return committed.threadDepth[key]
+            }.max() ?? 0
+            committed.noteDepths[deliveredNoteID] = maxDepthInBatch
+            if committed.noteDepths.count > 40 {
+                for old in committed.noteDepths.keys.sorted().prefix(committed.noteDepths.count - 40) {
+                    committed.noteDepths.removeValue(forKey: old)
+                }
+            }
+            fuseState[project] = committed
         }
         let waited = heldSince[project].map { now.timeIntervalSince($0) } ?? 0
         noteEntries[project] = heldEntries.isEmpty ? nil : heldEntries
@@ -699,16 +722,12 @@ enum ProjectInbox {
         }
         state.deliveries.append(now)
 
-        var maxDepthInBatch = 0
-        let previousDepth = state.lastDeliveredDepth
-
         // 2. Per-thread rapid bounce, repeated outcome, and causal fresh-thread depth checks.
         for entry in liveEntries where entry.isFromThread {
             guard let key = entry.threadKey else { continue }
             let label = threadLabel(for: key, fallbackLine: entry.text)
             let stamp = entry.at ?? now
             let depth = state.threadDepth[key] ?? 0
-            maxDepthInBatch = max(maxDepthInBatch, depth)
             state.threadLastSeen[key] = max(state.threadLastSeen[key] ?? stamp, stamp)
 
             if depth >= ProjectLoopFuse.maxCausalThreadDepth {
@@ -739,9 +758,10 @@ enum ProjectInbox {
             }
             state.threadStreaks[key] = (normalized, streakCount)
 
-            // Cross-thread identical outcome detection only for real failures (`isProblem`) or a deeper
-            // causal successor repeating its predecessor's outcome (never parallel siblings finishing together).
-            if entry.isProblem || depth > previousDepth {
+            // Cross-thread identical outcome detection applies only to real failures (`isProblem`).
+            // Serial fresh-thread loops with identical non-problem outcomes are caught by causal depth above,
+            // so parallel siblings reporting identical success summaries in one batch never falsely trip.
+            if entry.isProblem {
                 let projectStreak: Int
                 if let current = state.projectOutcomeStreak, current.normalized == normalized {
                     projectStreak = current.count + 1
@@ -753,12 +773,11 @@ enum ProjectInbox {
                     return commitTrip(reason, in: project, now: now)
                 }
                 state.projectOutcomeStreak = (normalized, projectStreak)
-            } else if depth == 0 {
+            } else {
                 state.projectOutcomeStreak = nil
             }
         }
 
-        state.lastDeliveredDepth = maxDepthInBatch
         state.prune(in: project, now: now)
         return .allow(state)
     }
@@ -824,6 +843,7 @@ enum ProjectInbox {
     }
 
     private static func phoneAlertTarget(in project: UUID, preferred coordinator: AgentPaneChat?) -> AgentPaneChat? {
+        if let override = phoneAlertTargetForTests, override.projectSpaceID == project { return override }
         if let coordinator, coordinator.phase != .closed, !coordinator.isNewBox { return coordinator }
         return ProjectSpaces.allChats.first { $0.projectSpaceID == project && $0.phase != .closed && !$0.isNewBox }
     }
@@ -854,6 +874,7 @@ enum ProjectInbox {
               RemoteHostAlerts.shared.canForwardAlerts else { return }
         let generation = fuseGeneration[project] ?? 0
         let retryDelay = phoneRetryDelay
+        let isVisible: (@MainActor () -> Bool)? = phoneTargetIsVisibleForTests.map { check in { check(targetChat) } }
         let taskID = UUID()
         let task = Task { @MainActor in
             defer {
@@ -864,7 +885,8 @@ enum ProjectInbox {
             }
             let stillValid: @MainActor () -> Bool = { isTripStillActive(project, generation: generation, isInbox: isInbox, messageKey: messageKey) }
             guard stillValid() else { return }
-            let sent = await RemoteHostAlerts.shared.sendPersonNotification(for: targetChat, title: title, message: body, stillValid: stillValid)
+            let sent = await RemoteHostAlerts.shared.sendPersonNotification(for: targetChat, title: title, message: body,
+                                                                            isChatVisible: isVisible, stillValid: stillValid)
             guard !Task.isCancelled, stillValid() else { return }
             if sent {
                 lastLoopPhoneDelivered[project] = true
@@ -873,7 +895,8 @@ enum ProjectInbox {
             AgentPaneLog.notice("loop fuse iPhone alert failed for \(project); retrying once")
             try? await Task.sleep(for: retryDelay)
             guard !Task.isCancelled, stillValid(), RemoteHostAlerts.shared.canForwardAlerts else { return }
-            let retried = await RemoteHostAlerts.shared.sendPersonNotification(for: targetChat, title: title, message: body, stillValid: stillValid)
+            let retried = await RemoteHostAlerts.shared.sendPersonNotification(for: targetChat, title: title, message: body,
+                                                                               isChatVisible: isVisible, stillValid: stillValid)
             guard !Task.isCancelled, stillValid() else { return }
             lastLoopPhoneDelivered[project] = retried
             if !retried {
@@ -887,7 +910,9 @@ enum ProjectInbox {
     // MARK: What the person still has to hear
 
     /// Sends `lines` (none: only what to do now) as Aere's message, and keeps whether the coordinator still owes the person its own.
-    private static func tell(_ coordinator: AgentPaneChat, _ lines: [String], in project: UUID) -> Bool {
+    /// Returns the created note entry id (for binding causal spawn depth) when delivered.
+    @discardableResult
+    private static func tell(_ coordinator: AgentPaneChat, _ lines: [String], in project: UUID) -> Int? {
         let spoke = heardThemselves[project] ?? []
         let open = ProjectSpaces.threads(in: project).filter { isUnfinished($0) && !spoke.contains($0.projectKey) }
         func names(_ threads: [AgentPaneChat]) -> [String] {
@@ -895,8 +920,9 @@ enum ProjectInbox {
         }
         let now = tellNow(atWork: names(open.filter(isAtWork)), waiting: names(open.filter { !isAtWork($0) }), owes: owedSince[project] != nil, isUrgent: urgent[project] != nil, hasProblem: hasProblem.contains(project),
                           isDue: isDue(project))
-        guard coordinator.deliver(noteMessage(lines, now: now.words), from: AgentPaneChat.aereNoteSource) else { return false }
-        if now.folds, let note = coordinator.entries.last(where: { $0.from == AgentPaneChat.aereNoteSource }) { coordinator.setFoldsAnswer(true, to: note.id) }
+        guard coordinator.deliver(noteMessage(lines, now: now.words), from: AgentPaneChat.aereNoteSource) else { return nil }
+        let note = coordinator.entries.last(where: { $0.from == AgentPaneChat.aereNoteSource })
+        if now.folds, let note { coordinator.setFoldsAnswer(true, to: note.id) }
         if now.isAll {
             // (Owed until it was said: `turnEnded`.)
             telling.insert(project)
@@ -906,7 +932,7 @@ enum ProjectInbox {
             if owedSince[project] == nil { owedSince[project] = Date() }
             checkOwed(project, after: .seconds(tellAfter))
         }
-        return true
+        return note?.id ?? -1
     }
 
     /// The person waited long enough, and is there to read it.
@@ -954,7 +980,7 @@ enum ProjectInbox {
             tripFuse(reason, in: project, coordinator: coordinator)
             return
         case .allow(let nextState):
-            guard tell(coordinator, [], in: project) else { return }
+            guard tell(coordinator, [], in: project) != nil else { return }
             fuseState[project] = nextState
         }
         saveSoon(project)
@@ -1449,6 +1475,8 @@ enum ProjectInbox {
         lastLoopPhoneDelivered = [:]
         maxTrackedThreads = 200
         phoneRetryDelay = .seconds(5)
+        phoneTargetIsVisibleForTests = nil
+        phoneAlertTargetForTests = nil
         ProjectLoopFuse.resetForTests()
         deliveries.values.forEach { $0.cancel() }
         deliveries = [:]

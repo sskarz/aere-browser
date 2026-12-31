@@ -160,7 +160,9 @@ final class RemoteHostAlerts {
         }
         guard let resolvedIdentity, isEligible() else { return false }
         let before = work
+        let onQueueEntered = onQueueEnteredForTests
         let sent = Task { @MainActor in
+            onQueueEntered?()
             await before?.value
             // Recheck live visibility, sharing, mute, and recipient opt-in right before sending.
             guard isEligible(), let carrier = self.carrier else { return false }
@@ -179,6 +181,7 @@ final class RemoteHostAlerts {
     }
 
     /// (Tests) Seeds cached identity and/or a blocking queue item to verify post-queue rechecks deterministically.
+    var onQueueEnteredForTests: (@MainActor () -> Void)?
     func setIdentityForTests(_ identity: RemoteIdentity?) { self.identity = identity }
     func enqueueWorkForTests(_ work: Task<Void, Never>) {
         let before = self.work
@@ -369,6 +372,7 @@ final class RemoteHostAlerts {
         trying = []
         leftOver = []
         isStarting = false
+        onQueueEnteredForTests = nil
     }
 }
 

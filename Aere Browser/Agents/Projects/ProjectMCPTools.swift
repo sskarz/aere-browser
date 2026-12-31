@@ -884,12 +884,14 @@ enum ProjectMCPTools {
         }
         // Before its chip is made (that waits for this turn of the main actor); no title: its first message names it.
         if let title { thread.rename(title) }
-        if let coordinator, let from = coordinator.newestMessage?.from,
+        if let coordinator, let newest = coordinator.newestMessage, let from = newest.from,
            from == AgentPaneChat.aereNoteSource || from.hasPrefix("thread ") {
             let parentKey: UUID? = if from.hasPrefix("thread ") {
                 ProjectSpaces.thread(String(from.dropFirst("thread ".count)), in: space)?.projectKey
             } else { nil }
-            ProjectInbox.noteAutonomousThreadStarted(thread.projectKey, causedBy: parentKey, in: space)
+            let triggeringNoteID: Int? = from == AgentPaneChat.aereNoteSource ? newest.id : nil
+            ProjectInbox.noteAutonomousThreadStarted(thread.projectKey, causedBy: parentKey,
+                                                     triggeringNoteID: triggeringNoteID, in: space)
         }
         AgentPaneLog.notice("thread \(id) started (\(kind.rawValue), by \(coordinator == nil ? "the person" : "the coordinator"))")
         let where_ = place.mode == .ownCopy ? "its own copy of the project"
