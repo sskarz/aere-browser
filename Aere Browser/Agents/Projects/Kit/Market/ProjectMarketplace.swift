@@ -238,8 +238,8 @@ final class ProjectMarketplace {
     nonisolated static func antigravityReading(_ file: String) async throws -> Reading {
         guard let url = URL(string: file) else { throw ProjectPluginArchive.broken }
         let data = try await ProjectPluginDownload.get(url, limit: 20 * 1_048_576, tries: 6)
-        guard let reading = ProjectPluginCatalog.antigravityReading(data),
-              !reading.list.isEmpty || !reading.bundledLogos.isEmpty else { throw ProjectPluginArchive.broken }
+        // A structurally valid catalog with zero installable plugins or zero bundled logos succeeds so stale maps are cleared.
+        guard let reading = ProjectPluginCatalog.antigravityReading(data) else { throw ProjectPluginArchive.broken }
         return reading
     }
 

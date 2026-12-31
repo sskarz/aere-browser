@@ -674,4 +674,41 @@ final class RemoteArtifactStoreUnitTests: AereUnitTestCase {
         await fulfillment(of: [revalidated], timeout: 3)
         XCTAssertEqual(fetchCalls, 2)
     }
+
+    func testInventoryRemovalDuringInFlightFetchEvictsAndDropsLateHereReply() async throws {
+        let store = RemoteArtifactStore(machine: machine, machineName: "Mac mini")
+        let id = UUID()
+        var snapshot = [RemoteArtifactItem(id: id, number: 12, title: "Tracked", kind: "design", version: 1, by: "t3", chat: UUID(), changed: Date(), picture: 0)]
+        var pending: CheckedContinuation<RemoteArtifact, Never>?
+        store.itemsOverride = { [project] target in target == project ? snapshot : [] }
+        store.fetchOverride = { _, _ in
+            await withCheckedContinuation { continuation in pending = continuation }
+        }
+
+        // Seed prior inventory presence.
+        store.handleProjectChangedForTests(project)
+
+        // Start an in-flight fetch (marks `places[id] = project`).
+        let inFlight = Task { await store.fetchInfo(id, in: project, force: true) }
+        let started = await waitUntil(timeout: 2) { pending != nil }
+        guard started else { return XCTFail("Timed out waiting for in-flight fetch") }
+        XCTAssertTrue(store.isInfoInFlight(id))
+
+        // Inventory removal arrives while fetch is still in flight: evicts immediately & bumps generation.
+        snapshot = []
+        store.handleProjectChangedForTests(project)
+        XCTAssertFalse(store.isInfoInFlight(id))
+        XCTAssertNil(store.remoteInfo(id))
+
+        // Late `.here` response arrives after removal -> must be dropped, never resurrecting stale metadata.
+        var late = RemoteArtifact(.here)
+        late.title = "Stale Tracked"
+        late.kind = "design"
+        late.version = 1
+        pending?.resume(returning: late)
+        let result = await inFlight.value
+        XCTAssertNil(result)
+        XCTAssertNil(store.remoteInfo(id), "late .here reply after authoritative inventory removal must be dropped")
+        XCTAssertFalse(store.isGone(id), "inventory removal alone does not mark .gone without explicit host confirmation")
+    }
 }

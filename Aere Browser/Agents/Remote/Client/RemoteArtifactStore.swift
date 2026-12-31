@@ -212,7 +212,6 @@ final class RemoteArtifactStore {
 
     func shelfModel(for project: UUID) -> ArtifactShelfModel {
         let list = items(for: project)
-        seenInInventory[project] = Set(list.map(\.id))
         guard !list.isEmpty else { return ArtifactShelfModel(projectID: project) }
         return ArtifactShelfModel(projectID: project, items: list.map { entry in
             ArtifactListItem(
@@ -244,6 +243,7 @@ final class RemoteArtifactStore {
             let generation = refreshGenerations[id] ?? 0
             inFlightThumbs[id] = (token, generation)
             places[id] = project
+            if known != nil { seenInInventory[project, default: []].insert(id) }
             Task { @MainActor [weak self] in
                 guard let self else { return }
                 defer {
@@ -600,15 +600,13 @@ final class RemoteArtifactStore {
     private func handleProjectChanged(_ project: UUID) {
         let liveIDs = Set(items(for: project).map(\.id))
         let previouslySeen = seenInInventory[project] ?? []
-        // Only evict artifacts that were previously present in this project's remote inventory and later disappeared;
-        // a newly created artifact fetched via `.here` may briefly be absent from a lagging snapshot.
-        let stale = places.compactMap { id, place -> UUID? in
-            guard place == project, !liveIDs.contains(id), previouslySeen.contains(id),
-                  inFlightInfo[id] == nil, inFlightThumbs[id] == nil else { return nil }
-            return id
-        }
+        // Artifacts previously present in this project's remote inventory that disappeared from the new snapshot.
+        // Authoritative removal supersedes any in-flight info/thumbnail fetch (evict bumps generation so late `.here` replies are dropped).
+        let removed = previouslySeen.subtracting(liveIDs)
         seenInInventory[project] = liveIDs.isEmpty ? nil : liveIDs
-        for id in stale { evict(artifact: id) }
+        for id in removed where places[id] == project {
+            evict(artifact: id)
+        }
         NotificationCenter.default.post(name: Self.changed, object: self, userInfo: ["project": project])
     }
 

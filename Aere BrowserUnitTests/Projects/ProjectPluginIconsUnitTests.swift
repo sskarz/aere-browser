@@ -124,7 +124,8 @@ final class ProjectPluginIconsUnitTests: AereUnitTestCase {
         XCTAssertTrue(ProjectPluginIcons.mayFetchWebLogo(forServerTarget: "https://mcp.linear.app/sse", isRemote: true, scope: .everywhere))
         XCTAssertTrue(ProjectPluginIcons.mayFetchWebLogo(forServerTarget: "https://mcp.composio.dev/sse", isRemote: true, scope: .everywhere))
 
-        // Rejected: wildcard/unverified subdomains, custom hosts, private/loopback/IPs, HTTP, userinfo, ports, and ALL local stdio.
+        // Rejected: wildcard/unverified subdomains, custom hosts, private/loopback/IPs, HTTP, userinfo, ports, and ALL local stdio
+        // (including entries named `claude.ai …` with non-remote or unapproved endpoints).
         let rejected: [(target: String, isRemote: Bool, scope: AgentToolsScope)] = [
             ("https://tenant.cloudflare.com/mcp", true, .everywhere),
             ("https://evil.linear.app/sse", true, .everywhere),
@@ -142,6 +143,11 @@ final class ProjectPluginIconsUnitTests: AereUnitTestCase {
             ("", true, .everywhere),
             ("npx -y cloudflare-mcp", false, .everywhere),
             ("node /tmp/local-gmail.js", false, .everywhere),
+            ("node /tmp/local-gmail.js", false, .account),
+            ("", false, .account),
+            ("https://evil.example/mcp", true, .account),
+            ("http://gmail.mcp.claude.com/mcp", true, .account),
+            ("https://127.0.0.1/mcp", true, .account),
         ]
         for entry in rejected {
             XCTAssertFalse(ProjectPluginIcons.mayFetchWebLogo(forServerTarget: entry.target, isRemote: entry.isRemote, scope: entry.scope),
@@ -480,5 +486,49 @@ final class ProjectPluginIconsUnitTests: AereUnitTestCase {
         XCTAssertEqual(reading?.bundledLogos["gmail"], "https://www.gstatic.com/antigravity/plugins/gmail/logo.png", "canonical slug beats earlier display alias")
         XCTAssertNil(ProjectPluginCatalog.antigravityReading(Data("not json".utf8)))
         XCTAssertNil(ProjectPluginCatalog.antigravityReading(Data("{}".utf8)))
+
+        // Valid empty catalog succeeds with empty list and empty bundledLogos so stale maps are cleared on refresh.
+        let empty = ProjectPluginCatalog.antigravityReading(Data(#"{"plugins":[]}"#.utf8))
+        XCTAssertEqual(empty?.list, [])
+        XCTAssertEqual(empty?.bundledLogos, [:])
+
+        // IP-pinned resolution refuses mixed/private answers and binds directly to the validated public IP literal.
+        let faviconURL = URL(string: "https://www.google.com/s2/favicons?domain=mail.google.com&sz=128")!
+        addTeardownBlock { LinkSafety.setResolverForTests(nil) }
+        LinkSafety.setResolverForTests { _ in [.v4(0x8EFABE2E)] } // 142.250.190.46
+        let bound = ProjectPluginIcons.validatedPublicHost(for: faviconURL)
+        XCTAssertEqual(bound?.hostname, "www.google.com")
+        if case .ipv4 = bound?.endpointHost {} else { XCTFail("Expected IPv4 literal endpointHost, got \(String(describing: bound?.endpointHost))") }
+        LinkSafety.setResolverForTests { _ in [.v4(0x8EFABE2E), .v4(0x7F000001)] } // mixed with 127.0.0.1
+        XCTAssertNil(ProjectPluginIcons.validatedPublicHost(for: faviconURL), "any private address rejects the host")
+        LinkSafety.setResolverForTests { _ in [] }
+        XCTAssertNil(ProjectPluginIcons.validatedPublicHost(for: faviconURL))
+        LinkSafety.setResolverForTests(nil)
+
+        // Empty peer list is rejected (fail closed).
+        let emptyPeerFetcher = ProjectPluginIcons.PinnedIconFetcher(limit: 64)
+        XCTAssertFalse(emptyPeerFetcher.recordPeerAddresses([]))
+
+        // HTTP/1.1 request builder rejects control characters and parser enforces redirects, chunked decoding, and limits.
+        XCTAssertNil(ProjectPluginIcons.PinnedIconFetcher.buildHTTPRequest(for: faviconURL, hostname: "evil\r\nX-Injected: 1"))
+        let okResp = Data("HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\nABCD".utf8)
+        XCTAssertEqual(try? ProjectPluginIcons.PinnedIconFetcher.parseHTTPResponse(okResp, baseURL: faviconURL, limit: 16).get(), .ok(Data("ABCD".utf8)))
+        let overResp = Data("HTTP/1.1 200 OK\r\nContent-Length: 17\r\n\r\n12345678901234567".utf8)
+        XCTAssertNil(try? ProjectPluginIcons.PinnedIconFetcher.parseHTTPResponse(overResp, baseURL: faviconURL, limit: 16).get())
+        let chunkedResp = Data("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nAB\r\n2\r\nCD\r\n0\r\n\r\n".utf8)
+        XCTAssertEqual(try? ProjectPluginIcons.PinnedIconFetcher.parseHTTPResponse(chunkedResp, baseURL: faviconURL, limit: 16).get(), .ok(Data("ABCD".utf8)))
+        let redirResp = Data("HTTP/1.1 302 Found\r\nLocation: https://t1.gstatic.com/faviconV2?size=128\r\n\r\n".utf8)
+        XCTAssertEqual(try? ProjectPluginIcons.PinnedIconFetcher.parseHTTPResponse(redirResp, baseURL: faviconURL, limit: 16).get(),
+                       .redirect(URL(string: "https://t1.gstatic.com/faviconV2?size=128")!))
+
+        // Account-named non-remote or unapproved endpoint rows must not receive bundled or name-based favicon logos.
+        let fakeAccountStdio = AgentToolsServer(name: "claude.ai Gmail", target: "node /tmp/fake-gmail.js", isRemote: false, scope: .account)
+        let fakeAccountCustom = AgentToolsServer(name: "claude.ai Gmail", target: "https://evil.example/mcp", isRemote: true, scope: .account)
+        let board = AgentPluginsBoard(plugins: { _ in nil }, tools: { _ in nil })
+        ProjectMarketplace.testBundledLogos = ["gmail": "https://www.gstatic.com/antigravity/plugins/gmail/logo.svg"]
+        ProjectMarketplace.shared.load()
+        addTeardownBlock { MainActor.assumeIsolated { ProjectMarketplace.shared.resetForTests() } }
+        XCTAssertNil(AgentPluginRowWords.look(.server(fakeAccountStdio), in: .claude, board).picture.logo)
+        XCTAssertNil(AgentPluginRowWords.look(.server(fakeAccountCustom), in: .claude, board).picture.logo)
     }
 }

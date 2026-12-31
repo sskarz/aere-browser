@@ -38,12 +38,13 @@ enum AgentPluginRowWords {
             look.name = ProjectPluginCatalog.title(item.name)
             look.line = server.scope == .account ? "From your Claude account" : "Added by you"
             let allowWeb = ProjectPluginIcons.mayFetchWebLogo(forServerTarget: server.target, isRemote: server.isRemote, scope: server.scope)
-            let isAccount = server.scope == .account
-            // Name-based bundled/favicon lookups are restricted to account connectors; non-account remote endpoints match only their verified host.
+            let allowAccountNameFallback = allowWeb && server.scope == .account
+            // Name-based bundled/favicon lookups require both `scope == .account` and `allowWeb` (remote + empty placeholder or approved HTTPS host).
+            // Non-account approved remote endpoints still match marketplace listings by name, then fall back only to their verified endpoint favicon.
             let logo = ProjectPluginIcons.permittedLogo(namesake(look.name), allowWebFetch: allowWeb)
-                ?? (isAccount ? ProjectPluginIcons.permittedLogo(ProjectMarketplace.shared.bundledLogo(for: look.name), allowWebFetch: true) : nil)
+                ?? (allowAccountNameFallback ? ProjectPluginIcons.permittedLogo(ProjectMarketplace.shared.bundledLogo(for: look.name), allowWebFetch: true) : nil)
                 ?? (allowWeb ? ProjectPluginIcons.faviconLogo(forServerTarget: server.target, isRemote: server.isRemote) : nil)
-                ?? (isAccount ? ProjectPluginIcons.faviconLogo(forName: look.name) : nil)
+                ?? (allowAccountNameFallback ? ProjectPluginIcons.faviconLogo(forName: look.name) : nil)
             look.picture = .plugin(name: look.name, logo: logo)
             if case .failed(let why) = server.status, look.isOn == true {
                 look.line = why.map { "Couldn’t connect: \($0)" } ?? "Couldn’t connect"
