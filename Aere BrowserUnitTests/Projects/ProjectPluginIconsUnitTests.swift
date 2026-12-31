@@ -8,6 +8,7 @@
 
 import AppKit
 import Foundation
+import Network
 import XCTest
 @testable import Aere_Browser
 
@@ -498,7 +499,11 @@ final class ProjectPluginIconsUnitTests: AereUnitTestCase {
         LinkSafety.setResolverForTests { _ in [.v4(0x8EFABE2E)] } // 142.250.190.46
         let bound = ProjectPluginIcons.validatedPublicHost(for: faviconURL)
         XCTAssertEqual(bound?.hostname, "www.google.com")
-        if case .ipv4 = bound?.endpointHost {} else { XCTFail("Expected IPv4 literal endpointHost, got \(String(describing: bound?.endpointHost))") }
+        if case .ipv4(let v4) = bound?.endpointHost {
+            XCTAssertEqual("\(v4)", "142.250.190.46")
+        } else {
+            XCTFail("Expected IPv4 literal endpointHost, got \(String(describing: bound?.endpointHost))")
+        }
         LinkSafety.setResolverForTests { _ in [.v4(0x8EFABE2E), .v4(0x7F000001)] } // mixed with 127.0.0.1
         XCTAssertNil(ProjectPluginIcons.validatedPublicHost(for: faviconURL), "any private address rejects the host")
         LinkSafety.setResolverForTests { _ in [] }
