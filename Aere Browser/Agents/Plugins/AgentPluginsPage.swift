@@ -39,9 +39,9 @@ enum AgentPluginRowWords {
             look.line = server.scope == .account ? "From your Claude account" : "Added by you"
             let allowWeb = ProjectPluginIcons.mayFetchWebLogo(forServerTarget: server.target, isRemote: server.isRemote, scope: server.scope)
             let isAccount = server.scope == .account
-            // Name-based favicon lookup is restricted to account connectors; remote endpoints match only their verified host.
+            // Name-based bundled/favicon lookups are restricted to account connectors; non-account remote endpoints match only their verified host.
             let logo = ProjectPluginIcons.permittedLogo(namesake(look.name), allowWebFetch: allowWeb)
-                ?? (allowWeb ? ProjectPluginIcons.permittedLogo(ProjectMarketplace.shared.bundledLogo(for: look.name), allowWebFetch: true) : nil)
+                ?? (isAccount ? ProjectPluginIcons.permittedLogo(ProjectMarketplace.shared.bundledLogo(for: look.name), allowWebFetch: true) : nil)
                 ?? (allowWeb ? ProjectPluginIcons.faviconLogo(forServerTarget: server.target, isRemote: server.isRemote) : nil)
                 ?? (isAccount ? ProjectPluginIcons.faviconLogo(forName: look.name) : nil)
             look.picture = .plugin(name: look.name, logo: logo)
