@@ -3201,7 +3201,7 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(cards.map(\.artifact), [page.id, doc.id])
 
         let about = await ask(page.id)
-        XCTAssertEqual([about?.title, about?.kind, about?.view, about?.file], ["Garden plan", "page", "index.html", "index.html"])
+        XCTAssertEqual([about?.title, about?.kind, about?.view, about?.file], ["Garden plan", "page", ArtifactRender.viewFile, "index.html"])
         XCTAssertEqual(about?.version, 1)
         XCTAssertEqual(about?.isAlone, true)
         var whole = Data()

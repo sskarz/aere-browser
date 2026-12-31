@@ -127,18 +127,21 @@ final class RemoteArtifactStoreUnitTests: AereUnitTestCase {
         }
 
         _ = await store.fetchInfo(artifactID, in: project)
-        XCTAssertNil(await store.rename(artifactID, to: "New Title", in: project))
+        let renameErr = await store.rename(artifactID, to: "New Title", in: project)
+        XCTAssertNil(renameErr)
         XCTAssertEqual(store.artifactModel(artifactID)?.title, "New Title")
 
         let change = ArtifactDesign.Change(design: Data("{}".utf8), files: ["page.html": Data("<p>1</p>".utf8)])
-        XCTAssertNil(await store.saveDesignChange(artifactID, change, steps: 1, base: Data("{}".utf8), known: "sha1", in: project))
+        let saveErr = await store.saveDesignChange(artifactID, change, steps: 1, base: Data("{}".utf8), known: "sha1", in: project)
+        XCTAssertNil(saveErr)
         if case .design(.change(let sent))? = seenEdits.last {
             XCTAssertTrue(store.isOwnChange(sent.id), "own change id is tracked so echo won't reload canvas")
         } else {
             XCTFail("expected design change edit")
         }
 
-        XCTAssertNil(await store.delete(artifactID, in: project))
+        let deleteErr = await store.delete(artifactID, in: project)
+        XCTAssertNil(deleteErr)
         XCTAssertTrue(store.isGone(artifactID))
         XCTAssertNil(store.artifactModel(artifactID))
     }

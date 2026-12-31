@@ -345,8 +345,16 @@ enum ArtifactWebView {
         allows(action, viewURL: handler.viewURL, played: { handler.played($0) })
     }
 
-    static func allows(_ action: WKNavigationAction, viewURL: URL?, played: (URL?) -> String?) -> Bool {
-        guard let viewURL, let url = action.request.url, action.targetFrame?.isMainFrame == true, !action.shouldPerformDownload else { return false }
+    static func allows(_ action: WKNavigationAction, viewURL: URL?, played: (URL?) -> String?, allowsSrcdoc: Bool = false) -> Bool {
+        guard let viewURL, let url = action.request.url, !action.shouldPerformDownload else { return false }
+        if allowsSrcdoc,
+           action.targetFrame?.isMainFrame == false,
+           action.sourceFrame.isMainFrame,
+           action.navigationType == .other,
+           url.absoluteString == "about:srcdoc" {
+            return true
+        }
+        guard action.targetFrame?.isMainFrame == true else { return false }
         return url.absoluteString.prefix { $0 != "#" } == viewURL.absoluteString || played(url) != nil
     }
 

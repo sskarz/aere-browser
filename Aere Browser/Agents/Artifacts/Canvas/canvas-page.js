@@ -23,6 +23,10 @@ const Page = (() => {
   const pictures = new Set(['IMG', 'PICTURE', 'VIDEO', 'CANVAS', 'svg']);
   const own = 'data-aere-own';
 
+  const docAll = (doc, sel) => Document.prototype.querySelectorAll.call(doc, sel);
+  const docOne = (doc, sel) => Document.prototype.querySelector.call(doc, sel);
+  const elAll = (el, sel) => Element.prototype.querySelectorAll.call(el, sel);
+  const elOne = (el, sel) => Element.prototype.querySelector.call(el, sel);
   const hasWords = (el) => [...el.childNodes].some((node) => node.nodeType === 3 && node.data.trim());
   const isControl = (el) => el.tagName === 'BUTTON' || el.tagName === 'A' || el.getAttribute('role') === 'button';
 
@@ -32,7 +36,7 @@ const Page = (() => {
     if (el.tagName === 'SOURCE' || el.parentElement?.tagName === 'PICTURE') el = el.closest('picture') ?? el;
     while (inline.has(el.tagName) && el.parentElement && el.parentElement.tagName !== 'BODY' && hasWords(el.parentElement)) el = el.parentElement;
     const control = el.parentElement?.closest('button, a, [role="button"]');
-    if (control && control.querySelectorAll('*').length <= 6) el = control;
+    if (control && elAll(control, '*').length <= 6) el = control;
     return el;
   };
 
@@ -102,7 +106,7 @@ const Page = (() => {
   const selector = (el) => {
     const doc = el.ownerDocument, steps = [];
     for (let at = el; at && at !== doc.body && at !== doc.documentElement; at = at.parentElement) {
-      if (at.id && at.id.length <= 40 && doc.querySelectorAll('#' + escape(at.id)).length === 1) { steps.unshift('#' + escape(at.id)); return steps.join(' > '); }
+      if (at.id && at.id.length <= 40 && docAll(doc, '#' + escape(at.id)).length === 1) { steps.unshift('#' + escape(at.id)); return steps.join(' > '); }
       const same = [...at.parentElement.children].filter((child) => child.localName === at.localName);
       steps.unshift(escape(at.localName) + (same.length > 1 ? `:nth-of-type(${same.indexOf(at) + 1})` : ''));
     }
@@ -264,7 +268,7 @@ const Page = (() => {
       doc.write(html);
       doc.close();
       this.dial(this.dials);
-      const waits = [...doc.querySelectorAll('link[rel~="stylesheet"], img')].filter((item) => item.localName === 'link' ? !item.sheet : !item.complete);
+      const waits = [...docAll(doc, 'link[rel~="stylesheet"], img')].filter((item) => item.localName === 'link' ? !item.sheet : !item.complete);
       if (!waits.length) { soon(done); return; }
       let left = waits.length;
       const one = () => { if (--left <= 0) soon(done); };
@@ -284,7 +288,7 @@ const Page = (() => {
       const { doc } = this;
       for (const move of doc?.getAnimations?.() ?? []) { try { if (move.effect.getComputedTiming().endTime === Infinity) move.pause(); else move.finish(); } catch { move.cancel(); } }
       // (An SVG's own are at their end after a minute, or go on for ever.)
-      for (const drawing of doc?.querySelectorAll('svg') ?? []) { drawing.setCurrentTime?.(60); drawing.pauseAnimations?.(); }
+      for (const drawing of doc ? docAll(doc, 'svg') : []) { drawing.setCurrentTime?.(60); drawing.pauseAnimations?.(); }
     }
 
     /// The dials as they stand, in a style and attributes of Aere's own: `html` leaves them out.
@@ -293,7 +297,7 @@ const Page = (() => {
       const doc = this.doc, root = doc?.documentElement;
       if (!root) return;
       const { css, attributes } = Design.dialled(dials);
-      let style = doc.head?.querySelector(`style[${own}]`);
+      let style = doc.head ? elOne(doc.head, `style[${own}]`) : null;
       if (!style) { style = doc.createElement('style'); style.setAttribute(own, ''); (doc.head ?? root).prepend(style); }
       const all = 'noscript{display:none!important}' + css;
       if (style.textContent !== all) style.textContent = all;
@@ -307,9 +311,9 @@ const Page = (() => {
       const doc = this.doc;
       if (!doc?.documentElement) return this.source;
       const root = doc.documentElement.cloneNode(true);
-      for (const item of root.querySelectorAll(`[${own}]`)) item.remove();
+      for (const item of elAll(root, `[${own}]`)) item.remove();
       for (const name of this.dialled ?? []) root.removeAttribute(name);
-      for (const item of root.querySelectorAll('[style=""]')) item.removeAttribute('style');
+      for (const item of elAll(root, '[style=""]')) item.removeAttribute('style');
       return (doc.doctype || /^\s*<!doctype/i.test(this.source) ? '<!doctype html>\n' : '') + root.outerHTML + '\n';
     }
 
@@ -323,7 +327,7 @@ const Page = (() => {
       if (words(body, 1)) return false;
       const plain = (style) => style.backgroundImage === 'none' && /^(?:rgba\(0, 0, 0, 0\)|transparent)$/.test(style.backgroundColor) && !parseFloat(style.borderTopWidth) && style.boxShadow === 'none';
       const view = this.doc.defaultView;
-      return ![...body.querySelectorAll('*')].slice(0, 400).some((el) => {
+      return ![...elAll(body, '*')].slice(0, 400).some((el) => {
         if (silent.has(el.tagName)) return false;
         const box = el.getBoundingClientRect();
         if (box.width < 2 || box.height < 2) return false;
@@ -369,7 +373,7 @@ const Page = (() => {
     }
 
     find(way) {
-      try { const el = this.doc?.querySelector(way); return el && !silent.has(el.tagName) ? el : null; } catch { return null; }
+      try { const el = this.doc ? docOne(this.doc, way) : null; return el && !silent.has(el.tagName) ? el : null; } catch { return null; }
     }
 
     /// The way down to `el` by places, which still holds after the same page was drawn again.
@@ -415,7 +419,7 @@ const Page = (() => {
         const hex = '#' + parts.slice(1, 4).map((part) => Number(part).toString(16).padStart(2, '0')).join('');
         count.set(hex, (count.get(hex) ?? 0) + weight);
       };
-      for (const el of [body, ...body.querySelectorAll('*')].slice(0, 400)) {
+      for (const el of [body, ...elAll(body, '*')].slice(0, 400)) {
         if (silent.has(el.tagName)) continue;
         const style = view.getComputedStyle(el);
         add(style.backgroundColor, 3);

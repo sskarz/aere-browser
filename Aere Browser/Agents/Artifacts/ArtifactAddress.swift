@@ -84,6 +84,8 @@ extension ArtifactAddress {
                 let projects = AereProjects.list(profileID: profileID) + AereProjects.list(profileID: profileID, archived: true)
                 guard let project = projects.first(where: { Self.slug($0.name) == slug }) else { return nil }
                 projectID = project.id
+            case .remote:
+                return nil
             }
             return AereArtifacts.artifact(named: "a\(number)", projectID: projectID, profileID: profileID)
         }

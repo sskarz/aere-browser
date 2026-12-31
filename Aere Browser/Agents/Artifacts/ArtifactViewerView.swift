@@ -10,6 +10,7 @@
 //  (PR D) `commentButton` and `bottomTray` hold the Comment button and the comments' tray (`ArtifactCommentsController`).
 //
 
+import AereAgentKit
 import AppKit
 
 @MainActor
@@ -49,7 +50,7 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
     /// The version on screen (nil: none: deleted, not here, or still being read).
     private(set) var version: Int?
     /// New versions show as they come (false: the person picked an older one).
-    private(set) var followsLatest = true
+    var followsLatest = true
     /// Shown instead of the artifact ("This artifact was deleted").
     private(set) var message: String?
     /// Only this profile's artifacts show.
@@ -829,7 +830,7 @@ final class ArtifactTitleLabel: NSTextField {
 
 /// Clean hand-drawn segmented pill for switching unified HTML/design canvas artifacts between Interact (default live mode), Edit (scripts paused), and Comment (pins over live state).
 final class ArtifactCanvasModeToggle: FlippedDrawnView {
-    static let preferredSize = NSSize(width: 176, height: 26)
+    static let preferredSize = NSSize(width: 204, height: 26)
 
     var mode: ArtifactViewerView.CanvasMode = .interact {
         didSet {

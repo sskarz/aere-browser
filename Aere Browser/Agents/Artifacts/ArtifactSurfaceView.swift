@@ -319,7 +319,10 @@ final class ArtifactSurfaceView: NSView, WKNavigationDelegate, WKUIDelegate {
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
-        if webView === self.webView, ArtifactWebView.allows(action, viewURL: currentViewURL, played: { playedFile($0) }) { return decisionHandler(.allow) }
+        if webView === self.webView,
+           ArtifactWebView.allows(action, viewURL: currentViewURL, played: { playedFile($0) }, allowsSrcdoc: canvas != nil && currentKind.usesCanvas) {
+            return decisionHandler(.allow)
+        }
         decisionHandler(.cancel)
         if action.navigationType == .linkActivated, webView === self.webView { follow(action.request.url, in: webView) }
     }

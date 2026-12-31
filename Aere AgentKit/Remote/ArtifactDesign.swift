@@ -38,6 +38,19 @@ nonisolated public struct ArtifactDesign: Equatable, Sendable {
         public var awaitsWidth = false
         /// Nobody gave it a place, and it stands beside one that awaits its width: design.json goes on without one, so that they don't overlap.
         public var awaitsPlace = false
+
+        public init(id: String, name: String, file: String, width: Double, x: Double, y: Double, height: Double? = nil, page: String? = nil, awaitsWidth: Bool = false, awaitsPlace: Bool = false) {
+            self.id = id
+            self.name = name
+            self.file = file
+            self.width = width
+            self.x = x
+            self.y = y
+            self.height = height
+            self.page = page
+            self.awaitsWidth = awaitsWidth
+            self.awaitsPlace = awaitsPlace
+        }
     }
 
     public struct Note: Equatable, Sendable, Identifiable {

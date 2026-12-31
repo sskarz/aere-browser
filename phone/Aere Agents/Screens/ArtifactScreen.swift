@@ -471,6 +471,14 @@ extension ArtifactPage: WKNavigationDelegate, WKUIDelegate, UIGestureRecognizerD
     /// Its own page, and jumps in it. The rest is a link.
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
         let to = action.request.url
+        if design != nil, !isPlayed,
+           action.targetFrame?.isMainFrame == false,
+           action.sourceFrame.isMainFrame,
+           action.navigationType == .other,
+           !action.shouldPerformDownload,
+           to?.absoluteString == "about:srcdoc" {
+            return decisionHandler(.allow)
+        }
         if !isPlayed, action.targetFrame?.isMainFrame == true, !action.shouldPerformDownload, to?.absoluteString.prefix(while: { $0 != "#" }) == url.absoluteString[...] { return decisionHandler(.allow) }
         // From one of a design's frames to the next.
         if let frame = frame(at: to), action.targetFrame?.isMainFrame != false, !action.shouldPerformDownload {
