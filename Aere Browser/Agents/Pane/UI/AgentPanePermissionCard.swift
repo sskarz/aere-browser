@@ -27,6 +27,9 @@ class AgentPanePermissionCard: ScribbleDrawnView {
 
     let request: AgentChatPermissionRequest
     var onAnswer: ((String) -> Void)?
+    var onAlwaysInProject: (() -> Void)?
+    private var alwaysButton: ScribbleNSButton?
+    private let alwaysInProjectLabel: String?
     private(set) var ignoredEarlyPresses = 0
     private var shownAt = ProcessInfo.processInfo.systemUptime
     private var lastPlace: NSRect?
@@ -87,8 +90,9 @@ class AgentPanePermissionCard: ScribbleDrawnView {
     }
 
     /// `cwd`: the chat's working folder, which a file's relative path ("../notes.md") is read against.
-    init(request: AgentChatPermissionRequest, agentName: String, cwd: String? = nil) {
+    init(request: AgentChatPermissionRequest, agentName: String, cwd: String? = nil, alwaysInProject: String? = nil) {
         self.request = request
+        alwaysInProjectLabel = alwaysInProject
         planView = request.question == nil ? request.toolCall.plan.map {
             AgentPaneApprovalPlanView(plan: $0, rest: AgentPanePlanText.rest(request.toolCall))
         } : nil
@@ -261,7 +265,8 @@ class AgentPanePermissionCard: ScribbleDrawnView {
         let visibleOptions = onlyReject && request.toolCall.kind == "other" && grantWords != nil
             ? request.options.filter { $0.kind.hasPrefix("reject") }
             : request.options
-        let useScroll = visibleOptions.count > 6
+        let showsAlways = alwaysInProjectLabel != nil && visibleOptions.contains(where: { $0.kind == "allow_once" })
+        let useScroll = visibleOptions.count + (showsAlways ? 1 : 0) > 6
         let container: NSView
         if useScroll {
             let scroll = NSScrollView()
@@ -279,7 +284,23 @@ class AgentPanePermissionCard: ScribbleDrawnView {
             container = self
         }
         var used: [String: Int] = [:]
+        var addedAlways = false
+        func addAlwaysButton() {
+            guard !addedAlways, let alwaysInProjectLabel, visibleOptions.contains(where: { $0.kind == "allow_once" }) else { return }
+            addedAlways = true
+            let id = "aere.agentPane.permission.alwaysInProject"
+            let button = AgentQuestionChoiceButton(.init(label: ""), key: .number(buttons.count + 1), identifier: id)
+            button.minHeight = Self.rowHeight
+            button.title = alwaysInProjectLabel
+            ScribbleLabels.identify(button, id, label: alwaysInProjectLabel)
+            button.target = self
+            button.action = #selector(pressed(_:))
+            container.addSubview(button)
+            alwaysButton = button
+            buttons.append((.init(id: "aere.alwaysInProject", name: alwaysInProjectLabel, kind: "always_in_project"), button))
+        }
         for option in visibleOptions {
+            if option.kind.hasPrefix("reject") { addAlwaysButton() }
             let base = Self.slug(option.kind.isEmpty ? option.id : option.kind)
             used[base, default: 0] += 1
             let id = "aere.agentPane.permission.\(base)\(used[base]! > 1 ? ".\(used[base]!)" : "")"
@@ -296,7 +317,9 @@ class AgentPanePermissionCard: ScribbleDrawnView {
             button.action = #selector(pressed(_:))
             container.addSubview(button)
             buttons.append((option, button))
+            if option.kind == "allow_once" { addAlwaysButton() }
         }
+        addAlwaysButton()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -338,6 +361,11 @@ class AgentPanePermissionCard: ScribbleDrawnView {
     }
 
     @objc private func pressed(_ sender: ScribbleNSButton) {
+        if let alwaysButton, sender === alwaysButton {
+            guard acceptsAnswer else { return }
+            onAlwaysInProject?()
+            return
+        }
         guard let match = buttons.first(where: { $0.button === sender }), acceptsAnswer else { return }
         var option = match.option
         // (Screen and terminal) A device that uses this screen lets this chat work on another Mac, never all of them from now on: that is a setting of the
@@ -586,15 +614,24 @@ enum AgentPanePermissionText {
     /// its kind is an MCP call's, and its arguments are only ones that tool takes. Anything else: nil (the card shows
     /// the title and input as they are).
     static func aereTool(_ call: AgentChatToolCall) -> String? {
+        aereToolCall(call)?.tool
+    }
+
+    /// The Aere tool `call` is and its strictly parsed arguments (from Antigravity's envelope, `detail`, or `title`).
+    static func aereToolCall(_ call: AgentChatToolCall) -> (tool: String, arguments: [String: Any])? {
         let kind = call.kind.lowercased()
         // (Play-test) Antigravity marks its MCP calls "execute": then only its exact envelope naming Aere's server, with
         // its own title form ("MCP Tool <name>"), counts.
         if kind == "execute" {
-            guard call.title.lowercased().hasPrefix("mcp tool "), let wrapped = mcpEnvelope(call) else { return nil }
-            return checked(wrapped.tool, wrapped.arguments)
+            guard call.title.lowercased().hasPrefix("mcp tool "), let wrapped = mcpEnvelope(call),
+                  let checked = checked(wrapped.tool, wrapped.arguments) else { return nil }
+            return (checked, wrapped.arguments)
         }
         guard aereKinds.contains(kind) else { return nil }
-        if let wrapped = mcpEnvelope(call) { return checked(wrapped.tool, wrapped.arguments) }
+        if let wrapped = mcpEnvelope(call) {
+            guard let checked = checked(wrapped.tool, wrapped.arguments) else { return nil }
+            return (checked, wrapped.arguments)
+        }
         let title = call.title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let regex = aereTitlePattern,
               let match = regex.firstMatch(in: title, range: NSRange(title.startIndex..., in: title)),
@@ -615,12 +652,13 @@ enum AgentPanePermissionText {
         } else {
             arguments = [:]
         }
-        return checked(name, arguments)
+        guard let checked = checked(name, arguments) else { return nil }
+        return (checked, arguments)
     }
 
     /// (Perf) Compiled once: `aereTool` runs on every redraw of the working line and for every tool step shown.
     private nonisolated static let aereTitlePattern = try? NSRegularExpression(
-        pattern: #"^(?:mcp_+aere_+|aere[./]|aere:\s?)?([a-z_]+)(?:\s*\((.*)\)|\s*(\{.*\}))?$"#,
+        pattern: #"^(?:mcp_+aere(?:_chat)?_+|aere(?:_chat)?[./]|aere(?:_chat)?:\s?)?([a-z_]+)(?:\s*\((.*)\)|\s*(\{.*\}))?$"#,
         options: [.caseInsensitive, .dotMatchesLineSeparators])
 
     /// `tool` when it is one of Aere's (project or browser tools) and `arguments` are only ones it takes.
@@ -658,13 +696,14 @@ enum AgentPanePermissionText {
 
     /// (Play-test 2026-12-14) Antigravity's real permission request for an MCP tool: the title "MCP Tool navigate" and
     /// the detail {"Arguments": {…} (or the same as a JSON string), "ServerName": "aere_5bf1d3d7", "ToolName": "navigate"}.
-    /// Only the whole detail as that one object (review: nothing around it), only Aere's own server ("aere", or "aere_"
-    /// and a hex id), only those three keys; the tool's name must be the title's ("MCP Tool <name>" or the bare name).
+    /// Only the whole detail as that one object (review: nothing around it), only Aere's own server ("aere",
+    /// "aere_chat", or "aere_" and a hex id), only those three keys; the tool's name must be the title's ("MCP Tool
+    /// <name>" or the bare name).
     static func mcpEnvelope(_ call: AgentChatToolCall) -> (tool: String, arguments: [String: Any])? {
         guard let object = strictJSONObject(call.detail ?? ""),
               Set(object.keys).isSubset(of: ["Arguments", "ServerName", "ToolName"]),
               let server = object["ServerName"] as? String,
-              server.range(of: #"^aere(_[0-9a-f]{4,})?$"#, options: .regularExpression) != nil,
+              server.range(of: #"^aere(_chat|_[0-9a-f]{4,})?\z"#, options: .regularExpression) != nil,
               let tool = (object["ToolName"] as? String)?.lowercased(),
               tool.range(of: #"^[a-z_]+$"#, options: .regularExpression) != nil else { return nil }
         let title = call.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()

@@ -162,6 +162,141 @@ final class RemoteHostUnitTests: XCTestCase {
         XCTAssertNil(RemoteOut.tool(start).line, "a question's own words stay")
     }
 
+    /// Phone-only actions stay gated from desktop Macs while notes/artifact edits work for paired Macs.
+    @MainActor
+    func testDesktopMacKeepsPhoneOnlyActionsGated() async {
+        let device = "desktop-mac-key"
+        let alerts = await RemoteHostActions.perform(.alerts(id: "1", on: true, account: nil), device: device, isPhone: false)
+        XCTAssertEqual(alerts, RemoteHostAlerts.notPossible)
+        let update = await RemoteHostActions.perform(.update(id: "2", .look), device: device, isPhone: false)
+        XCTAssertEqual(update, RemotePhoneLimits.onlyOnTheMac)
+        let setting = await RemoteHostActions.perform(.changeSetting(id: "3", .answersProjects(true)), device: device, isPhone: false)
+        XCTAssertEqual(setting, RemotePhoneLimits.onlyOnTheMac)
+        // Notes changes: project notes work on desktop Macs, while global `.remember` stays phone-only.
+        let remember = await RemoteHostActions.perform(.changeNote(id: "4", .remember(false)), device: device, isPhone: false)
+        XCTAssertEqual(remember, RemotePhoneLimits.onlyOnTheMac)
+        let note = await RemoteHostActions.perform(.changeNote(id: "5", .delete(owner: UUID(), file: "missing.md")), device: device, isPhone: false)
+        XCTAssertNotEqual(note, RemotePhoneLimits.onlyOnTheMac)
+    }
+
+    /// `RemoteArtifactSchemeHandler.isValidChunk` rejects oversized totals, wrong offsets, oversized chunks, and changed stamps.
+    @MainActor
+    func testRemoteArtifactChunkBoundsValidation() {
+        let small = Data(repeating: 0x41, count: 100)
+        let good = RemoteArtifact.Part(from: 0, total: 100, type: "text/html", data: small)
+        XCTAssertTrue(RemoteArtifactSchemeHandler.isValidChunk(part: good, expectedOffset: 0, expectedStamp: "s1", currentStamp: "s1"))
+        // Changed stamp across chunks.
+        XCTAssertFalse(RemoteArtifactSchemeHandler.isValidChunk(part: good, expectedOffset: 0, expectedStamp: "s1", currentStamp: "s2"))
+        // Wrong offset.
+        XCTAssertFalse(RemoteArtifactSchemeHandler.isValidChunk(part: good, expectedOffset: 10, expectedStamp: "s1", currentStamp: "s1"))
+        // Total exceeds maxBytes.
+        let huge = RemoteArtifact.Part(from: 0, total: RemoteArtifactSchemeHandler.maxBytes + 1, type: "text/html", data: small)
+        XCTAssertFalse(RemoteArtifactSchemeHandler.isValidChunk(part: huge, expectedOffset: 0, expectedStamp: nil, currentStamp: "s1"))
+        // Chunk overflows declared total.
+        let overflow = RemoteArtifact.Part(from: 50, total: 100, type: "text/html", data: small)
+        XCTAssertFalse(RemoteArtifactSchemeHandler.isValidChunk(part: overflow, expectedOffset: 50, expectedStamp: "s1", currentStamp: "s1"))
+        // Chunk exceeds maxPartBytes.
+        let bigChunk = RemoteArtifact.Part(from: 0, total: RemoteWire.maxPartBytes + 1, type: "text/html", data: Data(repeating: 0x42, count: RemoteWire.maxPartBytes + 1))
+        XCTAssertFalse(RemoteArtifactSchemeHandler.isValidChunk(part: bigChunk, expectedOffset: 0, expectedStamp: nil, currentStamp: "s1"))
+    }
+
+    /// `RemoteChatView.sanitizedAttachmentURL` neutralizes path traversal and control characters in attachment names.
+    @MainActor
+    func testRemoteAttachmentNameSanitization() {
+        let id = UUID()
+        let url = RemoteChatView.sanitizedAttachmentURL(id: id, name: "../../etc/passwd\n:bad")
+        XCTAssertEqual(url.deletingLastPathComponent().standardizedFileURL,
+                       FileManager.default.temporaryDirectory.standardizedFileURL)
+        XCTAssertFalse(url.lastPathComponent.contains("/"))
+        XCTAssertFalse(url.lastPathComponent.contains(":"))
+        XCTAssertFalse(url.lastPathComponent.contains("\n"))
+    }
+
+    /// Remote user messages preserve `aere-file:` media attachments as chips and drop arbitrary target schemes.
+    @MainActor
+    func testRemoteEntryKeepsMediaAttachmentsAsPreviewableChips() throws {
+        let id = UUID()
+        var remote = RemoteEntry(id: 7, kind: "user", text: "Look at this")
+        remote.files = ["shot.png", "notes.txt", "evil.png"]
+        remote.media = [
+            RemoteMediaName(target: RemoteMediaName.sentScheme + id.uuidString, words: "shot.png"),
+            RemoteMediaName(target: "file:///etc/passwd", words: "evil.png")
+        ]
+        let entry = RemoteIn.entry(remote, clock: 0)
+        XCTAssertEqual(entry.attachments.count, 1, "non-sentScheme media targets are dropped")
+        let file = try XCTUnwrap(entry.attachments.first)
+        XCTAssertEqual(file.id, id)
+        XCTAssertEqual(file.name, "shot.png")
+        XCTAssertEqual(file.remoteTarget, RemoteMediaName.sentScheme + id.uuidString)
+        XCTAssertTrue(file.isRemote)
+        XCTAssertTrue(file.isImage)
+        if case .user(_, let context) = entry.kind {
+            XCTAssertEqual(context, "notes.txt, evil.png", "only valid media chips are omitted from context")
+        } else {
+            XCTFail("expected user entry")
+        }
+
+        let chip = AgentPaneFileChip(attachment: file, identifier: "test.remote.chip", removable: false)
+        XCTAssertFalse(chip.isPreviewable, "remote chip without handler cannot preview locally")
+        XCTAssertEqual(chip.accessibilityRole(), .group, "non-previewable chips expose group role")
+        var previewed: AgentPaneAttachment?
+        chip.onPreview = { (attachment: AgentPaneAttachment, _) in previewed = attachment }
+        XCTAssertTrue(chip.isPreviewable)
+        XCTAssertEqual(chip.accessibilityRole(), .button, "previewable chips expose button role")
+        XCTAssertTrue(chip.accessibilityPerformPress())
+        XCTAssertEqual(previewed?.remoteTarget, file.remoteTarget)
+
+        // Local existing file chip is previewable without any custom handler.
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent("aere-chip-test-\(UUID().uuidString).png")
+        try Data([0x89, 0x50, 0x4E, 0x47]).write(to: temp)
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let localFile = AgentPaneAttachment(id: UUID(), name: "local.png", mimeType: "image/png", byteCount: 4, fileURL: temp, thumbnail: nil)
+        let localChip = AgentPaneFileChip(attachment: localFile, identifier: "test.local.chip", removable: false)
+        XCTAssertTrue(localChip.isPreviewable)
+        XCTAssertEqual(localChip.accessibilityRole(), .button)
+
+        // Pasted text chip stays non-previewable with group role.
+        let pasted = AgentPaneAttachment(id: UUID(), name: "pasted.txt", mimeType: "text/plain", byteCount: 4, fileURL: temp, thumbnail: nil, pastedLines: 2)
+        let pastedChip = AgentPaneFileChip(attachment: pasted, identifier: "test.pasted.chip", removable: false)
+        XCTAssertFalse(pastedChip.isPreviewable)
+        XCTAssertEqual(pastedChip.accessibilityRole(), .group)
+    }
+
+    /// `RemoteHostOptions` forwards boolean options and non-core categories alongside model, mode and thinking.
+    @MainActor
+    func testRemoteHostOptionsForwardsBooleansAndAllCategories() throws {
+        let options: [AgentChatConfigOption] = [
+            AgentChatConfigOption(id: "model", name: "Model", category: "model", currentValue: "m1",
+                                  choices: [.init(value: "m1", name: "Model One")]),
+            AgentChatConfigOption(id: "mode", name: "Mode", category: "mode", currentValue: "auto",
+                                  choices: [.init(value: "auto", name: "Auto"), .init(value: "plan", name: "Plan")]),
+            AgentChatConfigOption(id: "second-mode", name: "Collaboration", category: "mode", currentValue: "default",
+                                  choices: [.init(value: "default", name: "Default"), .init(value: "pair", name: "Pair")]),
+            AgentChatConfigOption(id: "tier", name: "Service Tier", category: "model_config", currentValue: "fast",
+                                  choices: [.init(value: "standard", name: "Standard"), .init(value: "fast", name: "Fast")]),
+            AgentChatConfigOption(id: "custom", name: "Summary", category: nil, currentValue: "brief",
+                                  choices: [.init(value: "brief", name: "Brief"), .init(value: "full", name: "Full")]),
+            AgentChatConfigOption(id: "web", name: "Web Search", category: "thought_level", description: "Allow live search",
+                                  currentValue: "true", choices: [], isBoolean: true)
+        ]
+        let wired = RemoteHostOptions.wire(options, of: .codex)
+        XCTAssertEqual(wired.map(\.id), ["model", "mode", "second-mode", "tier", "custom", "web"])
+        XCTAssertEqual(wired.map(\.kind), ["model", "mode", "option", "model_config", "option", "option"])
+
+        let web = try XCTUnwrap(wired.first { $0.id == "web" })
+        XCTAssertEqual(web.isBoolean, true)
+        XCTAssertEqual(web.value, "true")
+        XCTAssertEqual(web.line, "Allow live search")
+        XCTAssertTrue(web.takes("true"))
+        XCTAssertTrue(web.takes("false"))
+        XCTAssertFalse(web.takes("maybe"))
+        XCTAssertTrue(RemotePhoneLimits.mayPick("false", for: web))
+
+        // JSON round-trip preserves optional fields cleanly.
+        let decoded = try JSONDecoder().decode(RemoteOption.self, from: JSONEncoder().encode(web))
+        XCTAssertEqual(decoded, web)
+    }
+
     /// The ends of a real connection of this process, as the check reads them from `sshd`.
     func testTheEndsOfAConnectionAreRead() throws {
         let server = socket(AF_INET, SOCK_STREAM, 0), client = socket(AF_INET, SOCK_STREAM, 0)

@@ -343,15 +343,17 @@ public actor ACPClient: AgentChatClient {
     /// (Agents redesign PR 3) A project's real folders, only for an agent that said it takes extra roots.
     private nonisolated static func addRoots(_ options: AgentChatSessionOptions, to params: inout [String: Any], info: AgentChatAgentInfo?) {
         guard info?.acceptsAdditionalDirectories == true else { return }
-        // (PR 3 review) Absolute, still there (a reopened session's folders may be gone), once each, and not the working
-        // folder itself.
-        let cwd = (params["cwd"] as? String).map { URL(fileURLWithPath: $0).standardizedFileURL.path }
+        // (PR 3 review) Absolute, still there (a reopened session's folders may be gone), once each by resolved path,
+        // and not the working folder itself.
+        let cwd = (params["cwd"] as? String).map { URL(fileURLWithPath: $0).resolvingSymlinksInPath().standardizedFileURL.path }
         var seen = Set<String>()
         let paths = (options.additionalDirectories + options.addedFolders).map { $0.standardizedFileURL.path }.filter { path in
             var isDirectory: ObjCBool = false
-            guard path.hasPrefix("/"), path != cwd, FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory),
+            guard path.hasPrefix("/"), FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory),
                   isDirectory.boolValue else { return false }
-            return seen.insert(path).inserted
+            let resolved = URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL.path
+            guard resolved != cwd else { return false }
+            return seen.insert(resolved).inserted
         }
         if !paths.isEmpty { params["additionalDirectories"] = paths }
     }

@@ -557,7 +557,7 @@ final class AgentPaneMediaTile: PressableRowView, NSMenuItemValidation, @preconc
     }
 }
 
-private final class AgentPaneQuickLookItem: NSObject, QLPreviewItem {
+final class AgentPaneQuickLookItem: NSObject, QLPreviewItem {
     let previewItemURL: URL!
     let previewItemTitle: String!
     init(_ url: URL, title: String) { (previewItemURL, previewItemTitle) = (url, title.isEmpty ? "Picture" : title) }

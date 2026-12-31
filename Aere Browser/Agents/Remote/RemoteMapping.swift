@@ -182,9 +182,12 @@ enum RemoteIn {
         let kind: AgentPaneEntry.Kind
         switch remote.kind {
         case "user":
-            // Its files stayed there; their names go where the context's do.
-            let files = remote.files?.joined(separator: ", ")
-            let context = [remote.context, files].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
+            // Keep remote media attachments (`aere-file:<uuid>`) as real chips so thumbnails load and open in Quick Look;
+            // only flatten non-media file names into the context line.
+            let validMedia = (remote.media ?? []).filter { $0.target.hasPrefix(RemoteMediaName.sentScheme) }
+            let mediaNames = Set(validMedia.map(\.words))
+            let otherFiles = (remote.files ?? []).filter { !mediaNames.contains($0) }.joined(separator: ", ")
+            let context = [remote.context, otherFiles].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
             kind = .user(text: remote.text, context: context.isEmpty ? nil : context)
         case "agent": kind = .agent(text: remote.text)
         case "activity": kind = .activity(activity(remote.activity ?? RemoteActivity(), clock: clock))
@@ -198,6 +201,16 @@ enum RemoteIn {
         entry.isStreaming = remote.isStreaming ?? false
         entry.isOnCard = remote.isOnCard ?? false
         entry.foldsAnswer = remote.foldsAnswer ?? false
+        if remote.kind == "user", let media = remote.media, !media.isEmpty {
+            entry.attachments = media.filter { $0.target.hasPrefix(RemoteMediaName.sentScheme) }.map { item in
+                let rawID = String(item.target.dropFirst(RemoteMediaName.sentScheme.count))
+                let id = UUID(uuidString: rawID) ?? UUID()
+                let name = item.words.isEmpty ? "Image" : item.words
+                let mime = AgentPaneAttachmentStore.mimeType(forName: name)
+                return AgentPaneAttachment(id: id, name: name, mimeType: mime, byteCount: 0,
+                                           fileURL: URL(fileURLWithPath: "/nonexistent"), thumbnail: nil, remoteTarget: item.target)
+            }
+        }
         return entry
     }
 

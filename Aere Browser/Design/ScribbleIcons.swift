@@ -912,6 +912,7 @@ class ScribbleIconButton: ScribbleDrawnButton, HoverTipped {
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
         let sink: CGFloat = isHighlighted ? 1 : 0
         let box = bounds.insetBy(dx: Self.glyphInset, dy: Self.glyphInset).offsetBy(dx: sink, dy: sink)
+        guard !box.isNull, !box.isEmpty, box.width > 1, box.height > 1 else { return }
         if (isHovering || isHighlighted) && isEnabled {
             let face = ScribblePen.roughRoundedRect(box, radius: 7, seed: seed, wobble: 0.5, outline: false).cgPath
             ctx.addPath(face)

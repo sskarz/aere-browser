@@ -54,9 +54,13 @@ extension AgentPaneE2ETests {
     final class Pipes { var all: [PairedPipe] = [] }
 
     /// A project with its coordinator on "the other Mac", sharing switched on.
-    func machinesRig(hasCodex: Bool = false) async throws -> (PaneRig, BrowserWindowController, NSWindow, UUID, AgentPaneChat, Pipes) {
+    func machinesRig(hasCodex: Bool = false, claudeOptions: [AgentChatConfigOption]? = nil) async throws -> (PaneRig, BrowserWindowController, NSWindow, UUID, AgentPaneChat, Pipes) {
         let rig = paneRig()
         if hasCodex { rig.launcher.choiceList[1] = AgentPaneAgentChoice(kind: .codex, displayName: "Codex", isAvailable: true, unavailableReason: nil, models: []) }
+        if let claudeOptions {
+            rig.launcher.optionsByKind[.claude] = claudeOptions
+            AgentPaneOptionsMemory.remember(claudeOptions, for: .claude)
+        }
         rig.launcher.claudeKeepsSessions()
         paneUseProjectChatFolder()
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("aere-machines-\(UUID().uuidString)", isDirectory: true)
@@ -4038,5 +4042,181 @@ extension AgentPaneE2ETests {
         let detector = try XCTUnwrap(CIDetector(ofType: CIDetectorTypeQRCode, context: nil, options: [CIDetectorAccuracy: CIDetectorAccuracyHigh]))
         let read = detector.features(in: CIImage(cgImage: try XCTUnwrap(big.makeImage()))).compactMap { ($0 as? CIQRCodeFeature)?.messageString }
         XCTAssertEqual(read, [text])
+    }
+
+    /// (Desktop-to-desktop parity, 2026-12-30) A paired Mac gets live options (model/mode/thinking), commands,
+    /// project settings, memory notes, artifacts, `+` attachments/folders, and thread creation/editing over `RemoteWire`.
+    func testDesktopToDesktopProjectAndChatParity() async throws {
+        var options = FakePaneChatClient.sampleOptions
+        let modeIdx = try XCTUnwrap(options.firstIndex { $0.category == "mode" })
+        if !options[modeIdx].choices.contains(where: { $0.value == "auto" }) {
+            options[modeIdx].choices.insert(.init(value: "auto", name: "Auto"), at: 0)
+        }
+        options.append(AgentChatConfigOption(id: "service_tier", name: "Service Tier", category: "model_config", currentValue: "standard",
+                                             choices: [.init(value: "standard", name: "Standard"), .init(value: "fast", name: "Fast")]))
+        options.append(AgentChatConfigOption(id: "web_search", name: "Web Search", category: nil, description: "Search the web",
+                                             currentValue: "false", choices: [], isBoolean: true))
+        let (_, controller, window, space, coordinator, _) = try await machinesRig(hasCodex: true, claudeOptions: options)
+        addTeardownBlock { @MainActor in AgentPaneOptionsMemory.clear() }
+
+        let (machine, link) = try await addMachine()
+        XCTAssertTrue(link.capabilities.macSharesAll)
+        controller.openRemoteProject(space, on: machine.id)
+        window.layoutIfNeeded()
+
+        let page = controller.remotePage
+        let key = coordinator.projectKey
+        _ = await waitUntil(timeout: 5) { link.chats[key] != nil && link.options(for: key, agent: "claude") != nil && !(link.agents ?? []).isEmpty }
+
+        // Composer shows agent, model, mode, thinking and + buttons on the paired Mac.
+        let card = page.coordinator.composerCard
+        XCTAssertFalse(card.agentButton.isHidden, "agent picker is visible on paired Mac")
+        XCTAssertTrue(card.agentButton.isEnabled, "agent picker is enabled once host agents are ready")
+        XCTAssertFalse(card.modelButton.isHidden, "model picker is visible on paired Mac")
+        XCTAssertFalse(card.permissionButton.isHidden, "mode picker is visible on paired Mac")
+        XCTAssertFalse(card.optionsButton.isHidden, "options picker is visible for extra/boolean harness options")
+        XCTAssertFalse(card.addButton.isHidden, "+ add button is visible on paired Mac")
+
+        // Non-core categories and boolean options are forwarded and toggleable via the options menu UI.
+        let remoteOptions = try XCTUnwrap(link.options(for: key, agent: "claude")?.options)
+        XCTAssertEqual(remoteOptions.first { $0.id == "service_tier" }?.kind, "model_config")
+        let webOption = try XCTUnwrap(remoteOptions.first { $0.id == "web_search" })
+        XCTAssertEqual(webOption.isBoolean, true)
+        card.optionsButton.performClick(nil)
+        let optMenu = try XCTUnwrap(page.coordinator.popUpMenu, "options button opens pop-up menu")
+        XCTAssertTrue(optMenu.rows.contains { $0.item.id == "aere.remote.option.web_search" && $0.item.kind == .toggle })
+        page.coordinator.closeMenu()
+        var boolProblem: String?
+        var boolDone = false
+        link.press({ .option(id: $0, chat: key, option: "web_search", value: "true") }) { problem in
+            boolProblem = problem
+            boolDone = true
+        }
+        _ = await waitUntil(timeout: 8) { boolDone && coordinator.configOptions.first(where: { $0.id == "web_search" })?.currentValue == "true" }
+        XCTAssertNil(boolProblem)
+        XCTAssertEqual(coordinator.configOptions.first(where: { $0.id == "web_search" })?.currentValue, "true")
+
+        // Changing the model remotely updates the host coordinator chat.
+        let modelOption = try XCTUnwrap(link.options(for: key, agent: "claude")?.options.first { $0.kind == "model" })
+        let otherModel = try XCTUnwrap(modelOption.choices.first { $0.value != modelOption.value }?.value)
+        var pickProblem: String?
+        var pickDone = false
+        link.press({ .option(id: $0, chat: key, option: modelOption.id, value: otherModel) }) { problem in
+            pickProblem = problem
+            pickDone = true
+        }
+        _ = await waitUntil(timeout: 8) { pickDone && coordinator.configOptions.first(where: \.isModel)?.currentValue == otherModel }
+        XCTAssertNil(pickProblem)
+        XCTAssertEqual(coordinator.configOptions.first(where: \.isModel)?.currentValue, otherModel)
+
+        // Context tab loads live project settings and saves edited instructions.
+        page.contextTab.onPress?()
+        _ = await waitUntil(timeout: 5) { link.projectSettings[space] != nil }
+        let fetched = try XCTUnwrap(link.projectSettings[space])
+        var instructProblem: String?
+        var instructDone = false
+        link.press({ .project(id: $0, .instruct(project: space, "Write concise replies.", before: fetched.instructions)) }) { problem in
+            instructProblem = problem
+            instructDone = true
+        }
+        _ = await waitUntil(timeout: 5) { instructDone }
+        XCTAssertNil(instructProblem)
+        XCTAssertEqual(ProjectInstructions.text(in: space), "Write concise replies.")
+
+        // Starting a new thread via the UI (`+` button + newThreadCard) creates it on the host and opens it.
+        page.threadsTab.onPress?()
+        window.layoutIfNeeded()
+        page.newThreadButton.performClick(nil)
+        window.layoutIfNeeded()
+        XCTAssertFalse(page.newThreadCard.isHidden, "new thread card opens from + button")
+        let beforeCount = link.project(space)?.threads.count ?? 0
+        page.newThreadCard.onStart?(.claude, "Audit the sidebar")
+        _ = await waitUntil(timeout: 8) { (link.project(space)?.threads.count ?? 0) == beforeCount + 1 }
+        XCTAssertTrue(link.project(space)?.threads.contains(where: { $0.title.contains("Audit") || $0.line.contains("Audit") }) == true)
+    }
+
+    /// (Visual parity & image previews, 2026-12-30) Remote project header/panel controls match the local Mac page
+    /// (title dropdown, expand/collapse, hide/show, filter button, empty-state New thread), and sent images load
+    /// thumbnails and fetch full-size bytes for Quick Look when clicked.
+    func testRemoteImageAttachmentsAndPanelControls() async throws {
+        let (_, controller, window, space, coordinator, _) = try await machinesRig(hasCodex: true)
+        let (machine, link) = try await addMachine()
+        controller.openRemoteProject(space, on: machine.id)
+        window.setContentSize(NSSize(width: 1200, height: 760))
+        window.layoutIfNeeded()
+
+        let page = controller.remotePage
+        let key = coordinator.projectKey
+        _ = await waitUntil(timeout: 5) { link.chats[key] != nil }
+
+        // Header/panel parity controls
+        XCTAssertFalse(page.nameButton.isHidden, "project title dropdown is visible")
+        XCTAssertFalse(page.expandButton.isHidden, "expand button is visible on wide page")
+        XCTAssertFalse(page.panelButton.isHidden, "panel toggle is visible in panel header")
+        XCTAssertTrue(page.panelShowButton.isHidden, "header panel show toggle is hidden while panel is open")
+        XCTAssertFalse(page.list.filterButton.isHidden, "filter button is visible even when empty")
+
+        // Expand hides coordinator side; toggle back restores it.
+        page.expandButton.performClick(nil)
+        window.layoutIfNeeded()
+        XCTAssertTrue(page.isPanelExpanded)
+        XCTAssertTrue(page.coordinator.isHidden)
+        page.expandButton.performClick(nil)
+        window.layoutIfNeeded()
+        XCTAssertFalse(page.isPanelExpanded)
+        XCTAssertFalse(page.coordinator.isHidden)
+
+        // Hide right panel shows `panelShowButton` in header; clicking it brings panel back.
+        page.panelButton.performClick(nil)
+        window.layoutIfNeeded()
+        XCTAssertFalse(page.isPanelShown)
+        XCTAssertFalse(page.panelShowButton.isHidden)
+        page.panelShowButton.performClick(nil)
+        window.layoutIfNeeded()
+        XCTAssertTrue(page.isPanelShown)
+        XCTAssertTrue(page.panelShowButton.isHidden)
+
+        // Host message with an attached PNG image streams over RemoteWire and loads its thumbnail + full preview.
+        let image = NSImage(size: NSSize(width: 12, height: 12))
+        image.lockFocus()
+        NSColor.systemBlue.setFill()
+        NSRect(x: 0, y: 0, width: 12, height: 12).fill()
+        image.unlockFocus()
+        let png = try XCTUnwrap(image.tiffRepresentation.flatMap { NSBitmapImageRep(data: $0)?.representation(using: .png, properties: [:]) })
+        let attachment = try coordinator.attachments.add(data: png, name: "blue.png", mimeType: "image/png")
+        let attID = attachment.id
+        coordinator.send("See attached", context: [], contextNames: nil)
+
+        // Wait for the remote transcript chip to render AND fetch its `.small` thumbnail from the host.
+        var foundChip: AgentPaneFileChip?
+        _ = await waitUntil(timeout: 8) {
+            func findChip(in view: NSView) -> AgentPaneFileChip? {
+                if let chip = view as? AgentPaneFileChip, chip.attachment.id == attID { return chip }
+                for sub in view.subviews { if let hit = findChip(in: sub) { return hit } }
+                return nil
+            }
+            if let chip = findChip(in: page.coordinator.transcript), chip.attachment.thumbnail != nil {
+                foundChip = chip
+                return true
+            }
+            return false
+        }
+        let chip = try XCTUnwrap(foundChip, "remote sent image chip should load its thumbnail from the host")
+        XCTAssertTrue(chip.attachment.isRemote)
+        XCTAssertTrue(chip.isPreviewable)
+        XCTAssertEqual(chip.accessibilityRole(), .button)
+        var notices: [String] = []
+        let prevNotice = page.coordinator.onNotice
+        page.coordinator.onNotice = { notices.append($0) }
+        defer { page.coordinator.onNotice = prevNotice }
+        XCTAssertTrue(chip.accessibilityPerformPress(), "pressing the remote image chip triggers preview download")
+
+        // Verify the real preview flow downloaded the `.whole` file into a private temp file for Quick Look.
+        _ = await waitUntil(timeout: 8) { page.coordinator.previewItemURL != nil || !notices.isEmpty }
+        XCTAssertTrue(notices.isEmpty, "unexpected preview errors: \(notices)")
+        let previewURL = try XCTUnwrap(page.coordinator.previewItemURL, "RemoteChatView should download and stage previewItemURL")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: previewURL.path))
+        let previewBytes = try Data(contentsOf: previewURL)
+        XCTAssertEqual(previewBytes, png, "downloaded Quick Look preview bytes match host PNG")
     }
 }
