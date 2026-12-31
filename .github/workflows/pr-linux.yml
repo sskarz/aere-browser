@@ -1,0 +1,105 @@
+name: Linux PR Checks
+
+# Free Ubuntu 24.04 PR gate (0 Mac mini load, 0 macOS runner slots).
+# Runs static guards and the three Linux-capable SwiftPM test packages.
+
+on:
+  pull_request:
+    branches:
+      - main
+      - "beta-*"
+    paths-ignore:
+      - "docs/**"
+      - "*.md"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-linux-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  guards:
+    name: Static Guards
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Full history so check-test-sleeps.sh --against can find the merge base.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install zsh
+        run: |
+          # check-managed-items.sh and check-test-sleeps.sh use #!/bin/zsh.
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends zsh
+
+      - name: Run static guards
+        env:
+          BASE_REF: ${{ github.base_ref || 'main' }}
+        run: |
+          set -euo pipefail
+          ./tools/ai-guard.sh
+          ./tools/check-private-api.py
+          ./tools/check-managed-items.sh --self-test
+          ./tools/check-managed-items.sh
+          # Matches tools/e2e.sh: only block sleeps newly added on this branch while
+          # the repo total exceeds tools/test-sleep-budget.txt.
+          git rev-parse --verify "origin/${BASE_REF}" >/dev/null
+          ./tools/check-test-sleeps.sh --against="origin/${BASE_REF}"
+
+  swift:
+    name: SwiftPM (${{ matrix.name }})
+    runs-on: ubuntu-24.04
+    container: swift:6.2-noble
+    timeout-minutes: 20
+    strategy:
+      # Run all three packages independently so a break in one does not hide the others.
+      # Note: phone/Kit currently has unguarded `import CoreGraphics` in
+      # PhoneTopBarLayout.swift and PhonePolishTests.swift (to be fixed in a Swift PR).
+      fail-fast: false
+      matrix:
+        include:
+          - name: phone/Kit
+            path: phone/Kit
+            apt_packages: ""
+          - name: phone/BrowserKit
+            path: phone/BrowserKit
+            # Required by phone/BrowserKit/Sources/SQLite3/shim.h (<sqlite3.h>).
+            apt_packages: libsqlite3-dev
+          - name: linux
+            path: linux
+            # Required by linux/Tests/AereHostTests/stand-in-agent.py and Machine.swift.
+            apt_packages: python3
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install system packages
+        if: matrix.apt_packages != ''
+        env:
+          APT_PACKAGES: ${{ matrix.apt_packages }}
+        run: |
+          set -euo pipefail
+          apt-get update
+          apt-get install -y --no-install-recommends ${APT_PACKAGES}
+
+      - name: Cache SwiftPM build
+        uses: actions/cache@v6
+        with:
+          path: ${{ matrix.path }}/.build
+          key: ${{ runner.os }}-swift-6.2-${{ matrix.name }}-${{ hashFiles(format('{0}/Package.swift', matrix.path), format('{0}/Package.resolved', matrix.path)) }}
+          restore-keys: |
+            ${{ runner.os }}-swift-6.2-${{ matrix.name }}-
+
+      - name: Run swift test
+        working-directory: ${{ matrix.path }}
+        run: |
+          set -euo pipefail
+          swift --version
+          swift test
