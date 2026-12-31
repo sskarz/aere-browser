@@ -21,8 +21,33 @@ final class RemoteArtifactStore {
 
     /// Reusable per-machine store cache so the shelf, grid, side-by-side viewer, and artifact tabs share state.
     private static var stores: [UUID: RemoteArtifactStore] = [:]
+    private static var machineObserver: NSObjectProtocol?
+
+    private static func ensureMachineObserver() {
+        guard machineObserver == nil else { return }
+        machineObserver = NotificationCenter.default.addObserver(forName: RemoteMachines.didChange, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                Self.pruneStores()
+                for store in Self.stores.values { store.handleConnectionChanged() }
+            }
+        }
+    }
+
+    static func pruneStores() {
+        let known = Set(RemoteMachines.shared.list.map(\.id))
+        stores = stores.filter { id, store in
+            guard known.contains(id), let link = store.link else { return false }
+            return RemoteMachines.shared.link(id) === link
+        }
+    }
+
+    static func removeStore(for machine: UUID) {
+        stores[machine] = nil
+    }
 
     static func store(for link: RemoteMachineLink) -> RemoteArtifactStore {
+        ensureMachineObserver()
+        pruneStores()
         if let existing = stores[link.id], existing.link === link { return existing }
         let made = RemoteArtifactStore(link: link)
         stores[link.id] = made
@@ -30,11 +55,18 @@ final class RemoteArtifactStore {
     }
 
     static func store(for machine: UUID) -> RemoteArtifactStore? {
+        pruneStores()
         guard let link = RemoteMachines.shared.link(machine) else { return nil }
         return store(for: link)
     }
 
-    static func resetForTests() { stores = [:] }
+    static func resetForTests() {
+        stores = [:]
+        if let machineObserver {
+            NotificationCenter.default.removeObserver(machineObserver)
+            self.machineObserver = nil
+        }
+    }
 
     weak var link: RemoteMachineLink?
     let machine: UUID
@@ -45,19 +77,32 @@ final class RemoteArtifactStore {
     private(set) var gone: Set<UUID> = []
     private(set) var missing: Set<UUID> = []
     private(set) var lastProblem: [UUID: String] = [:]
+    /// Artifacts waiting to be retried automatically once the remote Mac reconnects.
+    private var pendingInfo: Set<UUID> = []
+    private var wasConnected = false
     /// Own design change IDs so an echo from the host does not reload the active canvas.
     private var ownChanges: Set<UUID> = []
     private var inFlightInfo: Set<UUID> = []
     private var inFlightThumbs: Set<UUID> = []
     private var observer: NSObjectProtocol?
 
-    private struct CachedThumb {
+    private final class CachedThumb {
         let stamp: Int
         let data: Data
         let image: NSImage
+        init(stamp: Int, data: Data, image: NSImage) {
+            self.stamp = stamp
+            self.data = data
+            self.image = image
+        }
     }
-    private let thumbCache = NSCache<NSUUID, NSData>()
-    private var thumbs: [UUID: CachedThumb] = [:]
+    /// Single bounded thumbnail cache (item count + byte cost) so images never grow unboundedly.
+    private let thumbCache: NSCache<NSUUID, CachedThumb> = {
+        let cache = NSCache<NSUUID, CachedThumb>()
+        cache.countLimit = 200
+        cache.totalCostLimit = 24 * 1024 * 1024
+        return cache
+    }()
 
     private final class CachedFile {
         let data: Data
@@ -74,17 +119,20 @@ final class RemoteArtifactStore {
         cache.totalCostLimit = 32 * 1024 * 1024
         return cache
     }()
+    private var fileCacheKeys: [UUID: Set<NSString>] = [:]
 
     /// Test hook: overrides network calls when unit-testing without a real `RemoteMachineLink`.
     var fetchOverride: ((RemoteArtifactAsk, UUID) async -> RemoteArtifact)?
     var editOverride: ((RemoteArtifactEdit, UUID, UUID) async -> String?)?
     var itemsOverride: ((UUID) -> [RemoteArtifactItem])?
+    /// Test hook: simulates connection state transitions without a real `RemoteMachineLink`.
+    var connectedOverride: Bool?
 
     init(link: RemoteMachineLink) {
         self.link = link
         self.machine = link.id
         self.machineName = link.name
-        thumbCache.countLimit = 200
+        self.wasConnected = link.isOn
         observer = NotificationCenter.default.addObserver(forName: RemoteMachineLink.artifactsDidChange, object: link, queue: .main) { [weak self] note in
             let project = note.userInfo?["project"] as? UUID
             let artifact = note.userInfo?["artifact"] as? UUID
@@ -103,7 +151,7 @@ final class RemoteArtifactStore {
         self.link = nil
         self.machine = machine
         self.machineName = machineName
-        thumbCache.countLimit = 200
+        self.wasConnected = false
     }
 
     isolated deinit {
@@ -111,7 +159,9 @@ final class RemoteArtifactStore {
     }
 
     var canEditDesigns: Bool { editOverride != nil || (link?.isOn == true && link?.capabilities.changesDesigns == true) }
-    var isConnected: Bool { fetchOverride != nil || link?.isOn == true }
+    var isConnected: Bool { connectedOverride ?? (fetchOverride != nil || link?.isOn == true) }
+    /// Test helper: count of live store entries in the static per-machine cache.
+    static var cachedStoreCount: Int { stores.count }
 
     // MARK: Listing & Cards
 
@@ -142,7 +192,7 @@ final class RemoteArtifactStore {
                 chatKey: entry.chat,
                 madeBy: entry.by,
                 maker: entry.by.isEmpty ? "on \(machineName)" : "by \(entry.by)",
-                thumbnail: thumbs[entry.id]?.stamp ?? entry.picture
+                thumbnail: thumbCache.object(forKey: entry.id as NSUUID)?.stamp ?? entry.picture
             )
         })
     }
@@ -151,12 +201,9 @@ final class RemoteArtifactStore {
     func picture(for id: UUID, in project: UUID) -> NSImage? {
         let known = item(id, in: project)
         let wantedStamp = known?.picture ?? 0
-        if let cached = thumbs[id], wantedStamp == 0 || cached.stamp == wantedStamp {
+        let cached = thumbCache.object(forKey: id as NSUUID)
+        if let cached, wantedStamp == 0 || cached.stamp == wantedStamp {
             return cached.image
-        }
-        if let raw = metadata[id]?.picture, let image = NSImage(data: raw) {
-            thumbs[id] = CachedThumb(stamp: wantedStamp, data: raw, image: image)
-            return image
         }
         if isConnected, !inFlightThumbs.contains(id), !gone.contains(id), !missing.contains(id) {
             inFlightThumbs.insert(id)
@@ -165,25 +212,34 @@ final class RemoteArtifactStore {
                 guard let self else { return }
                 defer { self.inFlightThumbs.remove(id) }
                 let reply = await self.performFetch(RemoteArtifactAsk(id), in: project)
+                let hadPicture = reply.picture != nil
                 self.ingest(reply, for: id, in: project, postChange: false)
-                if let data = reply.picture, let image = NSImage(data: data) {
-                    let stamp = self.item(id, in: project)?.picture ?? wantedStamp
-                    self.thumbs[id] = CachedThumb(stamp: stamp, data: data, image: image)
-                    self.thumbCache.setObject(data as NSData, forKey: id as NSUUID)
+                if hadPicture, self.thumbCache.object(forKey: id as NSUUID) != nil {
                     NotificationCenter.default.post(name: Self.thumbnailsChanged, object: self, userInfo: ["artifact": id, "project": project])
                 }
             }
         }
-        return thumbs[id]?.image
+        return cached?.image
     }
 
-    func thumbnailData(for id: UUID) -> Data? { thumbs[id]?.data ?? metadata[id]?.picture }
+    func thumbnailData(for id: UUID) -> Data? { thumbCache.object(forKey: id as NSUUID)?.data }
 
     /// Caches a known thumbnail directly (used by tests and pre-warmed replies).
     func setThumbnail(_ data: Data, for id: UUID, stamp: Int = 1) {
         guard let image = NSImage(data: data) else { return }
-        thumbs[id] = CachedThumb(stamp: stamp, data: data, image: image)
-        thumbCache.setObject(data as NSData, forKey: id as NSUUID)
+        thumbCache.setObject(CachedThumb(stamp: stamp, data: data, image: image), forKey: id as NSUUID, cost: data.count)
+    }
+
+    private func evict(artifact id: UUID, clearPlace: Bool = true) {
+        thumbCache.removeObject(forKey: id as NSUUID)
+        metadata[id] = nil
+        if let keys = fileCacheKeys.removeValue(forKey: id) {
+            for key in keys { fileCache.removeObject(forKey: key) }
+        }
+        if clearPlace {
+            places[id] = nil
+            pendingInfo.remove(id)
+        }
     }
 
     // MARK: Display models for ArtifactViewerView
@@ -212,7 +268,7 @@ final class RemoteArtifactStore {
             at: listItem?.changed ?? info?.versions?.first?.made ?? Date()
         )
         model.latestVersion = latest
-        model.thumbnail = thumbs[id]?.data ?? info?.picture
+        model.thumbnail = thumbCache.object(forKey: id as NSUUID)?.data
         model.updatedAt = listItem?.changed ?? info?.versions?.first?.made ?? model.updatedAt
         return model
     }
@@ -279,12 +335,47 @@ final class RemoteArtifactStore {
     func fetchInfo(_ id: UUID, in place: UUID, force: Bool = false) async -> RemoteArtifact? {
         places[id] = place
         if !force, let cached = metadata[id], !inFlightInfo.contains(id) { return cached }
-        guard isConnected else { return metadata[id] }
+        guard isConnected else {
+            pendingInfo.insert(id)
+            if metadata[id] == nil {
+                lastProblem[id] = "\(machineName) isn\u{2019}t connected."
+                NotificationCenter.default.post(name: Self.changed, object: self, userInfo: ["artifact": id, "project": place])
+            }
+            return metadata[id]
+        }
         inFlightInfo.insert(id)
         defer { inFlightInfo.remove(id) }
         let reply = await performFetch(RemoteArtifactAsk(id), in: place)
         ingest(reply, for: id, in: place, postChange: true)
-        return reply.state == .here ? reply : nil
+        return reply.state == .here ? metadata[id] : nil
+    }
+
+    /// Explicit retry requested by the user (clears transient unavailable/missing flags and re-fetches).
+    @discardableResult
+    func retry(_ id: UUID, in place: UUID) async -> RemoteArtifact? {
+        missing.remove(id)
+        lastProblem[id] = nil
+        pendingInfo.remove(id)
+        return await fetchInfo(id, in: place, force: true)
+    }
+
+    /// Called when the link's connection state changes; retries pending artifacts upon reconnection.
+    func handleConnectionChanged() {
+        let nowConnected = isConnected
+        let reconnected = nowConnected && !wasConnected
+        wasConnected = nowConnected
+        guard reconnected else { return }
+        let toRetry = Array(pendingInfo)
+        guard !toRetry.isEmpty else { return }
+        pendingInfo.removeAll()
+        for id in toRetry {
+            guard let place = places[id], !gone.contains(id) else { continue }
+            lastProblem[id] = nil
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                _ = await self.fetchInfo(id, in: place, force: true)
+            }
+        }
     }
 
     private func ingest(_ reply: RemoteArtifact, for id: UUID, in place: UUID, postChange: Bool) {
@@ -292,19 +383,30 @@ final class RemoteArtifactStore {
         case .here:
             gone.remove(id)
             missing.remove(id)
+            pendingInfo.remove(id)
             lastProblem[id] = nil
-            metadata[id] = reply
             if let data = reply.picture, let image = NSImage(data: data) {
                 let stamp = item(id, in: place)?.picture ?? 0
-                thumbs[id] = CachedThumb(stamp: stamp, data: data, image: image)
+                thumbCache.setObject(CachedThumb(stamp: stamp, data: data, image: image), forKey: id as NSUUID, cost: data.count)
             }
+            var stripped = reply
+            stripped.picture = nil
+            metadata[id] = stripped
         case .gone:
             gone.insert(id)
-            metadata[id] = nil
+            missing.remove(id)
+            lastProblem[id] = nil
+            evict(artifact: id)
         case .missing:
             missing.insert(id)
+            pendingInfo.remove(id)
+            lastProblem[id] = "This artifact isn\u{2019}t available on \(machineName)."
+            evict(artifact: id, clearPlace: false)
         case .later:
-            lastProblem[id] = "\(machineName) couldn\u{2019}t send this artifact right now."
+            pendingInfo.insert(id)
+            lastProblem[id] = isConnected
+                ? "\(machineName) couldn\u{2019}t send this artifact right now."
+                : "\(machineName) isn\u{2019}t connected."
         }
         if postChange {
             NotificationCenter.default.post(name: Self.changed, object: self, userInfo: ["artifact": id, "project": place])
@@ -334,6 +436,7 @@ final class RemoteArtifactStore {
                 let stored = CachedFile(buffer, mime, currentStamp)
                 let finalKey = "\(id)|\(version)|\(currentStamp ?? knownStamp ?? "")|\(file)" as NSString
                 fileCache.setObject(stored, forKey: finalKey, cost: buffer.count)
+                fileCacheKeys[id, default: []].insert(finalKey)
                 return (buffer, mime, currentStamp)
             }
             guard !part.data.isEmpty else { return nil }
@@ -378,8 +481,9 @@ final class RemoteArtifactStore {
         let problem = await performEdit(.delete, artifact: id, in: place)
         if problem == nil {
             gone.insert(id)
-            metadata[id] = nil
-            thumbs[id] = nil
+            missing.remove(id)
+            lastProblem[id] = nil
+            evict(artifact: id)
             NotificationCenter.default.post(name: Self.changed, object: self, userInfo: ["artifact": id, "project": place])
         }
         return problem
@@ -426,6 +530,12 @@ final class RemoteArtifactStore {
     // MARK: Notifications
 
     private func handleProjectChanged(_ project: UUID) {
+        let liveIDs = Set(items(for: project).map(\.id))
+        let stale = places.compactMap { id, place -> UUID? in
+            guard place == project, !liveIDs.contains(id), !inFlightInfo.contains(id), !inFlightThumbs.contains(id) else { return nil }
+            return id
+        }
+        for id in stale { evict(artifact: id) }
         NotificationCenter.default.post(name: Self.changed, object: self, userInfo: ["project": project])
     }
 

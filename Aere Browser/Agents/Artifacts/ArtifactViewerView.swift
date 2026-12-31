@@ -124,7 +124,9 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
     let playButton = ScribbleIconButton(glyph: .play, identifier: "aere.artifact.play", label: "Play")
     let closeButton = ScribbleIconButton(glyph: .close, identifier: "aere.artifact.close", label: "Close the artifact")
     let messageLabel = ScribbleLabels.title("", size: 17)
+    let messageRetryButton: ScribbleNSButton
     let messageCloseButton: ScribbleNSButton
+    private var messageOffersRetry = false
     /// The address under the pointer.
     private let linkLabel = ScribbleLabels.body("", size: 11)
     private(set) weak var toast: ArtifactUpdatedToast?
@@ -134,6 +136,7 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
 
     init(place: Place) {
         self.place = place
+        messageRetryButton = .make("Try again", identifier: "aere.artifact.message.retry", target: nil, action: nil)
         messageCloseButton = .make("Close", identifier: "aere.artifact.message.close", target: nil, action: nil)
         super.init(frame: .zero)
         ScribbleLabels.identify(self, "aere.artifact.viewer", label: "Artifact")
@@ -184,6 +187,8 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
             button.target = self
             button.action = action
         }
+        messageRetryButton.target = self
+        messageRetryButton.action = #selector(retryRemotePressed)
         messageCloseButton.target = self
         messageCloseButton.action = #selector(closePressed)
         modeToggle.onSelect = { [weak self] mode in
@@ -197,7 +202,7 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
         surface.onErrors = { [weak self] list in self?.errors = list }
         wireCanvas()
         [surface, titleLabel, renameField, versionButton, captionLabel, widthButton, backButton, openInTabButton, shareButton, modeToggle, pageTabsView, playButton,
-         moreButton, closeButton, messageLabel, messageCloseButton, linkLabel].forEach(addSubview)
+         moreButton, closeButton, messageLabel, messageRetryButton, messageCloseButton, linkLabel].forEach(addSubview)
         comments = ArtifactCommentsController(viewer: self)
         refreshBar()
     }
@@ -291,6 +296,17 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
         settle(message: text)
     }
 
+    @objc func retryRemotePressed() {
+        guard let remote, let remotePlace, let artifactID else { return }
+        settle(message: "Loading from \(remote.machineName)\u{2026}", offersRetry: false)
+        Task { @MainActor [weak self, weak remote] in
+            guard let self, let remote else { return }
+            _ = await remote.retry(artifactID, in: remotePlace)
+            guard self.artifactID == artifactID, self.remote === remote else { return }
+            self.refresh()
+        }
+    }
+
     /// A version the person picked in the menu (the latest: following it again).
     func pick(_ number: Int) {
         guard let artifact, allVersions.contains(where: { $0.version == number }) else { return }
@@ -354,13 +370,14 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
         surface.show(artifactID, version: number, keepingScroll: keepingScroll, playing: playing)
     }
 
-    private func settle(message text: String?) {
+    private func settle(message text: String?, offersRetry: Bool = false) {
         if version != nil {
             leaveDesign()
             surface.close()
         }
         version = nil
         message = text
+        messageOffersRetry = offersRetry
         errors = []
         toast?.removeFromSuperview()
         endRename(commit: false)
@@ -401,14 +418,23 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
     private func refresh() {
         guard let artifactID else { return }
         if let remote {
-            if remote.isGone(artifactID) { return settle(message: "This artifact was deleted on \(remote.machineName)") }
+            if remote.isGone(artifactID) { return settle(message: "This artifact was deleted on \(remote.machineName)", offersRetry: false) }
+            if remote.isMissing(artifactID) {
+                return settle(message: remote.lastProblem[artifactID] ?? "This artifact isn\u{2019}t available on \(remote.machineName).", offersRetry: true)
+            }
+            if !remote.isConnected, remote.remoteInfo(artifactID) == nil {
+                return settle(message: remote.lastProblem[artifactID] ?? "\(remote.machineName) isn\u{2019}t connected.", offersRetry: true)
+            }
             guard let artifact = remote.artifactModel(artifactID) else {
-                return settle(message: remote.lastProblem[artifactID] ?? "Loading from \(remote.machineName)\u{2026}")
+                if let problem = remote.lastProblem[artifactID] { return settle(message: problem, offersRetry: true) }
+                return settle(message: "Loading from \(remote.machineName)\u{2026}", offersRetry: false)
             }
             guard remote.remoteInfo(artifactID) != nil else {
-                return settle(message: remote.lastProblem[artifactID] ?? "Loading from \(remote.machineName)\u{2026}")
+                if let problem = remote.lastProblem[artifactID] { return settle(message: problem, offersRetry: true) }
+                return settle(message: "Loading from \(remote.machineName)\u{2026}", offersRetry: false)
             }
             message = nil
+            messageOffersRetry = false
             if let version, !followsLatest, remote.versionModel(version, of: artifactID) == nil { followsLatest = true }
             if version == nil {
                 followsLatest = true
@@ -741,10 +767,19 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
         comments.overlay.isHidden = !showsArtifact
         let hasMessage = message != nil
         messageLabel.isHidden = !hasMessage
+        messageRetryButton.isHidden = !(hasMessage && messageOffersRetry)
         messageCloseButton.isHidden = !hasMessage
         let middle = bar + (bounds.height - bar) / 2
         messageLabel.frame = NSRect(x: 20, y: middle - 44, width: max(0, bounds.width - 40), height: 26)
-        messageCloseButton.frame = NSRect(x: (bounds.midX - 40).rounded(), y: middle, width: 80, height: 28 + AereTheme.shadowOffset)
+        if hasMessage && messageOffersRetry {
+            let retryWidth: CGFloat = 96, closeWidth: CGFloat = 80, gap: CGFloat = 10
+            let total = retryWidth + gap + closeWidth
+            let startX = (bounds.midX - total / 2).rounded()
+            messageRetryButton.frame = NSRect(x: startX, y: middle, width: retryWidth, height: 28 + AereTheme.shadowOffset)
+            messageCloseButton.frame = NSRect(x: startX + retryWidth + gap, y: middle, width: closeWidth, height: 28 + AereTheme.shadowOffset)
+        } else {
+            messageCloseButton.frame = NSRect(x: (bounds.midX - 40).rounded(), y: middle, width: 80, height: 28 + AereTheme.shadowOffset)
+        }
         if !linkLabel.isHidden {
             let size = linkLabel.fittingSize
             linkLabel.frame = NSRect(x: surface.frame.minX, y: surface.frame.maxY - size.height, width: min(size.width, bounds.width * 0.8), height: size.height)

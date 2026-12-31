@@ -214,6 +214,7 @@ const Page = (() => {
       this.view = null;
       this.source = '';
       this.dials = [];
+      this.file = '';
       this.isInteractive = false;
     }
 
@@ -223,22 +224,50 @@ const Page = (() => {
     }
     get body() { return this.doc?.body ?? null; }
 
-    /// Wraps untrusted board HTML for an opaque-origin `sandbox="allow-scripts"` iframe (NO `allow-same-origin`).
-    static wrapInteractive(html, dials) {
-      const { css, attributes } = Design.dialled(dials ?? []);
-      const attrs = Object.entries(attributes).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([k, v]) => ` ${k}="${v}"`).join('');
-      const dialHTML = (attrs ? `<html${attrs}>` : '') + `<style ${own}>noscript{display:none!important}${css}</style>`;
-      const csp = "default-src 'none'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://unpkg.com https://cdnjs.cloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.jsdelivr.net; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'";
-      const guard = `<meta http-equiv="Content-Security-Policy" content="${csp}"><script>for(const n of['RTCPeerConnection','webkitRTCPeerConnection','WebTransport']){try{delete window[n]}catch{}}</script>${dialHTML}`;
+    /// Computes this artifact version's origin and the board's own file URL so nested relative assets
+    /// (`screens/app.css`, `../shared.js`, `#anchor`) resolve against the board's directory instead of `/`.
+    static baseURL(file) {
+      let origin = '';
+      try {
+        if (typeof location !== 'undefined' && location.protocol === 'aere-artifact:' && location.host) {
+          origin = `${location.protocol}//${location.host}`;
+        }
+      } catch {}
+      const clean = typeof file === 'string' && Design.isFile(file) ? file : '';
+      if (!origin || !clean) return { origin, href: '' };
+      const encoded = clean.split('/').map(encodeURIComponent).join('/');
+      return { origin, href: `${origin}/${encoded}` };
+    }
+
+    static insertHead(html, guard) {
       const trimmed = html.replace(/^\uFEFF/, '');
       const doctype = /^\s*(?:<!--[\s\S]*?-->\s*)*<!doctype[^>]*>/i.exec(trimmed);
       if (doctype) return trimmed.slice(0, doctype[0].length) + guard + trimmed.slice(doctype[0].length);
       return guard + trimmed;
     }
 
+    /// Strict local-only CSP for isolated opaque-origin `srcdoc` boards (no external CDN/network requests).
+    static interactiveCSP(origin) {
+      const srcOrigin = origin || "'self'";
+      const baseRule = origin ? `base-uri ${origin}` : "base-uri 'none'";
+      return `default-src 'none'; script-src ${srcOrigin} 'unsafe-inline'; style-src ${srcOrigin} 'unsafe-inline'; font-src ${srcOrigin} data:; img-src ${srcOrigin} data: blob:; media-src ${srcOrigin} data: blob:; connect-src 'none'; frame-src 'none'; form-action 'none'; ${baseRule}`;
+    }
+
+    /// Wraps untrusted board HTML for an opaque-origin `sandbox="allow-scripts"` iframe (NO `allow-same-origin`).
+    static wrapInteractive(html, dials, file = '') {
+      const { origin, href } = Page.baseURL(file);
+      const { css, attributes } = Design.dialled(dials ?? []);
+      const attrs = Object.entries(attributes).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([k, v]) => ` ${k}="${v}"`).join('');
+      const dialHTML = (attrs ? `<html${attrs}>` : '') + `<style ${own}>noscript{display:none!important}${css}</style>`;
+      const baseTag = href ? `<base href="${href}">` : '';
+      const csp = Page.interactiveCSP(origin);
+      const guard = `<meta http-equiv="Content-Security-Policy" content="${csp}">${baseTag}<script>for(const n of['RTCPeerConnection','webkitRTCPeerConnection','WebTransport']){try{delete window[n]}catch{}}</script>${dialHTML}`;
+      return Page.insertHead(html, guard);
+    }
+
     /// Draws `html` in `place`. The page before stays on top until this one stands, so nothing blinks.
     /// `interactive`: runs live JS in an opaque-origin `sandbox="allow-scripts"` iframe (strictly NO `allow-same-origin`).
-    show(html, place, { width, height, ready, interactive = false }) {
+    show(html, place, { width, height, ready, interactive = false, file = '' }) {
       const before = this.view, view = document.createElement('iframe');
       view.setAttribute('sandbox', interactive ? 'allow-scripts' : 'allow-same-origin');
       view.setAttribute('tabindex', interactive ? '0' : '-1');
@@ -249,6 +278,7 @@ const Page = (() => {
       place.prepend(view);
       this.view = view;
       this.source = html;
+      this.file = file;
       this.isInteractive = interactive;
       let isDone = false;
       const done = () => {
@@ -258,14 +288,16 @@ const Page = (() => {
         if (this.view === view) ready?.();
       };
       if (interactive) {
-        view.addEventListener('load', () => soon(done), { once: true });
+        view.addEventListener('load', () => { view.dataset.aereLoaded = '1'; soon(done); }, { once: true });
         setTimeout(done, 800);
-        view.srcdoc = Page.wrapInteractive(html, this.dials);
+        view.srcdoc = Page.wrapInteractive(html, this.dials, file);
         return;
       }
+      const { href } = Page.baseURL(file);
+      const editHTML = href ? Page.insertHead(html, `<base href="${href}" ${own}>`) : html;
       const doc = view.contentDocument;
       doc.open();
-      doc.write(html);
+      doc.write(editHTML);
       doc.close();
       this.dial(this.dials);
       const waits = [...docAll(doc, 'link[rel~="stylesheet"], img')].filter((item) => item.localName === 'link' ? !item.sheet : !item.complete);

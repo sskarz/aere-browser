@@ -228,4 +228,105 @@ final class RemoteArtifactStoreUnitTests: AereUnitTestCase {
         XCTAssertEqual(parsed.frames(on: "Mac").map(\.file), ["mac.html"])
         XCTAssertEqual(parsed.frames(on: "iPhone").map(\.file), ["phone.html"])
     }
+
+    func testDisconnectedMissingAndReconnectRetryViewerStates() async throws {
+        let store = RemoteArtifactStore(machine: machine, machineName: "Mac mini")
+        store.connectedOverride = false
+        var fetchCalls = 0
+        var shouldReturnMissing = false
+        store.fetchOverride = { [artifactID] ask, _ in
+            fetchCalls += 1
+            if shouldReturnMissing { return RemoteArtifact(.missing) }
+            guard ask.artifact == artifactID, ask.part == nil else { return RemoteArtifact(.missing) }
+            var reply = RemoteArtifact(.here)
+            reply.title = "Recovered board"
+            reply.kind = "page"
+            reply.version = 1
+            reply.file = "index.html"
+            reply.view = ArtifactRules.viewFile
+            reply.stamp = "r1"
+            return reply
+        }
+
+        // Non-prewarmed viewer while disconnected shows explicit disconnected state + retry button (never "Loading…").
+        let viewer = ArtifactViewerView(place: .besideChat)
+        viewer.frame = NSRect(x: 0, y: 0, width: 700, height: 600)
+        viewer.showRemote(artifactID, in: project, store: store)
+        try? await Task.sleep(for: .milliseconds(50))
+        viewer.layoutSubtreeIfNeeded()
+        XCTAssertEqual(viewer.message, "Mac mini isn’t connected.")
+        XCTAssertFalse(viewer.messageRetryButton.isHidden)
+        XCTAssertEqual(fetchCalls, 0)
+
+        // Reconnecting automatically retries the pending artifact and clears the error.
+        let recovered = expectation(forNotification: RemoteArtifactStore.changed, object: store) { note in
+            store.remoteInfo(self.artifactID) != nil
+        }
+        store.connectedOverride = true
+        store.handleConnectionChanged()
+        await fulfillment(of: [recovered], timeout: 3)
+        viewer.layoutSubtreeIfNeeded()
+        XCTAssertNil(viewer.message)
+        XCTAssertEqual(viewer.artifact?.title, "Recovered board")
+        XCTAssertTrue(viewer.messageRetryButton.isHidden)
+
+        // Missing response sets explicit unavailable state with retry button.
+        shouldReturnMissing = true
+        _ = await store.fetchInfo(artifactID, in: project, force: true)
+        viewer.layoutSubtreeIfNeeded()
+        XCTAssertTrue(store.isMissing(artifactID))
+        XCTAssertEqual(viewer.message, "This artifact isn’t available on Mac mini.")
+        XCTAssertFalse(viewer.messageRetryButton.isHidden)
+
+        // User retry after host restores artifact succeeds.
+        shouldReturnMissing = false
+        _ = await store.retry(artifactID, in: project)
+        viewer.layoutSubtreeIfNeeded()
+        XCTAssertFalse(store.isMissing(artifactID))
+        XCTAssertNil(viewer.message)
+        viewer.close()
+    }
+
+    func testThumbnailCacheStripsMetadataAndEvictsOnHostGone() async throws {
+        let store = RemoteArtifactStore(machine: machine, machineName: "Mac mini")
+        let png = makePNG()
+        let fileData = Data("<p>cached</p>".utf8)
+        var fileFetches = 0
+        var isDeletedOnHost = false
+        store.fetchOverride = { [artifactID] ask, _ in
+            if isDeletedOnHost { return RemoteArtifact(.gone) }
+            if ask.part != nil {
+                fileFetches += 1
+                var reply = RemoteArtifact(.here)
+                reply.stamp = "s1"
+                reply.part = RemoteArtifact.Part(from: 0, total: fileData.count, type: "text/html", data: fileData)
+                return reply
+            }
+            var reply = RemoteArtifact(.here)
+            reply.title = "With thumb"
+            reply.kind = "page"
+            reply.version = 1
+            reply.file = "index.html"
+            reply.view = ArtifactRules.viewFile
+            reply.stamp = "s1"
+            reply.picture = png
+            return reply
+        }
+
+        _ = await store.fetchInfo(artifactID, in: project)
+        XCTAssertNil(store.metadata[artifactID]?.picture, "raw picture bytes must be stripped from persistent metadata")
+        XCTAssertEqual(store.thumbnailData(for: artifactID), png)
+        _ = await store.fetchFile(artifactID, version: 1, file: "index.html", stamp: "s1", in: project)
+        XCTAssertEqual(fileFetches, 1)
+
+        // Host-initiated deletion evicts thumbnail, metadata, and cached files.
+        isDeletedOnHost = true
+        _ = await store.fetchInfo(artifactID, in: project, force: true)
+        XCTAssertTrue(store.isGone(artifactID))
+        XCTAssertNil(store.thumbnailData(for: artifactID))
+        XCTAssertNil(store.metadata[artifactID])
+        isDeletedOnHost = false
+        _ = await store.fetchFile(artifactID, version: 1, file: "index.html", stamp: "s1", in: project)
+        XCTAssertEqual(fileFetches, 2, "cached file entries must be evicted on host-initiated deletion")
+    }
 }

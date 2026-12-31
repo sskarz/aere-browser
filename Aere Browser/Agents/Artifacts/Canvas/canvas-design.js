@@ -86,8 +86,11 @@ const Design = (() => {
       if (!isFile(item.file) || files.has(item.file)) continue;
       files.add(item.file);
       const plain = item.file.split('/').pop().replace(/\.html?$/i, '');
-      const framePage = line(item.page, most.name) || null;
-      if (framePage && !design.pages.includes(framePage) && design.pages.length < most.pages) design.pages.push(framePage);
+      let framePage = line(item.page, most.name) || null;
+      if (framePage && !design.pages.includes(framePage)) {
+        if (design.pages.length < most.pages) design.pages.push(framePage);
+        else framePage = design.pages[0] || null;
+      }
       const frame = {
         id: free(isID(item.id) ? item.id : (plain.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^[^a-z]+|-+$/g, '').slice(0, 30) || 'frame'), taken),
         name: line(item.name, most.name) || plain,
@@ -103,6 +106,12 @@ const Design = (() => {
       design.frames.push(frame);
     }
     if (design.isSlides) { design.pages = []; lineUp(design); }
+    else if (design.pages.length >= 2) {
+      const fallback = design.pages[0];
+      for (const frame of design.frames) {
+        if (!frame.page || !design.pages.includes(frame.page)) frame.page = fallback;
+      }
+    }
     for (const item of design.isSlides ? [] : list(raw.notes, most.notes)) {
       design.notes.push({
         id: free(isID(item.id) ? item.id : 'note', taken),

@@ -114,34 +114,42 @@ extension AgentPaneE2ETests {
 
         let designJSON = """
         {"pages":["Mac","iPhone","Rust"],"frames":[
-          {"id":"mac","name":"Mac Viewer","file":"mac.html","width":920,"height":560,"x":0,"y":0,"page":"Mac"},
-          {"id":"iphone","name":"iPhone Canvas","file":"iphone.html","width":390,"height":760,"x":0,"y":0,"page":"iPhone"},
-          {"id":"rust","name":"Rust App","file":"rust.html","width":920,"height":560,"x":0,"y":0,"page":"Rust"}
+          {"id":"mac","name":"Mac Viewer","file":"screens/mac.html","width":920,"height":560,"x":0,"y":0,"page":"Mac"},
+          {"id":"iphone","name":"iPhone Canvas","file":"screens/iphone.html","width":390,"height":760,"x":0,"y":0,"page":"iPhone"},
+          {"id":"rust","name":"Rust App","file":"screens/rust.html","width":920,"height":560,"x":0,"y":0,"page":"Rust"}
         ]}
         """
-        func board(_ title: String, _ accent: String) -> Data {
+        func board(_ title: String, _ cssFile: String, _ jsFile: String) -> Data {
             Data("""
-            <!doctype html><html><head><meta charset="utf-8"><style>
-            :root{--accent:\(accent)}
-            body{margin:0;padding:32px;font:16px/1.4 -apple-system,sans-serif;background:#faf8f4;color:#171717}
-            .pill{display:inline-block;padding:8px 14px;border-radius:999px;border:1.5px solid #171717;background:var(--accent);color:#fff;font-weight:600;cursor:pointer}
-            .state{margin-top:18px;padding:18px;border-radius:12px;border:1.5px solid #171717;background:#fff}
-            </style></head><body>
+            <!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="\(cssFile)"></head><body>
             <h1>\(title)</h1>
-            <button class="pill" id="btn" onclick="this.textContent='Live JS clicked ✓'">Try live control</button>
-            <div class="state">Interactive board · opaque sandbox</div>
+            <button class="pill" id="btn">Try live control</button>
+            <div class="state" id="status">Waiting for local script…</div>
+            <script src="\(jsFile)"></script>
             </body></html>
             """.utf8)
         }
+        func style(_ accent: String) -> Data {
+            Data(":root{--accent:\(accent)}body{margin:0;padding:32px;font:16px/1.4 -apple-system,sans-serif;background:#faf8f4;color:#171717}.pill{display:inline-block;padding:8px 14px;border-radius:999px;border:1.5px solid #171717;background:var(--accent);color:#fff;font-weight:600;cursor:pointer}.state{margin-top:18px;padding:18px;border-radius:12px;border:1.5px solid #171717;background:#fff}".utf8)
+        }
+        func script(_ label: String) -> Data {
+            Data("document.getElementById('status').textContent='\(label) · nested asset loaded';document.getElementById('btn').onclick=function(){this.textContent='Live JS clicked ✓';};".utf8)
+        }
         let files: [String: Data] = [
             "design.json": Data(designJSON.utf8),
-            "mac.html": board("Mac Viewer", "#2563eb"),
-            "iphone.html": board("iPhone Canvas", "#16a34a"),
-            "rust.html": board("Rust App", "#ea580c"),
+            "screens/mac.html": board("Mac Viewer", "mac.css", "mac.js"),
+            "screens/mac.css": style("#2563eb"),
+            "screens/mac.js": script("Mac"),
+            "screens/iphone.html": board("iPhone Canvas", "iphone.css", "iphone.js"),
+            "screens/iphone.css": style("#16a34a"),
+            "screens/iphone.js": script("iPhone"),
+            "screens/rust.html": board("Rust App", "rust.css", "rust.js"),
+            "screens/rust.css": style("#ea580c"),
+            "screens/rust.js": script("Rust"),
         ]
         let maker = ArtifactMaker(profileID: space.profileID, projectID: project.id, chatKey: UUID(), label: "t1", agent: "codex")
         let artifact = try await AereArtifacts.create(title: "Unified Canvas", kind: .design, summary: "",
-                                                      payload: ArtifactPayload(files: files, entry: "mac.html"), by: maker)
+                                                      payload: ArtifactPayload(files: files, entry: "screens/mac.html"), by: maker)
         controller.openArtifact(artifact.id)
         window.layoutIfNeeded()
         let viewer = try XCTUnwrap(controller.artifactViewer)
@@ -155,29 +163,43 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(viewer.modeToggle.frame.width, 204, accuracy: 0.5)
 
         var macReady = false
+        var macSrcdoc = ""
         for _ in 0..<80 {
-            let mode = try? await viewer.surface.webView?.evaluateJavaScript("document.querySelector('.cv')?.dataset.mode") as? String
-            let sandbox = try? await viewer.surface.webView?.evaluateJavaScript("document.querySelector('.fr[data-frame=\"mac\"] iframe')?.getAttribute('sandbox')") as? String
-            let macHidden = try? await viewer.surface.webView?.evaluateJavaScript("document.querySelector('.fr[data-frame=\"mac\"]')?.classList.contains('away') ?? false") as? Bool
-            if mode == "interact" && sandbox == "allow-scripts" && macHidden == false { macReady = true; break }
+            let info = try? await viewer.surface.webView?.evaluateJavaScript("(() => { const f = document.querySelector('.fr[data-frame=\"mac\"] iframe'), p = document.querySelector('.fr[data-frame=\"mac\"]'); return { mode: document.querySelector('.cv')?.dataset.mode || '', sandbox: f?.getAttribute('sandbox') || '', loaded: f?.dataset.aereLoaded || '', away: !!p?.classList.contains('away'), srcdoc: f?.srcdoc || '' }; })()") as? [String: Any]
+            if (info?["mode"] as? String) == "interact"
+                && (info?["sandbox"] as? String) == "allow-scripts"
+                && (info?["loaded"] as? String) == "1"
+                && (info?["away"] as? Bool) == false {
+                macSrcdoc = info?["srcdoc"] as? String ?? ""
+                macReady = true
+                break
+            }
             try? await Task.sleep(for: .milliseconds(100))
         }
-        XCTAssertTrue(macReady)
+        XCTAssertTrue(macReady, "Mac nested frame must commit and fire load in Interact mode")
+        XCTAssertTrue(macSrcdoc.contains("/screens/mac.html"), "nested board must keep its own base URL")
+        XCTAssertFalse(macSrcdoc.contains("cdn.jsdelivr.net"), "interactive CSP must block external CDNs")
+        XCTAssertTrue(macSrcdoc.contains("connect-src 'none'"), "interactive CSP must block fetch/XHR/WebSocket")
         await paneSnapshot(window, "artifact-design-pages-mac")
 
         viewer.selectDesignPage("iPhone")
         XCTAssertEqual(viewer.activeDesignPage, "iPhone")
         var phoneReady = false
+        var phoneSrcdoc = ""
         for _ in 0..<80 {
-            let info = try? await viewer.surface.webView?.evaluateJavaScript("(() => { const m = document.querySelector('.fr[data-frame=\"mac\"]'), p = document.querySelector('.fr[data-frame=\"iphone\"]'), f = p?.querySelector('iframe'); return { macAway: !!m?.classList.contains('away'), phoneShown: !!p && !p.classList.contains('away'), sandbox: f?.getAttribute('sandbox') || '', srcdocLen: (f?.srcdoc || '').length, loaded: f?.dataset.aereLoaded || '', w: f?.style.width || '', h: f?.style.height || '' }; })()") as? [String: Any]
-            if (info?["macAway"] as? Bool) == true && (info?["phoneShown"] as? Bool) == true && (info?["sandbox"] as? String) == "allow-scripts" && (info?["srcdocLen"] as? Int ?? 0) > 50 {
+            let info = try? await viewer.surface.webView?.evaluateJavaScript("(() => { const m = document.querySelector('.fr[data-frame=\"mac\"]'), p = document.querySelector('.fr[data-frame=\"iphone\"]'), f = p?.querySelector('iframe'); return { macAway: !!m?.classList.contains('away'), phoneShown: !!p && !p.classList.contains('away'), sandbox: f?.getAttribute('sandbox') || '', loaded: f?.dataset.aereLoaded || '', srcdoc: f?.srcdoc || '' }; })()") as? [String: Any]
+            if (info?["macAway"] as? Bool) == true
+                && (info?["phoneShown"] as? Bool) == true
+                && (info?["sandbox"] as? String) == "allow-scripts"
+                && (info?["loaded"] as? String) == "1" {
+                phoneSrcdoc = info?["srcdoc"] as? String ?? ""
                 phoneReady = true
                 break
             }
             try? await Task.sleep(for: .milliseconds(100))
         }
-        XCTAssertTrue(phoneReady)
-        try? await Task.sleep(for: .milliseconds(1200))
+        XCTAssertTrue(phoneReady, "iPhone nested frame must commit and fire load without fixed sleep")
+        XCTAssertTrue(phoneSrcdoc.contains("/screens/iphone.html"), "iPhone nested board must keep its own base URL")
         await paneSnapshot(window, "artifact-design-pages-iphone")
     }
 }

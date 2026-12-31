@@ -255,4 +255,3 @@ final class RemoteArtifactSheet: NSWindowController, WKNavigationDelegate, WKUID
         return nil
     }
 }
-

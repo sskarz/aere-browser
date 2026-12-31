@@ -164,4 +164,40 @@ final class ArtifactDesignUnitTests: XCTestCase {
         XCTAssertNil(ArtifactDesign.width(of: page("width=20")))
         XCTAssertNil(ArtifactDesign.width(of: Data("<p>width=390</p>".utf8)))
     }
+
+    func testMixedAndOutOfRangePageAssignmentsFallbackToFirstTab() {
+        // Legacy frames without "page" alongside 2+ declared tabs fall back deterministically to pages[0].
+        let mixed = Data(#"""
+        {
+          "pages": ["Mac", "iPhone"],
+          "frames": [
+            {"id": "legacy", "name": "Legacy", "file": "legacy.html", "width": 1280, "x": 0, "y": 0},
+            {"id": "ios", "name": "Phone", "file": "ios.html", "width": 393, "x": 0, "y": 0, "page": "iPhone"}
+          ]
+        }
+        """#.utf8)
+        let parsedMixed = ArtifactDesign(reading: mixed)
+        XCTAssertEqual(parsedMixed.pages, ["Mac", "iPhone"])
+        XCTAssertEqual(parsedMixed.frames(on: "Mac").map(\.id), ["legacy"])
+        XCTAssertEqual(parsedMixed.frames(on: "iPhone").map(\.id), ["ios"])
+        XCTAssertEqual(parsedMixed.page(of: parsedMixed.frames[0]), "Mac")
+        XCTAssertEqual(ArtifactDesign(reading: parsedMixed.data).frames(on: "Mac").map(\.id), ["legacy"])
+
+        // Overflow frame labels beyond Most.pages (24) also fall back to pages[0] instead of vanishing.
+        let framesJSON = (0..<26).map { idx in
+            #"{"id":"f\#(idx)","name":"F\#(idx)","file":"f\#(idx).html","width":800,"x":0,"y":0,"page":"Tab \#(idx)"}"#
+        }.joined(separator: ",")
+        let overflow = ArtifactDesign(reading: Data(#"{"pages":[],"frames":[\#(framesJSON)]}"#.utf8))
+        XCTAssertEqual(overflow.pages.count, ArtifactDesign.Most.pages)
+        let allDisplayed = Set(overflow.pages.flatMap { overflow.frames(on: $0).map(\.id) })
+        XCTAssertEqual(allDisplayed.count, 26, "no frame should be silently hidden across tabs")
+        XCTAssertTrue(overflow.frames(on: "Tab 0").contains { $0.id == "f24" })
+        XCTAssertTrue(overflow.frames(on: "Tab 0").contains { $0.id == "f25" })
+
+        // Single-page design stays non-tabbed.
+        let single = ArtifactDesign(reading: Data(#"{"pages":["Only"],"frames":[{"id":"a","name":"A","file":"a.html","width":1280,"x":0,"y":0}]}"#.utf8))
+        XCTAssertFalse(single.showsPageTabs)
+        XCTAssertNil(single.page(of: single.frames[0]))
+        XCTAssertEqual(single.frames(on: nil).map(\.id), ["a"])
+    }
 }

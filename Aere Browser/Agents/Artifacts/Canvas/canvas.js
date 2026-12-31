@@ -44,7 +44,10 @@ const canvas = (() => {
     past: [], next: [], step: null, inset: 0, below: 0, isFitted: true,
   };
   root.dataset.mode = it.mode;
-  it.visibleFrames = () => it.design.isSlides ? [it.slideAt()].filter(Boolean) : (it.design.pages?.length >= 2 && it.page ? it.design.frames.filter((frame) => frame.page === it.page) : it.design.frames);
+  const pageOf = (frame) => (!it.design.isSlides && it.design.pages?.length >= 2)
+    ? (frame.page && it.design.pages.includes(frame.page) ? frame.page : it.design.pages[0])
+    : null;
+  it.visibleFrames = () => it.design.isSlides ? [it.slideAt()].filter(Boolean) : (it.design.pages?.length >= 2 && it.page ? it.design.frames.filter((frame) => pageOf(frame) === it.page) : it.design.frames);
   const listeners = [];
   it.changed = (listener) => listeners.push(listener);
   let isDue = false;
@@ -150,7 +153,7 @@ const canvas = (() => {
   const drawFrame = (frame, keeps) => {
     let part = it.pages.get(frame.id);
     // (A slide or a frame on another page tab nobody has looked at yet stays hidden.)
-    const isAway = (it.design.isSlides && frame.id !== it.slide) || (!it.design.isSlides && it.design.pages?.length >= 2 && it.page && frame.page !== it.page);
+    const isAway = (it.design.isSlides && frame.id !== it.slide) || (!it.design.isSlides && it.design.pages?.length >= 2 && it.page && pageOf(frame) !== it.page);
     if (part) part.el.classList.toggle('away', isAway);
     if (isAway && !part) return;
     if (!part) {
@@ -175,7 +178,7 @@ const canvas = (() => {
     if (typeof text !== 'string') { page.view?.remove(); page.view = null; page.source = ''; part.shown = null; part.isBlank = false; }
     else if (needsReload && !(keeps && page.view && page.isInteractive === wantInteractive)) {
       page.dials = it.design.dials;
-      page.show(text, part.art, { width: frame.width, height, interactive: wantInteractive && it.mode !== 'comment', ready: () => {
+      page.show(text, part.art, { width: frame.width, height, file: frame.file, interactive: wantInteractive && it.mode !== 'comment', ready: () => {
         const at = it.frame(frame.id);
         if (!at) return;
         part.isBlank = page.isBlank;

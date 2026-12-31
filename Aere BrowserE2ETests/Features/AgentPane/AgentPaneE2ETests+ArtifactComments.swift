@@ -129,16 +129,26 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(viewer.canvasMode, .interact, "boards open interactive by default")
         let tabs = rig.controller.workspace.visibleTabItems(in: rig.controller.currentSpace).count
 
-        // Default Interact mode uses an opaque-origin sandbox (allow-scripts ONLY, no allow-same-origin).
+        // Default Interact mode commits an opaque-origin sandbox (allow-scripts ONLY, no allow-same-origin) with strict local-only CSP.
         var interactReady = false
+        var interactSrcdoc = ""
         for _ in 0..<80 {
-            if (try? await self.page("document.querySelector('iframe')?.getAttribute('sandbox')", rig) as? String) == "allow-scripts" {
-                interactReady = true; break
+            let info = try? await self.page("(() => { const f = document.querySelector('iframe'); return { sandbox: f?.getAttribute('sandbox') || '', loaded: f?.dataset.aereLoaded || '', srcdoc: f?.srcdoc || '' }; })()", rig) as? [String: Any]
+            if (info?["sandbox"] as? String) == "allow-scripts" && (info?["loaded"] as? String) == "1" {
+                interactSrcdoc = info?["srcdoc"] as? String ?? ""
+                interactReady = true
+                break
             }
             try? await Task.sleep(for: .milliseconds(100))
         }
         let diag = interactReady ? "" : ((try? await self.page("JSON.stringify({ url: location.href, ready: !!window.aereCanvas, mode: document.querySelector('.cv')?.dataset.mode, frames: document.querySelectorAll('iframe').length, sandboxes: [...document.querySelectorAll('iframe')].map(f => f.getAttribute('sandbox')), state: (document.getElementById('aere-state')?.textContent || '').slice(0, 120) })", rig) as? String) ?? "eval-failed")
-        XCTAssertTrue(interactReady, "Interact mode must run untrusted HTML in an opaque-origin sandbox without allow-same-origin (canvasReady=\(viewer.surface.canvas?.isReady ?? false), errors=\(ArtifactMCPTools.pageErrors[rig.artifact.id] ?? []), diag=\(diag))")
+        XCTAssertTrue(interactReady, "Interact mode must commit untrusted HTML in an opaque-origin sandbox without allow-same-origin (canvasReady=\(viewer.surface.canvas?.isReady ?? false), errors=\(ArtifactMCPTools.pageErrors[rig.artifact.id] ?? []), diag=\(diag))")
+        XCTAssertTrue(interactSrcdoc.contains("connect-src 'none'"), "interactive CSP must block network requests")
+        for forbiddenHost in ["cdn.jsdelivr.net", "unpkg.com", "cdnjs.cloudflare.com", "fonts.googleapis.com", "fonts.gstatic.com"] {
+            XCTAssertFalse(interactSrcdoc.contains(forbiddenHost), "interactive CSP must not allow \(forbiddenHost)")
+        }
+        // Native bridge messages from child iframes are ignored; artifact remains at v1.
+        XCTAssertEqual(AereArtifacts.artifact(rig.artifact.id)?.latestVersion, 1)
 
         // Edit mode pauses scripts cleanly (allow-same-origin ONLY, no allow-scripts).
         viewer.setCanvasMode(.edit)
@@ -164,6 +174,10 @@ extension AgentPaneE2ETests {
             try? await Task.sleep(for: .milliseconds(100))
         }
         XCTAssertTrue(commentModeReady, "Comment mode must block pointer events to the iframe")
+        // Verify a click over the frame in Comment mode does not navigate or open tabs.
+        let surface = rig.viewer.surface
+        let centerInWindow = surface.convert(NSPoint(x: surface.bounds.midX, y: surface.bounds.midY), to: nil)
+        driver.clickInWindow(at: centerInWindow, in: rig.window)
         XCTAssertEqual(rig.controller.workspace.visibleTabItems(in: rig.controller.currentSpace).count, tabs)
         await paneSnapshot(rig.window, "artifact-comments")
 

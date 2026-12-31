@@ -89,10 +89,18 @@ nonisolated public struct ArtifactDesign: Equatable, Sendable {
     /// True when the design defines at least two page tabs.
     public var showsPageTabs: Bool { pages.count >= 2 }
 
+    /// Deterministic tab assignment for `frame` when the design has at least two page tabs.
+    /// Unassigned or out-of-range page labels fall back to `pages[0]` so no frame is ever hidden.
+    public func page(of frame: Frame) -> String? {
+        guard showsPageTabs else { return nil }
+        if let assigned = frame.page, pages.contains(assigned) { return assigned }
+        return pages.first
+    }
+
     /// Frames belonging to `page`, or all frames when the design has fewer than two page tabs or `page` is nil.
     public func frames(on page: String?) -> [Frame] {
         guard showsPageTabs, let page else { return frames }
-        return frames.filter { $0.page == page }
+        return frames.filter { self.page(of: $0) == page }
     }
 
     public init() {}
@@ -152,7 +160,15 @@ nonisolated public struct ArtifactDesign: Equatable, Sendable {
             frames.append(Frame(id: id, name: name.isEmpty ? plain : name, file: file, width: width, x: x, y: y, height: height, page: framePage, awaitsWidth: awaitsWidth,
                                 awaitsPlace: Self.number(item["x"], -Most.place, Most.place) == nil && frames.contains { $0.awaitsWidth }))
         }
-        if !isSlides { self.pages = parsedPages }
+        if !isSlides {
+            self.pages = parsedPages
+            if parsedPages.count >= 2, let fallback = parsedPages.first {
+                for index in frames.indices {
+                    if let assigned = frames[index].page, parsedPages.contains(assigned) { continue }
+                    frames[index].page = fallback
+                }
+            }
+        }
         if isSlides { lineUp() }
         for item in isSlides ? [] : Self.items(raw["notes"], Most.notes) {
             func at(_ key: String) -> Double { Self.whole(Self.number(item[key], -Most.place, Most.place) ?? 0) }

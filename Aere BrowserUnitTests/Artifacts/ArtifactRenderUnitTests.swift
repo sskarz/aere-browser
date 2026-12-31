@@ -223,4 +223,17 @@ final class ArtifactRenderUnitTests: AereUnitTestCase {
         XCTAssertEqual(legacyDesign.frames(on: nil).map(\.id), ["a", "b"])
         XCTAssertFalse(String(decoding: legacyDesign.data, as: UTF8.self).contains("\"pages\""))
     }
+
+    func testNestedLegacyPagePreservesEntryPathForRelativeAssetBase() {
+        let nestedHTML = Data(#"<link rel="stylesheet" href="app.css"><script src="app.js"></script><img src="logo.png">"#.utf8)
+        let files: [String: Data] = [
+            "screens/main.html": nestedHTML,
+            "screens/app.css": Data("body{color:red}".utf8),
+        ]
+        let wrapped = ArtifactDesign.files(forPage: files, entry: "screens/main.html")
+        let design = ArtifactDesign(reading: wrapped[ArtifactDesign.file])
+        XCTAssertEqual(design.frames.count, 1)
+        XCTAssertEqual(design.frames.first?.file, "screens/main.html")
+        XCTAssertEqual(ArtifactRender.viewURL(UUID(), version: 1, kind: .page, entry: "screens/main.html").path, "/\(ArtifactRender.viewFile)")
+    }
 }
