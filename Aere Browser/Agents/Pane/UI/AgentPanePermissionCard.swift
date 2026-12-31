@@ -174,7 +174,7 @@ class AgentPanePermissionCard: ScribbleDrawnView {
         // (Play-test) What doesn't fit ends in "…", so it shows that there is more (the scrollable Original inspector has all of it).
         [titleLabel, detailLabel].forEach { $0.cell?.truncatesLastVisibleLine = true }
         detailLabel.isHidden = detailLabel.stringValue.isEmpty
-        if planView == nil, let rich = AgentPanePermissionText.richDetail(for: request.toolCall, cwd: cwd, limits: limits, compactDetail: shown.detail) {
+        if planView == nil, let rich = AgentPanePermissionText.richDetail(for: request.toolCall, cwd: cwd, limits: limits) {
             isDisplayIncomplete = anySourceTooLarge || rich.isIncomplete || boundedTitle.wasTruncated || boundedDetail.wasTruncated
             detailIsProse = false
             let renderedText = NSMutableAttributedString(attributedString: rich.attributed)
@@ -1198,13 +1198,12 @@ enum AgentPanePermissionText {
     /// The JSON object in `text` (the whole text, or from its first "{" to its last "}"), nil when there is none.
     static func jsonObject(in text: String) -> [String: Any]? { AgentStepWords.jsonObject(in: text) }
 
-    /// Rich multi-line attributed detail for Aere MCP calls, MCP envelopes, nested/multiline/malformed/duplicate JSON,
-    /// and shell pipelines (including any sanitized or incomplete payload so nothing is silently hidden).
+    /// Rich multi-line scrollable detail for all non-empty formatted payloads (Aere MCP calls, MCP envelopes,
+    /// JSON, shell commands, and plain/path arguments), so narrow or short cards never clip arguments without scrollability.
     static func richDetail(
         for call: AgentChatToolCall,
         cwd: String? = nil,
-        limits: PermissionDetailFormatter.Limits = .default,
-        compactDetail: String? = nil
+        limits: PermissionDetailFormatter.Limits = .default
     ) -> (attributed: NSAttributedString, tooltip: String, isIncomplete: Bool)? {
         let formatted = PermissionDetailFormatter.formatToolCall(
             title: call.title,
@@ -1220,53 +1219,6 @@ enum AgentPanePermissionText {
         let isIncomplete = !formatted.isComplete || !renderedAggregate.isComplete
         let rawSource = call.input ?? call.detail ?? call.title
         let boundedRaw = PermissionDetailFormatter.sanitizeBounded(rawSource, preserveNewlines: true, maxOutputScalars: limits.maxOutputChars, maxInputBytes: limits.maxInputBytes)
-        let hasDistinctInput = call.input != nil && call.input != call.detail
-        let compactWasClipped = compactDetail.map { $0.count >= 240 || $0.hasSuffix("…") } ?? false
-        let rawHasEdgeWhitespace = rawSource.trimmingCharacters(in: .whitespacesAndNewlines) != rawSource
-        let shouldShowRich: Bool
-        switch formatted.kind {
-        case .aereMCP, .mcpEnvelope:
-            shouldShowRich = true
-        case .shell:
-            if let shell = formatted.shell {
-                let rawShellText = shell.renderedText()
-                let compactOmitsShell = compactDetail.map { !$0.contains(rawShellText) } ?? false
-                shouldShowRich = isIncomplete || shell.isUncertain || shell.lines.count > 1 || !formatted.fields.isEmpty || !formatted.warnings.isEmpty
-                    || rawSource.contains("\\") || rawShellText != rawSource
-                    || rawHasEdgeWhitespace || hasDistinctInput || compactWasClipped || compactOmitsShell
-                    || (shell.lines.first?.text.count ?? 0) > 60
-            } else {
-                shouldShowRich = isIncomplete
-            }
-        case .json:
-            let compactOmitsField = compactDetail.map { compact in
-                formatted.fields.contains { field in
-                    field.value.contains("\n")
-                        || !compact.contains(field.value)
-                        || (field.rawKey.map { !compact.contains($0) } ?? false)
-                }
-            } ?? false
-            shouldShowRich = isIncomplete
-                || formatted.fields.contains(where: \.isMultiline)
-                || formatted.fields.count > 2
-                || rawSource.contains("\\")
-                || boundedRaw.text != rawSource
-                || rawHasEdgeWhitespace || hasDistinctInput || compactWasClipped || compactOmitsField
-                || rawSource.utf8.count > 200
-                || !formatted.warnings.isEmpty
-        case .empty, .plain:
-            let compactOmitsField = compactDetail.map { compact in
-                formatted.fields.contains { field in
-                    field.value.contains("\n") || !compact.contains(field.value)
-                }
-            } ?? false
-            shouldShowRich = isIncomplete
-                || rawSource.contains("\\")
-                || boundedRaw.text != rawSource
-                || rawHasEdgeWhitespace || hasDistinctInput || compactWasClipped || compactOmitsField
-                || !formatted.warnings.isEmpty
-        }
-        guard shouldShowRich else { return nil }
         let attributed = attributedDetail(formatted)
         let tooltip = boundedRaw.text.isEmpty ? attributed.string : boundedRaw.text
         return (attributed, tooltip, isIncomplete || boundedRaw.wasTruncated)

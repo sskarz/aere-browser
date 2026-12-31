@@ -174,4 +174,33 @@ final class PermissionFormattingMacUnitTests: AereUnitTestCase {
         pathCard.toggleOriginalPressed()
         XCTAssertEqual(pathCard.detailDisplayedText, pathDetail)
     }
+
+    func testShortCardWithSub200BytePayloadUsesScrollableInspector() {
+        let narrowRoom = NSRect(x: 0, y: 0, width: 240, height: 210)
+
+        let compactJSONValue = String(repeating: "segment ", count: 18) + "end"
+        let compactJSON = #"{"note":""# + compactJSONValue + #""}"#
+        XCTAssertLessThan(compactJSON.utf8.count, 200)
+        let jsonCall = AgentChatToolCall(id: "sc1", title: "Save", kind: "other", status: .pending, detail: compactJSON)
+        let jsonCard = AgentPanePermissionCard(request: AgentChatPermissionRequest(id: "psc1", toolCall: jsonCall, options: options), agentName: "Codex")
+        jsonCard.frame = jsonCard.frame(over: narrowRoom)
+        jsonCard.layoutSubtreeIfNeeded()
+        XCTAssertEqual(jsonCard.detailMaximumNumberOfLines, 0, "sub-200-byte JSON must still scroll in a narrow, short card")
+        XCTAssertTrue(jsonCard.detailDisplayedText.contains(compactJSONValue), jsonCard.detailDisplayedText)
+        XCTAssertNotNil(jsonCard.rawToggleButton)
+        jsonCard.toggleOriginalPressed()
+        XCTAssertEqual(jsonCard.detailDisplayedText, compactJSON)
+
+        let compactPlain = String(repeating: "word ", count: 32) + "tail"
+        XCTAssertLessThan(compactPlain.count, 240)
+        let plainCall = AgentChatToolCall(id: "sc2", title: "Check", kind: "other", status: .pending, detail: compactPlain)
+        let plainCard = AgentPanePermissionCard(request: AgentChatPermissionRequest(id: "psc2", toolCall: plainCall, options: options), agentName: "Codex")
+        plainCard.frame = plainCard.frame(over: narrowRoom)
+        plainCard.layoutSubtreeIfNeeded()
+        XCTAssertEqual(plainCard.detailMaximumNumberOfLines, 0, "sub-240-char plain payload must still scroll in a narrow, short card")
+        XCTAssertTrue(plainCard.detailDisplayedText.contains(compactPlain), plainCard.detailDisplayedText)
+        XCTAssertNotNil(plainCard.rawToggleButton)
+        plainCard.toggleOriginalPressed()
+        XCTAssertEqual(plainCard.detailDisplayedText, compactPlain)
+    }
 }
