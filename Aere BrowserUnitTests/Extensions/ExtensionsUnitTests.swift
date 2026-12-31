@@ -1,5 +1,6 @@
 @testable import Aere_Browser
 import Foundation
+import JavaScriptCore
 import XCTest
 
 /// (Unit tier) Extension rules without an extension loaded: the update version comparator, notification routing, and
@@ -212,5 +213,200 @@ final class ExtensionsUnitTests: AereUnitTestCase {
         let failed = ExtensionManager.storeInstallState(installed: false, error: "Download failed")
         XCTAssertEqual(failed.state, "failed")
         XCTAssertEqual(failed.message, "Download failed")
+    }
+
+    // MARK: - Manifest normalizer & offscreen native/shim selection
+
+    private func writeTempExtension(files: [String: String]) throws -> URL {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("aere-ext-unit-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        for (path, content) in files {
+            let url = dir.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try content.write(to: url, atomically: true, encoding: .utf8)
+        }
+        return dir
+    }
+
+    func testManifestNormalizerPreservesOffscreenWhenNativeSupported() throws {
+        // 1) Extension whose only special permission is "offscreen" is left completely untouched.
+        let offscreenOnly = try writeTempExtension(files: [
+            "manifest.json": """
+            {
+              "manifest_version": 3,
+              "name": "Offscreen Only",
+              "version": "1.0",
+              "permissions": ["offscreen", "storage"],
+              "background": { "service_worker": "background.js" }
+            }
+            """,
+            "background.js": "console.log('native offscreen');\n",
+            "offscreen.html": "<!doctype html><html><body>Offscreen</body></html>",
+        ])
+        defer { try? FileManager.default.removeItem(at: offscreenOnly) }
+
+        let untouchedMeta = try ExtensionManifestNormalizer.normalize(
+            folder: offscreenOnly,
+            replaceExisting: true,
+            supportsNativeOffscreen: true
+        )
+        XCTAssertNil(untouchedMeta)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: offscreenOnly.appendingPathComponent(AereExtensionMetadata.fileName).path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: offscreenOnly.appendingPathComponent(AereExtensionMetadata.shimFileName).path))
+        let untouchedManifest = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(contentsOf: offscreenOnly.appendingPathComponent("manifest.json"))) as? [String: Any]
+        )
+        let untouchedPerms = untouchedManifest["permissions"] as? [String] ?? []
+        XCTAssertEqual(untouchedPerms, ["offscreen", "storage"])
+        let untouchedBG = try String(contentsOf: offscreenOnly.appendingPathComponent("background.js"), encoding: .utf8)
+        XCTAssertFalse(untouchedBG.contains("_aere_shim.js"))
+
+        // 2) Mixed extension keeps "offscreen" native in permissions/optional_permissions while shimming the rest.
+        let mixed = try writeTempExtension(files: [
+            "manifest.json": """
+            {
+              "manifest_version": 3,
+              "name": "Mixed Native Offscreen",
+              "version": "1.0",
+              "permissions": ["tabs", "sidePanel", "offscreen", "identity", "notifications"],
+              "optional_permissions": ["offscreen", "notifications"],
+              "side_panel": { "default_path": "panel.html" },
+              "background": { "service_worker": "background.js" }
+            }
+            """,
+            "background.js": "console.log('mixed');\n",
+            "panel.html": "<!doctype html><html><head></head><body>Panel</body></html>",
+        ])
+        defer { try? FileManager.default.removeItem(at: mixed) }
+
+        let meta = try XCTUnwrap(
+            ExtensionManifestNormalizer.normalize(
+                folder: mixed,
+                replaceExisting: true,
+                supportsNativeOffscreen: true
+            )
+        )
+        XCTAssertEqual(meta.shimmedAPIs, ["identity", "notifications", "sidePanel"])
+        XCTAssertEqual(meta.requestedShimmedAPIs, ["identity", "notifications", "sidePanel"])
+        let mixedManifest = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(contentsOf: mixed.appendingPathComponent("manifest.json"))) as? [String: Any]
+        )
+        let mixedPerms = mixedManifest["permissions"] as? [String] ?? []
+        let mixedOptPerms = mixedManifest["optional_permissions"] as? [String] ?? []
+        XCTAssertTrue(mixedPerms.contains("offscreen"))
+        XCTAssertTrue(mixedPerms.contains("nativeMessaging"))
+        XCTAssertFalse(mixedPerms.contains("sidePanel"))
+        XCTAssertTrue(mixedOptPerms.contains("offscreen"))
+        XCTAssertFalse(mixedOptPerms.contains("notifications"))
+        let shimSource = try String(contentsOf: mixed.appendingPathComponent(AereExtensionMetadata.shimFileName), encoding: .utf8)
+        XCTAssertFalse(shimSource.contains("new Set([\"identity\",\"notifications\",\"offscreen\",\"sidePanel\"])"))
+        XCTAssertFalse(shimSource.contains("\"offscreen\""))
+    }
+
+    func testManifestNormalizerStripsAndShimsOffscreenWhenNativeUnavailable() throws {
+        let folder = try writeTempExtension(files: [
+            "manifest.json": """
+            {
+              "manifest_version": 3,
+              "name": "Fallback Offscreen",
+              "version": "1.0",
+              "permissions": ["offscreen", "storage"],
+              "optional_permissions": ["offscreen"],
+              "background": { "service_worker": "background.js" }
+            }
+            """,
+            "background.js": "console.log('fallback offscreen');\n",
+            "offscreen.html": "<!doctype html><html><body>Offscreen</body></html>",
+        ])
+        defer { try? FileManager.default.removeItem(at: folder) }
+
+        let meta = try XCTUnwrap(
+            ExtensionManifestNormalizer.normalize(
+                folder: folder,
+                replaceExisting: true,
+                supportsNativeOffscreen: false
+            )
+        )
+        XCTAssertEqual(meta.shimmedAPIs, ["offscreen"])
+        XCTAssertEqual(meta.requestedShimmedAPIs, ["offscreen"])
+        let manifest = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(contentsOf: folder.appendingPathComponent("manifest.json"))) as? [String: Any]
+        )
+        let perms = manifest["permissions"] as? [String] ?? []
+        let optPerms = manifest["optional_permissions"] as? [String] ?? []
+        XCTAssertFalse(perms.contains("offscreen"))
+        XCTAssertTrue(perms.contains("nativeMessaging"))
+        XCTAssertFalse(optPerms.contains("offscreen"))
+
+        let bg = try String(contentsOf: folder.appendingPathComponent("background.js"), encoding: .utf8)
+        XCTAssertTrue(bg.hasPrefix("importScripts('/_aere_shim.js');\n"))
+        let html = try String(contentsOf: folder.appendingPathComponent("offscreen.html"), encoding: .utf8)
+        XCTAssertTrue(html.contains("<script src=\"/_aere_shim.js\"></script>"))
+        let shimSource = try String(contentsOf: folder.appendingPathComponent(AereExtensionMetadata.shimFileName), encoding: .utf8)
+        XCTAssertTrue(shimSource.contains("[\"offscreen\"]"))
+    }
+
+    func testShimScriptPreservesNativeOffscreenAndLogsAttachFailures() throws {
+        let shimSource = ExtensionManifestNormalizer.shimScriptSource(enabledAPIs: ["offscreen", "sidePanel"])
+
+        // 1) Native offscreen already present on chrome/browser must not be overwritten or partially mutated.
+        let nativeCtx = try XCTUnwrap(JSContext())
+        nativeCtx.evaluateScript("""
+        var __nativeCreate = function() { return 'native-create'; };
+        var __nativeClose = function() { return 'native-close'; };
+        var __nativeHas = function() { return 'native-has'; };
+        globalThis.chrome = {
+          offscreen: {
+            createDocument: __nativeCreate,
+            closeDocument: __nativeClose,
+            hasDocument: __nativeHas
+          }
+        };
+        globalThis.browser = globalThis.chrome;
+        """)
+        nativeCtx.evaluateScript(shimSource)
+        XCTAssertEqual(nativeCtx.evaluateScript("globalThis.chrome.offscreen.createDocument === __nativeCreate")?.toBool(), true)
+        XCTAssertEqual(nativeCtx.evaluateScript("globalThis.chrome.offscreen.closeDocument === __nativeClose")?.toBool(), true)
+        XCTAssertEqual(nativeCtx.evaluateScript("globalThis.chrome.offscreen.hasDocument === __nativeHas")?.toBool(), true)
+        XCTAssertEqual(nativeCtx.evaluateScript("globalThis.__aereShimSources.offscreen")?.toString(), "native")
+        XCTAssertEqual(nativeCtx.evaluateScript("globalThis.__aereShimSources.sidePanel")?.toString(), "shim")
+        XCTAssertEqual(nativeCtx.evaluateScript("globalThis.__aereShimErrors.length")?.toInt32(), 0)
+
+        // 2) Missing native offscreen installs the fallback shim cleanly.
+        let fallbackCtx = try XCTUnwrap(JSContext())
+        fallbackCtx.evaluateScript("globalThis.chrome = {}; globalThis.browser = globalThis.chrome;")
+        fallbackCtx.evaluateScript(shimSource)
+        XCTAssertEqual(fallbackCtx.evaluateScript("globalThis.__aereShimSources.offscreen")?.toString(), "shim")
+        XCTAssertEqual(fallbackCtx.evaluateScript("typeof globalThis.chrome.offscreen.createDocument")?.toString(), "function")
+        XCTAssertEqual(fallbackCtx.evaluateScript("globalThis.__aereShimErrors.length")?.toInt32(), 0)
+
+        // 3) Locked partial offscreen object is never half-mutated; locked sidePanel records diagnostics.
+        let lockedCtx = try XCTUnwrap(JSContext())
+        lockedCtx.evaluateScript("""
+        var __lockedWarnings = [];
+        globalThis.console = { warn: function(msg) { __lockedWarnings.push(String(msg)); } };
+        globalThis.chrome = {};
+        globalThis.browser = globalThis.chrome;
+        Object.defineProperty(globalThis.chrome, 'offscreen', {
+          value: { createDocument: function() { return 'stub'; } },
+          writable: false,
+          configurable: false,
+          enumerable: true
+        });
+        Object.defineProperty(globalThis.chrome, 'sidePanel', {
+          value: {},
+          writable: false,
+          configurable: false,
+          enumerable: true
+        });
+        """)
+        lockedCtx.evaluateScript(shimSource)
+        XCTAssertEqual(lockedCtx.evaluateScript("globalThis.__aereShimSources.offscreen")?.toString(), "failed")
+        XCTAssertEqual(lockedCtx.evaluateScript("globalThis.chrome.offscreen.createDocument()")?.toString(), "stub")
+        XCTAssertEqual(lockedCtx.evaluateScript("typeof globalThis.chrome.offscreen.closeDocument")?.toString(), "undefined")
+        XCTAssertEqual(lockedCtx.evaluateScript("globalThis.__aereShimSources.sidePanel")?.toString(), "shim")
+        XCTAssertGreaterThan(lockedCtx.evaluateScript("globalThis.__aereShimErrors.length")?.toInt32() ?? 0, 0)
+        XCTAssertGreaterThan(lockedCtx.evaluateScript("__lockedWarnings.length")?.toInt32() ?? 0, 0)
     }
 }
