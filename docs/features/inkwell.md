@@ -1,8 +1,19 @@
 # Inkwell: the usage meter for agent chats
 
-A small ring in a chat's header (the agent pane's, or a project page's) shows how full the chat's context is ("42%").
-Pressing it opens the Inkwell menu: the context, the account's plan limits or what the chat cost, **Tokens**, and, for an
-agent that lists `/context`, a row that runs it.
+A small ring in a chat's header (the agent pane's, a project page's, a remote project's, or below a chat's box on iPhone)
+shows the account's plan limits as **Concentric Twin Rings** (`RemoteUsageIndicator`, approved `a3` Option A):
+
+- **Dual-window plans (5-hour + weekly):** outer ring = 5-hour window, inner ring = weekly window (softer contrast when
+  normal; each ring independently shifts to warm amber at `>= 80%` and Aere red at `>= 95%`). The readout shows the
+  5-hour % by default and automatically switches to the weekly % when weekly is `>= 80%` and tighter than 5-hour.
+  Accessibility announces both windows (e.g. `"5-hour 28%, weekly 64%"`).
+- **Single-window plans (only 5-hour, only weekly, or another single percentage window):** collapses to a single full
+  ring (no empty inner ring).
+- **No plan limit (API key, local model, or usage unavailable):** falls back to the chat's context window ring and %.
+
+Pressing it opens the Inkwell menu (or sheet on iPhone) with **plan limits** (5-hour bar + reset time, weekly bar +
+reset time) first, **Context** cleanly below, **Tokens**, and, for an agent that lists `/context`, a row that runs it.
+When no plan limits are present, **Context** stays at the top.
 
 **Tokens** says how many, and unfolds what they went to (Sanskar, 2026-12-27: the row before it, "Details", opened
 too but looked like a label; [mockup B](https://claude.ai/artifact/5TuTfjLa5Sq56Jq6ya6k62)): one bar with what came from the

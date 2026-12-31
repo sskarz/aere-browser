@@ -24,9 +24,9 @@ nonisolated enum ArtifactRender {
     static let mermaidFile = ArtifactRules.mermaidFile
     static let canvasFile = ArtifactRules.canvasFile, canvasStyleFile = ArtifactRules.canvasStyleFile, docFile = ArtifactRules.docFile
 
-    /// The address that shows a version: the page itself, or Aere's view of a doc, diagram or image.
+    /// The address that shows a version: Aere's unified canvas for designs, slides and pages, or Aere's view of a doc, diagram or image.
     static func viewURL(_ artifactID: UUID, version: Int, kind: ArtifactKind, entry: String) -> URL {
-        ArtifactSchemeHandler.url(artifactID, version: version, entry: kind == .page ? entry : viewFile)
+        ArtifactSchemeHandler.url(artifactID, version: version, entry: viewFile)
     }
 
     static let mermaidSource: Data? = Bundle.main.url(forResource: "mermaid.min", withExtension: "js").flatMap { try? Data(contentsOf: $0) }

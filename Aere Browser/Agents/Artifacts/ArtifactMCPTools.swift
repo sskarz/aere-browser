@@ -50,11 +50,11 @@ enum ArtifactMCPTools {
         let artifact: [String: Any] = ["type": "string", "description": "Its id, e.g. a4."]
         let (description, input, readOnly): (String, [String: Any], Bool) = switch name {
         case "create_artifact":
-            ("Save something you made for the person to look at and keep: a design (screens, posters: HTML frames they "
-                + "change by hand), slides (such a frame each), a page (prototype, report), a doc (Markdown), a diagram (Mermaid or "
-                + "SVG) or an image. It shows as a card in your chat. Give `content` (the text) or `path` (a file or folder inside your "
-                + "working folder), not both. Use it for anything visual or longer than a short reply; never for code changes, which "
-                + "belong in the repo. No network except common CDNs. The aere-artifacts skill has the details.",
+            ("Save something you made for the person to look at and keep: a design (HTML mockups, pages, prototypes, posters: "
+                + "frames on the Edit/Play canvas), slides (a frame each), a doc (Markdown), a diagram (Mermaid or SVG) or an image. "
+                + "It shows as a card in your chat. Give `content` (the text) or `path` (a file or folder inside your working folder), "
+                + "not both. Use it for anything visual or longer than a short reply; never for code changes, which belong in the repo. "
+                + "No network except common CDNs. The aere-artifacts skill has details.",
              ["type": "object",
               "properties": [
                 "title": ["type": "string", "maxLength": ArtifactLimits.titleCharacters],
@@ -212,7 +212,7 @@ enum ArtifactMCPTools {
             var said = "Saved \(artifact.handle) · \"\(artifact.title)\" (\(kind.rawValue), v1, \(size)). The person sees it as a "
                 + "card in your chat and \(place). Refer to it as \(artifact.handle)."
             said += widths(payload)
-            if kind.isDesign, !wantsOpen { _ = ArtifactCards.open(artifact.id, from: chat, byItself: true) }
+            if kind.usesCanvas, !wantsOpen { _ = ArtifactCards.open(artifact.id, from: chat, byItself: true) }
             if wantsOpen, !ArtifactCards.open(artifact.id, from: chat) {
                 said += " It isn't opened beside the chat, because the person has something else in front; the card has Open."
             }
