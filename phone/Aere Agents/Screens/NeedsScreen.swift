@@ -60,14 +60,31 @@ private struct NeedCard: View {
     var isNo = false
     @State private var picked: String?
     @State private var problem: String?
+    @State private var clamp = AgentQuestionText.ClampState()
     /// What came up under a finger isn't answered by it.
     @State private var isReady = false
     /// It stays on the card while that is ticked and goes.
     @State private var ask: RemoteAsk?
     private let app = AppModel.shared
     @Environment(\.dynamicTypeSize) private var textSize
+    @Environment(\.accessibilityReduceMotion) private var isCalm
 
     private var newest: RemoteAsk? { link.chats[need.id]?.state.ask }
+    private var linkedArtifact: AgentQuestionArtifact? {
+        guard let question = ask?.question else { return nil }
+        return AgentQuestionReferences.linkedArtifact(for: question, in: link.artifacts(of: need.projectID))
+    }
+    private var threadFooterTitle: String? {
+        guard need.isQuestion, ask?.question != nil else { return nil }
+        let parts = [need.thread.label, need.thread.title].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+    private var compactQuestionText: String {
+        AgentQuestionText.compact(ask?.question?.text ?? (need.thread.line.isEmpty ? need.thread.title : need.thread.line))
+    }
+    private var canClampQuestion: Bool {
+        ask?.question != nil && AgentQuestionText.likelyWrapsPastTwoLines(compactQuestionText)
+    }
 
     /// Few and short, and nothing else to say about them.
     private var choices: [(id: String, choice: AgentChatQuestion.Choice)] {
@@ -96,7 +113,29 @@ private struct NeedCard: View {
             }
             .buttonStyle(.pressRow)
             .accessibilityHint(need.isQuestion ? "Shows exactly what it asks" : "Opens its chat")
+            if canClampQuestion {
+                Button(clamp.toggleTitle) {
+                    withAnimation(isCalm ? .fade : .easeInOut(duration: 0.18)) { clamp.toggle() }
+                }
+                .font(.caption.weight(.bold))
+                .foregroundStyle(Color.signal)
+                .buttonStyle(.press)
+                .padding(.top, 4)
+                .accessibilityLabel(clamp.toggleAccessibilityLabel)
+            }
+            if let linkedArtifact {
+                QuestionArtifactChip(artifact: linkedArtifact) {
+                    app.open(artifact: linkedArtifact.id, in: need.id, of: need.projectID, on: need.mac)
+                }
+                .padding(.top, 10)
+            }
             answers.padding(.top, 13)
+            if let threadFooterTitle {
+                QuestionThreadFooter(threadTitle: threadFooterTitle) {
+                    app.show([need.project.map { app.page(of: need.thread.id, in: $0, on: need.mac) } ?? .chat(mac: need.mac, project: need.projectID, need.thread.id)])
+                }
+                .padding(.top, 10)
+            }
             if let problem { Text(problem).font(.subheadline).foregroundStyle(Color.signal).padding(.top, 10) }
         }
         .padding(EdgeInsets(top: 13, leading: 14, bottom: 14, trailing: 14))
@@ -138,8 +177,10 @@ private struct NeedCard: View {
                 }
             }
         } else {
-            // What can be answered here is here to its last word.
-            Text(verbatim: ask?.question?.text ?? (need.thread.line.isEmpty ? need.thread.title : need.thread.line)).font(.headline).lineLimit(!choices.isEmpty ? nil : textSize.isAccessibilitySize ? 6 : 4).fixedSize(horizontal: false, vertical: true)
+            Text(verbatim: compactQuestionText)
+                .font(.headline)
+                .lineLimit(ask?.question != nil ? clamp.lineLimit : (textSize.isAccessibilitySize ? 6 : 4))
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 

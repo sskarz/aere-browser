@@ -1,0 +1,58 @@
+@testable import AereAgentKit
+@testable import AerePhoneKit
+import Foundation
+import XCTest
+
+final class PhoneQuestionContextTests: XCTestCase {
+    private let chatID = UUID(uuidString: "10000000-0000-0000-0000-000000000001")!
+    private let a1 = RemoteArtifactItem(
+        id: UUID(uuidString: "20000000-0000-0000-0000-000000000001")!,
+        number: 1,
+        title: "Why the login test fails",
+        kind: "doc",
+        version: 1,
+        by: "t3",
+        chat: UUID(uuidString: "10000000-0000-0000-0000-000000000001")!,
+        changed: Date()
+    )
+    private let a2 = RemoteArtifactItem(
+        id: UUID(uuidString: "20000000-0000-0000-0000-000000000002")!,
+        number: 2,
+        title: "Photo grid, two ways",
+        kind: "design",
+        version: 3,
+        by: "t4",
+        chat: UUID(uuidString: "10000000-0000-0000-0000-000000000002")!,
+        changed: Date()
+    )
+
+    func testRemoteArtifactItemConvertsAndLinksInQuestion() {
+        let converted = AgentQuestionArtifact(a2)
+        XCTAssertEqual(converted.id, a2.id)
+        XCTAssertEqual(converted.number, 2)
+        XCTAssertEqual(converted.handle, "a2")
+        XCTAssertEqual(converted.title, "Photo grid, two ways")
+        XCTAssertEqual(converted.kind, "design")
+        XCTAssertEqual(converted.version, 3)
+        XCTAssertEqual(converted.metaLine, "Design · v3")
+
+        let question = AgentChatQuestion(text: "Which grid in a2 looks right?", options: [.init(label: "Same height"), .init(label: "Same width")])
+        let linked = AgentQuestionReferences.linkedArtifact(for: question, in: [a1, a2])
+        XCTAssertEqual(linked?.id, a2.id)
+    }
+
+    func testRemoteArtifactItemIgnoresMissingAndURLs() {
+        let missing = AgentChatQuestion(text: "Ship a100?", options: [.init(label: "Yes")])
+        XCTAssertNil(AgentQuestionReferences.linkedArtifact(for: missing, in: [a1, a2]))
+
+        let url = AgentChatQuestion(text: "Check https://a2.example first?", options: [.init(label: "Yes")])
+        XCTAssertNil(AgentQuestionReferences.linkedArtifact(for: url, in: [a1, a2]))
+    }
+
+    func testRemoteArtifactFallbackWorksOnlyWhenPresent() {
+        let plain = AgentChatQuestion(text: "Keep this version?", options: [.init(label: "Yes"), .init(label: "No")])
+        XCTAssertEqual(AgentQuestionReferences.linkedArtifact(for: plain, in: [a1, a2], fallbackID: a1.id)?.id, a1.id)
+        XCTAssertNil(AgentQuestionReferences.linkedArtifact(for: plain, in: [a1, a2], fallbackID: UUID()))
+        _ = chatID
+    }
+}

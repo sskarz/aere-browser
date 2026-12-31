@@ -33,6 +33,12 @@ final class AgentPaneQuestionCard: AgentPanePermissionCard {
     /// Back to the question before (`.back`, with what isn't sent yet here), or on without changing this answer (`.keep`).
     var onMove: ((AgentChatPermissionAnswer, AgentPaneQuestionDraft?) -> Void)?
     var onStop: (() -> Void)?
+    /// Opens the artifact referenced by this question (Option A inline row).
+    var onOpenArtifact: ((UUID) -> Void)?
+    /// Jumps straight to the thread behind this question (quiet bottom footer).
+    var onViewThread: (() -> Void)?
+    /// Fired when the card expands/collapses (`More…` / `Less`) so the pane re-lays out smoothly.
+    var onHeightChange: (() -> Void)?
     /// The agent's turn waits on it. A question Aere asked for an agent (`ask_person`) holds nothing up, so the message box
     /// stays under it.
     var holdsTurn = true
@@ -44,12 +50,23 @@ final class AgentPaneQuestionCard: AgentPanePermissionCard {
     private(set) var marked: Int?
     /// Answered: it only stands here until the form's next question comes (`AgentPaneController.showPermissionCard`).
     var isSettled = false
+    /// Option A linked artifact (nil when the question names none).
+    let linkedArtifact: AgentQuestionArtifact?
+    /// Origin thread title for the bottom footer bar (nil outside a thread / when omitted).
+    let threadTitle: String?
+    /// Clamp/expand state for verbose multi-line question text.
+    private(set) var clampState = AgentQuestionText.ClampState()
+    var isQuestionExpanded: Bool { clampState.isExpanded }
+    private(set) var isQuestionTruncated = false
 
     private let logo: AgentBrandLogoView
     private let askerLabel = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 12.5, weight: .semibold), selectable: false)
     private let topicLabel = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 12.5), swatch: .inkSecondary, selectable: false)
     let positionLabel = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 12, weight: .medium), swatch: .inkSecondary, selectable: false)
     private let questionLabel = AgentPaneRowView.label("", font: AereTheme.nsTitleFont(size: 17, weight: .bold), selectable: false)
+    let moreButton = AgentQuestionMoreButton(frame: .zero)
+    private(set) var artifactRow: AgentQuestionArtifactRow?
+    private(set) var threadFooter: AgentQuestionThreadFooter?
     private let hintLabel = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 11.5), swatch: .inkSecondary, selectable: false)
     private(set) var choices: [AgentQuestionChoiceButton] = []
     private let ownAnswer: AgentQuestionOwnAnswer?
@@ -65,8 +82,12 @@ final class AgentPaneQuestionCard: AgentPanePermissionCard {
     /// The person's own answer, when the question takes one.
     var otherField: NSTextField? { ownAnswer?.field }
 
-    init(request: AgentChatPermissionRequest, question: AgentChatQuestion, agentName: String, logo: AgentBrandLogo?, draft: AgentPaneQuestionDraft? = nil) {
+    init(request: AgentChatPermissionRequest, question: AgentChatQuestion, agentName: String, logo: AgentBrandLogo?, draft: AgentPaneQuestionDraft? = nil,
+         linkedArtifact: AgentQuestionArtifact? = nil, threadTitle: String? = nil) {
         self.question = question
+        self.linkedArtifact = linkedArtifact
+        let cleanThread = threadTitle?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.threadTitle = cleanThread?.isEmpty == true ? nil : cleanThread
         // (Review R3-4 / SEC-B2) An MCP server's form says it is the server asking, not the agent: its name, no logo.
         self.logo = AgentBrandLogoView(logo: question.source == nil ? logo : nil, size: Self.logoSide)
         ownAnswer = question.allowsOther ? AgentQuestionOwnAnswer(identifier: "aere.agentPane.question.other", hasChoices: !question.options.isEmpty,
@@ -76,8 +97,8 @@ final class AgentPaneQuestionCard: AgentPanePermissionCard {
         super.init(request: request, agentName: agentName)
         focusRingType = .none
         let source = question.source.map { AgentAttentionCaption.singleLine($0, limit: 60) }
-        let text = AgentAttentionCaption.singleLine(question.text, limit: 1_200)
-        var title = "\(source.map { "\($0) (a tool \(agentName) uses)" } ?? agentName) asks: \(text)"
+        let text = AgentQuestionText.compact(AgentAttentionCaption.withoutMarks(String(question.text.prefix(1_200))))
+        var title = "\(source.map { "\($0) (a tool \(agentName) uses)" } ?? agentName) asks: \(AgentQuestionText.singleLine(text))"
         if let position = question.position { title += " (\(position.index + 1) of \(position.count))" }
         ScribbleLabels.identify(self, "aere.agentPane.permissionCard", label: title)
         setAccessibilityValue(title)
@@ -92,8 +113,24 @@ final class AgentPaneQuestionCard: AgentPanePermissionCard {
             label.lineBreakMode = .byTruncatingTail
         }
         positionLabel.alignment = .center
-        questionLabel.stringValue = AgentAttentionCaption.withoutMarks(text)
+        questionLabel.stringValue = text
+        questionLabel.lineBreakMode = .byTruncatingTail
+        moreButton.target = self
+        moreButton.action = #selector(morePressed)
+        ScribbleLabels.identify(moreButton, "aere.agentPane.question.more", label: clampState.toggleAccessibilityLabel)
+        moreButton.isHidden = true
+        if let linkedArtifact {
+            let row = AgentQuestionArtifactRow(artifact: linkedArtifact)
+            row.onOpen = { [weak self] id in self?.onOpenArtifact?(id) }
+            artifactRow = row
+        }
+        if let threadTitle = self.threadTitle {
+            let footer = AgentQuestionThreadFooter(threadTitle: threadTitle)
+            footer.onViewThread = { [weak self] in self?.onViewThread?() }
+            threadFooter = footer
+        }
         [self.logo, askerLabel, topicLabel, hintLabel].forEach(addSubview)
+        if let threadFooter { addSubview(threadFooter) }
         setUpArrows()
         setUpRows()
         setUpFooter()
@@ -132,6 +169,8 @@ final class AgentPaneQuestionCard: AgentPanePermissionCard {
         scroll.documentView = document
         addSubview(scroll)
         document.addSubview(questionLabel)
+        document.addSubview(moreButton)
+        if let artifactRow { document.addSubview(artifactRow) }
         for (index, choice) in question.options.enumerated() {
             let row = AgentQuestionChoiceButton(choice, key: question.multiSelect ? .box : .number(index + 1),
                                                 identifier: "aere.agentPane.question.choice.\(index)")
@@ -295,6 +334,18 @@ final class AgentPaneQuestionCard: AgentPanePermissionCard {
         if isGuardOver { onStop?() }
     }
 
+    @objc private func morePressed() { toggleQuestionExpanded() }
+
+    /// Expands or collapses clamped question text and asks the pane to lay out smoothly.
+    func toggleQuestionExpanded() {
+        guard isQuestionTruncated else { return }
+        clampState.toggle()
+        moreButton.apply(clampState)
+        needsLayout = true
+        superview?.needsLayout = true
+        onHeightChange?()
+    }
+
     // MARK: Keys
 
     /// The card takes the keyboard only when the message box had it (`AgentPaneController`), or from a click on it.
@@ -412,6 +463,9 @@ final class AgentPaneQuestionCard: AgentPanePermissionCard {
         topicLabel.font = AereTheme.nsBodyFont(size: style.sized(12.5))
         positionLabel.font = AereTheme.nsBodyFont(size: style.sized(12), weight: .medium)
         questionLabel.font = AereTheme.nsTitleFont(size: style.sized(17), weight: .bold)
+        moreButton.scale = style.scale
+        artifactRow?.scale = style.scale
+        threadFooter?.scale = style.scale
         hintLabel.font = AereTheme.nsBodyFont(size: style.sized(11.5))
         choices.forEach { $0.scale = style.scale }
         ownAnswer?.scale = style.scale
@@ -428,9 +482,11 @@ final class AgentPaneQuestionCard: AgentPanePermissionCard {
 
     private static func inner(_ width: CGFloat) -> CGFloat { max(60, width - margins.left - margins.right - 2 * pad) }
 
+    private var footerThreadHeight: CGFloat { threadFooter.map { $0.preferredHeight + 6 } ?? 0 }
+
     /// Everything but the question and its rows.
     private var fixedHeight: CGFloat {
-        Self.margins.top + CGFloat(sheetsBehind) * Self.peekStep + 10 + headerHeight + 4 + 6 + Self.footerHeight + 10 + Self.margins.bottom
+        Self.margins.top + CGFloat(sheetsBehind) * Self.peekStep + 10 + headerHeight + 4 + 6 + Self.footerHeight + footerThreadHeight + 10 + Self.margins.bottom
     }
 
     /// The whole frame's height at `width`, both with the margins.
@@ -438,10 +494,32 @@ final class AgentPaneQuestionCard: AgentPanePermissionCard {
 
     @discardableResult
     private func placeRows(width: CGFloat, place: Bool) -> CGFloat {
-        let textHeight = AgentPaneRowView.textHeight(questionLabel, width: width - 2)
-        // (A label draws its words 2 pt in from its sides.)
-        if place { questionLabel.frame = NSRect(x: -1, y: 0, width: width, height: textHeight) }
-        var y = textHeight + 8
+        let font = questionLabel.font ?? AereTheme.nsTitleFont(size: style.sized(17), weight: .bold)
+        let measured = AgentQuestionTextMeasure.measure(questionLabel.stringValue, font: font, width: width - 2,
+                                                        isExpanded: clampState.isExpanded)
+        let textHeight = measured.height
+        if place {
+            isQuestionTruncated = measured.isTruncated
+            questionLabel.maximumNumberOfLines = measured.lineLimit
+            questionLabel.cell?.truncatesLastVisibleLine = measured.lineLimit > 0
+            // (A label draws its words 2 pt in from its sides.)
+            questionLabel.frame = NSRect(x: -1, y: 0, width: width, height: textHeight)
+            moreButton.isHidden = !measured.isTruncated
+            moreButton.apply(clampState)
+        }
+        var y = textHeight
+        if measured.isTruncated {
+            let moreSize = moreButton.intrinsicContentSize
+            if place { moreButton.frame = NSRect(x: 0, y: y + 2, width: min(width, moreSize.width), height: moreSize.height) }
+            y += moreSize.height + 6
+        } else {
+            y += 8
+        }
+        if let artifactRow {
+            let chipHeight = artifactRow.preferredHeight
+            if place { artifactRow.frame = NSRect(x: 0, y: y, width: width, height: chipHeight) }
+            y += chipHeight + 8
+        }
         for choice in choices {
             let height = choice.height(forWidth: width)
             if place { choice.frame = NSRect(x: 0, y: y, width: width, height: height) }
@@ -462,9 +540,14 @@ final class AgentPaneQuestionCard: AgentPanePermissionCard {
         layOutHeader(y: sheet.minY + 10, left: left, right: right)
 
         let top = sheet.minY + 10 + headerHeight + 4
-        let footerY = sheet.maxY - 10 - Self.footerHeight
+        let threadH = threadFooter?.preferredHeight ?? 0
+        let footerBottom = sheet.maxY - 10 - (threadH > 0 ? threadH + 6 : 0)
+        let footerY = footerBottom - Self.footerHeight
         scroll.frame = NSRect(x: left, y: top, width: width, height: max(1, footerY - 6 - top))
         document.frame = NSRect(x: 0, y: 0, width: width, height: placeRows(width: width, place: true))
+        if let threadFooter {
+            threadFooter.frame = NSRect(x: left, y: sheet.maxY - 10 - threadH, width: width, height: threadH)
+        }
 
         // Footer, from the right.
         var x = right

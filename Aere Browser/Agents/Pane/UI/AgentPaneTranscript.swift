@@ -1554,6 +1554,8 @@ final class AgentPaneTranscriptView: NSScrollView {
     var mediaDesk: AgentPaneMediaDesk?
     /// (PR 4) A button of one of Aere's cards (the controller acts on it).
     var onCardAction: ((AgentPaneCard, String) -> Void)?
+    /// Live artifacts in the shown chat's scope so coordinator `Needs you` question cards can link `a2` references.
+    var questionArtifacts: (() -> [AgentQuestionArtifact])?
     /// (PR agent commands) Try again under "Your message wasn't sent" (nil: the link doesn't show).
     var onTryAgain: (() -> Void)?
     /// (Review) The one notice that shows Try again: the chat's newest unsent notice while it has failed (nil: none).
@@ -2150,6 +2152,7 @@ final class AgentPaneTranscriptView: NSScrollView {
             row = line
         case .card:
             let card = AgentPaneCardRow(entry: entry)
+            card.questionArtifacts = { [weak self] in self?.questionArtifacts?() ?? [] }
             card.onAction = { [weak self] value, action in self?.onCardAction?(value, action) }
             card.onWords = { [weak self] value, words in self?.onCardWords?(value, words) }
             row = card

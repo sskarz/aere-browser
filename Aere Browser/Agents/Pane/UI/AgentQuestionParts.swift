@@ -430,3 +430,408 @@ final class AgentQuestionOwnAnswer: FlippedDrawnView, NSTextFieldDelegate {
         }
     }
 }
+
+// MARK: - Option A (a4 v4): 2-line question clamp, inline artifact chip, and thread footer
+
+/// Pure layout measurement for clamping a question label to `AgentQuestionText.clampedLines` lines.
+enum AgentQuestionTextMeasure {
+    struct Result: Equatable {
+        var isTruncated: Bool
+        var height: CGFloat
+        var lineLimit: Int
+    }
+
+    static func measure(_ text: String, font: NSFont, width: CGFloat, isExpanded: Bool) -> Result {
+        guard !text.isEmpty, width > 4 else { return Result(isTruncated: false, height: 0, lineLimit: 0) }
+        let full = ceil((text as NSString).boundingRect(
+            with: NSSize(width: width, height: 100_000),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: [.font: font]
+        ).height)
+        let twoLines = ceil((("A\nA" as NSString).boundingRect(
+            with: NSSize(width: width, height: 100_000),
+            options: [.usesLineFragmentOrigin, .usesFontLeading],
+            attributes: [.font: font]
+        ).height))
+        let isTruncated = full > twoLines + 1
+        if isTruncated, !isExpanded {
+            return Result(isTruncated: true, height: twoLines, lineLimit: AgentQuestionText.clampedLines)
+        }
+        return Result(isTruncated: isTruncated, height: full, lineLimit: 0)
+    }
+}
+
+/// Subtle accent link button (`More…` / `Less`) under a clamped question.
+final class AgentQuestionMoreButton: ScribbleNSButton {
+    var scale: CGFloat = 1 {
+        didSet {
+            guard scale != oldValue else { return }
+            needsDisplay = true
+        }
+    }
+    private var font: NSFont { AereTheme.nsBodyFont(size: 12 * scale, weight: .semibold) }
+    var preferredHeight: CGFloat { ceil((18 * scale).rounded()) }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        refusesFirstResponder = true
+        title = AgentQuestionText.ClampState(isExpanded: false).toggleTitle
+        setAccessibilityLabel(AgentQuestionText.ClampState(isExpanded: false).toggleAccessibilityLabel)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    func apply(_ state: AgentQuestionText.ClampState) {
+        title = state.toggleTitle
+        setAccessibilityLabel(state.toggleAccessibilityLabel)
+        needsDisplay = true
+    }
+
+    override var intrinsicContentSize: NSSize {
+        let size = (title as NSString).size(withAttributes: [.font: font])
+        return NSSize(width: ceil(size.width) + 4, height: preferredHeight)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        let color = AereTheme.Swatch.accent.resolved(dark: dark)
+        var attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color]
+        if isHovering || isHighlighted || showsKeyboardFocus {
+            attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue
+            attributes[.underlineColor] = color
+        }
+        let size = (title as NSString).size(withAttributes: attributes)
+        let origin = NSPoint(x: 0, y: floor(bounds.midY - size.height / 2))
+        (title as NSString).draw(at: origin, withAttributes: attributes)
+    }
+}
+
+/// Primary-ink pill button (`Open ↗`) inside `AgentQuestionArtifactRow`.
+final class AgentQuestionOpenButton: ScribbleNSButton {
+    var scale: CGFloat = 1 { didSet { if scale != oldValue { needsDisplay = true } } }
+    private var font: NSFont { AereTheme.nsBodyFont(size: 11.5 * scale, weight: .bold) }
+    var preferredHeight: CGFloat { (26 * scale).rounded() }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        title = "Open ↗"
+        refusesFirstResponder = true
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var intrinsicContentSize: NSSize {
+        let size = (title as NSString).size(withAttributes: [.font: font])
+        return NSSize(width: ceil(size.width) + 20, height: preferredHeight)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        let radius = min(8, bounds.height / 2)
+        let fill: AereTheme.Swatch = isHighlighted || isHovering ? .inkHover : .ink
+        ctx.addPath(CGPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), cornerWidth: radius, cornerHeight: radius, transform: nil))
+        ctx.setFillColor(fill.cgColor(dark: dark))
+        ctx.fillPath()
+        let attributes: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .foregroundColor: AereTheme.Swatch.onInk.resolved(dark: dark),
+        ]
+        let size = (title as NSString).size(withAttributes: attributes)
+        (title as NSString).draw(at: NSPoint(x: floor(bounds.midX - size.width / 2), y: floor(bounds.midY - size.height / 2)),
+                                 withAttributes: attributes)
+    }
+}
+
+/// Option A compact inline artifact chip (`a4` v4): `[mini badge] a2 · Title · Open ↗`.
+final class AgentQuestionArtifactRow: FlippedDrawnView {
+    let artifact: AgentQuestionArtifact
+    let openButton = AgentQuestionOpenButton(frame: .zero)
+    var onOpen: ((UUID) -> Void)?
+    var scale: CGFloat = 1 {
+        didSet {
+            guard scale != oldValue else { return }
+            updateFonts()
+            openButton.scale = scale
+            needsLayout = true
+            needsDisplay = true
+        }
+    }
+
+    private let titleLabel = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 13, weight: .bold), selectable: false)
+    private let metaLabel = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 11), swatch: .inkSecondary, selectable: false)
+    private var isHovering = false { didSet { if isHovering != oldValue { needsDisplay = true } } }
+    private var trackingArea: NSTrackingArea?
+
+    var preferredHeight: CGFloat { (54 * scale).rounded() + 3 }
+
+    init(artifact: AgentQuestionArtifact, identifier: String = "aere.agentPane.question.artifact") {
+        self.artifact = artifact
+        super.init(frame: .zero)
+        ScribbleLabels.identify(self, identifier, label: artifact.spokenLabel)
+        ScribbleLabels.identify(openButton, "\(identifier).open", label: "Open \(artifact.handle), \(artifact.title)")
+        titleLabel.stringValue = artifact.chipTitle
+        titleLabel.maximumNumberOfLines = 1
+        titleLabel.lineBreakMode = .byTruncatingTail
+        metaLabel.stringValue = artifact.metaLine
+        metaLabel.maximumNumberOfLines = 1
+        metaLabel.lineBreakMode = .byTruncatingTail
+        openButton.target = self
+        openButton.action = #selector(openPressed)
+        [titleLabel, metaLabel, openButton].forEach(addSubview)
+        updateFonts()
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    private func updateFonts() {
+        titleLabel.font = AereTheme.nsBodyFont(size: 13 * scale, weight: .bold)
+        metaLabel.font = AereTheme.nsBodyFont(size: 11 * scale)
+    }
+
+    @objc private func openPressed() {
+        onOpen?(artifact.id)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        onOpen?(artifact.id)
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        refreshHoverArea(&trackingArea, active: .activeInActiveApp)
+    }
+
+    override func mouseEntered(with event: NSEvent) { isHovering = true }
+    override func mouseExited(with event: NSEvent) { isHovering = false }
+
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
+
+    override func layout() {
+        super.layout()
+        let face = NSRect(x: 1, y: 1, width: max(1, bounds.width - 4), height: max(1, bounds.height - 4))
+        let thumbW = (46 * scale).rounded()
+        let openSize = openButton.intrinsicContentSize
+        openButton.frame = NSRect(x: face.maxX - 10 - openSize.width, y: floor(face.midY - openSize.height / 2),
+                                  width: openSize.width, height: openSize.height)
+        let textX = face.minX + 10 + thumbW + 10
+        let textWidth = max(20, openButton.frame.minX - 10 - textX)
+        let titleH = ceil((17 * scale).rounded())
+        let metaH = ceil((14 * scale).rounded())
+        let totalH = titleH + metaH + 1
+        let startY = floor(face.midY - totalH / 2)
+        titleLabel.frame = NSRect(x: textX, y: startY, width: textWidth, height: titleH)
+        metaLabel.frame = NSRect(x: textX, y: startY + titleH + 1, width: textWidth, height: metaH)
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let hit = super.hitTest(point)
+        if hit === titleLabel || hit === metaLabel { return self }
+        return hit
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        let face = NSRect(x: 1, y: 1, width: max(1, bounds.width - 4), height: max(1, bounds.height - 4))
+        let radius: CGFloat = 12
+        // Subtle hard offset shadow matching a4 Option A `.art-chip`.
+        ctx.addPath(CGPath(roundedRect: face.offsetBy(dx: 2.5, dy: 2.5), cornerWidth: radius, cornerHeight: radius, transform: nil))
+        ctx.setFillColor(AereTheme.Swatch.inkSecondary.cgColor(dark: dark).copy(alpha: dark ? 0.55 : 0.45) ?? .clear)
+        ctx.fillPath()
+        ctx.addPath(CGPath(roundedRect: face, cornerWidth: radius, cornerHeight: radius, transform: nil))
+        ctx.setFillColor((isHovering ? AereTheme.Swatch.rowPicked : AereTheme.Swatch.field).cgColor(dark: dark))
+        ctx.fillPath()
+        ctx.addPath(CGPath(roundedRect: face.insetBy(dx: 0.75, dy: 0.75), cornerWidth: radius, cornerHeight: radius, transform: nil))
+        ctx.setStrokeColor(AereTheme.Swatch.ink.cgColor(dark: dark))
+        ctx.setLineWidth(1.5)
+        ctx.strokePath()
+
+        let thumbW = (46 * scale).rounded()
+        let thumbH = (32 * scale).rounded()
+        let thumb = NSRect(x: face.minX + 10, y: floor(face.midY - thumbH / 2), width: thumbW, height: thumbH)
+        drawThumbnail(ctx, in: thumb, kind: artifact.kind.lowercased(), dark: dark)
+    }
+
+    private func drawThumbnail(_ ctx: CGContext, in rect: NSRect, kind: String, dark: Bool) {
+        ctx.addPath(CGPath(roundedRect: rect, cornerWidth: 6, cornerHeight: 6, transform: nil))
+        ctx.setFillColor(AereTheme.Swatch.paper.cgColor(dark: dark))
+        ctx.fillPath()
+        ctx.addPath(CGPath(roundedRect: rect.insetBy(dx: 0.5, dy: 0.5), cornerWidth: 6, cornerHeight: 6, transform: nil))
+        ctx.setStrokeColor(AereTheme.Swatch.rowEdge.cgColor(dark: dark))
+        ctx.setLineWidth(1)
+        ctx.strokePath()
+
+        func miniBox(_ box: NSRect, bar: AereTheme.Swatch) {
+            ctx.addPath(CGPath(roundedRect: box, cornerWidth: 2, cornerHeight: 2, transform: nil))
+            ctx.setFillColor(AereTheme.Swatch.card.cgColor(dark: dark))
+            ctx.fillPath()
+            ctx.addPath(CGPath(roundedRect: box, cornerWidth: 2, cornerHeight: 2, transform: nil))
+            ctx.setStrokeColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark))
+            ctx.setLineWidth(0.9)
+            ctx.strokePath()
+            let stripe = NSRect(x: box.minX + 2, y: box.minY + 2, width: max(1, box.width - 4), height: 2.2)
+            ctx.addPath(CGPath(roundedRect: stripe, cornerWidth: 1, cornerHeight: 1, transform: nil))
+            ctx.setFillColor(bar.cgColor(dark: dark))
+            ctx.fillPath()
+        }
+
+        switch kind {
+        case "design", "slides":
+            miniBox(NSRect(x: rect.minX + 4, y: rect.minY + 4, width: rect.width * 0.52, height: rect.height * 0.52), bar: .accent)
+            miniBox(NSRect(x: rect.minX + rect.width * 0.63, y: rect.minY + 4, width: rect.width * 0.28, height: rect.height * 0.52), bar: .unread)
+            miniBox(NSRect(x: rect.minX + 4, y: rect.maxY - 9, width: rect.width * 0.36, height: 5.5), bar: .inkSecondary)
+        case "doc":
+            let lineColor = AereTheme.Swatch.inkSecondary.cgColor(dark: dark)
+            ctx.setFillColor(lineColor)
+            for (idx, frac) in [0.72, 0.58, 0.42].enumerated() {
+                let y = rect.minY + 8 + CGFloat(idx) * 6.5
+                let bar = NSRect(x: rect.minX + 7, y: y, width: (rect.width - 14) * frac, height: 2.2)
+                ctx.addPath(CGPath(roundedRect: bar, cornerWidth: 1, cornerHeight: 1, transform: nil))
+                ctx.fillPath()
+            }
+        case "diagram":
+            ctx.setStrokeColor(AereTheme.Swatch.inkSecondary.cgColor(dark: dark))
+            ctx.setLineWidth(1.2)
+            ctx.move(to: CGPoint(x: rect.minX + 16, y: rect.midY))
+            ctx.addLine(to: CGPoint(x: rect.maxX - 16, y: rect.midY))
+            ctx.strokePath()
+            miniBox(NSRect(x: rect.minX + 5, y: rect.midY - 6, width: 13, height: 12), bar: .accent)
+            miniBox(NSRect(x: rect.maxX - 18, y: rect.midY - 6, width: 13, height: 12), bar: .unread)
+        case "image":
+            ctx.setStrokeColor(AereTheme.Swatch.inkSecondary.cgColor(dark: dark))
+            ctx.setLineWidth(1.3)
+            ctx.setLineJoin(.round)
+            ctx.setLineCap(.round)
+            ctx.move(to: CGPoint(x: rect.minX + 7, y: rect.maxY - 7))
+            ctx.addLine(to: CGPoint(x: rect.minX + 18, y: rect.midY - 2))
+            ctx.addLine(to: CGPoint(x: rect.minX + 26, y: rect.maxY - 11))
+            ctx.addLine(to: CGPoint(x: rect.minX + 33, y: rect.midY + 1))
+            ctx.addLine(to: CGPoint(x: rect.maxX - 7, y: rect.maxY - 7))
+            ctx.strokePath()
+            ctx.setFillColor(AereTheme.Swatch.accent.cgColor(dark: dark))
+            ctx.fillEllipse(in: NSRect(x: rect.maxX - 15, y: rect.minY + 6, width: 5, height: 5))
+        default:
+            miniBox(NSRect(x: rect.minX + 4, y: rect.minY + 4, width: rect.width - 8, height: rect.height - 8), bar: .accent)
+            ctx.setFillColor(AereTheme.Swatch.rowEdge.cgColor(dark: dark))
+            ctx.fill(NSRect(x: rect.minX + 8, y: rect.minY + 13, width: rect.width - 16, height: 3))
+            ctx.fill(NSRect(x: rect.minX + 8, y: rect.minY + 19, width: (rect.width - 16) * 0.65, height: 3))
+        }
+    }
+}
+
+/// Right-aligned `View thread ↗` link button for `AgentQuestionThreadFooter`.
+final class AgentQuestionViewThreadButton: ScribbleNSButton {
+    var scale: CGFloat = 1 { didSet { if scale != oldValue { needsDisplay = true } } }
+    private var font: NSFont { AereTheme.nsBodyFont(size: 11.5 * scale, weight: .semibold) }
+    var preferredHeight: CGFloat { (22 * scale).rounded() }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        title = "View thread ↗"
+        refusesFirstResponder = true
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var intrinsicContentSize: NSSize {
+        let size = (title as NSString).size(withAttributes: [.font: font])
+        return NSSize(width: ceil(size.width) + 6, height: preferredHeight)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        let text = NSMutableAttributedString(string: title, attributes: [
+            .font: font,
+            .foregroundColor: AereTheme.Swatch.ink.resolved(dark: dark),
+        ])
+        let arrowRange = (title as NSString).range(of: "↗")
+        if arrowRange.location != NSNotFound {
+            text.addAttribute(.foregroundColor, value: AereTheme.Swatch.accent.resolved(dark: dark), range: arrowRange)
+        }
+        if isHovering || isHighlighted || showsKeyboardFocus {
+            text.addAttribute(.underlineStyle, value: NSUnderlineStyle.single.rawValue, range: NSRange(location: 0, length: text.length))
+        }
+        let size = text.size()
+        text.draw(at: NSPoint(x: floor(bounds.maxX - size.width - 2), y: floor(bounds.midY - size.height / 2)))
+    }
+}
+
+/// Quiet hairline bottom footer bar on question cards: `From <thread title>     View thread ↗`.
+final class AgentQuestionThreadFooter: FlippedDrawnView {
+    let threadTitle: String
+    let viewButton = AgentQuestionViewThreadButton(frame: .zero)
+    var onViewThread: (() -> Void)?
+    var scale: CGFloat = 1 {
+        didSet {
+            guard scale != oldValue else { return }
+            updateText()
+            viewButton.scale = scale
+            needsLayout = true
+            needsDisplay = true
+        }
+    }
+
+    private let fromLabel = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 11.5), swatch: .inkSecondary, selectable: false)
+
+    var preferredHeight: CGFloat { (28 * scale).rounded() }
+
+    init(threadTitle: String, identifier: String = "aere.agentPane.question.viewThread") {
+        self.threadTitle = threadTitle
+        super.init(frame: .zero)
+        fromLabel.maximumNumberOfLines = 1
+        fromLabel.lineBreakMode = .byTruncatingTail
+        ScribbleLabels.identify(viewButton, identifier, label: "View thread \(threadTitle)")
+        viewButton.target = self
+        viewButton.action = #selector(viewPressed)
+        [fromLabel, viewButton].forEach(addSubview)
+        updateText()
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    private func updateText() {
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        let prefix = "From "
+        let full = NSMutableAttributedString(string: prefix + threadTitle, attributes: [
+            .font: AereTheme.nsBodyFont(size: 11.5 * scale),
+            .foregroundColor: AereTheme.Swatch.inkSecondary.resolved(dark: dark),
+        ])
+        full.addAttributes([
+            .font: AereTheme.nsBodyFont(size: 11.5 * scale, weight: .semibold),
+            .foregroundColor: AereTheme.Swatch.ink.resolved(dark: dark),
+        ], range: NSRange(location: (prefix as NSString).length, length: (threadTitle as NSString).length))
+        fromLabel.attributedStringValue = full
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateText()
+    }
+
+    @objc private func viewPressed() { onViewThread?() }
+
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    override func layout() {
+        super.layout()
+        let topPad: CGFloat = 7
+        let btnSize = viewButton.intrinsicContentSize
+        let rowMid = topPad + (bounds.height - topPad) / 2
+        viewButton.frame = NSRect(x: bounds.width - btnSize.width, y: floor(rowMid - btnSize.height / 2),
+                                  width: btnSize.width, height: btnSize.height)
+        let lineH = ceil((16 * scale).rounded())
+        fromLabel.frame = NSRect(x: 0, y: floor(rowMid - lineH / 2),
+                                 width: max(20, viewButton.frame.minX - 10), height: lineH)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        ctx.setFillColor(AereTheme.Swatch.rule.cgColor(dark: dark))
+        ctx.fill(NSRect(x: 0, y: 0, width: bounds.width, height: 1))
+    }
+}
