@@ -163,6 +163,7 @@ enum RemoteOut {
         var thread = RemoteThread(id: row.id.key, label: row.threadID, title: row.name, agent: row.kind.rawValue, agentName: row.agentName,
                                   group: row.group.key, line: row.line, since: row.since, question: row.question)
         if row.isUnread { thread.isUnseen = true }
+        if row.isPinned { thread.isPinned = true }
         thread.branch = row.branch
         let pulls = row.pullRequests.compactMap { $0.url?.absoluteString }.prefix(maxPulls)
         if !pulls.isEmpty { thread.pulls = Array(pulls) }
@@ -291,6 +292,7 @@ enum RemoteIn {
                                           agentName: thread.agentName, line: thread.line, since: thread.since, group: group,
                                           question: thread.question, isSelected: isSelected)
         row.isUnread = thread.isUnseen ?? false
+        row.isPinned = thread.isPinned == true
         row.branch = thread.branch.map { AgentAttentionCaption.singleLine($0, limit: 200) }.flatMap { $0.isEmpty ? nil : $0 }
         // Only what is a pull request's address, written anew from its parts: a press opens it here.
         row.pullRequests = (thread.pulls ?? []).prefix(RemoteOut.maxPulls).compactMap { text in

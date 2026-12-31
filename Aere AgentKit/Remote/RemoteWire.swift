@@ -279,6 +279,8 @@ nonisolated public enum RemoteChatEdit: Codable, Equatable, Sendable {
     case rename(String)
     /// (A thread) It is done and rests, or is open again.
     case resolve, reopen
+    /// (A thread) Pinned to the top of its list.
+    case pin(Bool)
     /// (Outside projects) Out of the list. Its agent keeps it.
     case close
     /// For good. What nobody committed in its own copy is kept on that Mac, as when it is deleted there.
@@ -681,6 +683,8 @@ nonisolated public struct RemoteProjects: Codable, Equatable, Sendable {
     public var takesPicks: Bool?
     /// Threads and chats can be renamed, resolved, closed and deleted from afar (`RemoteRequest.edit`).
     public var takesEdits: Bool?
+    /// Host understands `RemoteChatEdit.pin(Bool)` and persists pinned threads. Nil on older hosts.
+    public var takesPins: Bool?
     /// A phone's message can bring files (`RemoteRequest.file`).
     public var takesFiles: Bool?
     /// A project's threads can be started from a phone (`RemoteRequest.newChat`).
@@ -728,7 +732,7 @@ nonisolated public struct RemoteProjects: Codable, Equatable, Sendable {
     public var macSharesAll: Bool?
     public init(_ projects: [RemoteProject], opensPorts: Bool? = nil, agents: [RemoteAgent]? = nil, linuxProgram: String? = nil, looksForAgents: Bool? = nil,
                 about: RemoteAbout? = nil, chats: [RemoteThread]? = nil, addresses: [String]? = nil, takesPicks: Bool? = nil, showsMedia: Bool? = nil, saysUsage: Bool? = nil,
-                keepsNotes: Bool? = nil, switchesAgents: Bool? = nil, takesEdits: Bool? = nil, takesFiles: Bool? = nil, startsThreads: Bool? = nil, makesProjects: Bool? = nil, changesProjects: Bool? = nil,
+                keepsNotes: Bool? = nil, switchesAgents: Bool? = nil, takesEdits: Bool? = nil, takesPins: Bool? = nil, takesFiles: Bool? = nil, startsThreads: Bool? = nil, makesProjects: Bool? = nil, changesProjects: Bool? = nil,
                 showsArtifacts: Bool? = nil, listsArtifacts: Bool? = nil, setsUpProjects: Bool? = nil, archived: [RemoteProject]? = nil, signIns: [RemoteSignInOffer]? = nil,
                 switchesProjectAgents: Bool? = nil, makesFolders: Bool? = nil, takesFreeModes: Bool? = nil, takesSettings: Bool? = nil, takesFolders: Bool? = nil, changesDesigns: Bool? = nil, pluginAgents: [RemoteAgent]? = nil, macSharesAll: Bool? = nil) {
         self.macSharesAll = macSharesAll
@@ -749,6 +753,7 @@ nonisolated public struct RemoteProjects: Codable, Equatable, Sendable {
         self.makesProjects = makesProjects
         self.takesFiles = takesFiles
         self.takesEdits = takesEdits
+        self.takesPins = takesPins
         self.keepsNotes = keepsNotes
         self.switchesAgents = switchesAgents
         self.showsMedia = showsMedia
@@ -850,6 +855,8 @@ nonisolated public struct RemoteThread: Codable, Equatable, Sendable, Identifiab
     public var pullStates: [String]?
     /// Its work can be brought in (`RemoteChatEdit.bringIn`), or doesn't fit yet.
     public var merge: RemoteMerge?
+    /// Pinned to the top of its project's thread list.
+    public var isPinned: Bool?
 
     public init(id: UUID, label: String? = nil, title: String, agent: String, agentName: String, group: String = "idle",
                 line: String = "", since: Date? = nil, question: String? = nil) {
@@ -978,6 +985,8 @@ nonisolated public struct RemoteChatState: Codable, Equatable, Sendable {
     public var earlier: UUID?
     /// The agent's own list of what it has to do. Nil: it made none this turn.
     public var steps: [RemoteStep]?
+    /// Normalized checklist of tasks across all harnesses (`TodoWrite`/`TaskCreate`/`TaskUpdate`, `update_plan`, `update_steps`, `todowrite`). Optional for older hosts.
+    public var tasks: [AgentTaskItem]?
     /// The person's other machines its agent may work on now. Nil: none.
     public var machines: [RemoteChatMachine]?
 

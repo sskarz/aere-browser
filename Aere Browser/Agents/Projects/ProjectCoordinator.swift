@@ -167,6 +167,8 @@ nonisolated struct ProjectChatRecord: Codable, Equatable, Sendable {
     /// (2026-12-22) A thread that finished while the person looked elsewhere, and that they haven't opened since: under Ready
     /// for review, also after a relaunch. Nil: seen (so is every thread saved before this was kept).
     var isUnseen: Bool?
+    /// Pinned to the top of its project's thread list (optional for backwards compatibility with older saved records).
+    var isPinned: Bool?
     /// Sessions this chat had before this one (its coordinator's agent was switched, or an agent couldn't reopen its own):
     /// they are deleted with it. Optional: chats saved before this was kept have none.
     var earlierSessions: [Session]?
@@ -1079,6 +1081,7 @@ enum ProjectCoordinator {
                                        resolved: old?.resolved ?? false, updatedAt: Date())
         record.resolvedNote = old?.resolvedNote
         record.settledPulls = old?.settledPulls
+        record.isPinned = old?.isPinned
         record.isUnseen = !chat.isCoordinator && !record.resolved && chat.hasUnseenFinish ? true : nil
         record.pickedModel = kept.pickedModel
         record.pickedEffort = kept.pickedEffort
@@ -1159,6 +1162,32 @@ enum ProjectCoordinator {
     static func rename(record key: UUID, to line: String) {
         guard var record = ProjectChatStore.record(key) else { return }
         record.title = line
+        ProjectChatStore.save(record)
+        ProjectSpaces.changed()
+    }
+
+    /// Whether a thread is pinned to the top of its project's thread list.
+    static func isPinned(_ key: UUID) -> Bool {
+        ProjectChatStore.record(key)?.isPinned == true
+    }
+
+    /// Pins or unpins a thread, persisting across restarts and notifying thread lists.
+    static func setPinned(_ key: UUID, _ pinned: Bool) {
+        if var record = ProjectChatStore.record(key) {
+            let next: Bool? = pinned ? true : nil
+            guard record.isPinned != next else { return }
+            record.isPinned = next
+            ProjectChatStore.save(record)
+            ProjectSpaces.changed()
+            return
+        }
+        guard pinned, let chat = ProjectSpaces.allChats.first(where: { $0.projectKey == key }),
+              let projectID = chat.projectSpaceID else { return }
+        var record = ProjectChatRecord(key: key, projectID: projectID, role: chat.isCoordinator ? .coordinator : .thread,
+                                       kind: chat.choice.kind, sessionID: chat.listedSessionID,
+                                       cwd: chat.workplace.workingFolder?.path, title: ProjectSpaces.title(of: chat),
+                                       number: chat.projectThreadNumber, updatedAt: Date())
+        record.isPinned = true
         ProjectChatStore.save(record)
         ProjectSpaces.changed()
     }
