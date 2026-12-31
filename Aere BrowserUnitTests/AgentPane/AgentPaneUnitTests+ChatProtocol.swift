@@ -53,6 +53,23 @@ extension AgentPaneUnitTests {
         await client.close()
     }
 
+    func testACPCurrentModeUpdateUpdatesConfigOptionsMode() async throws {
+        let scratch = try makeScratch()
+        let (client, log, _) = try await startFake(["--config"], scratch: scratch)
+        let initial = await waitOptions(log)
+        XCTAssertEqual(initial.first { $0.category == "mode" }?.currentValue, "default")
+
+        try await ask(client, "modeupdate")
+        let updated = await waitUntil {
+            log.events.compactMap { event -> [AgentChatConfigOption]? in if case .configOptions(let list) = event { list } else { nil } }
+                .last?.first { $0.category == "mode" }?.currentValue == "plan"
+        }
+        XCTAssertTrue(updated, "current_mode_update must update a configOptions mode, ignoring unknown values")
+        let final = log.events.compactMap { event -> [AgentChatConfigOption]? in if case .configOptions(let list) = event { list } else { nil } }.last ?? []
+        XCTAssertEqual(final.first { $0.category == "mode" }?.currentValue, "plan")
+        await client.close()
+    }
+
     func testACPLegacyModelsAndModesBecomeSettings() async throws {
         let scratch = try makeScratch()
         let (client, log, _) = try await startFake(["--legacy-models"], scratch: scratch)
@@ -480,6 +497,126 @@ extension AgentPaneUnitTests {
         XCTAssertNil(diff.oldText, "Codex sends a unified diff")
         let rendered = AgentPaneDiffText.render(diff, font: .monospacedSystemFont(ofSize: 11, weight: .regular)).string
         XCTAssertTrue(rendered.contains("+let a = 2") || rendered.contains("+ let a = 2"), rendered)
+        await client.close()
+    }
+
+    func testCodexPermissionsRequestApprovalShowsCardAndSanitizesReply() async throws {
+        let scratch = try makeScratch()
+        let (client, log, _) = try await startFake(codex: true, scratch: scratch)
+        // Empty/malformed permission requests reply empty without showing a card.
+        try await ask(client, "grantperm-empty")
+        let emptyReplied = await waitUntil { log.text.contains("grantperm-empty: ") }
+        XCTAssertTrue(emptyReplied, log.text)
+        XCTAssertTrue(log.text.contains(#"grantperm-empty: {"permissions": {}, "scope": "turn"}"#), log.text)
+        XCTAssertTrue(log.permissions.isEmpty)
+
+        // Real permission request surfaces a card and replies with the chosen scope and only schema-valid keys.
+        for (answer, expectedScope, expectsGranted) in [
+            (AgentChatPermissionAnswer.selected(optionID: "turn"), "turn", true),
+            (.selected(optionID: "session"), "session", true),
+            (.selected(optionID: "decline"), "turn", false),
+            (.cancelled, "turn", false),
+        ] {
+            let before = log.permissions.count
+            let beforeText = log.text.count
+            let turn = Task { try await client.prompt([.text("grantperm")]) }
+            let asked = await waitUntil { log.permissions.count == before + 1 }
+            XCTAssertTrue(asked)
+            let request = try XCTUnwrap(log.permissions.last)
+            XCTAssertEqual(request.toolCall.title, "Allow file and network access")
+            XCTAssertTrue(request.toolCall.goesFurther)
+            XCTAssertEqual(request.options.map(\.id), ["turn", "session", "decline"])
+            XCTAssertEqual(request.options.map(\.kind), ["allow_once", "allow_always", "reject_once"])
+            await client.respond(to: request.id, with: answer)
+            _ = try await turn.value
+            let got = await waitUntil { log.text.dropFirst(beforeText).contains("grantperm: ") }
+            XCTAssertTrue(got, "\(log.text)")
+            let line = String(log.text.dropFirst(beforeText))
+            XCTAssertTrue(line.contains("\"scope\": \"\(expectedScope)\""), line)
+            XCTAssertFalse(line.contains("ignoredExtra"), "unknown keys must be stripped: \(line)")
+            if expectsGranted {
+                XCTAssertTrue(line.contains(#""network": {"enabled": true}"#), line)
+                XCTAssertTrue(line.contains(#""read": ["/tmp/in"]"#), line)
+                XCTAssertTrue(line.contains(#""write": ["/tmp/out"]"#), line)
+            } else {
+                XCTAssertTrue(line.contains(#""permissions": {}"#), line)
+            }
+        }
+        await client.close()
+    }
+
+    func testCodexAvailableDecisionsRoundTripEveryFormat() async throws {
+        let scratch = try makeScratch()
+        let (client, log, _) = try await startFake(codex: true, scratch: scratch)
+        let cases: [(id: String, kind: String, expected: String)] = [
+            ("accept", "allow_once", #"{"decision": "accept"}"#),
+            ("acceptForSession", "allow_always", #"{"decision": "acceptForSession"}"#),
+            ("acceptWithExecpolicyAmendment", "allow_always", #"{"decision": {"acceptWithExecpolicyAmendment": {"execpolicy_amendment": ["curl", "https://example.com"]}}}"#),
+            ("applyNetworkPolicyAmendment", "allow_always", #"{"decision": {"applyNetworkPolicyAmendment": {"network_policy_amendment": {"action": "allow", "host": "example.com"}}}}"#),
+            ("applyNetworkPolicyAmendment.2", "reject_always", #"{"decision": {"applyNetworkPolicyAmendment": {"network_policy_amendment": {"action": "deny", "host": "evil.example"}}}}"#),
+            ("decline", "reject_once", #"{"decision": "decline"}"#),
+            ("cancel", "reject_once", #"{"decision": "cancel"}"#),
+        ]
+        for (optionID, expectedKind, expectedJSON) in cases {
+            let before = log.permissions.count
+            let beforeText = log.text.count
+            let turn = Task { try await client.prompt([.text("decisions")]) }
+            let asked = await waitUntil { log.permissions.count == before + 1 }
+            XCTAssertTrue(asked)
+            let request = try XCTUnwrap(log.permissions.last)
+            XCTAssertEqual(request.options.map(\.id), cases.map(\.id))
+            XCTAssertEqual(request.options.first { $0.id == optionID }?.kind, expectedKind)
+            await client.respond(to: request.id, with: .selected(optionID: optionID))
+            _ = try await turn.value
+            let got = await waitUntil { log.text.dropFirst(beforeText).contains("decisions: ") }
+            XCTAssertTrue(got, "\(optionID): \(log.text)")
+            let line = String(log.text.dropFirst(beforeText))
+            XCTAssertTrue(line.contains("decisions: \(expectedJSON)"), "\(optionID): \(line)")
+        }
+        await client.close()
+    }
+
+    func testCodexServiceTiersAreAdvertisedAndResetAcrossModels() async throws {
+        let scratch = try makeScratch()
+        let (client, log, _) = try await startFake(codex: true, ["--models", "--service-tiers"], scratch: scratch)
+        let options = await waitOptions(log)
+        let tier = try XCTUnwrap(options.first { $0.id == CodexAppServerClient.serviceTierOptionID })
+        XCTAssertEqual(tier.name, "Speed")
+        XCTAssertEqual(tier.category, "model_config")
+        XCTAssertEqual(tier.currentValue, "default", "Standard is shown when live Codex reports serviceTier nil")
+        XCTAssertEqual(tier.choices.map(\.value), ["default", "priority", "ultrafast"])
+        XCTAssertEqual(tier.choices.map(\.name), ["Standard", "Fast", "Ultra Fast"])
+
+        // Nothing overridden until the person picks a tier.
+        try await ask(client, "settings")
+        _ = await waitUntil { log.text.contains("settings:") }
+        XCTAssertFalse(log.text.contains("serviceTier"), log.text)
+
+        // Picking a tier sends it on turn/start.
+        let picked = try await client.setConfigOption(CodexAppServerClient.serviceTierOptionID, value: "ultrafast")
+        XCTAssertEqual(picked.first { $0.id == CodexAppServerClient.serviceTierOptionID }?.currentValue, "ultrafast")
+        let before = log.text.count
+        try await ask(client, "settings")
+        _ = await waitUntil { log.text.dropFirst(before).contains("settings:") }
+        XCTAssertTrue(String(log.text.dropFirst(before)).contains(#""serviceTier": "ultrafast""#), String(log.text.dropFirst(before)))
+
+        // Picking Standard sends "default" to override back down.
+        _ = try await client.setConfigOption(CodexAppServerClient.serviceTierOptionID, value: "default")
+        let beforeStd = log.text.count
+        try await ask(client, "settings")
+        _ = await waitUntil { log.text.dropFirst(beforeStd).contains("settings:") }
+        XCTAssertTrue(String(log.text.dropFirst(beforeStd)).contains(#""serviceTier": "default""#), String(log.text.dropFirst(beforeStd)))
+
+        // Switching to a model without an ultra tier drops the stale override.
+        _ = try await client.setConfigOption(CodexAppServerClient.serviceTierOptionID, value: "ultrafast")
+        let switched = try await client.setConfigOption(CodexAppServerClient.modelOptionID, value: "gpt-fast")
+        let newTier = try XCTUnwrap(switched.first { $0.id == CodexAppServerClient.serviceTierOptionID })
+        XCTAssertEqual(newTier.choices.map(\.value), ["default", "priority"])
+        XCTAssertEqual(newTier.currentValue, "default")
+        let before2 = log.text.count
+        try await ask(client, "settings")
+        _ = await waitUntil { log.text.dropFirst(before2).contains("settings:") }
+        XCTAssertFalse(String(log.text.dropFirst(before2)).contains("serviceTier"), String(log.text.dropFirst(before2)))
         await client.close()
     }
 }

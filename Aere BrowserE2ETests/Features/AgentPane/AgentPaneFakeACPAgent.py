@@ -123,6 +123,7 @@ IMAGES = "--images" in args
 CONFIG = "--config" in args
 LEGACY = "--legacy-models" in args
 CODEX_MODELS = "--models" in args
+CODEX_SERVICE_TIERS = "--service-tiers" in args
 # The model Codex's own config gives a new thread (`--thread-model gpt-6.1-sol` = a model this account can't use).
 THREAD_MODEL = arg_value("--thread-model") or "fake"
 THREAD_PROVIDER = arg_value("--provider") or "openai"
@@ -782,6 +783,10 @@ def acp_answer(msg, text, blocks):
                                                    {"const": "web", "title": "Web"}]}},
                 "question_1_custom": {"type": "string", "title": "Other"}}}}, timeout=60)
         acp_message("elicitation: " + json.dumps(reply.get("result", {}), sort_keys=True))
+    elif "modeupdate" in text:
+        acp_update({"sessionUpdate": "current_mode_update", "currentModeId": "bogus"})
+        acp_update({"sessionUpdate": "current_mode_update", "currentModeId": "plan"})
+        acp_message("modeupdate sent")
     elif "permission" in text:
         reply = ask("session/request_permission", {
             "sessionId": state["session"],
@@ -1018,7 +1023,7 @@ def cx_prompt(msg):
     thread = state["thread"]
     turn_id = "turn-%d" % state["turn"]
     text = " ".join(i.get("text", "") for i in msg["params"]["input"] if i.get("type") == "text")
-    state["turn_params"] = {k: v for k, v in msg["params"].items() if k in ("model", "effort", "approvalPolicy", "approvalsReviewer", "sandboxPolicy", "permissions", "runtimeWorkspaceRoots")}
+    state["turn_params"] = {k: v for k, v in msg["params"].items() if k in ("model", "effort", "serviceTier", "approvalPolicy", "approvalsReviewer", "sandboxPolicy", "permissions", "runtimeWorkspaceRoots")}
     if ("--renames" in args or "--renames-only" in args) and (state["turn_params"].get("sandboxPolicy") or {}).get("type") == "dangerFullAccess":
         state["renamed"] = "auto-free" if "--other-is-usual" in args else "new"
     cancelled.clear()
@@ -1209,6 +1214,29 @@ def cx_prompt(msg):
         cx_notify("turn/plan/updated", {"threadId": thread, "turnId": turn_id, "plan": [
             {"step": "Look", "status": "completed"}, {"step": "Click", "status": "inProgress"}, {"step": "Report", "status": "pending"}]})
         delta("planned")
+    elif "grantperm-empty" in text:
+        answer = ask("item/permissions/requestApproval", {"threadId": thread, "turnId": turn_id, "itemId": "gp0", "cwd": "/tmp", "startedAtMs": 3, "permissions": {}}, timeout=30)
+        delta("grantperm-empty: " + json.dumps(answer.get("result", {}), sort_keys=True))
+    elif "grantperm" in text:
+        answer = ask("item/permissions/requestApproval", {
+            "threadId": thread, "turnId": turn_id, "itemId": "gp1", "cwd": "/tmp", "startedAtMs": 3,
+            "reason": "Need network and write access to build",
+            "permissions": {"network": {"enabled": True}, "fileSystem": {"read": ["/tmp/in"], "write": ["/tmp/out"]}, "ignoredExtra": "nope"}},
+            timeout=30)
+        delta("grantperm: " + json.dumps(answer.get("result", {}), sort_keys=True))
+    elif "decisions" in text:
+        answer = ask("item/commandExecution/requestApproval", {
+            "threadId": thread, "turnId": turn_id, "itemId": "d1", "command": "curl https://example.com", "cwd": "/tmp", "startedAtMs": 3,
+            "availableDecisions": [
+                "accept",
+                "acceptForSession",
+                {"acceptWithExecpolicyAmendment": {"execpolicy_amendment": ["curl", "https://example.com"]}},
+                {"applyNetworkPolicyAmendment": {"network_policy_amendment": {"action": "allow", "host": "example.com"}}},
+                {"applyNetworkPolicyAmendment": {"network_policy_amendment": {"action": "deny", "host": "evil.example"}}},
+                "decline",
+                "cancel",
+            ]}, timeout=30)
+        delta("decisions: " + json.dumps(answer.get("result", {}), sort_keys=True))
     elif "permission" in text:
         answer = ask("item/commandExecution/requestApproval", {"threadId": thread, "turnId": turn_id, "itemId": "c2", "command": "rm x", "cwd": "/tmp", "startedAtMs": 3}, timeout=30)
         delta("permission: " + str(answer.get("result", {}).get("decision", "none")))
@@ -1493,10 +1521,15 @@ def codex_main():
             catalog = [
                 {"id": "gpt-fast", "model": "gpt-fast", "displayName": "GPT Fast", "description": "Quick answers", "hidden": False,
                  "supportedReasoningEfforts": [{"reasoningEffort": "low", "description": "Fast"}, {"reasoningEffort": "medium", "description": "Balanced"}],
-                 "defaultReasoningEffort": "low", "isDefault": False},
+                 "defaultReasoningEffort": "low", "isDefault": False,
+                 **({"serviceTiers": [{"id": "priority", "name": "Fast", "description": "2x speed, increased usage"}],
+                     "defaultServiceTier": None} if CODEX_SERVICE_TIERS else {})},
                 {"id": "gpt-deep", "model": "gpt-deep", "displayName": "GPT Deep", "description": "Careful work", "hidden": False,
                  "supportedReasoningEfforts": [{"reasoningEffort": "medium", "description": "Balanced"}, {"reasoningEffort": "high", "description": "Thorough"}],
-                 "defaultReasoningEffort": "high", "isDefault": True},
+                 "defaultReasoningEffort": "high", "isDefault": True,
+                 **({"serviceTiers": [{"id": "priority", "name": "Fast", "description": "2x speed, increased usage"},
+                                      {"id": "ultrafast", "name": "Ultra Fast", "description": "Lowest latency"}],
+                     "defaultServiceTier": None} if CODEX_SERVICE_TIERS else {})},
                 {"id": "gpt-secret", "model": "gpt-secret", "displayName": "Hidden", "hidden": True,
                  "supportedReasoningEfforts": [], "isDefault": False}]
             if not params.get("includeHidden"):

@@ -66,10 +66,15 @@ The pane knows only the contracts: `AgentChatClient` (`AgentChatContracts.swift`
   and more are cancelled at once (`maxPendingPermissions`, #1716), "not logged in" becomes `notSignedIn`.
 - **ACP** (protocol 1): `session/new` sends the folder, Aere's MCP server, a project's instructions, servers, plugins
   and further folders. Settings
-  are the agent's `configOptions`, or the older `models` and `modes`.
+  are the agent's `configOptions`, or the older `models` and `modes`; `current_mode_update` updates the `mode` option in `configOptions` too
+  (not only `legacyModeID`), ignoring unknown values.
 - **Codex app-server:** Aere's server and its key go in `thread/start`'s per-thread config, over the pipe: nothing in argv, nothing in
   `~/.codex` (#1712). Starting or reopening a thread sends no approval policy and no sandbox; a turn sends them once a permission preset is
-  set, else Codex keeps the person's config. A cancel that comes before the turn has an id goes out once it has one (#1719).
+  set, else Codex keeps the person's config. Live `serviceTiers` from `model/list` show as the `Speed` option (`service_tier`) and are only sent
+  on `turn/start` once picked (cleared if switching to a model without that tier). Command and file approvals honor Codex's ordered
+  `availableDecisions` (including `acceptWithExecpolicyAmendment`, `applyNetworkPolicyAmendment`, and `cancel`), falling back to the three
+  standard choices when absent. `item/permissions/requestApproval` shows a permission card with turn/chat/decline choices instead of silently
+  replying empty (empty/malformed or oversized requests still return empty). A cancel that comes before the turn has an id goes out once it has one (#1719).
   A command's `item/completed` can come late (after the next step, or after the turn) or not at all, so while commands stand open
   `CodexAppServerClient` asks `thread/backgroundTerminals/list` which still run (first after 1.5 s, then less and less often) and ends
   those that were missing twice (2467). That needs `experimentalApi` in `initialize`; what Codex sends the model stays the same (compared

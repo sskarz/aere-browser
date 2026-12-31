@@ -7395,3 +7395,12 @@ Details: `docs/features/m18-agent-pane.md` "Pane side" and its QA round. Used: #
 - **Fix / Mitigation:** A read that was cut doesn't count. The refusal names `edit_artifact`, whose edits fit only what is there now.
 - **Verification:** `testAReadThatWasCutIsntTheWholeDoc`, `testAnAgentsTurnIsOneVersionAndThePersonsChangesAreReadFirst`.
 - **Lesson:** "It was read" and "it was shown whole" are two things wherever an answer has a limit.
+
+### 2570. Live harness mode updates, permission requests, and approval decisions were silently dropped (2026-12-30)
+- **Area:** Aere Agents; ACP and Codex app-server clients
+- **Symptom:** ACP `current_mode_update` notifications were ignored whenever an agent advertised modes via `configOptions` instead of legacy `modes`. Codex `item/permissions/requestApproval` returned empty granted permissions without asking the person; `commandOptions` ignored `availableDecisions` (dropping `acceptWithExecpolicyAmendment`, `applyNetworkPolicyAmendment`, and `cancel`); `serviceTiers` from `model/list` were ignored.
+- **Root Cause:** `ACPClient` looked up only `AgentChatConfigParsing.legacyModeID`; `CodexAppServerClient` hardcoded a three-option reply set and an empty response stub for `item/permissions/requestApproval`, and never parsed `serviceTiers`.
+- **Files / Symbols:** `ACPClient.sessionUpdate`, `CodexAppServerClient.approvalChoices`, `sanitizedPermissions`, `loadModels`, `rebuildOptions`, `reply`.
+- **Fix / Mitigation:** Match `legacyModeID` or the `mode` category in `configOptions` (checking the value is offered); build Codex approval options and exact JSON-RPC `decision` payloads from `availableDecisions` (falling back when absent); surface `item/permissions/requestApproval` as a card with turn/chat/decline (empty/cut requests never grant); expose live `serviceTiers` as `service_tier`, overriding on `turn/start` only when picked.
+- **Verification:** `testACPCurrentModeUpdateUpdatesConfigOptionsMode`, `testCodexPermissionsRequestApprovalShowsCardAndSanitizesReply`, `testCodexAvailableDecisionsRoundTripEveryFormat`, `testCodexServiceTiersAreAdvertisedAndResetAcrossModels`.
+- **Lesson:** Check every protocol response against the harness's own schema instead of hardcoding a subset of options or silently answering a prompt.
