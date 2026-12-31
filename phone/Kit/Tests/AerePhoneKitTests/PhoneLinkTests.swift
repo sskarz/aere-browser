@@ -1669,7 +1669,7 @@ final class PhoneLinkTests: XCTestCase {
         mac[\.options] = ["claude": allOpts]
         mac[\.chatOptions] = [chat: allOpts]
         mac[\.chats] = [chat: RemoteChat(id: chat, project: RemoteWire.noProject, revision: 1,
-                                          state: RemoteChatState(title: "Test", agent: "claude", agentName: "Claude Code"))]
+                                          state: RemoteChatState(title: "Test", agent: "claude", agentName: "Claude Code"), entries: [])]
 
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
         defer { try? FileManager.default.removeItem(at: file) }

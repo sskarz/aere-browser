@@ -109,13 +109,13 @@ public struct PhoneAsk: Equatable, Sendable {
             let lines = PhoneDiffLine.lines(change).map { PhoneDiffLine(kind: $0.kind, text: PhoneText.visible($0.text)) }
             parts.append(.change(path: PhoneText.visible(change.path), lines: lines))
         }
-        if let input {
+        if let input, grantLines == nil {
             // The changes show what these say.
             let shown: Set<String> = tool.changes?.isEmpty == false ? ["old_string", "new_string", "content", "file_path", "edits", "patch"] : []
             let lines = input.keys.sorted().filter { !shown.contains($0) }.map { "\($0): \(Self.text(input[$0]))" }
             if !lines.isEmpty, tool.plan != nil { parts.append(.note("Sent with the plan:")) }
             if !lines.isEmpty { parts.append(command == nil ? .code(PhoneText.visible(lines.joined(separator: "\n"))) : .note("Also: " + PhoneText.visible(lines.joined(separator: ", ")))) }
-        } else if !whole.isEmpty, !["{}", "[]", "null", "\"\""].contains(whole), whole != title {
+        } else if grantLines == nil, !whole.isEmpty, !["{}", "[]", "null", "\"\""].contains(whole), whole != title {
             // Codex puts its reason here when it changes files.
             parts.append(.note(PhoneText.visible(whole)))
             // JSON that can't be read was cut in the middle.
