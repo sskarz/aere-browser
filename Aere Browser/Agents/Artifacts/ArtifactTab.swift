@@ -39,6 +39,7 @@ final class ArtifactTab: NSObject, BrowserTabHandle {
         address = ArtifactAddress(url)
         let center = NotificationCenter.default
         center.addObserver(self, selector: #selector(somethingChanged), name: AereArtifacts.changed, object: nil)
+        center.addObserver(self, selector: #selector(somethingChanged), name: RemoteArtifactStore.changed, object: nil)
         center.addObserver(self, selector: #selector(somethingChanged), name: ProjectSpaces.didChangeNotification, object: nil)
         refresh()
     }
@@ -52,6 +53,22 @@ final class ArtifactTab: NSObject, BrowserTabHandle {
 
     private func refresh() {
         guard !isClosed else { return }
+        if case .remote(let machine, _) = address?.place, case .id(let id) = address?.item {
+            artifactID = id
+            let title = RemoteArtifactStore.store(for: machine)?.artifactModel(id)?.title ?? "Artifact"
+            let macName = RemoteMachines.shared.machine(machine)?.name ?? "other Mac"
+            let full = "\(title) · \(macName)"
+            if state.title != full {
+                state.title = full
+                host?.tabDidChangeTitle(self)
+            }
+            if !hasIcon {
+                hasIcon = true
+                state.favicon = ArtifactLook.tabIcon(nil)
+            }
+            showInViewer()
+            return
+        }
         if let artifact = address?.resolve(profileID: profile.id), !profile.isIncognito, artifact.profileID == profile.id {
             artifactID = artifact.id
             if state.url != artifact.tabURL { state.url = artifact.tabURL }
@@ -75,6 +92,14 @@ final class ArtifactTab: NSObject, BrowserTabHandle {
         guard let viewer else { return }
         if profile.isIncognito {
             viewer.showMessage("Artifacts aren’t available in private windows.")
+        } else if case .remote(let machine, let project) = address?.place, case .id(let id) = address?.item {
+            guard let store = RemoteArtifactStore.store(for: machine) else {
+                viewer.showMessage("That Mac isn\u{2019}t connected.")
+                return
+            }
+            if viewer.artifactID != id || viewer.remote !== store {
+                viewer.showRemote(id, in: project, store: store)
+            }
         } else if let artifactID {
             if viewer.artifactID != artifactID { viewer.show(artifactID) }
         } else if case .id(let id)? = address?.item {

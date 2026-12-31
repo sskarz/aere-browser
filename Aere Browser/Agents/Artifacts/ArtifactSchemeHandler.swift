@@ -111,22 +111,24 @@ final class ArtifactSchemeHandler: NSObject, WKURLSchemeHandler {
             guard let data = ArtifactFiles.data(artifactID, version: version, file: entry, storage: storage) else { return nil }
             let text = String(decoding: data, as: UTF8.self)
             return (try? JSONEncoder().encode(RemoteDesignState(doc: text, html: ArtifactRender.docHTML(text)))).map { ($0, "application/json") }
-        case ArtifactRules.designFile where kind.isDesign:
-            let files = ArtifactFiles.design(of: artifactID, version: version, storage: storage)
-            return files[entry] == nil ? nil : (try? JSONEncoder().encode(RemoteDesignState(files))).map { ($0, "application/json") }
-        case ArtifactRender.viewFile where kind.isDesign:
-            let files = ArtifactFiles.design(of: artifactID, version: version, storage: storage)
-            guard files[entry] != nil else { return nil }
+        case ArtifactRules.designFile where kind.usesCanvas:
+            let raw = ArtifactFiles.design(of: artifactID, version: version, storage: storage)
+            let files = kind == .page ? ArtifactDesign.files(forPage: raw, entry: entry) : raw
+            return files[entry] == nil && raw[entry] == nil ? nil : (try? JSONEncoder().encode(RemoteDesignState(files))).map { ($0, "application/json") }
+        case ArtifactRender.viewFile where kind.usesCanvas:
+            let raw = ArtifactFiles.design(of: artifactID, version: version, storage: storage)
+            let files = kind == .page ? ArtifactDesign.files(forPage: raw, entry: entry) : raw
+            guard files[entry] != nil || raw[entry] != nil else { return nil }
             return (withCSPMeta(Data(ArtifactRender.canvasHTML(files).utf8)), mime)
         case ArtifactRender.viewFile:
-            guard kind != .page, let data = ArtifactFiles.data(artifactID, version: version, file: entry, storage: storage) else { return nil }
+            guard !kind.usesCanvas, let data = ArtifactFiles.data(artifactID, version: version, file: entry, storage: storage) else { return nil }
             // (The header has the wider rules: where there are two, only what both let through is.)
             return (withCSPMeta(Data(ArtifactRender.viewHTML(kind: kind, entry: entry, data: data).utf8), ArtifactRules.ownCSP), mime)
         default:
             guard let data = ArtifactFiles.data(artifactID, version: version, file: file, storage: storage) else { return nil }
             if mime == "text/html" {
-                // (A frame of a design, played: as its dials stand.)
-                let dials = kind.isDesign ? ArtifactDesign(reading: ArtifactFiles.data(artifactID, version: version, file: entry, storage: storage)).dialledHTML : ""
+                // (A frame of a design or page, played: as its dials stand.)
+                let dials = kind.usesCanvas ? ArtifactDesign(reading: ArtifactFiles.data(artifactID, version: version, file: ArtifactDesign.file, storage: storage)).dialledHTML : ""
                 return isWideText(data) ? (data, "text/plain") : (withCSPMeta(data, then: dials), mime)
             }
             return (mime == "image/svg+xml" ? strippedSVG(data) : data, mime)
@@ -286,7 +288,7 @@ final class ArtifactSchemeHandler: NSObject, WKURLSchemeHandler {
 @MainActor
 enum ArtifactWebView {
     /// A fresh configuration for one view of one version: its own non-persistent data store and scheme handler.
-    static func configuration(_ handler: ArtifactSchemeHandler) -> WKWebViewConfiguration {
+    static func configuration(_ handler: any WKURLSchemeHandler) -> WKWebViewConfiguration {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .nonPersistent()
         configuration.setURLSchemeHandler(handler, forURLScheme: ArtifactSchemeHandler.scheme)
@@ -340,8 +342,12 @@ enum ArtifactWebView {
     /// Whether a navigation may happen inside the view: only its own first load and jumps inside that document.
     /// Everything else (a link click) is opened by the caller in a normal tab after showing its address.
     static func allows(_ action: WKNavigationAction, handler: ArtifactSchemeHandler) -> Bool {
-        guard let url = action.request.url, action.targetFrame?.isMainFrame == true, !action.shouldPerformDownload else { return false }
-        return url.absoluteString.prefix { $0 != "#" } == handler.viewURL.absoluteString || handler.played(url) != nil
+        allows(action, viewURL: handler.viewURL, played: { handler.played($0) })
+    }
+
+    static func allows(_ action: WKNavigationAction, viewURL: URL?, played: (URL?) -> String?) -> Bool {
+        guard let viewURL, let url = action.request.url, action.targetFrame?.isMainFrame == true, !action.shouldPerformDownload else { return false }
+        return url.absoluteString.prefix { $0 != "#" } == viewURL.absoluteString || played(url) != nil
     }
 
     /// The links that may leave the sandbox (in a normal tab, or the mail app).

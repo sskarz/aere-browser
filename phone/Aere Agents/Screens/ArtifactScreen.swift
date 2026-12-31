@@ -47,10 +47,21 @@ struct ArtifactScreen: View {
     var body: some View {
         let one = link.artifacts.item(artifact, in: chat), title = item?.title ?? one.about?.title ?? "Artifact", canShare = pages.contains(where: \.isThere)
         let isPlaceGone = isPlaceGone, isGone = one.isGone || isPlaceGone
+        let currentCanvas = pages.last(where: \.isThere).flatMap { $0.design != nil && Self.usesCanvas($0.about) && $0.about.kind != ArtifactRules.slides ? $0 : nil }
         ZStack {
             if isGone { GoneView(text: isPlaceGone ? "This \(isFromList ? "project" : "chat") isn\u{2019}t on \(link.name) any more." : "\(title) was deleted on \(link.name).").transition(.opacity) } else {
                 ForEach(pages) { ArtifactView(page: $0, asks: { leads = $0 }, comes: comes).opacity($0.isThere ? 1 : 0).accessibilityHidden(!$0.isThere).ignoresSafeArea(.container, edges: .bottom).transition(.opacity) }
                 if !canShare { waiting(one).transition(.opacity) }
+            }
+        }
+        .overlay(alignment: .topTrailing) {
+            if !isGone, let currentCanvas {
+                CanvasModeToggle(isPlaying: played != nil) { wantsPlay in
+                    if wantsPlay { play("", of: one, on: currentCanvas) } else { played = nil }
+                }
+                .padding(.top, 10)
+                .padding(.trailing, 14)
+                .transition(.opacity)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -89,6 +100,11 @@ struct ArtifactScreen: View {
         }
     }
 
+    /// True when the host serves this artifact on the unified pan/zoom canvas (compatible with both new and older hosts).
+    private static func usesCanvas(_ about: RemoteArtifact) -> Bool {
+        ArtifactRules.isDesign(about.kind) || (ArtifactRules.usesCanvas(about.kind) && about.view == ArtifactRules.viewFile)
+    }
+
     /// The new version is made ready behind the one on screen.
     private func show(_ one: PhoneArtifact) {
         guard !one.isGone, !isPlaceGone else { return pages = [] }
@@ -97,7 +113,7 @@ struct ArtifactScreen: View {
         let last = pages.last, isLatest = version == one.about?.version, isStuck = last?.isBroken == true && last?.isThere == false
         // (The canvas of the newest stays, whatever comes: it is told.)
         guard isStuck || (last?.design.map { $0.isLatest && isLatest } != true && last?.version != version) else { return }
-        guard let new = ArtifactPage(one, about, version, design: ArtifactRules.isDesign(about.kind) || about.isTypedIn == true ? PhoneDesign(link, one, of: project, version: version, isLatest: isLatest) : nil) else { return }
+        guard let new = ArtifactPage(one, about, version, design: Self.usesCanvas(about) || about.isTypedIn == true ? PhoneDesign(link, one, of: project, version: version, isLatest: isLatest) : nil) else { return }
         new.design?.onProblem = { [app] in app.editProblem = $0 }
         new.design?.onPlay = { [weak new] frame in if let new { play(frame, of: one, on: new) } }
         pages = pages.filter(\.isThere).suffix(1) + [new]
@@ -108,9 +124,16 @@ struct ArtifactScreen: View {
         guard played == nil else { return }
         Task {
             await page.settled()
-            guard let version = page.design?.version, let about = one.about, let file = await one.file(ArtifactRules.designFile, version: version),
-                  let state = try? JSONDecoder().decode(RemoteDesignState.self, from: file.data) else { return app.editProblem = "It couldn\u{2019}t be opened." }
-            let frames = ArtifactDesign(reading: Data(state.design.utf8)).frames
+            guard let version = page.design?.version, let about = one.about else { return app.editProblem = "It couldn\u{2019}t be opened." }
+            let frames: [ArtifactDesign.Frame]
+            if let file = await one.file(ArtifactRules.designFile, version: version),
+               let state = try? JSONDecoder().decode(RemoteDesignState.self, from: file.data) {
+                frames = ArtifactDesign(reading: Data(state.design.utf8)).frames
+            } else if about.kind == "page", let entry = about.file {
+                frames = [ArtifactDesign.Frame(id: "page", name: "Page", file: entry, width: 1_280, x: 0, y: 0, height: nil)]
+            } else {
+                return app.editProblem = "It couldn\u{2019}t be opened."
+            }
             guard played == nil, pages.last === page, let found = frames.first(where: { $0.id == frame }) ?? frames.first else { return }
             played = ArtifactPage(one, about, version, playing: found, of: frames)
         }
@@ -261,7 +284,7 @@ final class ArtifactPage: NSObject, Identifiable {
         }
         let web = WKWebView(frame: .zero, configuration: configuration)
         if let design {
-            if ArtifactRules.isDesign(about.kind) {
+            if ArtifactRules.usesCanvas(about.kind) {
                 // (It has the whole view, and moves by itself.)
                 web.scrollView.contentInsetAdjustmentBehavior = .never
                 web.scrollView.isScrollEnabled = false
@@ -576,7 +599,7 @@ struct ArtifactRow: View {
         HStack(spacing: 12) {
             ZStack {
                 Color.ink.opacity(0.06)
-                if let picture { Image(uiImage: picture).resizable().scaledToFill().transition(.opacity) } else { PenMark(card.kind == "image" ? .picture : ArtifactRules.isDesign(card.kind) ? .grid : .file, side: 20).opacity(0.55) }
+                if let picture { Image(uiImage: picture).resizable().scaledToFill().transition(.opacity) } else { PenMark(card.kind == "image" ? .picture : ArtifactRules.usesCanvas(card.kind) ? .grid : .file, side: 20).opacity(0.55) }
             }
             .frame(width: width, height: width * 0.625)
             .clipShape(.rect(cornerRadius: 8, style: .continuous))
@@ -610,5 +633,37 @@ extension AppModel {
         stopWriting()
         setup = nil
         path.append(page)
+    }
+}
+
+/// Compact Edit / Play pill for unified canvas artifacts on iOS.
+private struct CanvasModeToggle: View {
+    let isPlaying: Bool
+    let onSelect: (Bool) -> Void
+
+    var body: some View {
+        HStack(spacing: 2) {
+            pill("Edit", active: !isPlaying) { onSelect(false) }
+                .accessibilityIdentifier("aere.artifact.mode.edit")
+            pill("Play", active: isPlaying) { onSelect(true) }
+                .accessibilityIdentifier("aere.artifact.mode.play")
+        }
+        .padding(3)
+        .background { Capsule().fill(Color.card).strokeBorder(Color.line, lineWidth: 1.5) }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("aere.artifact.mode")
+    }
+
+    private func pill(_ title: String, active: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(verbatim: title)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(active ? Color.card : Color.ink)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 5)
+                .background { if active { Capsule().fill(Color.ink) } }
+        }
+        .buttonStyle(.press)
+        .accessibilityAddTraits(active ? [.isSelected] : [])
     }
 }

@@ -228,6 +228,23 @@ nonisolated public struct ArtifactDesign: Equatable, Sendable {
         return [name: page, file: design.data]
     }
 
+    /// Synthesizes a `design.json` for a legacy `page` artifact that has HTML files but no `design.json` yet,
+    /// placing `entry` as the first frame named "Page" so it opens seamlessly on the unified pan/zoom canvas.
+    public static func files(forPage files: [String: Data], entry: String = "index.html") -> [String: Data] {
+        guard files[file] == nil else { return files }
+        var out = files
+        var design = Self()
+        if let page = out[entry] {
+            design.add(entry, name: "Page", width: width(of: page) ?? 1_280)
+            let rest = out.filter { $0.key != entry && isFile($0.key) }
+            if !rest.isEmpty { design.add(pages: rest) }
+        } else {
+            design.add(pages: out.filter { isFile($0.key) })
+        }
+        if !design.frames.isEmpty { out[file] = design.data }
+        return out
+    }
+
     /// A frame for `file`, to the right of the others. False: it has one, there is no room, or it isn't a page.
     @discardableResult
     public mutating func add(_ file: String, name: String? = nil, width: Double = 1_280, height: Double? = nil) -> Bool {

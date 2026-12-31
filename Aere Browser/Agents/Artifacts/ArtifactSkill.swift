@@ -19,7 +19,7 @@ nonisolated enum ArtifactSkill {
     static let designs = """
     # Designs (aere-artifacts)
 
-    A design is a canvas with frames side by side. Each frame is an HTML page of its own, and the person changes it by hand: words, colours, sizes, places.
+    A design is a canvas with frames side by side (default for all HTML mockups, pages and prototypes). Each frame is an HTML page of its own, and the viewer has an Edit / Play toggle: in Edit, scripts pause so the person moves, rewords, recolours and comments by hand; in Play, scripts and frame links run live.
 
     - The canvas runs no scripts, so what a script would draw is missing there. Inline SVG shows.
     - data-name="Price" on an element is its name for the person. A colour that is a CSS variable on :root is changed in one place.
@@ -77,12 +77,12 @@ nonisolated enum ArtifactSkill {
 
     ## Kinds
 
-    - design: how something looks (screens, a flow, a poster): HTML frames on a canvas, which the person moves, rewords and recolours by hand. designs.md beside this file has its files, links and dials.
+    - design: default for all HTML mockups, web pages, prototypes, screens, flows and posters — frames on the pan/zoom canvas with an Edit / Play toggle (in Edit, scripts pause so the person moves, rewords, recolours and comments; in Play, scripts and frame links run live). designs.md beside this file has its files, links and dials.
     - slides: a design of 1280 by 720 pages, shown one after another. designs.md has these too.
-    - page: one HTML document that works (a prototype, a report). Put everything in it, or pass path with a folder holding index.html and relative assets.
     - doc: Markdown that the person can also type in and change. ```mermaid blocks become diagrams.
     - diagram: Mermaid source, or SVG.
     - image: a PNG, JPEG, WebP or GIF file, via path.
+    - page: kept for backwards compatibility with existing HTML artifacts (renders on the same Edit / Play canvas). Prefer design for new HTML artifacts.
 
     ## Pages that work in Aere
 

@@ -499,4 +499,22 @@ final class PhoneDesignTests: XCTestCase {
         XCTAssertEqual(newLink.allKeptChanges.count, 1)
         XCTAssertEqual(newLink.allKeptChanges.first?.change.design, #"{"kept":true}"#)
     }
+
+    func testLegacyPageUsesUnifiedCanvasMessages() async {
+        XCTAssertTrue(ArtifactRules.usesCanvas("page"))
+        XCTAssertFalse(ArtifactRules.isDesign("page"))
+        XCTAssertTrue(ArtifactRules.usesCanvas("design"))
+        XCTAssertTrue(ArtifactRules.usesCanvas("slides"))
+        XCTAssertFalse(ArtifactRules.usesCanvas("doc"))
+
+        stored(1, "p1", kind: "page")
+        let (_, design) = await open()
+        var played: [String] = []
+        design.onPlay = { played.append($0) }
+        design.hear(Data(#"{"play":{"frame":"index"}}"#.utf8))
+        design.hear(Data(#"{"comment":{"name":"Page","frame":"index","file":"index.html","at":[0.5,0.5],"on":[0.5,0.5],"text":"Bigger"}}"#.utf8))
+        await wait("comment forwarded") { edits.count == 1 }
+        XCTAssertEqual(played, ["index"])
+        XCTAssertEqual(edits.first, .comment("Bigger", RemoteDesignPart(name: "Page", frame: "index", file: "index.html", at: [0.5, 0.5], on: [0.5, 0.5])))
+    }
 }

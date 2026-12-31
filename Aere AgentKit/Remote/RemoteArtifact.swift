@@ -165,6 +165,8 @@ nonisolated public enum ArtifactRules {
     /// The host of Aere's own stylesheet for pages (`aere-artifact://kit/notebook.css`).
     public static let kit = "kit"
     public static let kitFile = "notebook.css"
+    /// Aere's rendered entry page (the unified canvas for designs/slides/pages, or wrapper for docs/diagrams/images).
+    public static let viewFile = ".aere-view.html"
     /// A phone asks for that one by this name. Agents can't store files that begin with a dot.
     public static let kitName = ".aere-kit.css"
     public static let mermaidFile = ".aere-mermaid.js"
@@ -177,6 +179,8 @@ nonisolated public enum ArtifactRules {
     public static func format(ofExport file: String) -> String? { file.hasPrefix(".aere-export.") ? String(file.dropFirst(13)) : nil }
     /// The kinds that are drawn and changed on the canvas (`ArtifactDesign`).
     public static func isDesign(_ kind: String?) -> Bool { kind == "design" || kind == slides }
+    /// The kinds that open on the unified pan/zoom canvas (designs, slides, and legacy single-file pages).
+    public static func usesCanvas(_ kind: String?) -> Bool { isDesign(kind) || kind == "page" }
     public static let slides = "slides"
     /// The sites a page may load libraries and fonts from.
     public static let libraries = ["cdn.jsdelivr.net", "unpkg.com", "cdnjs.cloudflare.com", "fonts.googleapis.com", "fonts.gstatic.com"]

@@ -165,4 +165,30 @@ final class ArtifactRenderUnitTests: AereUnitTestCase {
     func testMermaidIsBundled() {
         XCTAssertGreaterThan(ArtifactRender.mermaidSource?.count ?? 0, 1_000_000)
     }
+
+    func testLegacyPageSynthesizesDesignJSONForCanvas() throws {
+        XCTAssertTrue(ArtifactRules.usesCanvas("design"))
+        XCTAssertTrue(ArtifactRules.usesCanvas("slides"))
+        XCTAssertTrue(ArtifactRules.usesCanvas("page"))
+        XCTAssertFalse(ArtifactRules.usesCanvas("doc"))
+        XCTAssertFalse(ArtifactRules.usesCanvas("diagram"))
+        XCTAssertFalse(ArtifactRules.usesCanvas("image"))
+
+        let phoneHTML = Data("<meta name=\"viewport\" content=\"width=390\"><h1>Hi</h1>".utf8)
+        let wrapped = ArtifactDesign.files(forPage: ["index.html": phoneHTML], entry: "index.html")
+        let design = ArtifactDesign(reading: wrapped[ArtifactDesign.file])
+        XCTAssertEqual(design.frames.count, 1)
+        XCTAssertEqual(design.frames.first?.file, "index.html")
+        XCTAssertEqual(design.frames.first?.name, "Page")
+        XCTAssertEqual(design.frames.first?.width, 390)
+
+        let desktopHTML = Data("<h1>Desktop</h1>".utf8)
+        let desktopWrapped = ArtifactDesign.files(forPage: ["index.html": desktopHTML], entry: "index.html")
+        XCTAssertEqual(ArtifactDesign(reading: desktopWrapped[ArtifactDesign.file]).frames.first?.width, 1_280)
+
+        let customDesign = Data(#"{"frames":[{"id":"hero","name":"Hero","file":"index.html","width":800,"x":10,"y":20}]}"#.utf8)
+        let kept = ArtifactDesign.files(forPage: ["index.html": desktopHTML, ArtifactDesign.file: customDesign], entry: "index.html")
+        XCTAssertEqual(kept[ArtifactDesign.file], customDesign, "existing design.json is preserved untouched")
+        XCTAssertEqual(ArtifactRender.viewURL(UUID(), version: 1, kind: .page, entry: "index.html").path, "/\(ArtifactRender.viewFile)")
+    }
 }

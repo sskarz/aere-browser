@@ -1,0 +1,638 @@
+//
+//  RemoteArtifactStore.swift
+//  Aere Browser
+//
+//  Shared remote artifact adapter backing `ArtifactShelfView`, `ArtifactGridView`, `ArtifactViewerView`,
+//  `ArtifactSurfaceView`, `ArtifactCanvas`, and `ArtifactTab` for projects and chats on another Mac.
+//  Uses the existing `RemoteMachineLink` protocol (`.artifacts`, `.artifact`, `.artifactEdit`) with
+//  in-memory thumbnail & file caching and client-side `.page` -> canvas synthesis when connected to an
+//  older Mac host.
+//
+
+import AereAgentKit
+import AppKit
+import Foundation
+import WebKit
+
+@MainActor
+final class RemoteArtifactStore {
+    static let changed = Notification.Name("AereRemoteArtifactsChanged")
+    static let thumbnailsChanged = Notification.Name("AereRemoteArtifactThumbnailsChanged")
+
+    /// Reusable per-machine store cache so the shelf, grid, side-by-side viewer, and artifact tabs share state.
+    private static var stores: [UUID: RemoteArtifactStore] = [:]
+
+    static func store(for link: RemoteMachineLink) -> RemoteArtifactStore {
+        if let existing = stores[link.id], existing.link === link { return existing }
+        let made = RemoteArtifactStore(link: link)
+        stores[link.id] = made
+        return made
+    }
+
+    static func store(for machine: UUID) -> RemoteArtifactStore? {
+        guard let link = RemoteMachines.shared.link(machine) else { return nil }
+        return store(for: link)
+    }
+
+    static func resetForTests() { stores = [:] }
+
+    weak var link: RemoteMachineLink?
+    let machine: UUID
+    let machineName: String
+
+    private(set) var metadata: [UUID: RemoteArtifact] = [:]
+    private(set) var places: [UUID: UUID] = [:]
+    private(set) var gone: Set<UUID> = []
+    private(set) var missing: Set<UUID> = []
+    private(set) var lastProblem: [UUID: String] = [:]
+    /// Own design change IDs so an echo from the host does not reload the active canvas.
+    private var ownChanges: Set<UUID> = []
+    private var inFlightInfo: Set<UUID> = []
+    private var inFlightThumbs: Set<UUID> = []
+    private var observer: NSObjectProtocol?
+
+    private struct CachedThumb {
+        let stamp: Int
+        let data: Data
+        let image: NSImage
+    }
+    private let thumbCache = NSCache<NSUUID, NSData>()
+    private var thumbs: [UUID: CachedThumb] = [:]
+
+    private final class CachedFile {
+        let data: Data
+        let mime: String
+        let stamp: String?
+        init(_ data: Data, _ mime: String, _ stamp: String?) {
+            self.data = data
+            self.mime = mime
+            self.stamp = stamp
+        }
+    }
+    private let fileCache: NSCache<NSString, CachedFile> = {
+        let cache = NSCache<NSString, CachedFile>()
+        cache.totalCostLimit = 32 * 1024 * 1024
+        return cache
+    }()
+
+    /// Test hook: overrides network calls when unit-testing without a real `RemoteMachineLink`.
+    var fetchOverride: ((RemoteArtifactAsk, UUID) async -> RemoteArtifact)?
+    var editOverride: ((RemoteArtifactEdit, UUID, UUID) async -> String?)?
+    var itemsOverride: ((UUID) -> [RemoteArtifactItem])?
+
+    init(link: RemoteMachineLink) {
+        self.link = link
+        self.machine = link.id
+        self.machineName = link.name
+        thumbCache.countLimit = 200
+        observer = NotificationCenter.default.addObserver(forName: RemoteMachineLink.artifactsDidChange, object: link, queue: .main) { [weak self] note in
+            let project = note.userInfo?["project"] as? UUID
+            let artifact = note.userInfo?["artifact"] as? UUID
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if let artifact {
+                    self.handleArtifactChanged(artifact)
+                } else if let project {
+                    self.handleProjectChanged(project)
+                }
+            }
+        }
+    }
+
+    init(machine: UUID, machineName: String) {
+        self.link = nil
+        self.machine = machine
+        self.machineName = machineName
+        thumbCache.countLimit = 200
+    }
+
+    isolated deinit {
+        observer.map(NotificationCenter.default.removeObserver)
+    }
+
+    var canEditDesigns: Bool { editOverride != nil || (link?.isOn == true && link?.capabilities.changesDesigns == true) }
+    var isConnected: Bool { fetchOverride != nil || link?.isOn == true }
+
+    // MARK: Listing & Cards
+
+    func items(for project: UUID) -> [RemoteArtifactItem] {
+        itemsOverride?(project) ?? link?.artifacts[project] ?? []
+    }
+
+    func item(_ id: UUID, in project: UUID? = nil) -> RemoteArtifactItem? {
+        if let project, let found = items(for: project).first(where: { $0.id == id }) { return found }
+        guard let link else { return nil }
+        for list in link.artifacts.values {
+            if let found = list.first(where: { $0.id == id }) { return found }
+        }
+        return nil
+    }
+
+    func shelfModel(for project: UUID) -> ArtifactShelfModel {
+        let list = items(for: project)
+        guard !list.isEmpty else { return ArtifactShelfModel(projectID: project) }
+        return ArtifactShelfModel(projectID: project, items: list.map { entry in
+            ArtifactListItem(
+                id: entry.id,
+                number: entry.number,
+                title: entry.title,
+                kind: ArtifactKind(rawValue: entry.kind) ?? .page,
+                version: entry.version,
+                updatedAt: entry.changed,
+                chatKey: entry.chat,
+                madeBy: entry.by,
+                maker: entry.by.isEmpty ? "on \(machineName)" : "by \(entry.by)",
+                thumbnail: thumbs[entry.id]?.stamp ?? entry.picture
+            )
+        })
+    }
+
+    /// Returns cached thumbnail image and lazily fetches it from the remote Mac when missing or outdated.
+    func picture(for id: UUID, in project: UUID) -> NSImage? {
+        let known = item(id, in: project)
+        let wantedStamp = known?.picture ?? 0
+        if let cached = thumbs[id], wantedStamp == 0 || cached.stamp == wantedStamp {
+            return cached.image
+        }
+        if let raw = metadata[id]?.picture, let image = NSImage(data: raw) {
+            thumbs[id] = CachedThumb(stamp: wantedStamp, data: raw, image: image)
+            return image
+        }
+        if isConnected, !inFlightThumbs.contains(id), !gone.contains(id), !missing.contains(id) {
+            inFlightThumbs.insert(id)
+            places[id] = project
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                defer { self.inFlightThumbs.remove(id) }
+                let reply = await self.performFetch(RemoteArtifactAsk(id), in: project)
+                self.ingest(reply, for: id, in: project, postChange: false)
+                if let data = reply.picture, let image = NSImage(data: data) {
+                    let stamp = self.item(id, in: project)?.picture ?? wantedStamp
+                    self.thumbs[id] = CachedThumb(stamp: stamp, data: data, image: image)
+                    self.thumbCache.setObject(data as NSData, forKey: id as NSUUID)
+                    NotificationCenter.default.post(name: Self.thumbnailsChanged, object: self, userInfo: ["artifact": id, "project": project])
+                }
+            }
+        }
+        return thumbs[id]?.image
+    }
+
+    func thumbnailData(for id: UUID) -> Data? { thumbs[id]?.data ?? metadata[id]?.picture }
+
+    /// Caches a known thumbnail directly (used by tests and pre-warmed replies).
+    func setThumbnail(_ data: Data, for id: UUID, stamp: Int = 1) {
+        guard let image = NSImage(data: data) else { return }
+        thumbs[id] = CachedThumb(stamp: stamp, data: data, image: image)
+        thumbCache.setObject(data as NSData, forKey: id as NSUUID)
+    }
+
+    // MARK: Display models for ArtifactViewerView
+
+    func artifactModel(_ id: UUID?) -> AereArtifact? {
+        guard let id, !gone.contains(id) else { return nil }
+        let info = metadata[id]
+        let listItem = item(id, in: places[id])
+        guard info != nil || listItem != nil else { return nil }
+        let kindRaw = info?.kind ?? listItem?.kind ?? "page"
+        let kind = ArtifactKind(rawValue: kindRaw) ?? .page
+        let title = info?.title ?? listItem?.title ?? "Artifact"
+        let latest = info?.version ?? listItem?.version ?? 1
+        let project = places[id].flatMap { $0 == RemoteWire.noProject ? nil : $0 }
+        var model = AereArtifact(
+            id: id,
+            profileID: machine,
+            projectID: project,
+            chatKey: listItem?.chat ?? id,
+            number: listItem?.number ?? 1,
+            title: title,
+            kind: kind,
+            summary: "",
+            madeBy: listItem?.by ?? info?.versions?.first?.by ?? "remote",
+            madeByAgent: "",
+            at: listItem?.changed ?? info?.versions?.first?.made ?? Date()
+        )
+        model.latestVersion = latest
+        model.thumbnail = thumbs[id]?.data ?? info?.picture
+        model.updatedAt = listItem?.changed ?? info?.versions?.first?.made ?? model.updatedAt
+        return model
+    }
+
+    func versionModels(of id: UUID) -> [AereArtifactVersion] {
+        guard let info = metadata[id] else {
+            guard let item = item(id, in: places[id]) else { return [] }
+            let kind = ArtifactKind(rawValue: item.kind) ?? .page
+            let entry = kind.isDesign ? ArtifactDesign.file : kind == .doc ? "doc.md" : "index.html"
+            return [AereArtifactVersion(
+                artifactID: id,
+                version: item.version,
+                madeBy: item.by,
+                madeByAgent: "",
+                note: "",
+                payload: ArtifactPayload(files: [:], entry: entry),
+                sha256: "",
+                at: item.changed
+            )]
+        }
+        let defaultEntry = info.file ?? (ArtifactRules.isDesign(info.kind) ? ArtifactDesign.file : "index.html")
+        if let listed = info.versions, !listed.isEmpty {
+            return listed.sorted { $0.version < $1.version }.map { row in
+                AereArtifactVersion(
+                    artifactID: id,
+                    version: row.version,
+                    madeBy: row.by,
+                    madeByAgent: "",
+                    note: row.note,
+                    payload: ArtifactPayload(files: [:], entry: row.file),
+                    sha256: row.stamp ?? info.stamp ?? "v\(row.version)",
+                    at: row.made
+                )
+            }
+        }
+        return [AereArtifactVersion(
+            artifactID: id,
+            version: info.version ?? 1,
+            madeBy: info.versions?.first?.by ?? item(id, in: places[id])?.by ?? "remote",
+            madeByAgent: "",
+            note: "",
+            payload: ArtifactPayload(files: [:], entry: defaultEntry),
+            sha256: info.stamp ?? "v\(info.version ?? 1)",
+            at: item(id, in: places[id])?.changed ?? Date()
+        )]
+    }
+
+    func versionModel(_ number: Int, of id: UUID) -> AereArtifactVersion? {
+        versionModels(of: id).first { $0.version == number }
+    }
+
+    func remoteInfo(_ id: UUID) -> RemoteArtifact? { metadata[id] }
+    func isOwnChange(_ changeID: UUID?) -> Bool { changeID.map(ownChanges.contains) == true }
+    func designComments(of id: UUID) -> [RemoteDesignComment] { metadata[id]?.comments ?? [] }
+    func isBeingDrawn(_ id: UUID) -> Bool { metadata[id]?.isWorking == true }
+    func isGone(_ id: UUID) -> Bool { gone.contains(id) }
+    func isMissing(_ id: UUID) -> Bool { missing.contains(id) }
+
+    // MARK: Fetching
+
+    func remember(place: UUID, for id: UUID) { places[id] = place }
+
+    @discardableResult
+    func fetchInfo(_ id: UUID, in place: UUID, force: Bool = false) async -> RemoteArtifact? {
+        places[id] = place
+        if !force, let cached = metadata[id], !inFlightInfo.contains(id) { return cached }
+        guard isConnected else { return metadata[id] }
+        inFlightInfo.insert(id)
+        defer { inFlightInfo.remove(id) }
+        let reply = await performFetch(RemoteArtifactAsk(id), in: place)
+        ingest(reply, for: id, in: place, postChange: true)
+        return reply.state == .here ? reply : nil
+    }
+
+    private func ingest(_ reply: RemoteArtifact, for id: UUID, in place: UUID, postChange: Bool) {
+        switch reply.state {
+        case .here:
+            gone.remove(id)
+            missing.remove(id)
+            lastProblem[id] = nil
+            metadata[id] = reply
+            if let data = reply.picture, let image = NSImage(data: data) {
+                let stamp = item(id, in: place)?.picture ?? 0
+                thumbs[id] = CachedThumb(stamp: stamp, data: data, image: image)
+            }
+        case .gone:
+            gone.insert(id)
+            metadata[id] = nil
+        case .missing:
+            missing.insert(id)
+        case .later:
+            lastProblem[id] = "\(machineName) couldn\u{2019}t send this artifact right now."
+        }
+        if postChange {
+            NotificationCenter.default.post(name: Self.changed, object: self, userInfo: ["artifact": id, "project": place])
+        }
+    }
+
+    func fetchFile(_ id: UUID, version: Int, file: String, stamp expected: String? = nil, in place: UUID) async -> (data: Data, mime: String, stamp: String?)? {
+        let knownStamp = expected ?? versionModel(version, of: id)?.sha256
+        let cacheKey = "\(id)|\(version)|\(knownStamp ?? "")|\(file)" as NSString
+        if let cached = fileCache.object(forKey: cacheKey) {
+            return (cached.data, cached.mime, cached.stamp)
+        }
+        var buffer = Data()
+        var currentStamp: String?
+        var mime = ArtifactSchemeHandler.mime(for: file)
+        while !Task.isCancelled {
+            let ask = RemoteArtifactAsk(id, part: .init(version: version, file: file, from: buffer.count))
+            let reply = await performFetch(ask, in: place)
+            guard reply.state == .here, let part = reply.part else { return nil }
+            guard RemoteArtifactSchemeHandler.isValidChunk(part: part, expectedOffset: buffer.count, expectedStamp: currentStamp, currentStamp: reply.stamp) else {
+                return nil
+            }
+            currentStamp = reply.stamp
+            mime = part.type
+            buffer.append(part.data)
+            if buffer.count >= part.total {
+                let stored = CachedFile(buffer, mime, currentStamp)
+                let finalKey = "\(id)|\(version)|\(currentStamp ?? knownStamp ?? "")|\(file)" as NSString
+                fileCache.setObject(stored, forKey: finalKey, cost: buffer.count)
+                return (buffer, mime, currentStamp)
+            }
+            guard !part.data.isEmpty else { return nil }
+        }
+        return nil
+    }
+
+    /// Loads `RemoteDesignState` for the canvas (handles both new hosts and legacy `.page` hosts that lack `.aere-design.json`).
+    func fetchDesignState(_ id: UUID, version: Int, kind: ArtifactKind, entry: String, in place: UUID) async -> (state: RemoteDesignState, stamp: String?)? {
+        if kind == .doc {
+            if let file = await fetchFile(id, version: version, file: ArtifactRules.designFile, in: place),
+               let state = try? JSONDecoder().decode(RemoteDesignState.self, from: file.data) {
+                return (state, file.stamp)
+            }
+            guard let raw = await fetchFile(id, version: version, file: entry, in: place) else { return nil }
+            let text = String(decoding: raw.data, as: UTF8.self)
+            return (RemoteDesignState(doc: text, html: ArtifactRender.docHTML(text)), raw.stamp)
+        }
+        if let file = await fetchFile(id, version: version, file: ArtifactRules.designFile, in: place),
+           let state = try? JSONDecoder().decode(RemoteDesignState.self, from: file.data),
+           !state.design.isEmpty || !state.files.isEmpty {
+            return (state, file.stamp)
+        }
+        // Fallback for older remote Mac hosts that serve `.page` as raw HTML without `.aere-design.json`.
+        guard kind == .page, let html = await fetchFile(id, version: version, file: entry, in: place) else { return nil }
+        let wrapped = ArtifactDesign.files(forPage: [entry: html.data], entry: entry)
+        return (RemoteDesignState(wrapped), html.stamp)
+    }
+
+    // MARK: Edits & Design Actions
+
+    func rename(_ id: UUID, to name: String, in place: UUID) async -> String? {
+        let problem = await performEdit(.rename(name), artifact: id, in: place)
+        if problem == nil {
+            metadata[id]?.title = name
+            NotificationCenter.default.post(name: Self.changed, object: self, userInfo: ["artifact": id, "project": place])
+        }
+        return problem
+    }
+
+    func delete(_ id: UUID, in place: UUID) async -> String? {
+        let problem = await performEdit(.delete, artifact: id, in: place)
+        if problem == nil {
+            gone.insert(id)
+            metadata[id] = nil
+            thumbs[id] = nil
+            NotificationCenter.default.post(name: Self.changed, object: self, userInfo: ["artifact": id, "project": place])
+        }
+        return problem
+    }
+
+    func makeLatest(_ id: UUID, version: Int, in place: UUID) async -> String? {
+        let problem = await performEdit(.makeLatest(version: version), artifact: id, in: place)
+        if problem == nil { _ = await fetchInfo(id, in: place, force: true) }
+        return problem
+    }
+
+    func duplicate(_ id: UUID, in place: UUID, as newID: UUID = UUID()) async -> String? {
+        await performEdit(.duplicate(as: newID), artifact: id, in: place)
+    }
+
+    func saveDesignChange(_ id: UUID, _ change: ArtifactDesign.Change, steps: Int, base: Data?, known: String, in place: UUID) async -> String? {
+        var files: [String: String] = [:]
+        var goneFiles: [String] = []
+        for (name, data) in change.files where ArtifactDesign.isFile(name) {
+            if let data { files[name] = String(decoding: data, as: UTF8.self) } else { goneFiles.append(name) }
+        }
+        let remoteChange = RemoteDesignEdit.Change(
+            design: String(decoding: change.design, as: UTF8.self),
+            files: files,
+            gone: goneFiles.sorted(),
+            steps: steps,
+            base: base.map { String(decoding: $0, as: UTF8.self) },
+            on: known
+        )
+        ownChanges.insert(remoteChange.id)
+        let problem = await performEdit(.design(.change(remoteChange)), artifact: id, in: place)
+        if problem == nil {
+            _ = await fetchInfo(id, in: place, force: true)
+        }
+        return problem
+    }
+
+    func sendDesignAction(_ id: UUID, _ edit: RemoteDesignEdit, in place: UUID) async -> String? {
+        let problem = await performEdit(.design(edit), artifact: id, in: place)
+        if problem == nil { _ = await fetchInfo(id, in: place, force: true) }
+        return problem
+    }
+
+    // MARK: Notifications
+
+    private func handleProjectChanged(_ project: UUID) {
+        NotificationCenter.default.post(name: Self.changed, object: self, userInfo: ["project": project])
+    }
+
+    private func handleArtifactChanged(_ id: UUID) {
+        guard let place = places[id] else {
+            NotificationCenter.default.post(name: Self.changed, object: self, userInfo: ["artifact": id])
+            return
+        }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            _ = await self.fetchInfo(id, in: place, force: true)
+        }
+    }
+
+    // MARK: Transport helpers
+
+    private func performFetch(_ ask: RemoteArtifactAsk, in place: UUID) async -> RemoteArtifact {
+        if let fetchOverride { return await fetchOverride(ask, place) }
+        guard let link else { return RemoteArtifact(.later) }
+        return await withCheckedContinuation { continuation in
+            link.fetchArtifact(ask, in: place) { reply in continuation.resume(returning: reply) }
+        }
+    }
+
+    private func performEdit(_ edit: RemoteArtifactEdit, artifact: UUID, in place: UUID) async -> String? {
+        if let editOverride { return await editOverride(edit, artifact, place) }
+        guard let link else { return "That Mac isn\u{2019}t connected." }
+        return await withCheckedContinuation { continuation in
+            link.press({ .artifactEdit(id: $0, project: place, artifact: artifact, edit) }) { problem in
+                continuation.resume(returning: problem)
+            }
+        }
+    }
+}
+
+// MARK: - RemoteArtifactSchemeHandler
+
+/// Sandboxed `WKURLSchemeHandler` for remote artifacts served over `RemoteMachineLink` / `RemoteArtifactStore`.
+/// Supports both updated Mac hosts (serving `.aere-view.html` + `.aere-design.json` for `.page`/`.design`/`.slides`)
+/// and older Mac hosts (synthesizing the unified canvas locally from `index.html` when needed).
+@MainActor
+final class RemoteArtifactSchemeHandler: NSObject, WKURLSchemeHandler {
+    let artifactID: UUID
+    let version: Int
+    let place: UUID
+    let link: RemoteMachineLink?
+    let store: RemoteArtifactStore?
+    let kind: ArtifactKind
+    let entry: String
+    /// When playing a frame of a design/page live, its file name; nil means the Edit canvas.
+    let page: String?
+    let ownOnly: Bool
+    private var stopped = Set<ObjectIdentifier>()
+
+    init(artifactID: UUID, version: Int, place: UUID, link: RemoteMachineLink? = nil, store: RemoteArtifactStore? = nil,
+         kind: ArtifactKind = .page, entry: String = "index.html", page: String? = nil, ownOnly: Bool = false) {
+        self.artifactID = artifactID
+        self.version = version
+        self.place = place
+        self.link = link ?? store?.link
+        self.store = store
+        self.kind = kind
+        self.entry = entry
+        self.page = page
+        self.ownOnly = ownOnly
+    }
+
+    var viewURL: URL {
+        if let page { return ArtifactSchemeHandler.url(artifactID, version: version, entry: page) }
+        return ArtifactRender.viewURL(artifactID, version: version, kind: kind, entry: entry)
+    }
+
+    func played(_ url: URL?) -> String? {
+        guard page != nil, let url, let file = ArtifactSchemeHandler.file(for: url, artifactID: artifactID, version: version), ArtifactDesign.isFile(file) else { return nil }
+        return file
+    }
+
+    func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
+        let url = task.request.url ?? URL(string: "about:blank")!
+        let key = ObjectIdentifier(task)
+        stopped.remove(key)
+        if url.host?.lowercased() == ArtifactRules.kit, url.path == "/" + ArtifactRules.kitFile {
+            let localCSS = Data(ArtifactKit.notebookCSS.utf8)
+            respond(task, url: url, data: localCSS, mime: "text/css", ownCSP: false)
+            return
+        }
+        guard url.scheme == ArtifactRules.scheme, url.host?.lowercased() == ArtifactRules.host(artifactID, version: version) else {
+            return task.didFailWithError(URLError(.resourceUnavailable))
+        }
+        let path = String(url.path.drop { $0 == "/" })
+        guard ArtifactRules.isSafeRelative(path) else {
+            return task.didFailWithError(URLError(.noPermissionsToReadFile))
+        }
+        // Serve Aere's own bundled canvas/doc/mermaid assets immediately without round-tripping over SSH.
+        if let local = Self.localAsset(for: path) {
+            respond(task, url: url, data: local.data, mime: local.mime, ownCSP: false)
+            return
+        }
+        if let store {
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let resolved = await self.resolveViaStore(path, store: store)
+                guard self.stopped.remove(key) == nil else { return }
+                guard let resolved else { return task.didFailWithError(URLError(.fileDoesNotExist)) }
+                self.respond(task, url: url, data: resolved.data, mime: resolved.mime, ownCSP: self.ownOnly && self.page == nil)
+            }
+            return
+        }
+        fetchViaLink(file: path, key: key, task: task, url: url)
+    }
+
+    func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) {
+        stopped.insert(ObjectIdentifier(task))
+    }
+
+    static let maxBytes = 50 * 1024 * 1024
+
+    static func isValidChunk(part: RemoteArtifact.Part, expectedOffset: Int, expectedStamp: String?, currentStamp: String?, maxBytes: Int = maxBytes) -> Bool {
+        if let expectedStamp, currentStamp != expectedStamp { return false }
+        guard part.total >= 0,
+              part.total <= maxBytes,
+              part.from == expectedOffset,
+              part.data.count <= RemoteWire.maxPartBytes,
+              expectedOffset + part.data.count <= part.total else { return false }
+        return true
+    }
+
+    private static func localAsset(for file: String) -> (data: Data, mime: String)? {
+        let mime = ArtifactSchemeHandler.mime(for: file)
+        switch file {
+        case ArtifactRender.scriptFile: return (Data(ArtifactRender.script.utf8), mime)
+        case ArtifactRender.mermaidFile: return ArtifactRender.mermaidSource.map { ($0, mime) }
+        case ArtifactRender.canvasFile: return ArtifactRender.canvasSource.map { ($0, mime) }
+        case ArtifactRender.canvasStyleFile: return ArtifactRender.canvasStyle.map { ($0, mime) }
+        case ArtifactRender.docFile: return ArtifactRender.docSource.map { ($0, mime) }
+        default: return nil
+        }
+    }
+
+    private func resolveViaStore(_ path: String, store: RemoteArtifactStore) async -> (data: Data, mime: String)? {
+        if path == ArtifactRules.designFile, kind.usesCanvas || kind == .doc {
+            if let found = await store.fetchDesignState(artifactID, version: version, kind: kind, entry: entry, in: place),
+               let encoded = try? JSONEncoder().encode(found.state) {
+                return (encoded, "application/json")
+            }
+            return nil
+        }
+        if path == ArtifactRender.viewFile, kind.usesCanvas {
+            // Try host-served view first, then synthesize locally for older hosts serving legacy `.page`.
+            if let found = await store.fetchFile(artifactID, version: version, file: path, in: place) {
+                return (found.data, found.mime)
+            }
+            if kind == .page, let html = await store.fetchFile(artifactID, version: version, file: entry, in: place) {
+                let files = ArtifactDesign.files(forPage: [entry: html.data], entry: entry)
+                return (ArtifactSchemeHandler.withCSPMeta(Data(ArtifactRender.canvasHTML(files).utf8)), "text/html")
+            }
+            return nil
+        }
+        if let found = await store.fetchFile(artifactID, version: version, file: path, in: place) {
+            return (found.data, found.mime)
+        }
+        return nil
+    }
+
+    private func respond(_ task: any WKURLSchemeTask, url: URL, data: Data, mime: String, ownCSP: Bool) {
+        var headers = ArtifactRules.headers(type: mime, bytes: data.count)
+        if ownCSP { headers["Content-Security-Policy"] = ArtifactRules.ownCSP }
+        guard let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: headers) else {
+            task.didFailWithError(URLError(.cannotParseResponse))
+            return
+        }
+        task.didReceive(response)
+        task.didReceive(data)
+        task.didFinish()
+    }
+
+    private func fetchViaLink(file: String, key: ObjectIdentifier, task: any WKURLSchemeTask, url: URL) {
+        guard let link else { return task.didFailWithError(URLError(.cannotConnectToHost)) }
+        var buffer = Data()
+        var stamp: String?
+        var mime = "application/octet-stream"
+        func next(from offset: Int) {
+            let ask = RemoteArtifactAsk(artifactID, part: .init(version: version, file: file, from: offset))
+            link.fetchArtifact(ask, in: place) { [weak self] reply in
+                guard let self, self.stopped.remove(key) == nil else { return }
+                guard reply.state == .here, let part = reply.part else {
+                    task.didFailWithError(URLError(.fileDoesNotExist))
+                    return
+                }
+                guard Self.isValidChunk(part: part, expectedOffset: buffer.count, expectedStamp: stamp, currentStamp: reply.stamp) else {
+                    task.didFailWithError(URLError(.dataLengthExceedsMaximum))
+                    return
+                }
+                stamp = reply.stamp
+                mime = part.type
+                buffer.append(part.data)
+                if buffer.count < part.total {
+                    guard !part.data.isEmpty else {
+                        task.didFailWithError(URLError(.networkConnectionLost))
+                        return
+                    }
+                    next(from: buffer.count)
+                    return
+                }
+                self.respond(task, url: url, data: buffer, mime: mime, ownCSP: self.ownOnly)
+            }
+        }
+        next(from: 0)
+    }
+}
