@@ -628,7 +628,10 @@ const canvas = (() => {
       it.pick = null;
       send({ undo: { canUndo: false, canRedo: false } });
     }
-    if (state.page && it.design.pages?.includes(state.page)) it.page = state.page;
+    if (state.page && it.design.pages?.includes(state.page) && it.page !== state.page) {
+      clearReady();
+      it.page = state.page;
+    }
     if (isNew || it.canEdit !== could) for (const part of it.pages.values()) part.label = null;
     it.show();
     if (isNew) for (const { page } of it.pages.values()) page.dial(it.design.dials);
