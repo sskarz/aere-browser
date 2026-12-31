@@ -110,9 +110,29 @@ extension AgentPaneController {
     /// Whether a saved chat of this agent could be opened here now.
     func canOpen(_ kind: AgentPaneAgentKind) -> Bool { choiceToReopen(kind) != nil }
 
-    /// Where a saved thread goes on. Of one with several folders its agent is told the same ones again. (From what Aere saved, never from
-    /// what is in the workbench now: an agent can put links there.)
+    /// Where a saved thread goes on. Of one with several folders its agent is told the same ones again (from what Aere saved,
+    /// never from what is in the workbench now: an agent can put links there). When a finished thread's workbench was removed,
+    /// recreate it only from the thread's own saved `workbenchLayout` — never from the project's current folders or copy modes.
+    /// Legacy records without `workbenchLayout` return `.none` explicitly rather than guessing.
     static func workplace(ofThread record: ProjectChatRecord) -> AgentChatWorkplace {
+        if let cwd = record.cwd, cwd.hasPrefix("/"), !AgentWorkplaceMemory.isFolder(cwd) {
+            let bench = URL(fileURLWithPath: cwd, isDirectory: true).standardizedFileURL
+            if AgentWorkbench.holds(bench), AgentWorktrees.isAereCopy(bench), !FileManager.default.fileExists(atPath: bench.path) {
+                guard let layout = record.workbenchLayout, !layout.isEmpty,
+                      layout.allSatisfy({ AgentWorkplaceMemory.isFolder($0.folder.path) }) else {
+                    return .none
+                }
+                let parts = layout.map {
+                    AgentChatWorkplace.Part(folder: $0.folder.standardizedFileURL, ownCopy: $0.ownCopy,
+                                            entryName: $0.entryName,
+                                            subpath: $0.subpath, copyFellBack: $0.copyFellBack,
+                                            requiresOwnCopy: $0.requiresOwnCopy)
+                }
+                var place = AgentChatWorkplace.workbench(parts, project: bench.deletingLastPathComponent().lastPathComponent)
+                place.remakeWorkbenchAt = bench
+                return place
+            }
+        }
         var place = workplace(forResumedFolder: record.cwd)
         if place.mode == .sameFolder { place.foldersBehind = record.realFolders }
         return place
@@ -145,6 +165,7 @@ extension AgentPaneController {
                                    startsWhenWritten: shows || rests) else { return nil }
         // Set before it starts (its start runs after this turn of the main actor).
         Self.restoreProjectState(from: record, onto: chat)
+        chat.savedWorkbenchLayout = record.workbenchLayout
         chat.startWith(record.folders ?? [])
         // Its mode is kept with the agent's session. Without one, it starts in a mode that asks, whatever new chats start in.
         if record.sessionID == nil { chat.isBegunElsewhere = true }
@@ -155,6 +176,19 @@ extension AgentPaneController {
             chat.restoreTokenLedger(AgentChatTokenLedger(base: tokens))
         }
         showSaved(record.entries, in: chat)
+        if record.role == .thread, let cwd = record.cwd, cwd.hasPrefix("/"), !AgentWorkplaceMemory.isFolder(cwd) {
+            let bench = URL(fileURLWithPath: cwd, isDirectory: true).standardizedFileURL
+            if AgentWorkbench.holds(bench), AgentWorktrees.isAereCopy(bench), !FileManager.default.fileExists(atPath: bench.path),
+               place.mode == .none {
+                let message = record.workbenchLayout == nil
+                    ? "This thread’s earlier folders weren’t saved, so it reopened without them."
+                    : "One or more of this thread’s original folders couldn’t be found, so it reopened without them."
+                chat.showNote(message, isProblem: true)
+            }
+        }
+        if !record.resolved {
+            chat.restoreWaitingState(questions: record.waitingQuestions, forms: record.waitingForms, order: record.waitingOrder)
+        }
         // (One whose agent never started has only Aere's own lines.)
         if record.entries.contains(where: { $0.type != "notice" }) {
             chat.summaryIfFresh = ProjectCoordinator.summary(of: record.entries, project: project.name, role: record.role)

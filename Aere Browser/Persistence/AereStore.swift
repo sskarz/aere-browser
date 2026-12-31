@@ -841,6 +841,8 @@ nonisolated final class AereStore: @unchecked Sendable {
         { db in try AereStore.forgetOldLightAnswers(db) },
         // v35 (Artifact standards Phase 1): optional `based_on` lineage columns on `artifacts`.
         { db in try AereStore.addArtifactLineageColumns(db) },
+        // v36 (Artifact standards Phase 2): optional `pinned` column on `artifacts`.
+        { db in try AereStore.addArtifactPinnedColumn(db) },
     ]
 
     private static func migrate(_ db: SQLiteConnection) throws {

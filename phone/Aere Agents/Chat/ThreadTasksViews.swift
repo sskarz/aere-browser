@@ -350,10 +350,12 @@ struct ThreadTopBar: View {
 
     @Environment(\.rowButtons) private var buttons
     @Environment(\.accessibilityReduceMotion) private var isCalm
+    @State private var subtitleHeight: CGFloat = 0
 
     var body: some View {
         let hasTasks = !tasks.isEmpty
-        VStack(spacing: 6) {
+        let rowSpacing: CGFloat = hasTasks && !buttons.isFull ? 4 : 6
+        VStack(spacing: rowSpacing) {
             HStack(spacing: 8) {
                 if hasTasks {
                     ThreadTasksPill(tasks: tasks, isExpanded: showTasksSheet) {
@@ -400,8 +402,8 @@ struct ThreadTopBar: View {
                     onToggleResolve: onToggleResolve
                 )
             }
-            .padding(.leading, max(14, buttons.leading))
-            .padding(.trailing, max(14, buttons.trailing))
+            .padding(.leading, buttons.isFull ? 14 : max(14, buttons.leading))
+            .padding(.trailing, buttons.isFull ? 14 : max(14, buttons.trailing))
             .modifier(AtTop(isOver: false, isBelow: buttons.isFull))
 
             if hasTasks {
@@ -442,25 +444,16 @@ struct ThreadTopBar: View {
                 }
                 .padding(.horizontal, 18)
                 .padding(.bottom, 6)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { subtitleHeight = $0 }
                 .transition(.opacity)
             }
         }
         .animation(Feel.quiet.moving(isCalm) ?? .fade, value: hasTasks)
         .animation(Feel.quiet.moving(isCalm) ?? .fade, value: isPinned)
         .animation(Feel.quiet.moving(isCalm) ?? .fade, value: isResolved)
-        .background {
-            LinearGradient(
-                stops: [
-                    .init(color: .paper.opacity(0.96), location: 0),
-                    .init(color: .paper.opacity(0.9), location: 0.65),
-                    .init(color: .paper.opacity(0), location: 1),
-                ],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .padding(.bottom, -10)
-            .ignoresSafeArea(edges: [.top, .horizontal])
-            .allowsHitTesting(false)
-        }
+        .topBarScrim(
+            isBelow: buttons.isFull,
+            extraContentBelow: hasTasks ? rowSpacing + subtitleHeight : 0
+        )
     }
 }

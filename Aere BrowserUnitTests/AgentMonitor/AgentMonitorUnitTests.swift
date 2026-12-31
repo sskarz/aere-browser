@@ -222,4 +222,44 @@ final class AgentMonitorUnitTests: AereUnitTestCase {
         let high = NSRect(x: 1360, y: corner.y + grown.height + 1, width: 364, height: 400)
         XCTAssertEqual(AgentMonitorLayout.startOrigin(size: small, outset: 0, in: screen, panes: [high]), corner)
     }
+
+    func testTurnEndedClearsStaleUntilSuccessNeed() {
+        let model = AgentAttentionModel.shared
+        let center = AgentMonitorCenter.shared
+        let session = AgentSessionID(rawValue: "stale-need-\(UUID().uuidString)")
+        let wasEnabled = AereSettings.shared.agentsEnabled
+        AereSettings.shared.setAgentsEnabled(true)
+        let handoffSession = AgentSession(
+            id: AgentSessionID(rawValue: "active-handoff-\(UUID().uuidString)"),
+            agent: AgentIdentity(displayName: "Claude Code", clientID: "test.handoff", kind: .pane, version: nil),
+            colorHex: "#2F6FDE",
+            profileID: UUID(),
+            usesSignedInSessions: false,
+            manager: AgentSessionManager.shared
+        )
+        AgentSessionManager.shared.registerForTests(handoffSession)
+        defer {
+            AgentSessionManager.shared.closeSession(handoffSession.id)
+            AereSettings.shared.setAgentsEnabled(wasEnabled)
+            model.resetForTests()
+            center.resetForTests()
+        }
+        center.upsert(AgentMonitorEntry(sessionID: session, agentName: "Claude Code", colorHex: "#2F6FDE",
+                                        tabID: nil, caption: "Typing", state: .working, isPaused: false, startedAt: Date()))
+        model.end(session: session, error: AgentError(
+            code: .blocked,
+            message: "Aere never types into password, card or one-time-code fields; ask the user to do it (handoff).",
+            nextStep: "Use handoff so the user can fill this field."
+        ))
+        XCTAssertEqual(center.entry(for: session)?.state.needsUser, true)
+
+        model.turnEnded(session)
+        XCTAssertEqual(center.entry(for: session)?.state, .done)
+
+        // An active hand-off (untilSuccess == false) must STAY Needs you across turnEnded.
+        XCTAssertNotNil(model.needsYou(handoffSession.id, AgentNeedsYou(kind: .handoff, note: "Needs you: sign in")))
+        XCTAssertEqual(center.entry(for: handoffSession.id)?.state.needsUser, true)
+        model.turnEnded(handoffSession.id)
+        XCTAssertEqual(center.entry(for: handoffSession.id)?.state.needsUser, true)
+    }
 }

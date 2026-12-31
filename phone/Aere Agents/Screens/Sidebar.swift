@@ -114,7 +114,7 @@ struct Sidebar: View {
         .padding(.leading, 20)
         .padding(.trailing, 14)
         .modifier(AtTop())
-        .background { LinearGradient(stops: [.init(color: .card, location: 0.6), .init(color: .card.opacity(0), location: 1)], startPoint: .top, endPoint: .bottom).padding(.bottom, -8).ignoresSafeArea(edges: .top).allowsHitTesting(false) }
+        .topBarScrim(paper: .card, ignoreHorizontal: false)
     }
 
     private var bottom: some View {
