@@ -17,6 +17,7 @@ final class RemoteArtifactSheet: NSWindowController, WKNavigationDelegate, WKUID
     private let place: UUID
     private let artifactID: UUID
     private var info: RemoteArtifact?
+    private var shownVersion: Int = 1
     private var webView: WKWebView?
     private var handler: RemoteArtifactSchemeHandler?
     private let titleLabel = ScribbleLabels.body("Loading\u{2026}", size: 14, swatch: .ink, weight: .semibold)
@@ -28,19 +29,20 @@ final class RemoteArtifactSheet: NSWindowController, WKNavigationDelegate, WKUID
     private let contentHost = FlippedDrawnView(frame: .zero)
     var onNotice: ((String) -> Void)?
     var onOpenLink: ((URL) -> Void)?
-    private static var active: RemoteArtifactSheet?
+    private static var activeSheets: [ObjectIdentifier: RemoteArtifactSheet] = [:]
 
     static func show(artifact id: UUID, title: String?, in place: UUID, link: RemoteMachineLink, over window: NSWindow,
                      onOpenLink: ((URL) -> Void)? = nil, onNotice: ((String) -> Void)? = nil) {
         let controller = RemoteArtifactSheet(artifact: id, title: title, in: place, link: link)
         controller.onOpenLink = onOpenLink
         controller.onNotice = onNotice
-        active = controller
         guard let sheet = controller.window else { return }
+        let key = ObjectIdentifier(sheet)
+        activeSheets[key] = controller
         window.beginSheet(sheet) { _ in
             MainActor.assumeIsolated {
                 controller.cleanup()
-                if active === controller { active = nil }
+                activeSheets.removeValue(forKey: key)
             }
         }
         controller.load()
@@ -127,6 +129,9 @@ final class RemoteArtifactSheet: NSWindowController, WKNavigationDelegate, WKUID
     }
 
     private func showWebView(version: Int, entry: String, kind: String?) {
+        shownVersion = version
+        webView?.stopLoading()
+        webView?.configuration.userContentController.removeAllContentRuleLists()
         webView?.removeFromSuperview()
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
@@ -167,7 +172,7 @@ final class RemoteArtifactSheet: NSWindowController, WKNavigationDelegate, WKUID
                 self.versionsButton.title = "v\(item.version)"
                 self.showWebView(version: item.version, entry: item.view, kind: self.info?.kind)
             }
-            entry.state = item.version == latest ? .on : .off
+            entry.state = item.version == shownVersion ? .on : .off
             if let latest, item.version != latest {
                 menu.addAction("Make v\(item.version) Latest", "aere.menu.remote.artifact.restore.\(index)") { [weak self] in
                     guard let self else { return }
@@ -252,7 +257,7 @@ final class RemoteArtifactSheet: NSWindowController, WKNavigationDelegate, WKUID
 }
 
 @MainActor
-private final class RemoteArtifactSchemeHandler: NSObject, WKURLSchemeHandler {
+final class RemoteArtifactSchemeHandler: NSObject, WKURLSchemeHandler {
     let artifactID: UUID
     let version: Int
     let place: UUID
@@ -290,8 +295,21 @@ private final class RemoteArtifactSchemeHandler: NSObject, WKURLSchemeHandler {
         stopped.insert(ObjectIdentifier(task))
     }
 
+    static let maxBytes = 50 * 1024 * 1024
+
+    static func isValidChunk(part: RemoteArtifact.Part, expectedOffset: Int, expectedStamp: String?, currentStamp: String?, maxBytes: Int = maxBytes) -> Bool {
+        if let expectedStamp, currentStamp != expectedStamp { return false }
+        guard part.total >= 0,
+              part.total <= maxBytes,
+              part.from == expectedOffset,
+              part.data.count <= RemoteWire.maxPartBytes,
+              expectedOffset + part.data.count <= part.total else { return false }
+        return true
+    }
+
     private func fetch(file: String, key: ObjectIdentifier, task: any WKURLSchemeTask, url: URL) {
         var buffer = Data()
+        var stamp: String?
         var mime = "application/octet-stream"
         func next(from offset: Int) {
             let ask = RemoteArtifactAsk(artifactID, part: .init(version: version, file: file, from: offset))
@@ -301,9 +319,18 @@ private final class RemoteArtifactSchemeHandler: NSObject, WKURLSchemeHandler {
                     task.didFailWithError(URLError(.fileDoesNotExist))
                     return
                 }
+                guard Self.isValidChunk(part: part, expectedOffset: buffer.count, expectedStamp: stamp, currentStamp: reply.stamp) else {
+                    task.didFailWithError(URLError(.dataLengthExceedsMaximum))
+                    return
+                }
+                stamp = reply.stamp
                 mime = part.type
                 buffer.append(part.data)
-                if buffer.count < part.total, !part.data.isEmpty {
+                if buffer.count < part.total {
+                    guard !part.data.isEmpty else {
+                        task.didFailWithError(URLError(.networkConnectionLost))
+                        return
+                    }
                     next(from: buffer.count)
                     return
                 }

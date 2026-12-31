@@ -28,7 +28,7 @@ struct AgentPaneAttachment: Identifiable, Equatable {
     /// (2026-12-17) Long text the person pasted (its line count): a "Pasted text · 42 lines" chip in the composer. Its
     /// words go into the message itself when it is sent (`AgentPastedText.inline`), not as a file.
     var pastedLines: Int? = nil
-    /// Set for attachments hosted on another Mac (`aere-sent://<uuid>`), fetched over `RemoteRequest.media`.
+    /// Set for attachments hosted on another Mac (`aere-file:<uuid>`), fetched over `RemoteRequest.media`.
     var remoteTarget: String? = nil
 
     var isImage: Bool { mimeType.hasPrefix("image/") }

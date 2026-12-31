@@ -111,8 +111,8 @@ final class RemoteProjectView: FlippedDrawnView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         ScribbleLabels.identify(self, "aere.remote.page", label: "Project on another Mac")
-        nameButton.titleFont = AereTheme.nsBodyFont(size: 15, weight: .semibold)
-        nameButton.underlined = false
+        nameButton.titleFont = AereTheme.nsTitleFont(size: 17, weight: .semibold)
+        nameButton.underlined = true
         nameButton.onPress = { [weak self] in self?.projectMenuPressed() }
         ScribbleLabels.identify(nameButton.label, "aere.remote.page.name")
         nameLabel.font = AereTheme.nsTitleFont(size: 17, weight: .semibold)
@@ -784,7 +784,7 @@ final class RemoteProjectView: FlippedDrawnView {
         let showsPanel = !isAlone && (isNarrow ? showsPanelInNarrow : isPanelShown)
         let showsChat = isAlone || (isNarrow ? !showsPanelInNarrow : !(isPanelShown && isPanelExpanded))
         let chatRight = isNarrow ? bounds.width : panelX
-        stamp.frame = NSRect(x: 20, y: 17, width: 22, height: 22)
+        stamp.frame = NSRect(x: 20, y: 15, width: 26, height: 26)
         chatLogo.frame = NSRect(x: 21, y: 18, width: 20, height: 20)
         machineIcon.frame = NSRect(x: 18, y: 17, width: 26, height: 23)
         machineIcon.isHidden = !isMachine
@@ -814,11 +814,11 @@ final class RemoteProjectView: FlippedDrawnView {
             usageButton.frame = NSRect(x: x, y: 16, width: uw, height: 24)
             buttonWidth = chatRight - 16 - x
         }
-        let room = max(40, chatRight - 52 - 20 - buttonWidth)
+        let room = max(40, chatRight - 56 - 20 - buttonWidth)
         let titleWidth = isAlone
             ? min(ceil(nameLabel.attributedStringValue.size().width) + 6, room * 0.6)
             : min(nameButton.preferredWidth, room * 0.6)
-        nameButton.frame = NSRect(x: 50, y: 14, width: titleWidth, height: 28)
+        nameButton.frame = NSRect(x: 54, y: 14, width: titleWidth, height: 28)
         nameLabel.frame = NSRect(x: 52, y: 16, width: titleWidth, height: 24)
         let titleMaxX = isAlone ? nameLabel.frame.maxX : nameButton.frame.maxX
         machineChip.frame = NSRect(x: titleMaxX + 10, y: 15, width: min(machineChip.intrinsicContentSize.width, max(0, chatRight - 20 - buttonWidth - (titleMaxX + 10) - (worksChip.hasMachines ? AgentMachineChip.compactWidth + 6 : 0))), height: RemoteMachineChip.height)

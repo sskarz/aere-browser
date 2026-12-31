@@ -182,9 +182,10 @@ enum RemoteIn {
         let kind: AgentPaneEntry.Kind
         switch remote.kind {
         case "user":
-            // Keep remote media attachments (`aere-sent://…`) as real chips so thumbnails load and open in Quick Look;
+            // Keep remote media attachments (`aere-file:<uuid>`) as real chips so thumbnails load and open in Quick Look;
             // only flatten non-media file names into the context line.
-            let mediaNames = Set((remote.media ?? []).map(\.words))
+            let validMedia = (remote.media ?? []).filter { $0.target.hasPrefix(RemoteMediaName.sentScheme) }
+            let mediaNames = Set(validMedia.map(\.words))
             let otherFiles = (remote.files ?? []).filter { !mediaNames.contains($0) }.joined(separator: ", ")
             let context = [remote.context, otherFiles].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
             kind = .user(text: remote.text, context: context.isEmpty ? nil : context)
@@ -201,10 +202,8 @@ enum RemoteIn {
         entry.isOnCard = remote.isOnCard ?? false
         entry.foldsAnswer = remote.foldsAnswer ?? false
         if remote.kind == "user", let media = remote.media, !media.isEmpty {
-            entry.attachments = media.map { item in
-                let rawID = item.target.hasPrefix(RemoteMediaName.sentScheme)
-                    ? String(item.target.dropFirst(RemoteMediaName.sentScheme.count))
-                    : ""
+            entry.attachments = media.filter { $0.target.hasPrefix(RemoteMediaName.sentScheme) }.map { item in
+                let rawID = String(item.target.dropFirst(RemoteMediaName.sentScheme.count))
                 let id = UUID(uuidString: rawID) ?? UUID()
                 let name = item.words.isEmpty ? "Image" : item.words
                 let mime = AgentPaneAttachmentStore.mimeType(forName: name)

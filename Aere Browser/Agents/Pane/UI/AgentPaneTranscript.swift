@@ -352,7 +352,12 @@ final class AgentPaneFileChip: FlippedDrawnView, @preconcurrency QLPreviewPanelD
     private let detail = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 10.5), swatch: .inkSecondary, selectable: false)
     var onRemove: ((UUID) -> Void)?
     /// Called instead of opening the local file directly (used for attachments hosted on another Mac).
-    var onPreview: ((AgentPaneAttachment, AgentPaneFileChip) -> Void)?
+    var onPreview: ((AgentPaneAttachment, AgentPaneFileChip) -> Void)? {
+        didSet {
+            setAccessibilityRole(isPreviewable ? .button : .group)
+            setAccessibilityHelp(isPreviewable ? "Preview" : nil)
+        }
+    }
     private var isHovering = false { didSet { if isHovering != oldValue { needsDisplay = true } } }
     private var trackingArea: NSTrackingArea?
     static let height: CGFloat = 40
@@ -372,7 +377,7 @@ final class AgentPaneFileChip: FlippedDrawnView, @preconcurrency QLPreviewPanelD
         super.init(frame: .zero)
         ScribbleLabels.identify(self, identifier, label: attachment.chipTitle)
         setAccessibilityElement(true)
-        setAccessibilityRole(.button)
+        setAccessibilityRole(.group)
         setAccessibilityValue(attachment.isPastedText ? "\(attachment.chipTitle), \(attachment.chipDetail)" : attachment.name)
         name.stringValue = attachment.chipTitle
         name.lineBreakMode = .byTruncatingMiddle
@@ -395,7 +400,10 @@ final class AgentPaneFileChip: FlippedDrawnView, @preconcurrency QLPreviewPanelD
             ScribbleLabels.identify(removeButton, identifier + ".remove", label: "Remove \(attachment.chipTitle)")
             addSubview(removeButton)
         }
-        if isPreviewable { setAccessibilityHelp("Preview") }
+        if isPreviewable {
+            setAccessibilityRole(.button)
+            setAccessibilityHelp("Preview")
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -480,8 +488,19 @@ final class AgentPaneFileChip: FlippedDrawnView, @preconcurrency QLPreviewPanelD
         panel.nameFieldStringValue = attachment.name
         let save: (NSApplication.ModalResponse) -> Void = { [weak self] response in
             guard response == .OK, let dest = panel.url, let self else { return }
-            try? FileManager.default.removeItem(at: dest)
-            try? FileManager.default.copyItem(at: self.attachment.fileURL, to: dest)
+            let fm = FileManager.default
+            let temp = dest.deletingLastPathComponent().appendingPathComponent(".aere-save-\(UUID().uuidString)-\(dest.lastPathComponent)")
+            defer { try? fm.removeItem(at: temp) }
+            do {
+                try fm.copyItem(at: self.attachment.fileURL, to: temp)
+                if fm.fileExists(atPath: dest.path) {
+                    _ = try fm.replaceItemAt(dest, withItemAt: temp)
+                } else {
+                    try fm.moveItem(at: temp, to: dest)
+                }
+            } catch {
+                // Keep the original destination untouched on failure.
+            }
         }
         if let window { panel.beginSheetModal(for: window, completionHandler: save) } else { save(panel.runModal()) }
     }

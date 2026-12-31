@@ -16,9 +16,24 @@ enum RemoteHostOptions {
         let agent = kind, permission = AgentPanePermissionDefault.option(in: options)?.id
         let usual = AgentPanePermissionDefault.option(in: AgentPaneOptionsMemory.predicted(for: kind, mustAsk: true))?.currentValue
         return options.compactMap { option in
-            guard !option.isBoolean, !option.choices.isEmpty else { return nil }
-            let kind = option.isModel ? "model" : option.id == permission ? "mode" : option.category
-            guard let kind, ["model", "mode", "thought_level"].contains(kind), kind != "mode" || option.id == permission else { return nil }
+            guard option.isBoolean || !option.choices.isEmpty else { return nil }
+            let line = option.description.map { AgentAttentionCaption.singleLine($0, limit: 160) }
+            if option.isBoolean {
+                let value = option.currentValue == "true" ? "true" : "false"
+                let choices = [RemoteOption.Choice(value: "false", name: "Off"), RemoteOption.Choice(value: "true", name: "On")]
+                return RemoteOption(id: option.id, name: option.name, kind: "option", value: value, choices: choices, isBoolean: true, line: line)
+            }
+            let rawCategory = option.category?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let kind: String
+            if option.isModel {
+                kind = "model"
+            } else if option.id == permission {
+                kind = "mode"
+            } else if let rawCategory, !rawCategory.isEmpty, rawCategory != "mode" {
+                kind = rawCategory
+            } else {
+                kind = "option"
+            }
             var choices = option.grouped.prefix(RemoteOption.maxChoices).map { choice in
                 RemoteOption.Choice(value: choice.value, name: choice.name, line: choice.description.map { AgentAttentionCaption.singleLine($0, limit: 160) }, group: choice.group,
                                     onlyThere: kind != "mode" || AgentPanePermissionDefault.mayBePickedFromAfar(choice, usual: usual) ? nil : true, pay: choice.pay)
@@ -28,7 +43,7 @@ enum RemoteHostOptions {
                 choices.insert(RemoteOption.Choice(value: option.currentValue, name: option.currentName, onlyThere: kind == "mode" ? true : nil, pay: option.currentPay), at: 0)
             }
             let here = saysUsual && kind == "mode" ? usualOnlyHere(of: agent, in: option) : nil
-            return RemoteOption(id: option.id, name: option.name, kind: kind, value: option.currentValue, choices: choices, usual: here)
+            return RemoteOption(id: option.id, name: option.name, kind: kind, value: option.currentValue, choices: choices, usual: here, line: line)
         }
     }
 

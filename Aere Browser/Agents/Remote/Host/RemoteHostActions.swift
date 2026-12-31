@@ -83,7 +83,7 @@ enum RemoteHostActions {
         case .artifactEdit(_, let project, let artifact, let edit): return await RemoteHostArtifacts.make(edit, of: artifact, in: project)
         case .queue(_, let chat, let item, let text, let edit): return RemoteHostEdits.make(edit, of: item, saying: text, in: chat)
         case .alerts(_, let on, let account): return isPhone ? await RemoteHostAlerts.shared.set(on, for: device, account: account) : RemoteHostAlerts.notPossible
-        case .changeNote(_, let change): return RemoteHostNotes.change(change)
+        case .changeNote(_, let change): return RemoteHostNotes.change(change, isPhone: isPhone)
         case .changePlugin(_, let agent, let item, let change): return isPhone ? await RemoteHostPlugins.change(change, of: item, agent: agent) : RemotePhoneLimits.onlyOnTheMac
         case .changeSetting(_, let change): return isPhone ? RemoteHostSettings.change(change) : RemotePhoneLimits.onlyOnTheMac
         case .update(_, let ask): return isPhone ? await RemoteHostUpdates.shared.take(ask, from: device) : RemotePhoneLimits.onlyOnTheMac

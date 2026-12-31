@@ -427,6 +427,7 @@ final class RemoteContextView: FlippedDrawnView, NSTextViewDelegate {
         stack.spacing = 8
         let titleField = NSTextField(string: title)
         titleField.placeholderString = "Title"
+        ScribbleLabels.identify(titleField, "aere.remote.note.title", label: "Note title")
         titleField.frame = NSRect(x: 0, y: 0, width: 380, height: 24)
         titleField.widthAnchor.constraint(equalToConstant: 380).isActive = true
         let scrollView = NSScrollView(frame: NSRect(x: 0, y: 0, width: 380, height: 160))
@@ -435,6 +436,7 @@ final class RemoteContextView: FlippedDrawnView, NSTextViewDelegate {
         scrollView.widthAnchor.constraint(equalToConstant: 380).isActive = true
         scrollView.heightAnchor.constraint(equalToConstant: 160).isActive = true
         let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: 364, height: 160))
+        ScribbleLabels.identify(textView, "aere.remote.note.body", label: "Note body")
         textView.string = body
         textView.font = AereTheme.nsBodyFont(size: 13)
         textView.isRichText = false

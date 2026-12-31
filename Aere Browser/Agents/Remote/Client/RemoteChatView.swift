@@ -100,10 +100,12 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
     /// Cached small thumbnails for attachments on the other Mac (`aere-file:<uuid>`).
     private var remoteThumbnails: [String: NSImage] = [:]
     private var loadingThumbnails: Set<String> = []
+    private var thumbnailQueue: [String] = []
+    private static let maxConcurrentThumbnails = 4
     /// Downloaded full-size files for Quick Look preview, kept in a private temp folder.
     private var previewFolder: URL?
     private var previewFiles: [String: URL] = [:]
-    private var previewItemURL: URL?
+    private(set) var previewItemURL: URL?
     private var previewTitle = ""
     private weak var previewSourceView: NSView?
     private var previewGeneration = 0
@@ -159,7 +161,7 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
         waitingButton.title = ""
         waitingButton.target = self
         waitingButton.action = #selector(waitingPressed)
-        waitingButton.setAccessibilityLabel("Manage waiting messages")
+        ScribbleLabels.identify(waitingButton, prefix + ".waitingButton", label: "Manage waiting messages")
         emptyLabel.alignment = .center
         transcript.onOpenLink = { [weak self] url in self?.openLink(url) }
         transcript.onPreviewFile = { [weak self] attachment, chip in self?.previewRemoteFile(attachment, from: chip) }
@@ -225,6 +227,7 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
         ticking?.invalidate()
         closeMenu()
         cleanUpPreviews()
+        clearPendingFiles()
         if isWatching, let chat = place?.chat { link?.unwatch(chat) }
     }
 
@@ -403,6 +406,7 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
         previewGeneration += 1
         remoteThumbnails = [:]
         loadingThumbnails = []
+        thumbnailQueue = []
         loadingPreviewTarget = nil
         previewItemURL = nil
         previewSourceView = nil
@@ -418,18 +422,30 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
     }
 
     private func loadMissingThumbnails(for entries: [AgentPaneEntry]) {
-        guard isOn, let chat = place?.chat, let link else { return }
-        let generation = previewGeneration
+        guard isOn, place?.chat != nil, link != nil else { return }
         for entry in entries {
             for attachment in entry.attachments where attachment.isImage && attachment.thumbnail == nil {
                 guard let target = attachment.remoteTarget,
                       remoteThumbnails[target] == nil,
-                      !loadingThumbnails.contains(target) else { continue }
-                loadingThumbnails.insert(target)
-                downloadMedia(target: target, size: .small, in: chat, link: link, generation: generation) { [weak self] result in
-                    guard let self, self.previewGeneration == generation, self.place?.chat == chat else { return }
-                    self.loadingThumbnails.remove(target)
-                    guard case .success(let (data, _)) = result, let image = NSImage(data: data) else { return }
+                      !loadingThumbnails.contains(target),
+                      !thumbnailQueue.contains(target) else { continue }
+                thumbnailQueue.append(target)
+            }
+        }
+        pumpThumbnailQueue()
+    }
+
+    private func pumpThumbnailQueue() {
+        guard isOn, let chat = place?.chat, let link else { return }
+        let generation = previewGeneration
+        while loadingThumbnails.count < Self.maxConcurrentThumbnails, !thumbnailQueue.isEmpty {
+            let target = thumbnailQueue.removeFirst()
+            guard remoteThumbnails[target] == nil, !loadingThumbnails.contains(target) else { continue }
+            loadingThumbnails.insert(target)
+            downloadMedia(target: target, size: .small, in: chat, link: link, generation: generation) { [weak self] result in
+                guard let self, self.previewGeneration == generation, self.place?.chat == chat else { return }
+                self.loadingThumbnails.remove(target)
+                if case .success(let (data, _)) = result, let image = NSImage(data: data) {
                     self.remoteThumbnails[target] = image
                     var changed = IndexSet()
                     for row in self.entries.indices {
@@ -444,6 +460,7 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
                         self.transcript.apply(self.entries, changed: changed)
                     }
                 }
+                self.pumpThumbnailQueue()
             }
         }
     }
@@ -507,7 +524,11 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
                 }
                 mark = part.mark
                 mime = part.type
-                guard part.total <= maxBytes, part.from == buffer.count else {
+                guard part.total >= 0,
+                      part.total <= maxBytes,
+                      part.from == buffer.count,
+                      part.data.count <= RemoteWire.maxPartBytes,
+                      buffer.count + part.data.count <= part.total else {
                     return done(.failure(PreviewFailure(text: "Couldn\u{2019}t read that file from \(link.name).")))
                 }
                 buffer.append(part.data)
@@ -770,15 +791,20 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
             permBtn.isHidden = true
         }
 
-        let others = options.filter { $0.kind != "model" && $0.kind != "mode" && !$0.choices.isEmpty }
+        let others = options.filter { $0.kind != "model" && $0.kind != "mode" && ($0.isBoolean == true || !$0.choices.isEmpty) }
         let optBtn = composerCard.optionsButton
-        if let first = others.first(where: { $0.kind == "thought_level" }) ?? others.first {
-            let chosen = currentChoice(of: first)
-            let name = chosen?.name ?? first.value
-            let short = AgentPaneController.shortName(name)
+        if let first = others.first(where: { $0.kind == "thought_level" && $0.isBoolean != true }) ?? others.first {
             optBtn.isHidden = false
-            optBtn.title = first.kind == "thought_level" ? "Think: \(short.lowercased())" : "\(AgentPaneController.shortName(first.name)): \(short)"
-            optBtn.shortTitle = first.kind == "thought_level" ? AgentPaneController.shortLevel(short) : nil
+            if first.isBoolean == true {
+                optBtn.title = "\(AgentPaneController.shortName(first.name)): \(currentValue(of: first) == "true" ? "on" : "off")"
+                optBtn.shortTitle = nil
+            } else {
+                let chosen = currentChoice(of: first)
+                let name = chosen?.name ?? first.value
+                let short = AgentPaneController.shortName(name)
+                optBtn.title = first.kind == "thought_level" ? "Think: \(short.lowercased())" : "\(AgentPaneController.shortName(first.name)): \(short)"
+                optBtn.shortTitle = first.kind == "thought_level" ? AgentPaneController.shortLevel(short) : nil
+            }
             optBtn.toolTip = optBtn.title
             optBtn.setAccessibilityValue(others.map { "\($0.id)=\(currentValue(of: $0))" }.joined(separator: ","))
             optBtn.isBusy = others.contains { changingOptionID == $0.id }
@@ -962,10 +988,18 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
 
     private func optionsMenuItems() -> [AgentPaneMenuItem] {
         menuChoices = [:]
-        let others = currentOptions.filter { $0.kind != "model" && $0.kind != "mode" && !$0.choices.isEmpty }
+        let others = currentOptions.filter { $0.kind != "model" && $0.kind != "mode" && ($0.isBoolean == true || !$0.choices.isEmpty) }
         var items: [AgentPaneMenuItem] = []
         for (oi, option) in others.enumerated() {
             if oi > 0 { items.append(.separator) }
+            if option.isBoolean == true {
+                let isOn = currentValue(of: option) == "true"
+                let id = "aere.remote.option.\(option.id)"
+                menuChoices[id] = (option.id, isOn ? "false" : "true", false)
+                items.append(AgentPaneMenuItem(kind: .toggle, id: id, title: option.name, detail: option.line,
+                                               isOn: isOn, isEnabled: changingOptionID == nil))
+                continue
+            }
             items.append(.heading(option.name))
             let selected = currentValue(of: option)
             for (ci, choice) in option.choices.enumerated() {
@@ -1213,23 +1247,40 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
         return false
     }
 
+    static func sanitizedAttachmentURL(id: UUID, name: String) -> URL {
+        let clean = AgentPaneAttachmentStore.cleanName(name)
+        return FileManager.default.temporaryDirectory.appendingPathComponent("aere-remote-att-\(id.uuidString)-\(clean)")
+    }
+
     private func attachURLs(_ urls: [URL]) {
         for url in urls where pendingFiles.count < RemoteWire.maxSentFiles {
-            guard let data = try? Data(contentsOf: url), data.count <= RemoteWire.maxSentFileBytes else {
-                onNotice?("\(url.lastPathComponent) couldn\u{2019}t be attached.")
+            let name = AgentPaneAttachmentStore.cleanName(url.lastPathComponent)
+            guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isPackageKey, .fileSizeKey]),
+                  values.isRegularFile == true,
+                  values.isPackage != true,
+                  (values.fileSize ?? 0) <= RemoteWire.maxSentFileBytes else {
+                onNotice?("\(name) couldn\u{2019}t be attached.")
                 continue
             }
-            let mime = AgentPaneAttachmentStore.mimeType(forName: url.lastPathComponent)
-            attachData(data, name: url.lastPathComponent, mime: mime)
+            let mime = AgentPaneAttachmentStore.mimeType(forName: name)
+            Task.detached(priority: .userInitiated) { [weak self] in
+                let data = try? Data(contentsOf: url, options: .mappedIfSafe)
+                guard let data, data.count <= RemoteWire.maxSentFileBytes else {
+                    await MainActor.run { self?.onNotice?("\(name) couldn\u{2019}t be attached.") }
+                    return
+                }
+                await MainActor.run { self?.attachData(data, name: name, mime: mime) }
+            }
         }
     }
 
     private func attachData(_ data: Data, name: String, mime: String) {
-        guard pendingFiles.count < RemoteWire.maxSentFiles else { return }
+        guard pendingFiles.count < RemoteWire.maxSentFiles, data.count <= RemoteWire.maxSentFileBytes else { return }
         let id = UUID()
-        let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("aere-remote-att-\(id.uuidString)-\(name)")
-        guard (try? data.write(to: tempURL)) != nil else { return }
-        var attachment = AgentPaneAttachment(id: id, name: name, mimeType: mime, byteCount: data.count, fileURL: tempURL)
+        let cleanName = AgentPaneAttachmentStore.cleanName(name)
+        let tempURL = Self.sanitizedAttachmentURL(id: id, name: cleanName)
+        guard FileManager.default.createFile(atPath: tempURL.path, contents: data, attributes: [.posixPermissions: 0o600]) else { return }
+        var attachment = AgentPaneAttachment(id: id, name: cleanName, mimeType: mime, byteCount: data.count, fileURL: tempURL)
         if attachment.isImage { attachment.thumbnail = NSImage(data: data) }
         pendingFiles.append(attachment)
         refreshState()
@@ -1441,9 +1492,12 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
                 }
                 return .send(id: $0, project: place.project, chat: place.chat, text: text, files: fileIDs, next: next, asked: asked)
             }) { [weak self] problem in
-                for file in filesToSend { try? FileManager.default.removeItem(at: file.fileURL) }
-                guard let self else { return }
+                guard let self else {
+                    for file in filesToSend { try? FileManager.default.removeItem(at: file.fileURL) }
+                    return
+                }
                 if problem == nil {
+                    for file in filesToSend { try? FileManager.default.removeItem(at: file.fileURL) }
                     if place.isNew, let chat = place.chat { self.onStarted?(chat) }
                     if self.pendingNextAgent == stagedAgent {
                         self.pendingNextAgent = nil
@@ -1456,13 +1510,15 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
                     self.onNotice?(problem)
                     let isHere = self.place?.project == place.project && self.place?.isCoordinator == place.isCoordinator
                         && (place.chat == nil || self.place?.chat == place.chat)
-                    // Nothing typed is ever lost: back in the box it came from, before what was typed since.
+                    // Nothing typed or attached is ever lost: back in the box it came from, before what was typed since.
                     if isHere {
                         let now = self.composerCard.textView.string
                         self.composerCard.textView.string = now.isEmpty ? raw : raw + "\n" + now
+                        if !filesToSend.isEmpty { self.pendingFiles.insert(contentsOf: filesToSend, at: 0) }
                     } else {
                         let key = place.chat ?? place.project
                         self.drafts[key] = [raw, self.drafts[key] ?? ""].filter { !$0.isEmpty }.joined(separator: "\n")
+                        for file in filesToSend { try? FileManager.default.removeItem(at: file.fileURL) }
                     }
                 }
                 self.refreshState()
@@ -1483,17 +1539,23 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
             func uploadNext(_ index: Int, uploaded: [UUID]) {
                 guard index < filesToSend.count else { return finishSend(fileIDs: uploaded) }
                 let file = filesToSend[index]
-                guard let data = try? Data(contentsOf: file.fileURL) else {
-                    onNotice?("Couldn\u{2019}t read \(file.name).")
-                    restoreUnsent()
-                    return
-                }
-                link.uploadFile(data, name: file.name, fileID: file.id) { [weak self] problem in
-                    if let problem {
-                        self?.onNotice?(problem)
-                        restoreUnsent()
-                    } else {
-                        uploadNext(index + 1, uploaded: uploaded + [file.id])
+                Task.detached(priority: .userInitiated) { [weak self] in
+                    let data = try? Data(contentsOf: file.fileURL, options: .mappedIfSafe)
+                    await MainActor.run {
+                        guard let self else { return }
+                        guard let data, data.count <= RemoteWire.maxSentFileBytes else {
+                            self.onNotice?("Couldn\u{2019}t read \(file.name).")
+                            restoreUnsent()
+                            return
+                        }
+                        link.uploadFile(data, name: file.name, fileID: file.id) { [weak self] problem in
+                            if let problem {
+                                self?.onNotice?(problem)
+                                restoreUnsent()
+                            } else {
+                                uploadNext(index + 1, uploaded: uploaded + [file.id])
+                            }
+                        }
                     }
                 }
             }
