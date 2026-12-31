@@ -184,7 +184,26 @@ extension ArtifactViewerView {
 
     func moreMenu() -> NSMenu? {
         guard let artifact else { return nil }
-        var menu = ItemMenu(own: [.action(.init("Duplicate", "aere.menu.artifact.duplicate") { [weak self] in self?.duplicate() })],
+        var own: [ItemMenu.Entry] = []
+        let canPin = !isRemote || remote?.canPinArtifacts == true
+        if canPin {
+            let pinned = artifact.pinned
+            own.append(.action(.init(pinned ? "Unpin" : "Pin", "aere.menu.artifact.pin") { [weak self] in
+                guard let self else { return }
+                if let remote = self.remote, let remotePlace = self.remotePlace {
+                    Task { @MainActor [weak self] in
+                        if let problem = await remote.setPinned(artifact.id, !pinned, in: remotePlace) {
+                            self?.notice(problem, .problem)
+                        }
+                        self?.refreshBar()
+                    }
+                } else {
+                    AereArtifacts.setPinned(artifact.id, !pinned)
+                }
+            }))
+        }
+        own.append(.action(.init("Duplicate", "aere.menu.artifact.duplicate") { [weak self] in self?.duplicate() }))
+        var menu = ItemMenu(own: own,
                             rename: .init("Rename…", "aere.menu.artifact.rename") { [weak self] in self?.beginRename() },
                             delete: [.init("Delete Artifact", "aere.menu.artifact.delete") { [weak self] in
                                 guard let self else { return }

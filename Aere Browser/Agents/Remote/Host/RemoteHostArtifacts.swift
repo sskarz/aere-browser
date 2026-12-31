@@ -47,7 +47,7 @@ enum RemoteHostArtifacts {
             list.map { artifact in
                 RemoteArtifactItem(id: artifact.id, number: artifact.number, title: artifact.title, kind: artifact.kind.rawValue, version: artifact.latestVersion,
                                    by: String(ArtifactLook.maker(artifact, liveChats: live).dropFirst("by ".count)), chat: artifact.chatKey, changed: artifact.updatedAt,
-                                   picture: ArtifactLook.thumbnailStamp(artifact))
+                                   picture: ArtifactLook.thumbnailStamp(artifact), pinned: artifact.pinned ? true : nil)
             }
         }
     }
@@ -105,8 +105,17 @@ enum RemoteHostArtifacts {
             out.isWorking = ArtifactDesignEdits.isBeingDrawn(artifact)
         }
         out.picture = artifact.thumbnail.flatMap(small)
-        let (number, storage) = (version.version, AereArtifacts.storage)
+        out.pinned = artifact.pinned ? true : nil
+        let (number, storage, stamp) = (version.version, AereArtifacts.storage, version.sha256)
+        let entry = version.entry, kind = artifact.kind
+        let spec = artifact.projectID.flatMap { ArtifactSpecStore.spec(for: $0, kind: kind) }
         out.isAlone = await Task.detached(priority: .userInitiated) { ArtifactFiles.list(id, version: number, storage: storage).count == 1 }.value
+        if let spec, spec.hasChecklist {
+            out.coverage = await Task.detached(priority: .utility) { () -> RemoteArtifactCoverage? in
+                guard let payload = try? ArtifactFiles.payload(of: id, version: number, entry: entry, storage: storage) else { return nil }
+                return ArtifactSpecEvaluator.evaluate(spec, kind: kind, payload: payload).remote(version: number, stamp: stamp)
+            }.value
+        }
         return out
     }
 
@@ -193,6 +202,8 @@ enum RemoteHostArtifacts {
             }
             guard artifact.kind.usesCanvas || isOfADoc else { return "That isn’t a design." }
             return await make(edit, on: artifact)
+        case .pin(let isPinned):
+            AereArtifacts.setPinned(id, isPinned)
         }
         return nil
     }

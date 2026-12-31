@@ -25,13 +25,14 @@ final class ProjectSettingsCard: ProjectPanelCard {
     typealias Model = ProjectContextView.Model
 
     enum Section: String, CaseIterable {
-        case general, memory, kit, folders, allowed
+        case general, memory, kit, artifacts, folders, allowed
 
         var title: String {
             switch self {
             case .general: "General"
             case .memory: "Memory"
             case .kit: "Tools and skills"
+            case .artifacts: "Artifacts"
             case .folders: "Folders"
             case .allowed: "Allowed"
             }
@@ -42,6 +43,7 @@ final class ProjectSettingsCard: ProjectPanelCard {
             case .general: .gear
             case .memory: .note
             case .kit: .puzzle
+            case .artifacts: .brush
             case .folders: .folder
             case .allowed: .shield
             }
@@ -50,7 +52,7 @@ final class ProjectSettingsCard: ProjectPanelCard {
         var tile: AereTheme.Swatch {
             switch self {
             case .general, .memory: .settingsTileInk
-            case .kit, .folders: .settingsTileBlue
+            case .kit, .artifacts, .folders: .settingsTileBlue
             case .allowed: .settingsTileMoss
             }
         }
@@ -114,6 +116,8 @@ final class ProjectSettingsCard: ProjectPanelCard {
     private lazy var agentsGroup = SettingsGroupView("From your agents", [agentItems])
     private let noKit = ProjectEmptyBlock("No tools or skills yet.", identifier: "aere.context.tools.none")
     let agentItems = ProjectAgentItemsBox()
+    // Artifacts
+    let artifactSpecSection = ProjectArtifactSpecSection()
     // Folders, Allowed
     private let foldersGroup = SettingsGroupView([])
     private let noFolders = ProjectEmptyBlock("No folders yet.", identifier: "aere.context.folders.none")
@@ -220,6 +224,12 @@ final class ProjectSettingsCard: ProjectPanelCard {
                        changesGroup, allowedGroup],
         ]
         for section in Section.allCases {
+            if section == .artifacts {
+                artifactSpecSection.isHidden = true
+                ScribbleLabels.identify(artifactSpecSection, "aere.projectSettings.page.artifacts", label: section.title)
+                document.addSubview(artifactSpecSection)
+                continue
+            }
             let page = SettingsFormView()
             page.setGroups(groups[section] ?? [])
             page.isHidden = true
@@ -308,6 +318,7 @@ final class ProjectSettingsCard: ProjectPanelCard {
         // (An archived project has no chats to go without anything.)
         agentsGroup.isHidden = isArchived
         agentItems.apply(project: model.project, model.agents, off: model.leftOut, isReadOnly: isArchived)
+        artifactSpecSection.apply(projectID: model.project, isReadOnly: isArchived)
         foldersGroup.setBlocks(rows.folders.isEmpty ? [noFolders] : rows.folders.map { row in ProjectRowBlock.around(row) { row.preferredHeight } })
         allowedGroup.setBlocks(rows.allowed.isEmpty ? [noAllowed] : rows.allowed.map { ProjectRowBlock.around($0) { ProjectAllowedRowView.preferredHeight } })
         agentsMayMenu.title = model.agentsMay.name
@@ -387,6 +398,7 @@ final class ProjectSettingsCard: ProjectPanelCard {
             case .general: []
             case .memory: rows.memory
             case .kit: rows.plugins as [KeyedItemView] + rows.tools + rows.skills
+            case .artifacts: []
             case .folders: rows.folders
             case .allowed: rows.allowed
             }
@@ -430,6 +442,7 @@ final class ProjectSettingsCard: ProjectPanelCard {
             button.setAccessibilityValue(section == self.section ? "selected" : "")
         }
         for (section, page) in pages { page.isHidden = section != self.section }
+        artifactSpecSection.isHidden = self.section != .artifacts
         showButtons()
         listRows()
         if section == .kit { agentItems.open() }
@@ -550,10 +563,16 @@ final class ProjectSettingsCard: ProjectPanelCard {
         }
         let page = pageRect, top = page.minY + 64
         scroll.frame = NSRect(x: page.minX, y: top, width: page.width, height: max(0, page.maxY - top - 4))
-        guard let form = pages[section] else { return }
-        let wide = scroll.contentSize.width, height = max(form.pageHeight(forWidth: wide) ?? 0, scroll.contentSize.height)
+        let wide = scroll.contentSize.width
+        let pageHeight: CGFloat? = section == .artifacts ? artifactSpecSection.pageHeight(forWidth: wide) : pages[section]?.pageHeight(forWidth: wide)
+        guard section == .artifacts || pages[section] != nil else { return }
+        let height = max(pageHeight ?? 0, scroll.contentSize.height)
         document.frame = NSRect(x: 0, y: 0, width: wide, height: height)
-        form.frame = document.bounds
+        if section == .artifacts {
+            artifactSpecSection.frame = document.bounds
+        } else {
+            pages[section]?.frame = document.bounds
+        }
         if let place = scrollAfterShow, window != nil {
             scrollAfterShow = nil
             scroll.contentView.scroll(to: NSPoint(x: 0, y: min(place, max(0, height - scroll.contentSize.height))))
