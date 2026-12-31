@@ -907,7 +907,7 @@ final class RemoteArtifactStoreUnitTests: AereUnitTestCase {
         XCTAssertEqual(store.thumbnailData(for: artifactID), red)
         XCTAssertEqual(store.remoteInfo(artifactID)?.title, "Design v3")
 
-        // 3. Request started with no inventory entry finishes after stamp 77 appears: must not bind unknown bytes to 77.
+        // 3. Request started with no inventory entry finishes after stamp 77 appears: neither bytes nor metadata may be installed.
         let noEntryID = UUID()
         var dynamicItems: [RemoteArtifactItem] = []
         store.itemsOverride = { [project] id in id == project ? dynamicItems : [] }
@@ -922,10 +922,35 @@ final class RemoteArtifactStoreUnitTests: AereUnitTestCase {
         unknownReply.picture = blue
         pending[4]?.resume(returning: unknownReply)
         pending[4] = nil
-        _ = await unknownFetch.value
+        let unknownResult = await unknownFetch.value
+        XCTAssertNil(unknownResult, "no-entry reply superseded by a newly known stamp must return nil")
+        XCTAssertNil(store.remoteInfo(noEntryID), "no-entry reply must not install stale metadata after a stamp appears")
         XCTAssertNil(store.thumbnailData(for: noEntryID), "bytes fetched with no inventory entry must not bind to a newly known stamp")
 
-        // 4. Undecodable non-nil bytes suppress repeat fetches for the same stamp.
+        // 4. Same-stamp overlap: a lazy thumbnail fetch returning .later must NOT cancel a valid same-stamp fetchInfo.
+        let sameID = UUID()
+        dynamicItems = [RemoteArtifactItem(id: sameID, number: 17, title: "Same Stamp", kind: "design", version: 1, by: "t3", chat: chatID, changed: Date(), picture: 42)]
+        let sameInfo = Task { await store.fetchInfo(sameID, in: project, force: true) }
+        let startedSameInfo = await waitUntil(timeout: 2) { pending.count == 6 }
+        XCTAssertTrue(startedSameInfo)
+        XCTAssertNil(store.picture(for: sameID, in: project))
+        let startedSameThumb = await waitUntil(timeout: 2) { pending.count == 7 }
+        XCTAssertTrue(startedSameThumb)
+        pending[6]?.resume(returning: RemoteArtifact(.later))
+        pending[6] = nil
+        var sameReply = RemoteArtifact(.here)
+        sameReply.title = "Same Stamp Loaded"
+        sameReply.kind = "design"
+        sameReply.version = 1
+        sameReply.picture = blue
+        pending[5]?.resume(returning: sameReply)
+        pending[5] = nil
+        let sameInfoResult = await sameInfo.value
+        XCTAssertEqual(sameInfoResult?.title, "Same Stamp Loaded", "same-stamp thumbnail fetch must not cancel a valid metadata refresh")
+        XCTAssertEqual(store.remoteInfo(sameID)?.title, "Same Stamp Loaded")
+        XCTAssertEqual(store.thumbnailData(for: sameID), blue)
+
+        // 5. Undecodable non-nil bytes suppress repeat fetches for the same stamp.
         let badID = UUID()
         dynamicItems = [RemoteArtifactItem(id: badID, number: 16, title: "Bad PNG", kind: "design", version: 1, by: "t3", chat: chatID, changed: Date(), picture: 88)]
         var badCalls = 0

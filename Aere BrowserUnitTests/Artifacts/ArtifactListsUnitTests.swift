@@ -301,9 +301,13 @@ final class ArtifactListsUnitTests: AereUnitTestCase {
         XCTAssertGreaterThan(stampB, 0)
         XCTAssertEqual(stampA, ArtifactLook.thumbnailStamp(sameLen), "stamp must be deterministic")
         XCTAssertNotEqual(stampA, stampB, "changing byte 128 in a 256-byte thumbnail must produce a distinct stamp")
+        let viewURL = try XCTUnwrap(ArtifactRules.url(UUID(), version: 1, file: ArtifactRender.viewFile))
+        let pageURL = try XCTUnwrap(ArtifactRules.url(UUID(), version: 1, file: "index.html"))
+        XCTAssertTrue(ArtifactThumbnailer.expectsReadyMarker(viewURL: viewURL), "rendered wrapper always publishes aereReady")
+        XCTAssertFalse(ArtifactThumbnailer.expectsReadyMarker(viewURL: pageURL))
         XCTAssertFalse(ArtifactThumbnailer.shouldSnapshotOnTimeout(didFinishNavigation: false, isReady: false, hasReadyContract: false))
-        XCTAssertFalse(ArtifactThumbnailer.shouldSnapshotOnTimeout(didFinishNavigation: true, isReady: false, hasReadyContract: true),
-                       "views with the readiness marker must retry instead of caching an unready blank surface")
+        XCTAssertFalse(ArtifactThumbnailer.shouldSnapshotOnTimeout(didFinishNavigation: true, isReady: false, hasReadyContract: ArtifactThumbnailer.expectsReadyMarker(viewURL: viewURL)),
+                       "views with the readiness marker must retry instead of caching an unready blank surface before first probe")
         XCTAssertTrue(ArtifactThumbnailer.shouldSnapshotOnTimeout(didFinishNavigation: true, isReady: true, hasReadyContract: true))
         XCTAssertTrue(ArtifactThumbnailer.shouldSnapshotOnTimeout(didFinishNavigation: true, isReady: false, hasReadyContract: false))
     }

@@ -465,6 +465,42 @@ test('a failed iframe write preserves the prior view and never marks ready', asy
   assert.deepEqual(result, { ok: true, heading: 'Good' });
 });
 
+test('switching to a page whose frame fails to render clears aereReady', async (lab) => {
+  await lab.page.waitForFunction(() => document.documentElement.dataset.aereReady === '1');
+  const cleared = await lab.js(() => {
+    const origCreate = document.createElement.bind(document);
+    document.createElement = (tag, ...rest) => {
+      const el = origCreate(tag, ...rest);
+      if (tag === 'iframe') {
+        Object.defineProperty(el, 'contentDocument', { get: () => null });
+      }
+      return el;
+    };
+    try {
+      aereCanvas.setPage('iPhone');
+    } finally {
+      document.createElement = origCreate;
+    }
+    return document.documentElement.dataset.aereReady ?? null;
+  });
+  await lab.settle();
+  const afterSettle = await lab.js(() => document.documentElement.dataset.aereReady ?? null);
+  assert.equal(cleared, null, 'switching pages must clear aereReady immediately');
+  assert.equal(afterSettle, null, 'failed replacement frame must not re-latch aereReady');
+}, {
+  state: {
+    canEdit: false,
+    isStill: true,
+    design: JSON.stringify({
+      pages: ['Mac', 'iPhone'],
+      frames: [
+        { id: 'mac', name: 'Mac', file: 'page.html', width: 1280, height: 800, x: 0, y: 0, page: 'Mac' },
+        { id: 'phone', name: 'iPhone', file: 'phone.html', width: 390, height: 844, x: 0, y: 0, page: 'iPhone' },
+      ],
+    }),
+  },
+});
+
 test('design.json is read and written as Aere does it', async (lab) => {
   const cases = JSON.parse(fs.readFileSync(path.join(code, 'design-cases.json'), 'utf8'));
   for (const one of cases.designs) assert.deepEqual((await lab.js((given) => Design.write(Design.read(given)), one.given)).split('\n'), one.written, one.name);

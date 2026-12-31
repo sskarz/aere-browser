@@ -85,18 +85,33 @@ final class RemoteArtifactStore {
     private var wasConnected = false
     /// Own design change IDs so an echo from the host does not reload the active canvas.
     private var ownChanges: Set<UUID> = []
-    /// Per-artifact refresh generation; bumped on every `fetchInfo` start and invalidation (`evict`) so stale responses are ignored.
-    private var refreshGenerations: [UUID: Int] = [:]
+    /// Per-artifact state generation; bumped on authoritative invalidation (`evict`, removal, stamp change) so stale info and thumb replies are ignored.
+    private var stateGenerations: [UUID: Int] = [:]
+    /// Separate request sequences so a lazy thumbnail fetch never cancels a valid same-stamp metadata refresh.
+    private var infoGenerations: [UUID: Int] = [:]
+    private var thumbGenerations: [UUID: Int] = [:]
     private var inFlightInfo: [UUID: Int] = [:]
-    private var inFlightThumbs: [UUID: (token: Int, generation: Int, stamp: Int?)] = [:]
+    private var inFlightThumbs: [UUID: (token: Int, stateGen: Int, thumbGen: Int, stamp: Int?)] = [:]
     /// Stamps whose last fetch returned `.here` without a decodable thumbnail, to avoid spinning on redraw until stamp/info changes.
     private var failedThumbStamps: [UUID: Int] = [:]
     private var nextThumbToken = 0
     private var observer: NSObjectProtocol?
 
-    private func bumpGeneration(for id: UUID) -> Int {
-        let next = (refreshGenerations[id] ?? 0) + 1
-        refreshGenerations[id] = next
+    private func bumpStateGeneration(for id: UUID) -> Int {
+        let next = (stateGenerations[id] ?? 0) + 1
+        stateGenerations[id] = next
+        return next
+    }
+
+    private func bumpInfoGeneration(for id: UUID) -> Int {
+        let next = (infoGenerations[id] ?? 0) + 1
+        infoGenerations[id] = next
+        return next
+    }
+
+    private func bumpThumbGeneration(for id: UUID) -> Int {
+        let next = (thumbGenerations[id] ?? 0) + 1
+        thumbGenerations[id] = next
         return next
     }
 
@@ -264,9 +279,10 @@ final class RemoteArtifactStore {
         if let known, known.picture == 0 || failedThumbStamps[id] == known.picture { return }
         nextThumbToken += 1
         let token = nextThumbToken
-        let generation = bumpGeneration(for: id)
+        let stateGen = stateGenerations[id] ?? 0
+        let thumbGen = bumpThumbGeneration(for: id)
         let requestedStamp = known?.picture
-        inFlightThumbs[id] = (token, generation, requestedStamp)
+        inFlightThumbs[id] = (token, stateGen, thumbGen, requestedStamp)
         places[id] = project
         if known != nil { seenInInventory[project, default: []].insert(id) }
         Task { @MainActor [weak self] in
@@ -275,7 +291,8 @@ final class RemoteArtifactStore {
                 if self.inFlightThumbs[id]?.token == token { self.inFlightThumbs[id] = nil }
             }
             let reply = await self.performFetch(RemoteArtifactAsk(id), in: project)
-            guard (self.refreshGenerations[id] ?? 0) == generation else { return }
+            guard (self.stateGenerations[id] ?? 0) == stateGen,
+                  self.thumbGenerations[id] == thumbGen else { return }
             let wasGone = self.gone.contains(id)
             let wasMissing = self.missing.contains(id)
             let result = self.ingest(reply, for: id, in: project, postChange: false, requestedStamp: requestedStamp)
@@ -302,7 +319,7 @@ final class RemoteArtifactStore {
     }
 
     private func evict(artifact id: UUID, clearPlace: Bool = true) {
-        _ = bumpGeneration(for: id)
+        _ = bumpStateGeneration(for: id)
         inFlightInfo[id] = nil
         inFlightThumbs[id] = nil
         failedThumbStamps[id] = nil
@@ -436,14 +453,15 @@ final class RemoteArtifactStore {
         if item(id, in: place) != nil {
             seenInInventory[place, default: []].insert(id)
         }
-        let generation = bumpGeneration(for: id)
+        let stateGen = stateGenerations[id] ?? 0
+        let infoGen = bumpInfoGeneration(for: id)
         let requestedStamp = item(id, in: place)?.picture
-        inFlightInfo[id] = generation
+        inFlightInfo[id] = infoGen
         defer {
-            if inFlightInfo[id] == generation { inFlightInfo[id] = nil }
+            if inFlightInfo[id] == infoGen { inFlightInfo[id] = nil }
         }
         let reply = await performFetch(RemoteArtifactAsk(id), in: place)
-        guard refreshGenerations[id] == generation else { return nil }
+        guard (stateGenerations[id] ?? 0) == stateGen, infoGenerations[id] == infoGen else { return nil }
         let result = ingest(reply, for: id, in: place, postChange: true, requestedStamp: requestedStamp)
         if !result.superseded, !result.storedThumb, reply.state == .here, let requestedStamp, requestedStamp != 0 {
             failedThumbStamps[id] = requestedStamp
@@ -495,8 +513,8 @@ final class RemoteArtifactStore {
         switch reply.state {
         case .here:
             let currentStamp = item(id, in: place)?.picture
-            if let requestedStamp, let currentStamp, requestedStamp != currentStamp {
-                // Superseded by a newer inventory stamp; neither metadata nor newer cached bytes may be mutated.
+            if let currentStamp, requestedStamp != currentStamp {
+                // Inventory gained or changed its stamp while this reply was in flight; neither metadata nor newer cached bytes may be mutated.
                 result.superseded = true
                 return result
             }
@@ -508,8 +526,6 @@ final class RemoteArtifactStore {
                 if let currentStamp, currentStamp == 0 {
                     result.evictedThumb = thumbCache.object(forKey: id as NSUUID) != nil
                     thumbCache.removeObject(forKey: id as NSUUID)
-                } else if requestedStamp == nil, currentStamp != nil {
-                    // Started without an inventory entry; don't bind unknown bytes to a newly known stamp.
                 } else {
                     thumbCache.setObject(CachedThumb(stamp: currentStamp ?? requestedStamp ?? 0, data: data, image: image), forKey: id as NSUUID, cost: data.count)
                     failedThumbStamps[id] = nil
@@ -690,7 +706,7 @@ final class RemoteArtifactStore {
             if let flight = inFlightThumbs[entry.id], flight.stamp != entry.picture {
                 // Retire obsolete in-flight thumbnail request immediately and refetch the new stamp right away.
                 inFlightThumbs[entry.id] = nil
-                _ = bumpGeneration(for: entry.id)
+                _ = bumpStateGeneration(for: entry.id)
                 if entry.picture != 0 { toRefetch.append(entry) }
             }
         }

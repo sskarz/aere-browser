@@ -157,6 +157,11 @@ enum ArtifactThumbnailer {
         }
     }
 
+    /// Whether a thumbnail view URL uses Aere's `aereReady` marker contract (determined before navigation).
+    nonisolated static func expectsReadyMarker(viewURL: URL) -> Bool {
+        viewURL.path == "/\(ArtifactRender.viewFile)"
+    }
+
     /// Only fall back to snapshotting on timeout when navigation finished and either the view already signaled ready
     /// or it does not use Aere's `aereReady` marker contract.
     nonisolated static func shouldSnapshotOnTimeout(didFinishNavigation: Bool, isReady: Bool, hasReadyContract: Bool) -> Bool {
@@ -184,11 +189,12 @@ private final class ArtifactThumbnailJob: NSObject, WKNavigationDelegate {
     private var snapTimer: Task<Void, Never>?
     private var didFinishNavigation = false
     private var isReady = false
-    private var hasReadyContract = false
+    private let hasReadyContract: Bool
     private var isSnapping = false
 
     init(_ artifact: AereArtifact, _ row: AereArtifactVersion, limit: Duration, done: @escaping (Data?) -> Void) {
         handler = ArtifactSchemeHandler(artifactID: artifact.id, version: row.version, kind: artifact.kind, entry: row.entry)
+        hasReadyContract = ArtifactThumbnailer.expectsReadyMarker(viewURL: handler.viewURL)
         let configuration = ArtifactWebView.configuration(handler)
         view = WKWebView(frame: CGRect(origin: .zero, size: ArtifactThumbnailer.size), configuration: configuration)
         self.done = done
@@ -247,18 +253,14 @@ private final class ArtifactThumbnailJob: NSObject, WKNavigationDelegate {
         readyTask = Task { @MainActor [weak self] in
             // Aere's own views (including the unified canvas for designs, slides and pages) say when they are drawn.
             try? await Task.sleep(for: .milliseconds(300))
-            let probe = "(document.documentElement.dataset.aereReady === '1' ? '1' : '0') + ':' + ((window.aereCanvas || document.getElementById('aere-state') || document.querySelector('script[src$=\"/.aere-canvas.js\"], script[src$=\"/.aere-view.js\"]')) ? '1' : '0')"
             while let self, !Task.isCancelled, self.done != nil, !self.isSnapping {
-                let state = (try? await self.view.evaluateJavaScript(probe, in: nil, contentWorld: ArtifactPageWatcher.world)) as? String
+                let ready = (try? await self.view.evaluateJavaScript("document.documentElement.dataset.aereReady === '1' ? '1' : '0'", in: nil, contentWorld: ArtifactPageWatcher.world)) as? String
                 guard !Task.isCancelled, self.done != nil else { return }
-                if let state {
-                    let parts = state.split(separator: ":")
-                    if parts.count == 2 {
-                        self.isReady = parts[0] == "1"
-                        self.hasReadyContract = parts[1] == "1"
-                        if self.isReady || !self.hasReadyContract { break }
-                    }
+                if ready == "1" {
+                    self.isReady = true
+                    break
                 }
+                if !self.hasReadyContract { break }
                 try? await Task.sleep(for: .milliseconds(100))
             }
             guard let self, !Task.isCancelled, self.done != nil else { return }

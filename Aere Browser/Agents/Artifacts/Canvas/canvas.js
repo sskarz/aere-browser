@@ -58,6 +58,9 @@ const canvas = (() => {
   const isAwayFrame = (frame) => (it.design.isSlides && frame.id !== it.slide)
     || (!it.design.isSlides && it.design.pages?.length >= 2 && it.page && pageOf(frame) !== it.page);
 
+  const clearReady = () => { delete document.documentElement.dataset.aereReady; };
+  it.clearReady = clearReady;
+
   /// Says on the page that everything stands (`aereReady`): who takes a picture of it waits for that.
   const stand = () => {
     if (!it.isLoaded || document.documentElement.dataset.aereReady) return;
@@ -183,6 +186,8 @@ const canvas = (() => {
     else if (needsReload && !(keeps && page.view && page.isInteractive === wantInteractive)) {
       page.dials = it.design.dials;
       part.shown = text;
+      part.isReady = false;
+      if (!isAway) clearReady();
       page.show(text, part.art, { width: frame.width, height, file: frame.file, interactive: wantInteractive && it.mode !== 'comment', ready: () => {
         const at = it.frame(frame.id);
         if (!at) return;
@@ -566,6 +571,7 @@ const canvas = (() => {
     if (it.typing) it.typing.end();
     it.setPick(null);
     it.page = name;
+    clearReady();
     it.show(true);
     it.fit();
     send({ page: it.page });
@@ -612,6 +618,7 @@ const canvas = (() => {
     if (state.isWorking !== undefined) it.isWorking = !!state.isWorking;
     if (state.problems) it.problems = state.problems;
     if (isNew) {
+      clearReady();
       it.loads++;
       it.files = { ...state.files };
       it.design = Design.read(state.design ?? '');
