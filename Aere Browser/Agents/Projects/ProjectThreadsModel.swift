@@ -244,6 +244,15 @@ struct ProjectThreadsModel: Equatable {
         return nil
     }
 
+    /// Live fallback text for a working thread: foreground prompts (Claude Code sets `agentInTurn` for ordinary
+    /// prompts too) show `"Working…"` between tools; background phrasing applies only when idle/ready with background
+    /// work or an active hold.
+    @MainActor
+    static func workingFallback(for chat: AgentPaneChat) -> String {
+        (chat.isWorkingInBackground || (chat.phase != .running && (chat.backgroundTasks > 0 || chat.agentInTurn)))
+            ? "Working in the background…" : "Working…"
+    }
+
     @MainActor
     static func lastAgentMessage(of chat: AgentPaneChat) -> String? {
         for entry in chat.entries.reversed() {
@@ -379,8 +388,7 @@ struct ProjectThreadsModel: Equatable {
             let fallback: String? = switch status.kind {
             case .waiting, .failed, .resting: status.line
             case .starting: status.line.isEmpty ? "Starting…" : status.line
-            // (Play-test) A thread that is thinking between tools or running background work shows its live phase.
-            case .working: (chat.isWorkingInBackground || chat.backgroundTasks > 0 || chat.agentInTurn) ? "Working in the background…" : "Working…"
+            case .working: workingFallback(for: chat)
             default: nil
             }
             // (Review) A stopped thread's line is its own ("The agent stopped (exit 3)."), not a question. (Play-test) Always: under Needs

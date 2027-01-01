@@ -552,9 +552,8 @@ final class AgentThreadIdleRestUnitTests: AereUnitTestCase {
         XCTAssertTrue(thread.askPerson(question, persists: false))
         XCTAssertEqual(thread.idleRestWait, 600)
         XCTAssertEqual(thread.scheduledRestWait, 600)
-        // Answering delivers the answer as a new turn (synchronously moving to .waiting), then returns to .ready.
+        // Answering delivers the answer as a new turn (which may transition synchronously through .waiting into .running).
         thread.answerPermission(requestID: thread.pendingPermission?.id, optionID: "choice.0")
-        XCTAssertEqual(thread.phase, .waiting)
         let answered = await waitUntil(timeout: 5, pollIntervalMilliseconds: 10) {
             thread.phase == .ready && client.prompts.contains { $0.contains("Yes") }
         }
@@ -702,6 +701,7 @@ final class AgentThreadIdleRestUnitTests: AereUnitTestCase {
         let inTurn = await waitUntil(timeout: 5, pollIntervalMilliseconds: 10) { thread.agentInTurn }
         XCTAssertTrue(inTurn)
         XCTAssertEqual(AgentPaneChatStatus.of(thread, needsYou: false).kind, .working)
+        XCTAssertEqual(ProjectThreadsModel.workingFallback(for: thread), "Working in the background…")
         let notified = await waitUntil(timeout: 2, pollIntervalMilliseconds: 10) { notifications >= 1 }
         XCTAssertTrue(notified)
 
@@ -712,6 +712,20 @@ final class AgentThreadIdleRestUnitTests: AereUnitTestCase {
         XCTAssertEqual(AgentPaneChatStatus.of(thread, needsYou: false).kind, .ready)
         let notifiedEnd = await waitUntil(timeout: 2, pollIntervalMilliseconds: 10) { notifications > countBeforeEnd }
         XCTAssertTrue(notifiedEnd)
+
+        // Foreground .running prompt with agentInTurn == true (as Claude Code reports) stays "Working…", not background.
+        let fgClient = FakeClient()
+        fgClient.holdTurns = true
+        let fgThread = makeChat(projectID: projectID)
+        fgThread.becomeReadyForTests(fgClient, info: makeRestableInfo(), session: "s-fg-turn", sessionOnDisk: true, openSessionID: .make())
+        XCTAssertTrue(fgThread.deliver("Foreground task", from: "the coordinator"))
+        let fgRunning = await waitUntil(timeout: 5, pollIntervalMilliseconds: 10) { fgThread.phase == .running }
+        XCTAssertTrue(fgRunning)
+        fgClient.say(.background(tasks: 0, inTurn: true))
+        let fgInTurn = await waitUntil(timeout: 5, pollIntervalMilliseconds: 10) { fgThread.agentInTurn }
+        XCTAssertTrue(fgInTurn)
+        XCTAssertEqual(ProjectThreadsModel.workingFallback(for: fgThread), "Working…")
+        fgClient.endTurn()
     }
 
     func testActivityChangedCoalescesAndNotifiesProjectList() async {
