@@ -272,4 +272,37 @@ final class Beta60UXKitTests: XCTestCase {
             XCTAssertEqual(resolved.body, sample, "Must never strip ordinary text: \(sample)")
         }
     }
+
+    func testInkTetherLayoutClearsBubbleTopAndRoundedCorners() {
+        let layout = AgentMessageReply.InkTetherLayout.self
+        XCTAssertGreaterThan(layout.bubbleGap, 0, "tether must keep a positive gap above the bubble")
+        XCTAssertGreaterThanOrEqual(layout.plainBodyGap, layout.bubbleGap)
+
+        let stemBottom = layout.stemBottomY(inBoxHeight: layout.arrowHeight)
+        XCTAssertLessThan(stemBottom, layout.arrowHeight, "round-capped stem must stay inside the arrow viewBox")
+        XCTAssertGreaterThan(layout.tipVertexX - layout.tipLineWidth / 2, 0, "arrow tip must stay inside the arrow viewBox")
+        XCTAssertLessThan(layout.stemEndX + layout.curveLineWidth / 2, layout.arrowWidth, "curved stem must stay inside the arrow viewBox")
+
+        let paintedGap = layout.paintedGapToBubble()
+        XCTAssertGreaterThanOrEqual(paintedGap, 2.0, "expected at least 2 pt breathing gap at 1x scale")
+        XCTAssertLessThanOrEqual(paintedGap, 3.0, "expected crisp 2-3 pt breathing gap at 1x scale")
+
+        // Verify zoomed Mac rounding (`style.room`) keeps the stem inside the arrow box and >= 2 pt above the bubble.
+        for scale in [0.75, 1.0, 1.25, 1.5, 2.0] {
+            let arrowH = (layout.arrowHeight * scale).rounded()
+            let frameGap = (layout.bubbleGap * scale).rounded()
+            let scaledStemBottom = layout.stemBottomY(inBoxHeight: arrowH)
+            XCTAssertLessThan(scaledStemBottom, arrowH, "stem must stay inside arrow box at scale \(scale)")
+            XCTAssertGreaterThanOrEqual(
+                layout.paintedGapToBubble(arrowBoxHeight: arrowH, frameGap: frameGap),
+                2.0,
+                "painted gap must stay >= 2 pt at scale \(scale)"
+            )
+        }
+
+        // Stem centerline clears circular (16/18 pt) and continuous short-pill corners without overshooting tiny pills.
+        let stemFromTrailing = layout.stemCenterFromTrailingEdge()
+        XCTAssertGreaterThan(stemFromTrailing, 24.0, "stem must clear short-pill continuous rounded corners")
+        XCTAssertLessThan(stemFromTrailing, 48.0, "stem must remain inside minimum-width short bubbles")
+    }
 }

@@ -31,6 +31,54 @@ nonisolated public struct AgentMessageReply: Codable, Equatable, Sendable {
     /// Hard scalar ceiling applied before Markdown parsing so oversized inputs stay bounded.
     public static let maxMarkdownInputScalars = 16_384
 
+    /// Shared geometric specification (`a9` Option A · Ink Tether) in unscaled points (`viewBox="0 0 24 25"`).
+    /// Keeps the curved connector's painted lower stem cleanly above the sent-message bubble (zero cut-in / overlap)
+    /// across Mac, iPhone, and iPhone Duo, including short pill bubbles and continuous rounded corners.
+    public enum InkTetherLayout {
+        public static let arrowWidth: Double = 24
+        public static let arrowHeight: Double = 25
+        /// Horizontal X coordinate of the lower stem end in the 24×25 viewBox.
+        public static let stemEndX: Double = 18.2
+        /// Vertical Y coordinate of the lower stem end centerline in the 24×25 viewBox.
+        public static let stemEndY: Double = 23.6
+        /// Stroke width used for the curved connector (round caps extend `curveLineWidth / 2` beyond endpoints).
+        public static let curveLineWidth: Double = 1.65
+        /// Horizontal X coordinate of the arrow tip vertex in the 24×25 viewBox.
+        public static let tipVertexX: Double = 1.8
+        /// Stroke width used for the arrow tip chevron.
+        public static let tipLineWidth: Double = 1.5
+        /// Trailing inset of the 24×25 arrow box from the right edge of a sent-message bubble.
+        /// Places the stem centerline at `trailingInset + (arrowWidth - stemEndX) = 25.8 pt` from the edge,
+        /// clearing rounded/continuous bubble corners on both short pills and multi-line bubbles.
+        public static let trailingInset: Double = 20
+        /// Positive vertical gap between the bottom of the 24×25 arrow box and the top edge of the bubble.
+        /// Combined with the `0.575 pt` internal bottom clearance below the round-capped stem (`25 - 24.425`),
+        /// this yields a crisp `2.575 pt` breathing gap at 1× scale.
+        public static let bubbleGap: Double = 2
+        /// Positive vertical gap between the tether and a non-bubble body (e.g. attachment-only or flat agent text).
+        public static let plainBodyGap: Double = 4
+
+        /// Lowest painted Y coordinate of the curved stem (including round cap) inside a box of `height`.
+        public static func stemBottomY(inBoxHeight height: Double, lineWidth: Double = curveLineWidth) -> Double {
+            let sy = height / arrowHeight
+            return stemEndY * sy + max(0, lineWidth) / 2
+        }
+
+        /// Actual painted breathing gap between the lowest pixel of the curved stem and the bubble's top edge.
+        public static func paintedGapToBubble(arrowBoxHeight: Double = arrowHeight,
+                                              frameGap: Double = bubbleGap,
+                                              lineWidth: Double = curveLineWidth) -> Double {
+            (arrowBoxHeight - stemBottomY(inBoxHeight: arrowBoxHeight, lineWidth: lineWidth)) + frameGap
+        }
+
+        /// Distance from the bubble's trailing edge to the horizontal centerline of the curved stem.
+        public static func stemCenterFromTrailingEdge(trailingInset: Double = trailingInset,
+                                                      arrowBoxWidth: Double = arrowWidth) -> Double {
+            let sx = arrowBoxWidth / arrowWidth
+            return trailingInset + (arrowBoxWidth - stemEndX * sx)
+        }
+    }
+
     private enum CodingKeys: String, CodingKey {
         case messageID, speaker, excerpt
     }
