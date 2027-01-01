@@ -1182,6 +1182,8 @@ enum ProjectCoordinator {
         record.waitingForms = nil
         record.waitingOrder = nil
         ProjectChatStore.save(record)
+        chat.awaitingReplyFrom = []
+        ProjectSpaces.forgetActivity(of: chat.projectKey)
         ProjectSpaces.changed()
     }
 

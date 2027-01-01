@@ -221,7 +221,6 @@ struct ProjectThreadsModel: Equatable {
     static func currentActivity(of chat: AgentPaneChat) -> String? {
         let isBackground = chat.isWorkingInBackground || chat.agentInTurn || chat.backgroundTasks > 0
         guard chat.phase == .running || isBackground else { return nil }
-        let lastIndex = chat.entries.indices.last
         for index in chat.entries.indices.reversed() {
             let entry = chat.entries[index]
             if case .user = entry.kind, AgentPaneChat.startsTurn(entry) {
@@ -229,13 +228,13 @@ struct ProjectThreadsModel: Equatable {
                 continue
             }
             guard case .activity(let activity) = entry.kind else { continue }
+            // Prefer an open/running tool only; between tools (last tool already completed/failed) return nil so
+            // the live phase fallback ("Working…" / "Working in the background…") shows instead of a finished command.
             let tool: AgentChatToolCall?
             if let open = activity.currentStep, open.isOpen {
                 tool = open
             } else if let open = activity.tools.last(where: \.isOpen) {
                 tool = open
-            } else if index == lastIndex, activity.isRunning {
-                tool = activity.tools.last
             } else {
                 tool = nil
             }
@@ -381,7 +380,7 @@ struct ProjectThreadsModel: Equatable {
             case .waiting, .failed, .resting: status.line
             case .starting: status.line.isEmpty ? "Starting…" : status.line
             // (Play-test) A thread that is thinking between tools or running background work shows its live phase.
-            case .working: (chat.isWorkingInBackground || chat.backgroundTasks > 0) ? "Working in the background…" : "Working…"
+            case .working: (chat.isWorkingInBackground || chat.backgroundTasks > 0 || chat.agentInTurn) ? "Working in the background…" : "Working…"
             default: nil
             }
             // (Review) A stopped thread's line is its own ("The agent stopped (exit 3)."), not a question. (Play-test) Always: under Needs

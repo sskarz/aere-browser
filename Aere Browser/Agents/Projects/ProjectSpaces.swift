@@ -442,7 +442,8 @@ enum ProjectSpaces {
         reports[space] = shortened(list)
         chat.reportedThisTurn = true
         chat.reportedStuckThisTurn = isStuck
-        if !isStuck { chat.awaitingAgentReply = false }
+        // Interim non-stuck reports do not clear open agent handoffs (`awaitingReplyFrom`); only a reply from the
+        // awaited agent (or thread resolution) clears them.
         chat.refreshRestTimer()
         ProjectCoordinator.reported(chat, text: clean, isStuck: isStuck, reportID: report.id)
         ProjectInbox.saveSoon(space)

@@ -1166,7 +1166,7 @@ extension AgentPaneE2ETests {
 
         var projectChanges = 0
         let token = NotificationCenter.default.addObserver(forName: ProjectSpaces.didChangeNotification, object: nil, queue: .main) { _ in
-            projectChanges += 1
+            MainActor.assumeIsolated { projectChanges += 1 }
         }
         defer { NotificationCenter.default.removeObserver(token) }
 
@@ -1204,6 +1204,23 @@ extension AgentPaneE2ETests {
         let idle2 = await waitUntil(timeout: 8) { thread.phase == .ready }
         XCTAssertTrue(idle2)
         XCTAssertEqual(thread.idleRestWait, 600)
+
+        // Harness-initiated turn while phase remains .ready (no backgroundHold) groups as working and beats stale report on Mac & phone.
+        let countBeforeBg = projectChanges
+        workerClient.emitForTests(.background(tasks: 0, inTurn: true))
+        let sawBgMac = await waitUntil(timeout: 5) {
+            let row = ProjectThreadsModel.build(for: space.id, shown: coordinator).rows.first { $0.id.key == thread.projectKey }
+            return row?.group == .working && row?.line == "Working in the background…"
+        }
+        XCTAssertTrue(sawBgMac)
+        let bgPhone = RemoteHostChats.projects().projects.first { $0.id == space.id }?.threads.first { $0.id == thread.projectKey }
+        XCTAssertEqual(bgPhone?.group, ProjectThreadsModel.Group.working.key)
+        XCTAssertEqual(bgPhone?.line, "Working in the background…")
+        let notifiedBg = await waitUntil(timeout: 2) { projectChanges > countBeforeBg }
+        XCTAssertTrue(notifiedBg)
+        workerClient.emitForTests(.background(tasks: 0, inTurn: false))
+        let bgCleared = await waitUntil(timeout: 5) { !thread.agentInTurn }
+        XCTAssertTrue(bgCleared)
 
         XCTAssertTrue(thread.rest())
         let wakeCall = await projectCall(coordMCP, "message_thread", ["thread": "t1", "text": "Here are the credentials"])

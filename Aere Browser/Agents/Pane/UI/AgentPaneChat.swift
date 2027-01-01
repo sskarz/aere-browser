@@ -827,9 +827,12 @@ final class AgentPaneChat {
     var reportedThisTurn = false
     /// Set when this turn called `report(stuck: true)`: the thread waits at `restAfter` (600 s) instead of 45 s.
     var reportedStuckThisTurn = false
-    /// Set when a project thread called `ask_coordinator` or `message_thread` and hasn't received a reply or sent a
-    /// non-stuck report yet: keeps `restAfter` (600 s) instead of resting in 45 s mid-handoff.
-    var awaitingAgentReply = false
+    /// Set when a project thread called `ask_coordinator` or `message_thread` and is awaiting a reply from specific
+    /// agent chat key(s): unrelated messages, new turns, and interim non-stuck reports do not clear them. Keeps
+    /// `restAfter` (600 s) instead of resting in 45 s mid-handoff.
+    var awaitingReplyFrom: Set<UUID> = []
+    /// Convenience view: true while this thread is still waiting on at least one awaited agent reply.
+    var awaitingAgentReply: Bool { !awaitingReplyFrom.isEmpty }
     /// The last turn ended with a question to the person: how it ended is told once they answered or skipped it.
     var endWaitsForAnswer = false
     /// The person said no to the plan the agent asked about in this turn: the transcript's last row then, and how many steps it had.
@@ -1081,8 +1084,11 @@ final class AgentPaneChat {
     /// Returns false when the chat can't take it at all (ended, failed, or too many waiting).
     /// (2026-12-17) A message of the person's that the coordinator forwards comes with `forward` (`from` is then
     /// `forwardedSource`). `raw`: what the agent gets instead of `text` (`codexAnswerSource`).
+    /// `senderKey`: the sending agent's `projectKey` when delivered via `message_thread`, so only a reply from an
+    /// awaited sender clears that entry from `awaitingReplyFrom`.
     @discardableResult
-    func deliver(_ text: String, from: String?, forward: AgentPaneForward? = nil, raw: String? = nil) -> Bool {
+    func deliver(_ text: String, from: String?, forward: AgentPaneForward? = nil, raw: String? = nil,
+                 senderKey: UUID? = nil) -> Bool {
         guard !holdsMessages else { return false }
         switch phase {
         case .failed, .closed: break
@@ -1097,7 +1103,7 @@ final class AgentPaneChat {
             // (Review) The message that woke the chat goes first: anything else waits behind it.
             if queuedMessages.isEmpty, contentAfterWake == nil {
                 let sent = send(text, context: [], contextNames: nil, from: from, forward: copied(forward), raw: raw)
-                if sent { awaitingAgentReply = false }
+                if sent, let senderKey { awaitingReplyFrom.remove(senderKey) }
                 return sent
             }
         case .idle, .starting, .waiting, .running: break
@@ -1105,7 +1111,7 @@ final class AgentPaneChat {
         // (Codex's questions, `ask_person`) The person's answer isn't turned away for others' messages (few can be open at once).
         guard from == Self.codexAnswerSource || from == Self.aereAnswerSource || queuedMessages.count(where: { $0.from == from }) < Self.maxQueuedMessages else { return false }
         queuedMessages.append((text, from, copied(forward), raw))
-        awaitingAgentReply = false
+        if let senderKey { awaitingReplyFrom.remove(senderKey) }
         return true
     }
 
@@ -3580,7 +3586,6 @@ final class AgentPaneChat {
         }
         reportedThisTurn = false
         reportedStuckThisTurn = false
-        awaitingAgentReply = false
         endWaitsForAnswer = false
         planDeclinedAt = nil
         // (Queueing) Antigravity's "Queued Messages" setting may have changed since the last turn.
@@ -4932,12 +4937,19 @@ final class AgentPaneChat {
         // (PR 2) A turn the agent starts on its own (Codex working toward a /goal) answers in a reply of its own. Not
         // while our own turn runs: Claude Code says it's in a turn for every prompt too, and its reply stays one row.
         // (Review) Also once this turn's end marker came, though its answer isn't handled yet: the goal's turn follows.
+        let wasBackgroundWorking = backgroundTasks > 0 || agentInTurn
         if inTurn, !agentInTurn, phase != .running || turnEndedEarly { startsNewReply = true }
         if backgroundTasks > 0, tasks == 0 { backgroundEndedAt = .now }
         backgroundTasks = tasks
         if agentInTurn, !inTurn { lastWordsAt = nil }
         agentInTurn = inTurn
+        let isBackgroundWorking = backgroundTasks > 0 || agentInTurn
         if phase == .ready { scheduleRest() }
+        if wasBackgroundWorking != isBackgroundWorking {
+            ProjectSpaces.activityChanged(for: self, force: true)
+        } else if isBackgroundWorking && phase == .ready {
+            ProjectSpaces.activityChanged(for: self)
+        }
         if fromClient, backgroundStopPending, tasks == 0, !inTurn, backgroundHold == .none, phase == .ready || phase == .resting {
             backgroundStopPending = false
             finishActivity()
@@ -6805,13 +6817,13 @@ final class AgentPaneChat {
 
     /// Marks the last turn ended cleanly for deterministic resting tests without driving a full turn loop.
     func markTurnFinishedForTests(wentWell: Bool = true, reported: Bool = false, stuck: Bool = false,
-                                  awaitingReply: Bool = false, cwd: String? = nil) {
+                                  awaitingFrom: Set<UUID> = [], cwd: String? = nil) {
         lastTurnEndedAt = Date()
         lastTurnWentWell = wentWell
         lastTurnFailed = !wentWell
         reportedThisTurn = reported
         reportedStuckThisTurn = stuck
-        awaitingAgentReply = awaitingReply
+        awaitingReplyFrom = awaitingFrom
         if let cwd { sessionCwd = cwd }
     }
 
@@ -7626,7 +7638,6 @@ final class AgentPaneChat {
         if isAwaited {
             reportedThisTurn = false
             reportedStuckThisTurn = false
-            awaitingAgentReply = false
             ProjectInbox.turnEnded(self, outcome: .failed(reason))
         }
         // (PR 97 review) A thread woken only to take a message, whose agent then couldn't start, goes back to sleep

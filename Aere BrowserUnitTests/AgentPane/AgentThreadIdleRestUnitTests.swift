@@ -536,10 +536,13 @@ final class AgentThreadIdleRestUnitTests: AereUnitTestCase {
 
     // MARK: Waiting states, stuck reports, and agent handoffs (Finding 4)
 
-    func testWaitingStatesKeep600SecondTimeout() {
+    func testWaitingStatesKeep600SecondTimeout() async {
         let projectID = UUID()
+        let coordKey = UUID()
+        let otherThreadKey = UUID()
         let thread = makeChat(projectID: projectID)
-        thread.becomeReadyForTests(FakeClient(), info: makeRestableInfo(), session: "s-wait", sessionOnDisk: true, openSessionID: .make())
+        let client = FakeClient()
+        thread.becomeReadyForTests(client, info: makeRestableInfo(), session: "s-wait", sessionOnDisk: true, openSessionID: .make())
         thread.markTurnFinishedForTests(wentWell: true, reported: true, cwd: tempFolder.path)
         thread.rescheduleRestForTests()
         XCTAssertEqual(thread.scheduledRestWait, 45)
@@ -549,8 +552,13 @@ final class AgentThreadIdleRestUnitTests: AereUnitTestCase {
         XCTAssertTrue(thread.askPerson(question, persists: false))
         XCTAssertEqual(thread.idleRestWait, 600)
         XCTAssertEqual(thread.scheduledRestWait, 600)
+        // Answering delivers the answer as a new turn (synchronously moving to .waiting), then returns to .ready.
         thread.answerPermission(requestID: thread.pendingPermission?.id, optionID: "choice.0")
-        XCTAssertEqual(thread.phase, .ready)
+        XCTAssertEqual(thread.phase, .waiting)
+        let answered = await waitUntil(timeout: 5, pollIntervalMilliseconds: 10) {
+            thread.phase == .ready && client.prompts.contains { $0.contains("Yes") }
+        }
+        XCTAssertTrue(answered, "local answer delivered and resulting turn completed")
 
         // Stuck report keeps 600 s.
         let stuckThread = makeChat(projectID: projectID)
@@ -560,16 +568,37 @@ final class AgentThreadIdleRestUnitTests: AereUnitTestCase {
         XCTAssertEqual(stuckThread.idleRestWait, 600)
         XCTAssertEqual(stuckThread.scheduledRestWait, 600)
 
-        // Open agent handoff (ask_coordinator / message_thread) keeps 600 s until reply or non-stuck report arrives.
+        // Open agent handoff (ask_coordinator / message_thread) keeps 600 s even after an unrelated message and
+        // an interim non-stuck report; only a reply from the awaited sender clears it.
         let handoffThread = makeChat(projectID: projectID)
-        handoffThread.becomeReadyForTests(FakeClient(), info: makeRestableInfo(), session: "s-handoff", sessionOnDisk: true, openSessionID: .make())
-        handoffThread.markTurnFinishedForTests(wentWell: true, reported: false, awaitingReply: true, cwd: tempFolder.path)
+        let handoffClient = FakeClient()
+        handoffThread.becomeReadyForTests(handoffClient, info: makeRestableInfo(), session: "s-handoff", sessionOnDisk: true, openSessionID: .make())
+        handoffThread.markTurnFinishedForTests(wentWell: true, reported: false, awaitingFrom: [coordKey], cwd: tempFolder.path)
         handoffThread.rescheduleRestForTests()
         XCTAssertEqual(handoffThread.idleRestWait, 600)
         XCTAssertEqual(handoffThread.scheduledRestWait, 600)
 
-        // Non-stuck report clears the open handoff and returns to 45 s.
-        ProjectSpaces.addReport(from: handoffThread, text: "Got what I needed, finished.", isStuck: false)
+        // Unrelated thread message does NOT clear the pending coordinator handoff.
+        XCTAssertTrue(handoffThread.deliver("Unrelated ping", from: "thread t2", senderKey: otherThreadKey))
+        let unrelatedDone = await waitUntil(timeout: 5, pollIntervalMilliseconds: 10) {
+            handoffThread.phase == .ready && handoffClient.prompts.count == 1
+        }
+        XCTAssertTrue(unrelatedDone)
+        XCTAssertTrue(handoffThread.awaitingAgentReply)
+        XCTAssertEqual(handoffThread.idleRestWait, 600)
+
+        // Interim non-stuck report does NOT clear the pending coordinator handoff either.
+        ProjectSpaces.addReport(from: handoffThread, text: "Still waiting on coordinator.", isStuck: false)
+        XCTAssertTrue(handoffThread.awaitingAgentReply)
+        XCTAssertEqual(handoffThread.idleRestWait, 600)
+        XCTAssertEqual(handoffThread.scheduledRestWait, 600)
+
+        // Actual reply from the awaited coordinator clears the handoff and returns to 45 s once finished.
+        XCTAssertTrue(handoffThread.deliver("Use main branch.", from: "the coordinator", senderKey: coordKey))
+        let replyDone = await waitUntil(timeout: 5, pollIntervalMilliseconds: 10) {
+            handoffThread.phase == .ready && handoffClient.prompts.count == 2
+        }
+        XCTAssertTrue(replyDone)
         XCTAssertFalse(handoffThread.awaitingAgentReply)
         XCTAssertEqual(handoffThread.idleRestWait, 45)
         XCTAssertEqual(handoffThread.scheduledRestWait, 45)
@@ -586,15 +615,15 @@ final class AgentThreadIdleRestUnitTests: AereUnitTestCase {
         thread.rescheduleRestForTests()
         XCTAssertEqual(thread.scheduledRestWait, 45)
 
-        // Simulate policy lengthening without a rearm (e.g., stuck/handoff flag flipped after timer was armed).
-        thread.awaitingAgentReply = true
+        // Simulate policy lengthening without a rearm (e.g., handoff added after timer was armed).
+        thread.awaitingReplyFrom.insert(UUID())
         thread.fireRestTimerForTests()
         XCTAssertEqual(thread.phase, .ready, "must not rest early when required timeout grew to 600 s")
         XCTAssertEqual(thread.restCount, 0)
         XCTAssertEqual(thread.scheduledRestWait, 600)
 
         // Even with a background task active, an older 45 s timer cannot kill it; a matching 2 h timer can.
-        thread.awaitingAgentReply = false
+        thread.awaitingReplyFrom = []
         thread.rescheduleRestForTests()
         XCTAssertEqual(thread.scheduledRestWait, 45)
         client.say(.background(tasks: 1, inTurn: false))
@@ -634,10 +663,16 @@ final class AgentThreadIdleRestUnitTests: AereUnitTestCase {
         XCTAssertTrue(sawAbove)
         XCTAssertEqual(ProjectThreadsModel.currentActivity(of: thread), expected1)
 
-        // Tool finishes and a second tool starts: currentActivity switches to the new tool.
+        // Tool finishes with no new tool open: currentActivity returns nil so live phase fallback ("Working…") shows.
+        client.say(.toolCallUpdate(AgentChatToolCall(id: "t1", title: "npm test", kind: "execute", status: .completed)))
+        let clearedBetweenTools = await waitUntil(timeout: 5, pollIntervalMilliseconds: 10) {
+            ProjectThreadsModel.currentActivity(of: thread) == nil
+        }
+        XCTAssertTrue(clearedBetweenTools, "completed tool must not mask Working… phase fallback between tools")
+
+        // Second tool starts: currentActivity switches to the new tool.
         let tool2 = AgentChatToolCall(id: "t2", title: "swiftlint", kind: "execute", status: .inProgress)
         let expected2 = AgentPaneToolText.line(for: tool2)
-        client.say(.toolCallUpdate(AgentChatToolCall(id: "t1", title: "npm test", kind: "execute", status: .completed)))
         client.say(.toolCall(tool2))
         let sawTool2 = await waitUntil(timeout: 5, pollIntervalMilliseconds: 10) {
             ProjectThreadsModel.currentActivity(of: thread) == expected2
@@ -645,6 +680,38 @@ final class AgentThreadIdleRestUnitTests: AereUnitTestCase {
         XCTAssertTrue(sawTool2)
 
         client.endTurn()
+    }
+
+    func testReadyAgentInTurnClassifiesAsWorkingAndNotifiesProjectList() async {
+        ProjectSpaces.resetForTests()
+        let projectID = UUID()
+        let thread = makeChat(projectID: projectID)
+        let client = FakeClient()
+        thread.becomeReadyForTests(client, info: makeRestableInfo(), session: "s-bg-turn", sessionOnDisk: true, openSessionID: .make())
+        thread.markTurnFinishedForTests(wentWell: true, reported: true, cwd: tempFolder.path)
+        XCTAssertEqual(AgentPaneChatStatus.of(thread, needsYou: false).kind, .ready)
+
+        var notifications = 0
+        let token = NotificationCenter.default.addObserver(forName: ProjectSpaces.didChangeNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { notifications += 1 }
+        }
+        defer { NotificationCenter.default.removeObserver(token) }
+
+        // Harness-initiated turn while phase remains .ready (no backgroundHold) classifies as .working and notifies.
+        client.say(.background(tasks: 0, inTurn: true))
+        let inTurn = await waitUntil(timeout: 5, pollIntervalMilliseconds: 10) { thread.agentInTurn }
+        XCTAssertTrue(inTurn)
+        XCTAssertEqual(AgentPaneChatStatus.of(thread, needsYou: false).kind, .working)
+        let notified = await waitUntil(timeout: 2, pollIntervalMilliseconds: 10) { notifications >= 1 }
+        XCTAssertTrue(notified)
+
+        let countBeforeEnd = notifications
+        client.say(.background(tasks: 0, inTurn: false))
+        let done = await waitUntil(timeout: 5, pollIntervalMilliseconds: 10) { !thread.agentInTurn }
+        XCTAssertTrue(done)
+        XCTAssertEqual(AgentPaneChatStatus.of(thread, needsYou: false).kind, .ready)
+        let notifiedEnd = await waitUntil(timeout: 2, pollIntervalMilliseconds: 10) { notifications > countBeforeEnd }
+        XCTAssertTrue(notifiedEnd)
     }
 
     func testActivityChangedCoalescesAndNotifiesProjectList() async {
@@ -660,7 +727,7 @@ final class AgentThreadIdleRestUnitTests: AereUnitTestCase {
 
         var notifications = 0
         let token = NotificationCenter.default.addObserver(forName: ProjectSpaces.didChangeNotification, object: nil, queue: .main) { _ in
-            notifications += 1
+            MainActor.assumeIsolated { notifications += 1 }
         }
         defer { NotificationCenter.default.removeObserver(token) }
 

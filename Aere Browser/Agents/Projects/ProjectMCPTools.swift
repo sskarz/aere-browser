@@ -1116,8 +1116,8 @@ enum ProjectMCPTools {
             return error("The person's message isn't there any more, so nothing was sent.")
         }
         if let forward { ProjectForwards.record(forward.forward.key, thread: thread.projectKey) }
-        let delivered = forward.map { thread.deliver($0.text, from: AgentPaneChat.forwardedSource, forward: $0.forward) }
-            ?? thread.deliver(message, from: fromLabel)
+        let delivered = forward.map { thread.deliver($0.text, from: AgentPaneChat.forwardedSource, forward: $0.forward, senderKey: sender.projectKey) }
+            ?? thread.deliver(message, from: fromLabel, senderKey: sender.projectKey)
         guard delivered else {
             if let forward { ProjectForwards.forget(forward.forward.key, thread: thread.projectKey) }
             // A thread woken for this message goes back to sleep if it can't take it.
@@ -1128,7 +1128,7 @@ enum ProjectMCPTools {
             return error("Thread \(label) already has \(AgentPaneChat.maxQueuedMessages) messages waiting. Try again when it's done.")
         }
         // (Review) Open again now, not when the message reaches the agent: it counts as running from here.
-        if !sender.isCoordinator { sender.awaitingAgentReply = true }
+        if !sender.isCoordinator { sender.awaitingReplyFrom.insert(thread.projectKey) }
         ProjectCoordinator.reopenIfResolved(thread)
         // (2026-12-16) The person sees it in the coordinator's chat too ("Asked t3: …"). (2026-12-17) A forward says only
         // where their message went ("Forwarded your message to t3 · …"): the note stays between the agents.
@@ -1169,7 +1169,7 @@ enum ProjectMCPTools {
             return error("The coordinator has too many messages waiting. Try again later, or use report.")
         }
         ProjectMessageGuard.record(from: thread, to: coordinator.projectKey, text: question, project: space)
-        thread.awaitingAgentReply = true
+        thread.awaitingReplyFrom.insert(coordinator.projectKey)
         ProjectSpaces.changed()
         return text("Asked. The coordinator answers with message_thread when it can.")
     }

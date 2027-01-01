@@ -167,7 +167,8 @@ names in code; plain-language settings; anything missing is set up for the perso
 - **Resting** (`AgentPaneChat.rest()` / `wake()`): a finished or non-stuck reported project thread idle for 45 seconds
   (`threadRestAfter`) closes its agent's program and MCP key so it frees memory promptly; threads waiting on an
   unanswered local question (`ask_person` / open form), a stuck report, or an open agent handoff (`ask_coordinator` /
-  `message_thread`), as well as standalone chats and idle coordinators, wait 10 minutes (`restAfter`), and a coordinator
+  `message_thread`, cleared only when that awaited sender replies or the thread resolves), as well as standalone chats
+  and idle coordinators, wait 10 minutes (`restAfter`), and a coordinator
   defers resting while any open thread in its project is still working. Chats with background tasks running keep
   `restWithBackgroundAfter` (2 hours). Auto-rest expiry revalidates against the current policy and rearms if the wait
   grew longer. The transcript, browser session and agent tabs stay. Only agents that reopen sessions (`canLoadSessions`),
