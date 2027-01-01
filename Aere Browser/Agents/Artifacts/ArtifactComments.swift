@@ -242,7 +242,7 @@ nonisolated struct ArtifactComment: Equatable, Sendable, Identifiable {
     static func message(_ artifact: AereArtifact, _ comments: [ArtifactComment]) -> String {
         let newest = comments.map(\.version).max() ?? artifact.latestVersion
         let lines = comments.enumerated().map { index, comment in
-            "\(index + 1). \(comment.anchor.place)\(comment.version == newest ? "" : " (v\(comment.version))"): \(cleanBody(comment.body))"
+            "\(comment.anchor.number ?? index + 1). \(comment.anchor.place)\(comment.version == newest ? "" : " (v\(comment.version))"): \(cleanBody(comment.body))"
         }
         return (["Comments on \(header(artifact, versions: "v\(newest)")):"] + lines).joined(separator: "\n")
     }
@@ -269,6 +269,8 @@ enum ArtifactComments {
     private static var removed: [UUID: ArtifactComment] = [:]
     /// Updates that came before the rows were read.
     private static var answered: [UUID: [Update]] = [:]
+    /// Highest comment number assigned or loaded per artifact (includes persisted `.done` and removed rows).
+    private static var highest: [UUID: Int] = [:]
     private static var round = 0
     private static var observers: [NSObjectProtocol] = []
 
@@ -285,7 +287,25 @@ enum ArtifactComments {
     /// Sent, and the artifact not updated since.
     static func sent(_ id: UUID) -> [ArtifactComment] { open(id).filter { $0.state == .sent } }
 
+    static let notReadyMessage = "Comments are still loading. Try again in a moment."
+
+    /// True once persisted rows for `artifact` have finished loading, or when no backing store is open.
+    static func isReady(_ id: UUID) -> Bool { loaded.contains(id) || AereArtifacts.openStore == nil }
+
     static func comment(_ id: UUID, of artifact: UUID) -> ArtifactComment? { all[artifact]?.first { $0.id == id } }
+
+    /// Highest comment number ever seen on `artifact` (including persisted `.done` and removed rows).
+    static func highestNumber(_ id: UUID) -> Int {
+        let active = (all[id] ?? []).compactMap(\.anchor.number).max() ?? 0
+        let undo = removed.values.filter { $0.artifactID == id }.compactMap(\.anchor.number).max() ?? 0
+        return max(highest[id] ?? 0, active, undo)
+    }
+
+    static func nextNumber(_ id: UUID) -> Int { highestNumber(id) + 1 }
+
+    static func recordNumber(_ number: Int, of id: UUID) {
+        if number > 0 { highest[id] = max(highest[id] ?? 0, number) }
+    }
 
     // MARK: Changing
 
@@ -335,14 +355,18 @@ enum ArtifactComments {
         Set(comments.map(\.artifactID)).forEach(post)
     }
 
-    /// `ids` went to `target` (the chat `key`) at `sentAt`, numbered as listed. `onWay`: its agent hasn't answered yet
-    /// (`settle` says how that went).
+    /// `ids` went to `target` (the chat `key`) at `sentAt`, numbered monotonically so separate batches never collide.
+    /// `onWay`: its agent hasn't answered yet (`settle` says how that went).
     static func markSent(_ ids: [UUID], of artifact: UUID, to target: String, key: UUID? = nil, at sentAt: Date = Date(), onWay: Bool = false) {
-        for (index, id) in ids.enumerated() {
+        var next = nextNumber(artifact)
+        for id in ids {
             guard var comment = comment(id, of: artifact), comment.state == .draft else { continue }
+            let number = comment.anchor.number ?? next
+            if comment.anchor.number == nil { next += 1 }
+            recordNumber(number, of: artifact)
             comment.state = .sent
             comment.sentTo = target
-            comment.anchor.number = index + 1
+            comment.anchor.number = number
             (comment.anchor.to, comment.anchor.sentAt, comment.anchor.onWay) = (key, sentAt, onWay)
             put(comment)
         }
@@ -374,6 +398,64 @@ enum ArtifactComments {
             let isNewTurn = turnBegan.map { $0 >= sentAt } ?? false
             return chat != nil && chat == comment.anchor.to ? isNewTurn || !comment.anchor.onWay : isNewTurn && !comment.anchor.onWay
         }
+    }
+
+    struct ResolveResult: Equatable, Sendable {
+        var resolved: [Int] = []
+        var alreadyResolved: [Int] = []
+        var ambiguous: [Int] = []
+        var notFound: [Int] = []
+        var resolvedIDs: [UUID] = []
+    }
+
+    /// Marks the unique open/sent comment on `artifact` matching each number in `numbers` (1-based `anchor.number`)
+    /// as `.done`, persisting the change and broadcasting `changed` to open Mac viewers and connected devices.
+    /// Legacy rows that share a number are narrowed across all historical matches (including `.done`) by `chatKey`
+    /// before checking state, so retrying an already-resolved number never closes another chat's comment.
+    /// Still-ambiguous numbers are left open. Removed undo records are never resolved by number.
+    @discardableResult
+    static func resolve(_ numbers: [Int], of artifact: UUID, by chatKey: UUID? = nil) -> ResolveResult {
+        var seen = Set<Int>()
+        var result = ResolveResult()
+        let list = all[artifact] ?? []
+        var changed = false
+        for number in numbers where number > 0 && seen.insert(number).inserted {
+            let matching = list.filter { $0.anchor.number == number }
+            guard !matching.isEmpty else {
+                result.notFound.append(number)
+                continue
+            }
+            let target: ArtifactComment
+            if matching.count == 1 {
+                target = matching[0]
+            } else {
+                let forChat = chatKey.map { key in matching.filter { $0.anchor.to == key } } ?? []
+                guard forChat.count == 1 else {
+                    if matching.allSatisfy({ $0.state == .done }) {
+                        result.alreadyResolved.append(number)
+                    } else {
+                        result.ambiguous.append(number)
+                    }
+                    continue
+                }
+                target = forChat[0]
+            }
+            guard target.state != .done else {
+                result.alreadyResolved.append(number)
+                continue
+            }
+            var updated = target
+            updated.state = .done
+            put(updated)
+            result.resolvedIDs.append(updated.id)
+            result.resolved.append(number)
+            changed = true
+        }
+        if !result.resolvedIDs.isEmpty {
+            for id in result.resolvedIDs { ArtifactDesignComments.forget(id) }
+        }
+        if changed { post(artifact) }
+        return result
     }
 
     /// An agent saved a new version: the comments it answers are done.
@@ -445,9 +527,12 @@ enum ArtifactComments {
         observers = [
             center.addObserver(forName: ArtifactMCPTools.saved, object: nil, queue: nil) { note in
                 let (id, isUpdate) = (note.userInfo?["artifact"] as? UUID, note.userInfo?["isUpdate"] as? Bool ?? false)
+                let resolvesExplicitly = note.userInfo?["resolvesExplicitly"] as? Bool ?? false
                 let (chat, began) = (note.object as? AgentPaneChat, note.userInfo?["began"] as? Date ?? Date())
                 MainActor.assumeIsolated {
-                    if let id, isUpdate { agentUpdated(id, Update(chat: chat?.projectKey, began: began, turnBegan: chat?.turnStartedAt)) }
+                    if let id, isUpdate, !resolvesExplicitly {
+                        agentUpdated(id, Update(chat: chat?.projectKey, began: began, turnBegan: chat?.turnStartedAt))
+                    }
                 }
             },
             // Deleted for good (not while its Undo runs): the store took its rows with it.
@@ -457,6 +542,7 @@ enum ArtifactComments {
                     if let id, AereArtifacts.isLoaded || AereArtifacts.isGone(id), AereArtifacts.all[id] == nil {
                         all[id] = nil
                         removed = removed.filter { $0.value.artifactID != id }
+                        highest[id] = nil
                     }
                 }
             },
@@ -481,6 +567,7 @@ enum ArtifactComments {
             let updates = answered.removeValue(forKey: id) ?? []
             for row in rows where !known.contains(row.id) && removed[row.id] == nil {
                 var comment = ArtifactComment(record: row)
+                if let number = comment.anchor.number { recordNumber(number, of: id) }
                 if comment.state == .sent, comment.anchor.onWay || comment.anchor.design.map({ $0.answer == nil }) ?? false {
                     // Aere quit before the agent answered: nobody is bringing it there any more.
                     comment.comeBack()
@@ -504,6 +591,7 @@ enum ArtifactComments {
         reading = [:]
         removed = [:]
         answered = [:]
+        highest = [:]
         ArtifactCommentSending.resetForTests()
         ArtifactDesignComments.resetForTests()
     }

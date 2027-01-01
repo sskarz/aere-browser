@@ -68,10 +68,24 @@ enum ArtifactDesignComments {
     private static var waiting: [UUID: [UUID: (artifact: UUID, text: String, before: Int)]] = [:]
     static let answerCharacters = 600
 
-    /// The highest number given on an artifact while Aere runs, also to comments that are resolved: the chat still has those.
-    private static var highest: [UUID: Int] = [:]
+    static func resetForTests() { waiting = [:] }
 
-    static func resetForTests() { (waiting, highest) = ([:], [:]) }
+    enum AddOutcome: Equatable {
+        case added(ArtifactComment)
+        case full
+        case empty
+        case notLoaded
+    }
+
+    /// Waits for persisted comments to finish loading before allocating a number, so a new design comment
+    /// never reuses a persisted `.done` number during a delayed or failed store read.
+    static func addLoaded(_ place: ArtifactDesignPlace, _ text: String, to artifact: AereArtifact, version: Int) async -> AddOutcome {
+        await ArtifactComments.load(artifact.id)?.value
+        guard ArtifactComments.isReady(artifact.id) else { return .notLoaded }
+        guard ArtifactComments.open(artifact.id).count < ArtifactComments.most else { return .full }
+        guard let added = add(place, text, to: artifact, version: version) else { return .empty }
+        return .added(added)
+    }
 
     /// Nil: there are too many, or it says nothing.
     static func add(_ place: ArtifactDesignPlace, _ text: String, to artifact: AereArtifact, version: Int) -> ArtifactComment? {
@@ -79,10 +93,10 @@ enum ArtifactDesignComments {
         guard open.count < ArtifactComments.most else { return nil }
         var anchor = ArtifactCommentAnchor()
         anchor.design = place
-        let number = max(highest[artifact.id] ?? 0, open.compactMap(\.anchor.number).max() ?? 0) + 1
+        let number = ArtifactComments.nextNumber(artifact.id)
         anchor.number = number
         let comment = ArtifactComments.add(anchor, body: text, to: artifact.id, version: version)
-        if comment != nil { highest[artifact.id] = number }
+        if comment != nil { ArtifactComments.recordNumber(number, of: artifact.id) }
         return comment
     }
 
@@ -137,7 +151,7 @@ enum ArtifactDesignComments {
         }
     }
 
-    private static func forget(_ id: UUID) {
+    static func forget(_ id: UUID) {
         for key in waiting.keys { waiting[key]?[id] = nil }
         waiting = waiting.filter { !$0.value.isEmpty }
     }

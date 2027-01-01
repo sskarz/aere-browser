@@ -32,6 +32,7 @@ final class AgentPaneCardRow: AgentPaneRowView {
     var otherField: NSTextField? { ownAnswer?.field }
     private let heading = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 12.5, weight: .semibold), swatch: .inkSecondary, selectable: false)
     private let body = AgentPaneRowView.label("", font: AgentPaneStyle.side.bodyFont, selectable: true)
+    var bodyLabel: NSTextField { body }
     private var moreButton: AgentQuestionMoreButton?
     private var artifactRow: AgentQuestionArtifactRow?
     private var threadFooter: AgentQuestionThreadFooter?
@@ -113,6 +114,7 @@ final class AgentPaneCardRow: AgentPaneRowView {
         isQuestionCard = false
         body.maximumNumberOfLines = 0
         body.lineBreakMode = .byWordWrapping
+        body.cell?.truncatesLastVisibleLine = false
         isNeedsYou = false
         var value = ""
         func add(_ title: String, _ action: String, primary: Bool = false) {
@@ -167,7 +169,7 @@ final class AgentPaneCardRow: AgentPaneRowView {
             if let position = question.position { text += " (\(position.index + 1) of \(position.count))" }
             if question.multiSelect { text += "\nPick any of: " + question.options.map(\.shownLabel).joined(separator: ", ") }
             body.stringValue = text
-            body.lineBreakMode = .byTruncatingTail
+            body.lineBreakMode = .byWordWrapping
             let more = AgentQuestionMoreButton(frame: .zero)
             more.target = self
             more.action = #selector(morePressed)

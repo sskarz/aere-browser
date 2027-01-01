@@ -183,10 +183,11 @@ final class ArtifactCommentsController: NSObject {
                               sentTo: comment.state == .sent ? Self.spoken(comment.sentTo) : nil, isMissing: gone.contains(comment.id)))
             pins.append(.init(id: comment.id, number: number, isSent: comment.state == .sent, spoken: "Comment \(number). \(comment.anchor.shortPlace): \(comment.body)"))
         }
+        let next = ArtifactComments.nextNumber(artifactID)
         for (index, comment) in sent.enumerated() { add(comment, number: comment.anchor.number ?? index + 1) }
-        for (index, comment) in drafts.enumerated() { add(comment, number: index + 1) }
+        for (index, comment) in drafts.enumerated() { add(comment, number: next + index) }
         if let writing, writing.isNew {
-            pins.append(.init(id: writing.id, number: drafts.count + 1, isSent: false, spoken: "New comment. \(writing.anchor.shortPlace)"))
+            pins.append(.init(id: writing.id, number: next + drafts.count, isSent: false, spoken: "New comment. \(writing.anchor.shortPlace)"))
         }
         overlay.setPins(pins) { [weak self] in self?.edit($0) }
 
@@ -199,7 +200,12 @@ final class ArtifactCommentsController: NSObject {
         look.isProblem = !look.isBusy && (problem != nil || !drafts.isEmpty && ArtifactCommentSending.cameBack[artifactID] != nil)
         look.caption = caption(artifactID, artifact: artifact, drafts: drafts, sent: sent)
         // (SEC-R2) The whole message, exactly as Send sends it.
-        look.message = drafts.isEmpty ? nil : ArtifactComment.message(artifact, drafts)
+        let numberedDrafts = drafts.enumerated().map { index, comment -> ArtifactComment in
+            var copy = comment
+            if copy.anchor.number == nil { copy.anchor.number = next + index }
+            return copy
+        }
+        look.message = drafts.isEmpty ? nil : ArtifactComment.message(artifact, numberedDrafts)
         tray.show(look)
         viewer?.needsLayout = true
         track()

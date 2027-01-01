@@ -69,6 +69,7 @@ nonisolated enum AgentSkillVersions {
             "8d160f456f647bf496ce976f4f7af3183863290785b3c7f73bdda2c62e94a6cb",  // PR 527: unified interactive canvas, design.json page tabs
             "7bb524b6929a9e76e886b24679a059ddd1e7a47cbb33e4350fabe57b83fe789f",  // PR 549: based_on layering, offset/limit paging, diagnostics
             "c633fae50615f90eda6a502660a2fa2f053a95c3cda495fb3c8503b0945afe29",  // Remove update_status thread tool
+            "28c9a7e6910c7f51a30263d23d06f2fb88ea378513430915ce1255850db72593",  // resolve_comments on update_artifact and edit_artifact
         ],
         "aere-artifacts/designs.md": [
             "367ed9dd0365515467dca2a64f1766b689eee74f200f1df3f7cfc416ddd7b5cf",
