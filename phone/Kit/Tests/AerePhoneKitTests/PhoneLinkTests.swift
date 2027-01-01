@@ -2034,4 +2034,45 @@ final class PhoneLinkTests: XCTestCase {
         XCTAssertEqual(persisted.projects.first { $0.id == projectB }?.tokenTotals, totalsB)
         XCTAssertEqual(RemoteUsage.TokenTotals.sum(persisted.projects.compactMap(\.tokenTotals)).total, 150_000)
     }
+
+    @MainActor func testUnwatchPreservesPendingAskForLastWatcherOnly() async {
+        let mac = FakeMac(), link = known(mac)
+        func chatWithAsk(_ id: String?) -> RemoteChat {
+            var snapshot = talk(1)
+            snapshot.state.ask = id.map { question($0) }
+            return snapshot
+        }
+        func sentAskedIDs() -> [String?] {
+            mac.requests.compactMap {
+                if case .send(_, _, let to, _, _, _, let asked, _) = $0, to == chat { return asked }
+                return nil
+            }
+        }
+
+        mac[\.chats] = [chat: chatWithAsk("q1")]
+        link.wake()
+        link.watch(chat)
+        link.watch(chat)
+        await wait("q1 loaded") { link.chats[self.chat]?.state.ask?.id == "q1" }
+
+        // First unwatch leaves one watcher active, so a newer snapshot still replaces the pending ask before final unwatch.
+        link.unwatch(chat)
+        mac[\.chats] = [chat: chatWithAsk("q2")]
+        mac.send(.chat(chatWithAsk("q2")))
+        await wait("q2 loaded") { link.chats[self.chat]?.state.ask?.id == "q2" }
+
+        link.unwatch(chat)
+        link.send("hello after leave", project: project, chat: chat)
+        await wait("first send arrived") { sentAskedIDs().count == 1 }
+        XCTAssertEqual(sentAskedIDs().last ?? nil, "q2")
+
+        // Leaving a chat with no pending ask must record the empty sentinel rather than retaining an older question ID.
+        mac[\.chats] = [chat: chatWithAsk(nil)]
+        link.watch(chat)
+        await wait("ask cleared") { link.chats[self.chat] != nil && link.chats[self.chat]?.state.ask == nil }
+        link.unwatch(chat)
+        link.send("hello no ask", project: project, chat: chat)
+        await wait("second send arrived") { sentAskedIDs().count == 2 }
+        XCTAssertEqual(sentAskedIDs().last ?? nil, "")
+    }
 }

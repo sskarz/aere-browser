@@ -1042,10 +1042,11 @@ public final class PhoneLink: Identifiable {
     }
 
     public func unwatch(_ chat: UUID) {
+        let pendingAsk = session.chats[chat].map { $0.state.ask?.id ?? "" }
         guard session.unwatch(chat) else { return }
         most[chat] = nil
         fetching.remove(chat)
-        lastAsk[chat] = chats[chat].map { $0.state.ask?.id ?? "" } ?? lastAsk[chat]
+        lastAsk[chat] = pendingAsk ?? lastAsk[chat]
         began[chat] = nil
         (chatOptions[chat], optionsAgents[chat]) = (nil, nil)
         chatCommands[chat] = nil

@@ -284,6 +284,7 @@ final class RemoteMachineLink {
             for key in session.watching.keys { pipe?.send(RemoteWire.line(RemoteRequest.watch(chat: key, have: session.chats[key]?.mark))) }
             if followsNotesCount > 0, capabilities.contains(.macSharesAll) { ask(.notes(true)) }
             RemoteGuests.shared.lineIsBack(id)
+            pressQueue.dropExpired(unsent: Self.unsureProblem)
             pressQueue.markSentAndResend { [weak self] in self?.ask($0) }
             beat(current)
         }

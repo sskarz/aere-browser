@@ -1006,4 +1006,55 @@ final class RemoteSSHUnitTests: XCTestCase {
         let roundTripProject = try JSONDecoder().decode(RemoteProject.self, from: JSONEncoder().encode(project))
         XCTAssertEqual(roundTripProject.tokenTotals, totals)
     }
+
+    func testRemoteProjectsPreservesTrueExplicitFalseAndOmissionOnRoundTrip() throws {
+        let fixture = Data(#"{"macSharesAll":null,"opensPorts":false,"projects":[],"takesPicks":true}"#.utf8)
+        let decoded = try XCTUnwrap(RemoteWire.read(RemoteProjects.self, from: fixture))
+        XCTAssertTrue(decoded.capabilities.contains(.takesPicks))
+        XCTAssertFalse(decoded.disabledCapabilities.contains(.takesPicks))
+        XCTAssertFalse(decoded.capabilities.contains(.opensPorts))
+        XCTAssertTrue(decoded.disabledCapabilities.contains(.opensPorts))
+        XCTAssertFalse(decoded.capabilities.contains(.macSharesAll))
+        XCTAssertFalse(decoded.disabledCapabilities.contains(.macSharesAll))
+        XCTAssertFalse(decoded.capabilities.contains(.takesPins))
+        XCTAssertFalse(decoded.disabledCapabilities.contains(.takesPins))
+
+        let encoded = String(decoding: RemoteWire.line(decoded), as: UTF8.self)
+        XCTAssertEqual(encoded, #"{"opensPorts":false,"projects":[],"takesPicks":true}"#)
+        XCTAssertNotEqual(decoded, RemoteProjects([], capabilities: [.takesPicks]), "explicit false differs from absent")
+
+        let redecoded = try XCTUnwrap(RemoteWire.read(RemoteProjects.self, from: Data(encoded.utf8)))
+        XCTAssertEqual(redecoded, decoded)
+    }
+
+    @MainActor
+    func testRemotePressQueueDropsExpiredBeforeReconnectReplay() {
+        let queue = RemotePressQueue()
+        let chat = UUID()
+        let now = Date()
+        var expiredProblem: String?
+        var freshProblem: String?
+        queue.enqueue(id: "old", request: .stop(id: "old", chat: chat), delivery: .sent, now: now.addingTimeInterval(-(RemotePressQueue.lifetime + 1))) {
+            expiredProblem = $0
+        }
+        queue.enqueue(id: "fresh", request: .stop(id: "fresh", chat: chat), delivery: .queued, now: now.addingTimeInterval(-10)) {
+            freshProblem = $0
+        }
+
+        queue.dropExpired(now: now, unsent: "unsent")
+        var replayed: [String] = []
+        queue.markSentAndResend { if let id = $0.pressID { replayed.append(id) } }
+
+        XCTAssertEqual(expiredProblem, RemotePressQueue.unsureProblem)
+        XCTAssertNil(freshProblem)
+        XCTAssertEqual(replayed, ["fresh"])
+    }
+
+    func testPhoneReconnectPrecedenceForUnseenTryLaterDuringUpdate() {
+        let policy = RemoteReconnectPolicy.phone(isUpdating: true)
+        XCTAssertFalse(policy.triesAgain(.tryLater, hasSeen: false, isSetup: false, isUpdateRestart: true))
+        XCTAssertTrue(policy.triesAgain(.tryLater, hasSeen: true, isSetup: false, isUpdateRestart: true))
+        XCTAssertTrue(policy.triesAgain(.other(nil), hasSeen: false, isSetup: false, isUpdateRestart: true))
+        XCTAssertFalse(policy.triesAgain(.other(nil), hasSeen: false, isSetup: false, isUpdateRestart: false))
+    }
 }

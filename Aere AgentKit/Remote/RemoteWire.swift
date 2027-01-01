@@ -662,8 +662,10 @@ nonisolated public enum RemoteEnding: String, Codable, Equatable, Sendable {
 
 nonisolated public struct RemoteProjects: Codable, Equatable, Sendable {
     public var projects: [RemoteProject]
-    /// Bitset of all 24 wire capability flags (including dynamic `looksForAgents`). Encodes/decodes identically to the legacy `Bool?` JSON keys.
+    /// Enabled and explicitly-disabled wire capability flags (including dynamic `looksForAgents`).
+    /// Preserves `true`, explicit `false`, and missing/`null` identically to legacy `Bool?` JSON keys and Rust `Option<bool>`.
     public var capabilities: RemoteCapabilities
+    public var disabledCapabilities: RemoteCapabilities
     /// (To a phone) Where this Mac can be reached now, as in its setup link: Tailscale may have come on since, or its network changed.
     public var addresses: [String]?
     /// Projects there are made, renamed and removed from here (`RemoteRequest.project`), with one of these agents. Nil: an Aere on a Mac
@@ -685,12 +687,13 @@ nonisolated public struct RemoteProjects: Codable, Equatable, Sendable {
     /// The agents whose plugins and skills a phone can see and change (`RemoteRequest.plugins`), whether they are on that Mac or not.
     public var pluginAgents: [RemoteAgent]?
 
-    public init(_ projects: [RemoteProject], capabilities: RemoteCapabilities = [], agents: [RemoteAgent]? = nil,
-                linuxProgram: String? = nil, about: RemoteAbout? = nil, chats: [RemoteThread]? = nil,
-                addresses: [String]? = nil, archived: [RemoteProject]? = nil, signIns: [RemoteSignInOffer]? = nil,
-                pluginAgents: [RemoteAgent]? = nil) {
+    public init(_ projects: [RemoteProject], capabilities: RemoteCapabilities = [], disabledCapabilities: RemoteCapabilities = [],
+                agents: [RemoteAgent]? = nil, linuxProgram: String? = nil, about: RemoteAbout? = nil,
+                chats: [RemoteThread]? = nil, addresses: [String]? = nil, archived: [RemoteProject]? = nil,
+                signIns: [RemoteSignInOffer]? = nil, pluginAgents: [RemoteAgent]? = nil) {
         self.projects = projects
         self.capabilities = capabilities
+        self.disabledCapabilities = disabledCapabilities
         self.agents = agents
         self.linuxProgram = linuxProgram
         self.about = about
@@ -725,14 +728,14 @@ nonisolated public struct RemoteProjects: Codable, Equatable, Sendable {
         signIns = try c.decodeIfPresent([RemoteSignInOffer].self, forKey: .signIns)
         pluginAgents = try c.decodeIfPresent([RemoteAgent].self, forKey: .pluginAgents)
         let caps = try decoder.container(keyedBy: CapabilityKey.self)
-        var set = RemoteCapabilities()
+        var enabled = RemoteCapabilities(), disabled = RemoteCapabilities()
         for cap in RemoteCapability.allCases {
-            if let key = CapabilityKey(stringValue: cap.rawValue),
-               try caps.decodeIfPresent(Bool.self, forKey: key) == true {
-                set.set(cap, true)
-            }
+            guard let key = CapabilityKey(stringValue: cap.rawValue),
+                  let value = try caps.decodeIfPresent(Bool.self, forKey: key) else { continue }
+            if value { enabled.set(cap, true) } else { disabled.set(cap, true) }
         }
-        capabilities = set
+        capabilities = enabled
+        disabledCapabilities = disabled
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -748,9 +751,12 @@ nonisolated public struct RemoteProjects: Codable, Equatable, Sendable {
         try c.encodeIfPresent(signIns, forKey: .signIns)
         try c.encodeIfPresent(pluginAgents, forKey: .pluginAgents)
         var caps = encoder.container(keyedBy: CapabilityKey.self)
-        for cap in RemoteCapability.allCases where capabilities.contains(cap) {
-            if let key = CapabilityKey(stringValue: cap.rawValue) {
+        for cap in RemoteCapability.allCases {
+            guard let key = CapabilityKey(stringValue: cap.rawValue) else { continue }
+            if capabilities.contains(cap) {
                 try caps.encode(true, forKey: key)
+            } else if disabledCapabilities.contains(cap) {
+                try caps.encode(false, forKey: key)
             }
         }
     }

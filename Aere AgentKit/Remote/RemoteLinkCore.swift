@@ -93,11 +93,20 @@ nonisolated public enum RemoteReconnectPolicy: Equatable, Sendable {
 
     public func triesAgain(_ trouble: RemoteTrouble, hasSeen: Bool, isSetup: Bool, isUpdateRestart: Bool = false) -> Bool {
         if isSetup { return false }
-        if trouble.triesAgain || isUpdateRestart { return true }
+        if case .phone = self {
+            return switch trouble {
+            case .hostKeyChanged, .remoteLoginOff, .tryLater: hasSeen
+            case .other: isUpdateRestart
+            case .unreachable, .unknownName, .keyRefused, .firstConnection, .tailscaleCheck, .aereMissing,
+                 .aereMissingOnLinux, .aereNotOpen, .nothingAnswers, .hostNeedsUpdate, .thisMacNeedsUpdate,
+                 .sharingOff, .agentsOff, .denied, .unanswered, .notLooking, .localNetworkOff, .offline,
+                 .removed, .otherMachine, .lost: isUpdateRestart || trouble.triesAgain
+            }
+        }
+        if trouble.triesAgain { return true }
         guard hasSeen else { return false }
         return switch trouble {
-        case .hostKeyChanged, .remoteLoginOff, .tryLater: true
-        case .other: self == .mac
+        case .hostKeyChanged, .remoteLoginOff, .tryLater, .other: true
         case .unreachable, .unknownName, .keyRefused, .firstConnection, .tailscaleCheck, .aereMissing,
              .aereMissingOnLinux, .aereNotOpen, .nothingAnswers, .hostNeedsUpdate, .thisMacNeedsUpdate,
              .sharingOff, .agentsOff, .denied, .unanswered, .notLooking, .localNetworkOff, .offline,
@@ -296,7 +305,7 @@ nonisolated public struct RemoteLineBuffer: Sendable {
         guard !isTooLong else { return false }
         let tail = bytes[start...]
         rest.append(contentsOf: tail)
-        if rest.count > maxBytes { rest = Data(); isTooLong = true; return false }
+        if rest.count > maxBytes { rest = Data(); isTooLong = true }
         return !tail.isEmpty
     }
 }
