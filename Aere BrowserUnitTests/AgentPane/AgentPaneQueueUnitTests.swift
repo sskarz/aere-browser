@@ -1544,15 +1544,30 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
         thread.projectThreadNumber = 1
         thread.rename("Piece")
         addTeardownBlock { MainActor.assumeIsolated { thread.close() } }
+        let busyAgent = FakeAgent()
+        let busy = await runningChat(.claude, steering: .none, agent: busyAgent)
+        busy.projectSpaceID = project.id
+        busy.projectThreadNumber = 2
+        busy.rename("Busy")
+        addTeardownBlock { MainActor.assumeIsolated { busy.close() } }
+        ProjectInbox.threadsForTests = { $0 == project.id ? [thread, busy] : [] }
         ProjectInbox.tellCoordinator(about: thread, what: "reported", text: "Done.")
         XCTAssertEqual(ProjectInbox.waitingNotes(in: project.id).count, 1)
         ProjectInbox.liveCoordinatorForTests = { $0 == project.id ? coordinator : nil }
         addTeardownBlock { MainActor.assumeIsolated { ProjectInbox.liveCoordinatorForTests = nil } }
         let slots = AgentRunSlots.shared
         let other = AgentRunSlots.Ticket {}
+        let maxDeliveries = ProjectLoopFuse.maxDeliveriesInBurst
+        ProjectLoopFuse.maxDeliveriesInBurst = 2
         slots.enqueue(other)
         slots.setPressure(true)
-        addTeardownBlock { MainActor.assumeIsolated { slots.finish(other); slots.setPressure(false) } }
+        addTeardownBlock {
+            MainActor.assumeIsolated {
+                slots.finish(other)
+                slots.setPressure(false)
+                ProjectLoopFuse.maxDeliveriesInBurst = maxDeliveries
+            }
+        }
         XCTAssertTrue(ProjectInbox.deliverNotes(project.id))
         XCTAssertEqual(coordinator.phase, .waiting)
         XCTAssertTrue(ProjectInbox.waitingNotes(in: project.id).isEmpty, "it was taken for delivery")
@@ -1560,6 +1575,7 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
         XCTAssertEqual(coordinator.phase, .ready)
         XCTAssertEqual(ProjectInbox.waitingNotes(in: project.id).count, 1, "the note comes back")
         XCTAssertTrue(ProjectInbox.waitingNotes(in: project.id)[0].contains("Done."))
+        XCTAssertNil(ProjectInbox.owedSince[project.id], "the stopped first folded note didn't start owing")
         XCTAssertFalse(coordinator.entries.contains { $0.from == AgentPaneChat.aereNoteSource }, "the unsent row is taken back")
         XCTAssertFalse(coordinator.entries.contains {
             if case .notice(let text, _) = $0.kind { text == AgentPaneChat.stoppedBeforeItStarted } else { false }
@@ -1572,6 +1588,8 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
         XCTAssertTrue(agent.prompts[1].contains("Done."))
         agent.end(.success(.endTurn))
         _ = await until { coordinator.phase == .ready }
+        busyAgent.end(.success(.endTurn))
+        _ = await until { busy.phase == .ready }
     }
 
     /// The coordinator is asked for the same news once, also when what it writes is seen while other threads still work.
@@ -1603,7 +1621,7 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
         agent.end(.success(.endTurn))
         let ready = await until { coordinator.phase == .ready }
         XCTAssertTrue(ready)
-        let askedAgain = await until(timeout: 0.5) {
+        let askedAgain = await waitUntil(timeout: 0.5) {
             coordinator.entries.filter { $0.from == AgentPaneChat.aereNoteSource }.count > before + 1
         }
         XCTAssertFalse(askedAgain, "the coordinator is asked for the same news once")

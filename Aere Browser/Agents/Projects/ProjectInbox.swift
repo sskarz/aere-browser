@@ -153,6 +153,9 @@ enum ProjectInbox {
     private struct InFlightNote {
         let noteID: Int
         let entries: [NoteEntry]
+        var stagedFuse: ProjectFuseState? = nil
+        let fuseGeneration: UInt64
+        let owedSinceSet: Date?
     }
     private static var inFlight: [UUID: InFlightNote] = [:]
     private static var noteEntries: [UUID: [NoteEntry]] = [:]
@@ -677,17 +680,21 @@ enum ProjectInbox {
         checkOwed(project, after: tellSettle)
     }
 
-    /// The coordinator's turn on note `noteID` started: it is no longer waiting to be delivered.
+    /// The coordinator's turn on note `noteID` started: commit its staged fuse state and stop tracking it.
     static func noteStarted(_ noteID: Int, in project: UUID) {
-        guard let flight = inFlight[project], flight.noteID == noteID || flight.noteID == -1 else { return }
+        guard let flight = inFlight[project], flight.noteID == noteID else { return }
         inFlight[project] = nil
+        if let staged = flight.stagedFuse, flight.fuseGeneration == (fuseGeneration[project] ?? 0) {
+            fuseState[project] = staged
+        }
     }
 
-    /// The note's turn stopped or failed before it started: what it carried waits in the inbox again.
+    /// The note's turn stopped or failed before it started: discard its staged fuse state and requeue it.
     static func noteStopped(_ noteID: Int, in project: UUID) {
-        guard let flight = inFlight[project], flight.noteID == noteID || flight.noteID == -1 else { return }
+        guard let flight = inFlight[project], flight.noteID == noteID else { return }
         inFlight[project] = nil
         telling.remove(project)
+        if let set = flight.owedSinceSet, owedSince[project] == set { owedSince[project] = nil }
         guard !flight.entries.isEmpty else {
             if owedSince[project] != nil { checkOwed(project, after: .seconds(1)) }
             return
@@ -696,6 +703,16 @@ enum ProjectInbox {
         recomputePendingState(in: project)
         saveSoon(project)
         scheduleDelivery(project, after: batchDelay)
+    }
+
+    /// A waiting note's fuse state waits for `noteStarted`; one that runs now commits it directly.
+    private static func stageFuse(_ next: ProjectFuseState, for noteID: Int, in project: UUID) {
+        guard var flight = inFlight[project], flight.noteID == noteID else {
+            fuseState[project] = next
+            return
+        }
+        flight.stagedFuse = next
+        inFlight[project] = flight
     }
 
     /// Sends the waiting notes as one message when the coordinator is idle (else they wait for its turn to end).
@@ -726,7 +743,7 @@ enum ProjectInbox {
                     committed.noteDepths.removeValue(forKey: old)
                 }
             }
-            fuseState[project] = committed
+            stageFuse(committed, for: deliveredNoteID, in: project)
         }
         let waited = heldSince[project].map { now.timeIntervalSince($0) } ?? 0
         noteEntries[project] = heldEntries.isEmpty ? nil : heldEntries
@@ -956,10 +973,11 @@ enum ProjectInbox {
                           isDue: isDue(project))
         let previousNoteID = coordinator.entries.last(where: { $0.from == AgentPaneChat.aereNoteSource })?.id
         guard coordinator.deliver(noteMessage(lines, now: now.words), from: AgentPaneChat.aereNoteSource) else { return nil }
+        guard !coordinator.hasFailed, coordinator.phase != .closed else { return nil }
         let note = coordinator.entries.last(where: { $0.from == AgentPaneChat.aereNoteSource })
         let isNew = note != nil && note?.id != previousNoteID
         let noteID = isNew ? note?.id ?? -1 : -1
-        if coordinator.phase != .running { inFlight[project] = InFlightNote(noteID: noteID, entries: entries) }
+        var owedSet: Date?
         if now.folds, let note, isNew { coordinator.setFoldsAnswer(true, to: note.id) }
         if !now.folds {
             // (What it writes now is seen, so its turn ends what was owed: `turnEnded`.)
@@ -967,8 +985,16 @@ enum ProjectInbox {
             owedChecks.removeValue(forKey: project)?.cancel()
         } else {
             telling.remove(project)
-            if owedSince[project] == nil { owedSince[project] = Date() }
+            if owedSince[project] == nil {
+                let at = Date()
+                owedSince[project] = at
+                owedSet = at
+            }
             checkOwed(project, after: .seconds(tellAfter))
+        }
+        if isNew, coordinator.phase == .waiting || coordinator.phase == .starting {
+            inFlight[project] = InFlightNote(noteID: noteID, entries: entries, stagedFuse: nil,
+                                             fuseGeneration: fuseGeneration[project] ?? 0, owedSinceSet: owedSet)
         }
         return noteID
     }
@@ -1018,8 +1044,8 @@ enum ProjectInbox {
             tripFuse(reason, in: project, coordinator: coordinator)
             return
         case .allow(let nextState):
-            guard tell(coordinator, [], in: project) != nil else { return }
-            fuseState[project] = nextState
+            guard let noteID = tell(coordinator, [], in: project) else { return }
+            stageFuse(nextState, for: noteID, in: project)
         }
         saveSoon(project)
     }
