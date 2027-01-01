@@ -247,6 +247,11 @@ public final class PhoneArtifacts {
         files.removeAll { one in one.key.artifact.map { its[$0] != nil } ?? false }
     }
 
+    /// Aere's own files (`.aere-…`) come from the host's build, not the artifact version: after it updates, ask it again.
+    func forgetOwn() {
+        files.removeAll { $0.key.name.hasPrefix(".") }
+    }
+
     var second: Double { link?.second ?? 1 }
 
     func ask(_ ask: RemoteArtifactAsk, in chat: UUID) async -> RemoteArtifact? { await lane.pass { await link?.artifact(ask, in: chat) } }

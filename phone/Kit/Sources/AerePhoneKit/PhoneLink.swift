@@ -725,6 +725,7 @@ public final class PhoneLink: Identifiable {
             if meeting != nil { meet(host) } else if !isAdded { register() }
             // Earlier entries that didn't come are only sent with all of it.
             for key in watching.keys { ask(.watch(chat: key, have: fetching.contains(key) || lookedInto.contains(key) || saidHere[key] != nil || holdsRefused(key) ? nil : chats[key]?.mark, most: most[key])) }
+            artifacts.forgetOwn()
             for key in watching.keys {
                 media.lookAgain(key)
                 artifacts.lookAgain(key)
