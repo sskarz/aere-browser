@@ -586,8 +586,8 @@ nonisolated enum AgentPaneMarkdownAddress: Equatable {
             if ticks > 0 { lastTicks[ticks] = tick }
             tick += max(1, ticks)
         }
-        /// The "[" that are open: whether each is a picture's.
-        var opens: [Bool] = []
+        /// The "[" that are open: whether each is a picture's and where it was written in `out`.
+        var opens: [(isPicture: Bool, start: Int)] = []
         var at = 0, broken = 0
         while at < all.count {
             var end = at + 1
@@ -602,9 +602,16 @@ nonisolated enum AgentPaneMarkdownAddress: Equatable {
                 var next = end
                 while all[next] != "`" || run(next) != ticks { next += all[next] == "`" ? run(next) : 1 }
                 end = next + ticks
-            case "[": opens.append(at > 0 && all[at - 1] == "!")
+            case "[": opens.append((isPicture: at > 0 && all[at - 1] == "!", start: out.count))
             case "]":
-                guard let isPicture = opens.popLast(), at + 1 < all.count, all[at + 1] == "(", broken < mostBroken else { break }
+                guard let open = opens.popLast(), at + 1 < all.count, all[at + 1] == "(", broken < mostBroken else { break }
+                if !open.isPicture, open.start < out.count,
+                   let after = unwrappedArtifactCodeLink(all, at: at + 1, label: out[(open.start + 1)...]) {
+                    out.remove(at: open.start)
+                    opens = []
+                    at = after
+                    continue
+                }
                 let found = read(all, at: at + 1)
                 guard case .whole(let address, let after) = found else {
                     if found != .none { broken += 1 }
@@ -612,7 +619,7 @@ nonisolated enum AgentPaneMarkdownAddress: Equatable {
                 }
                 out += "](" + encoded(address) + ")"
                 // (No link stands in another link's words.)
-                if !isPicture { opens = [] }
+                if !open.isPicture { opens = [] }
                 at = after
                 continue
             default: break
@@ -621,6 +628,33 @@ nonisolated enum AgentPaneMarkdownAddress: Equatable {
             at = end
         }
         return String(out)
+    }
+
+    /// Drops the outer `[...](artifact:...)` wrapper when the link label is an inline code span (e.g. ``[`a23`](artifact:a23)``)
+    /// because `Foundation.AttributedString(markdown:)` discards `.code` intent on any run that also carries a link.
+    private static func unwrappedArtifactCodeLink(_ all: [Character], at openParen: Int, label: ArraySlice<Character>) -> Int? {
+        guard isSingleCodeSpan(label), let close = all[(openParen + 1)...].firstIndex(of: ")") else { return nil }
+        let raw = String(all[(openParen + 1)..<close]).trimmingCharacters(in: .whitespaces)
+        guard !raw.isEmpty, !raw.contains(where: { $0.isWhitespace }),
+              let url = URL(string: raw), AereInlineRefs.artifactID(inLink: url) != nil else { return nil }
+        return close + 1
+    }
+
+    private static func isSingleCodeSpan(_ label: ArraySlice<Character>) -> Bool {
+        let chars = Array(label)
+        guard chars.first == "`" else { return false }
+        let open = chars.prefix { $0 == "`" }.count
+        var i = open
+        while i < chars.count {
+            if chars[i] == "`" {
+                let run = chars[i...].prefix { $0 == "`" }.count
+                if run == open { return i + run == chars.count }
+                i += run
+            } else {
+                i += 1
+            }
+        }
+        return false
     }
 
     /// What can't stand in an address is written as "%20" and the like; what is written so already stays.

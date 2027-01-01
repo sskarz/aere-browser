@@ -46,7 +46,7 @@ final class PhoneArtifactLinksTests: XCTestCase {
             interpretedSyntax: .inlineOnlyPreservingWhitespace,
             failurePolicy: .returnPartiallyParsedIfPossible
         )
-        return (try? AttributedString(markdown: markdown, options: options)) ?? AttributedString(markdown)
+        return (try? AttributedString(markdown: PhoneText.markdown(markdown), options: options)) ?? AttributedString(markdown)
     }
     #endif
 
