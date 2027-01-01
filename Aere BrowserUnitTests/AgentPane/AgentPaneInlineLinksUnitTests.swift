@@ -261,4 +261,108 @@ final class AgentPaneInlineLinksUnitTests: AereUnitTestCase {
         XCTAssertEqual(drawn(try XCTUnwrap(block.textStorage)), [])
         XCTAssertEqual(block.string, "See PR 157 and Fix export.")
     }
+
+    // MARK: Artifact handle links
+
+    func testArtifactLinkAddressesAndScan() throws {
+        XCTAssertEqual(AereInlineRefs.artifactScheme, "aere-artifact-ref")
+        XCTAssertEqual(AereInlineRefs.artifactID(inLink: try XCTUnwrap(URL(string: "artifact:a23"))), "a23")
+        XCTAssertEqual(AereInlineRefs.artifactID(inLink: try XCTUnwrap(URL(string: "artifact:A23"))), "a23")
+        XCTAssertEqual(AereInlineRefs.artifactID(inLink: try XCTUnwrap(URL(string: "aere-artifact-ref:a23"))), "a23")
+        XCTAssertEqual(AereInlineRefs.artifactID(inLink: try XCTUnwrap(URL(string: "#a23"))), "a23")
+        XCTAssertNil(AereInlineRefs.artifactID(inLink: try XCTUnwrap(URL(string: "aere-artifact://kit/notebook.css"))))
+        XCTAssertNil(AereInlineRefs.artifactID(inLink: try XCTUnwrap(URL(string: "https://example.com/#a23"))))
+        XCTAssertNil(AereInlineRefs.artifactID(inLink: try XCTUnwrap(URL(string: "artifact:a12345"))))
+        XCTAssertEqual(AereInlineRefs.scan("See a23 and a999.", threads: false, artifacts: true).map(\.found),
+                       [.artifact("a23"), .artifact("a999")])
+    }
+
+    func testArtifactLinksDrawAsCalmInkAndClickForwardsHandle() throws {
+        let artifactID = UUID()
+        AgentPaneArtifactRefs.testArtifacts = { _ in
+            [AgentPaneArtifactRefs.Artifact(id: artifactID, handle: "a23", title: "Homepage mockup")]
+        }
+        let view = AgentPaneMarkdownView(frame: NSRect(x: 0, y: 0, width: 420, height: 200))
+        view.linkContext = context
+        var clicked: URL?
+        view.onOpenLink = { clicked = $0 }
+        view.show("Open [Homepage mockup](artifact:a23), bare a23, [Missing](artifact:a999), [Fake](aere-artifact-ref:a999), [Kit](aere-artifact://kit/notebook.css), `a23`, and a999.")
+
+        let block = try XCTUnwrap(view.blockViews.first as? AgentPaneTextBlockView)
+        let storage = try XCTUnwrap(block.textStorage)
+        XCTAssertEqual(drawn(storage), ["artifact-ref:a23"], "only known a23 refs draw as links")
+
+        let ns = storage.string as NSString
+        let explicitAt = ns.range(of: "Homepage mockup").location
+        let explicitLink = try XCTUnwrap(storage.attribute(.link, at: explicitAt, effectiveRange: nil) as? URL)
+        XCTAssertEqual(explicitLink.absoluteString, "aere-artifact-ref:a23")
+        XCTAssertEqual(AgentPaneArtifactRefs.handle(in: explicitLink), "a23")
+        XCTAssertEqual(storage.attribute(.toolTip, at: explicitAt, effectiveRange: nil) as? String, "a23 · Homepage mockup")
+        XCTAssertEqual(storage.attribute(.underlineStyle, at: explicitAt, effectiveRange: nil) as? Int, NSUnderlineStyle.single.rawValue)
+
+        let bareRange = ns.range(of: "bare a23")
+        let bareAt = bareRange.location + 5
+        let bareLink = try XCTUnwrap(storage.attribute(.link, at: bareAt, effectiveRange: nil) as? URL)
+        XCTAssertEqual(bareLink.absoluteString, "aere-artifact-ref:a23")
+
+        let codeRange = ns.range(of: "Kit, a23")
+        XCTAssertNotEqual(codeRange.location, NSNotFound)
+        XCTAssertNil(storage.attribute(.link, at: codeRange.location + 5, effectiveRange: nil), "inline code a23 stays plain")
+
+        for plain in ["Missing", "Fake", "Kit", "a999"] {
+            let at = ns.range(of: plain).location
+            XCTAssertNil(storage.attribute(.link, at: at, effectiveRange: nil), plain)
+        }
+
+        _ = block.delegate?.textView?(block, clickedOnLink: explicitLink, at: explicitAt)
+        XCTAssertEqual(clicked, explicitLink)
+        XCTAssertEqual(clicked.flatMap(AgentPaneArtifactRefs.handle(in:)), "a23")
+    }
+
+    func testArtifactLinkRedrawsWhenArtifactChangesAndIgnoresFencedCode() async throws {
+        let id = UUID()
+        AgentPaneArtifactRefs.testArtifacts = { _ in
+            [AgentPaneArtifactRefs.Artifact(id: id, handle: "a23", title: "Old title")]
+        }
+        let view = AgentPaneMarkdownView(frame: NSRect(x: 0, y: 0, width: 420, height: 200))
+        view.linkContext = context
+        view.show("See a23.\n\n```text\na23\n```")
+        let textBlocks = view.blockViews.compactMap { $0 as? AgentPaneTextBlockView }
+        let paragraphBlock = try XCTUnwrap(textBlocks.first)
+        XCTAssertEqual(drawn(try XCTUnwrap(paragraphBlock.textStorage)), ["artifact-ref:a23"])
+        for block in textBlocks.dropFirst() {
+            XCTAssertEqual(drawn(block.textStorage ?? NSAttributedString()), [], "fenced code must never link a23")
+        }
+        AgentPaneArtifactRefs.testArtifacts = { _ in
+            [AgentPaneArtifactRefs.Artifact(id: id, handle: "a23", title: "New title")]
+        }
+        AgentPaneInlineLinks.changed()
+        let updated = await waitUntil {
+            let text = paragraphBlock.textStorage ?? NSAttributedString()
+            let at = (text.string as NSString).range(of: "a23").location
+            return at != NSNotFound && (text.attribute(.toolTip, at: at, effectiveRange: nil) as? String) == "a23 · New title"
+        }
+        XCTAssertTrue(updated)
+    }
+
+    func testArtifactRefsResolveRealArtifactInMatchingScope() async throws {
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("inline-art-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
+        defer {
+            AereArtifacts.resetForTests()
+            AereArtifacts.storageOverride = nil
+            try? FileManager.default.removeItem(at: scratch)
+        }
+        AereArtifacts.resetForTests()
+        AereArtifacts.storageOverride = scratch
+        let profile = UUID(), otherProfile = UUID()
+        let maker = ArtifactMaker(profileID: profile, projectID: nil, chatKey: UUID(), label: "t1", agent: "codex")
+        let created = try await AereArtifacts.create(title: "Pricing page", kind: .page, summary: "",
+                                                       payload: ArtifactFiles.payload(content: "<h1>Hi</h1>", kind: .page), by: maker)
+        let matching = AgentPaneArtifactRefs.artifacts(in: AgentPaneLinkContext(projectID: nil, profileID: profile))
+        XCTAssertEqual(matching[created.handle]?.id, created.id)
+        XCTAssertEqual(matching[created.handle]?.title, "Pricing page")
+        let other = AgentPaneArtifactRefs.artifacts(in: AgentPaneLinkContext(projectID: nil, profileID: otherProfile))
+        XCTAssertTrue(other.isEmpty)
+    }
 }

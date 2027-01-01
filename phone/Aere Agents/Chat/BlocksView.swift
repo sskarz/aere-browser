@@ -59,6 +59,12 @@ struct KnowsRefs: ViewModifier {
                     app.open(artifact: id, in: artifact.chat, of: project, on: link.id)
                     return .handled
                 }
+                if let handle = PhoneRefs.artifactRef(in: url) {
+                    if let artifact = link.artifacts(of: project).first(where: { "a\($0.number)" == handle }) {
+                        app.open(artifact: artifact.id, in: artifact.chat, of: project, on: link.id)
+                    }
+                    return .handled
+                }
                 guard let thread = PhoneRefs.thread(in: url) else { return .systemAction }
                 app.openThread(thread, of: project, on: link.id)
                 return .handled
@@ -80,8 +86,19 @@ private struct BlockView: View {
         return (try? AttributedString(markdown: PhoneText.markdown(text), options: options)) ?? AttributedString(text)
     }
 
+    /// Calm Aere ink styling for inline artifact links (wraps word-by-word like plain text).
+    private func styled(_ text: AttributedString) -> AttributedString {
+        var out = text
+        for run in out.runs {
+            guard let url = run.link, PhoneRefs.artifactRef(in: url) != nil else { continue }
+            out[run.range].foregroundColor = Color.ink
+            out[run.range].underlineStyle = .single
+        }
+        return out
+    }
+
     private func inline(_ text: String) -> AttributedString {
-        refs.linked(parsed(text))
+        styled(refs.linked(parsed(text)))
     }
 
     /// Renders a line as plain `Text` when it has no thread tags, or flows word chunks + interactive Option B hairline tags when it does.
@@ -89,9 +106,14 @@ private struct BlockView: View {
         let line = parsed(text)
         let segments = refs.segments(in: line)
         if segments.contains(where: { if case .thread = $0 { return true }; return false }) {
-            HairlineTagFlowText(segments: segments)
+            HairlineTagFlowText(segments: segments.map { segment in
+                switch segment {
+                case .text(let attr): .text(styled(attr))
+                case .thread(let info, let title): .thread(info, title: title)
+                }
+            })
         } else {
-            Text(refs.linked(line))
+            Text(styled(refs.linked(line)))
         }
     }
 

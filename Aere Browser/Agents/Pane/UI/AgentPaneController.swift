@@ -2980,11 +2980,24 @@ final class AgentPaneController {
             browser?.openThreadLink(key)
             return
         }
+        if let handle = AgentPaneArtifactRefs.handle(in: url) { return openArtifactRef(handle) }
         if let path = AereInlineRefs.file(inPress: url) { return showFile(path) }
         guard let scheme = url.scheme?.lowercased(), ["http", "https", "mailto"].contains(scheme) else { return }
         openedLinks += 1
         if scheme == "mailto" { NSWorkspace.shared.open(url); return }
         browser?.openTab(url: url, inBackground: false)
+    }
+
+    /// An artifact handle link ("aere-artifact-ref:a23") in an answer opens it in the artifact viewer.
+    private func openArtifactRef(_ handle: String) {
+        openedLinks += 1
+        let originProjectID = chat?.projectSpaceID
+        guard let profileID = chat?.profileID ?? originProjectID.flatMap(AereProjects.project)?.profileID ?? browser?.currentSpace.profileID,
+              let artifact = AereArtifacts.artifact(named: handle, projectID: originProjectID, profileID: profileID) else {
+            browser?.rootView.pageNotice.show("That artifact isn\u{2019}t available here any more.", kind: .info)
+            return
+        }
+        browser?.openArtifact(artifact.id)
     }
 
     /// A file named in an answer. One that Aere keeps for an artifact shows the artifact. Any other is shown in Finder: an agent's words
