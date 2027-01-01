@@ -1040,6 +1040,31 @@ final class AgentPaneController {
                 self.browser?.openThreadsPanelRow(.saved(threadKey))
             }
         }
+        pane.transcript.threadStatus = { threadKey in
+            guard let thread = ProjectSpaces.allChats.first(where: { $0.projectKey == threadKey && $0.phase != .closed }) else {
+                return .done
+            }
+            if thread.needsAnswer || thread.pendingPermission != nil { return .needsYou }
+            if thread.isBusy || thread.isWorkingInBackground { return .running }
+            if thread.lastTurnFailed { return .failed }
+            return .done
+        }
+        if !isThreadPane {
+            pane.transcript.onDockRelayDrawer = { [weak self] leadEntryID, run, cards, attached in
+                guard let self else { return }
+                self.browser?.openRelayDrawer(
+                    run,
+                    chat: self.chat.map(ObjectIdentifier.init),
+                    leadEntryID: leadEntryID,
+                    cardsByHandoffID: cards,
+                    attachedEntriesByHandoffID: attached
+                )
+            }
+            pane.transcript.onRelayRunsUpdated = { [weak self] activeRuns in
+                guard let self else { return }
+                self.browser?.refreshRelayDrawer(chat: self.chat.map(ObjectIdentifier.init), activeRuns: activeRuns)
+            }
+        }
         // (PR 4) The coordinator chat's header and cards.
         pane.transcript.onCardAction = { [weak self] card, action in self?.cardAction(card, action) }
         pane.transcript.onCardWords = { [weak self] card, words in self?.cardWords(card, words) }
@@ -1106,6 +1131,12 @@ final class AgentPaneController {
         // (Project Spaces, step 1) Memory got tight or eased, or a turn ended: what the waiting chats say changes.
         observers.append(center.addObserver(forName: AgentRunSlots.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.refreshPhase() }
+        })
+        observers.append(center.addObserver(forName: ProjectSpaces.didChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.chat?.isCoordinator == true else { return }
+                self.view?.transcript.refreshRelays()
+            }
         })
         observers.append(center.addObserver(forName: AgentSession.currentTabDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.refreshSessions() }

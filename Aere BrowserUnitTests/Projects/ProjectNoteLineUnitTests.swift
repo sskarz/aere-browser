@@ -101,6 +101,7 @@ final class ProjectNoteLineUnitTests: AereUnitTestCase {
         XCTAssertEqual(texts(entries), [1: "t1 · Title t1 reported back", 5: "t2 · Title t2 reported back", 8: "t3 · Title t3 reported back"])
         let transcript = AgentPaneTranscriptView(frame: NSRect(x: 0, y: 0, width: 600, height: 600))
         transcript.hidesRelays = false
+        transcript.collapsesRelays = false
         transcript.reload(entries)
         transcript.layoutSubtreeIfNeeded()
         let rows = transcript.noteRows
@@ -233,6 +234,7 @@ final class ProjectNoteLineUnitTests: AereUnitTestCase {
         let long = entry(.user(text: "Which of these?\n" + String(repeating: "A long choice. ", count: 40) + "Or teal?", context: nil), from: "thread t2")
         let transcript = AgentPaneTranscriptView(frame: NSRect(x: 0, y: 0, width: 600, height: 600))
         transcript.hidesRelays = false
+        transcript.collapsesRelays = false
         transcript.reload([short, long, said("Teal.")])
         transcript.layoutSubtreeIfNeeded()
         let rows = transcript.noteRows

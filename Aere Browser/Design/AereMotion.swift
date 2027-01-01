@@ -87,6 +87,10 @@ enum AereMotion {
         /// A swipe let go before the commit point: the nudge and the badge go back.
         static let historySwipeCancel: TimeInterval = 0.12
         /// The "copied" toast's fade (it stays 1.6 s; that is reading time, not a transition).
+        /// (a19 Option A) Ink Relay Capsule live-state swap and ambient motion tokens.
+        static let relaySwap: TimeInterval = 0.22
+        static let relayPulseHalfCycle: TimeInterval = 1.0
+        static let relaySlideHalfCycle: TimeInterval = 1.1
         static let toastFade: TimeInterval = 0.20
         // Safety nets (not visible lengths)
         /// How long after its length a run that never ticks (occluded window) is forced to land.
@@ -108,7 +112,7 @@ enum AereMotion {
             ("peekOut", peekOut), ("findBarIn", findBarIn), ("findBarOut", findBarOut),
             ("captureIn", captureIn), ("captureOut", captureOut), ("captureSnap", captureSnap),
             ("dockIn", dockIn), ("dockOut", dockOut),
-            ("settingsTab", settingsTab), ("toastFade", toastFade), ("easelZoom", easelZoom),
+            ("settingsTab", settingsTab), ("toastFade", toastFade), ("relaySwap", relaySwap), ("easelZoom", easelZoom),
             ("historySwipeArm", historySwipeArm), ("historySwipeCommitFade", historySwipeCommitFade),
             ("historySwipeBadgeOut", historySwipeBadgeOut), ("historySwipeCancel", historySwipeCancel),
         ]

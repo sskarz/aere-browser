@@ -1436,7 +1436,10 @@ final class AgentPaneExpansionMemory {
     var openAway: Set<Int> = []
     /// (Beta 60, a8 Option A) Whisper Fold Lines for resolved permission history opened to their audit rows.
     var openPermissionHistory: Set<Int> = []
-    func clear() { activities = [:]; openSteps = []; openMessages = []; foldedAnswers = []; openPickUps = []; openAway = []; openPermissionHistory = [] }
+    /// (a19 Option A) Expanded Ink Relay Capsules and their selected inspector tab.
+    var openRelays: Set<Int> = []
+    var relayInspectorTab: [Int: CoordinatorRelay.Tab] = [:]
+    func clear() { activities = [:]; openSteps = []; openMessages = []; foldedAnswers = []; openPickUps = []; openAway = []; openPermissionHistory = []; openRelays = []; relayInspectorTab = [:] }
 }
 
 /// One step of the trail: a dot on the line while it runs (a red ring) or when it failed (red), the verb, the call's title; a click shows its input, output and file changes.
@@ -2038,6 +2041,39 @@ final class AgentPaneTranscriptView: NSScrollView {
     var onReply: ((AgentMessageReply) -> Void)?
     /// (Beta 60, a8 Option A) User pressed "View thread" inside an expanded resolved permission audit row.
     var onOpenThread: ((UUID) -> Void)?
+    /// (a19 Option A) Resolves live status for a thread referenced inside a coordinator Ink Relay Capsule.
+    var threadStatus: ((UUID) -> CoordinatorRelay.ThreadStatus)?
+    /// (a19 Option A) Optional handler to dock a coordinator Ink Relay Capsule into a side drawer.
+    var onDockRelayDrawer: ((Int, CoordinatorRelay.Run, [Int: AgentPaneCard], [Int: [Int]]) -> Void)?
+    /// (a19 Option A) Fired whenever active relay capsules change so a docked side drawer stays in sync or clears.
+    var onRelayRunsUpdated: (([Int: (run: CoordinatorRelay.Run, cards: [Int: AgentPaneCard], attached: [Int: [Int]])]) -> Void)?
+    /// (a19 Option A) Whether consecutive coordinator note rows collapse into an Ink Relay Capsule.
+    var collapsesRelays = true
+
+    /// Expands or collapses original `AgentPaneActivityRow` / `AgentPaneAgentRow` entries attached to a relay.
+    func toggleRelayAttached(_ entryIDs: [Int], open: Bool) {
+        let targetSet = Set(entryIDs)
+        guard !targetSet.isEmpty else { return }
+        arranging {
+            for (idx, row) in rows.enumerated() where targetSet.contains(row.entry.id) {
+                if let step = row as? AgentPaneActivityRow { step.setOpen(open) }
+                else if let answer = row as? AgentPaneAgentRow { answer.setOpen(open) }
+                heights[idx] = row.height(forWidth: rowWidth)
+            }
+            place()
+        }
+    }
+
+    /// Recomputes relay capsules without rebuilding transcript rows (e.g. when a thread's status changes).
+    func refreshRelays() {
+        guard !hidesRelays, collapsesRelays, !rows.isEmpty else { return }
+        let width = rowWidth
+        let beforeHeights = heights
+        arranging {
+            syncRelayCapsules(width: width)
+            if heights != beforeHeights { place() }
+        }
+    }
     /// (2026-12-16) Where the shown chat works: its answers draw threads and pull requests as live links. Set it with
     /// `setLinkContext` (before a reload, the rows about to go aren't drawn again).
     private(set) var linkContext: AgentPaneLinkContext?
@@ -2132,10 +2168,11 @@ final class AgentPaneTranscriptView: NSScrollView {
             let follow = atEnd && reading == nil
             arranging {
                 rows.forEach { $0.style = style }
+                relayCapsules.values.forEach { $0.style = style }
                 working.style = style
                 joinSteps()
                 let width = rowWidth
-                heights = rows.map { $0.height(forWidth: width) }
+                heights = rows.indices.map { rowHeight(at: $0, width: width) }
                 place()
                 if follow { scrollToBottom() } else if let reading { scroll(to: reading) }
             }
@@ -2145,6 +2182,21 @@ final class AgentPaneTranscriptView: NSScrollView {
     /// The rows from top to bottom, by their place in `rows`: a note's line stands above the steps it opens, also those
     /// from before it.
     private var order: [Int] = []
+    /// (a19 Option A) Active Ink Relay Capsule views keyed by the lead note row's entry id.
+    private var relayCapsules: [Int: ProjectRelayCapsuleRow] = [:]
+    /// Lead entry IDs last published to `onRelayRunsUpdated`, preserved across `reload` so a reloaded
+    /// transcript with zero runs still publishes `[:]` and clears any docked drawer.
+    private var lastPublishedRelayLeadIDs: Set<Int> = []
+
+    private func relayCapsule(at index: Int) -> ProjectRelayCapsuleRow? {
+        guard rows.indices.contains(index) else { return nil }
+        return relayCapsules[rows[index].entry.id]
+    }
+
+    private func rowHeight(at index: Int, width: CGFloat) -> CGFloat {
+        if let capsule = relayCapsule(at: index) { return capsule.height(forWidth: width) }
+        return rows[index].height(forWidth: width)
+    }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -2199,6 +2251,8 @@ final class AgentPaneTranscriptView: NSScrollView {
         isReloading = true
         arranging {
             rows.forEach { $0.removeFromSuperview() }
+            relayCapsules.values.forEach { $0.removeFromSuperview() }
+            relayCapsules = [:]
             rows = []
             heights = []
         }
@@ -2604,6 +2658,256 @@ final class AgentPaneTranscriptView: NSScrollView {
             }
         }
         closePermRun()
+        syncRelayCapsules(width: width)
+    }
+
+    /// (a19 Option A) Collapses consecutive coordinator `ProjectNoteLineRow`s into calm Ink Relay Capsules.
+    private func syncRelayCapsules(width: CGFloat) {
+        // Restore previously folded note rows before recomputing runs so breaks/updates unfold cleanly.
+        for (index, row) in rows.enumerated() {
+            if let note = row as? ProjectNoteLineRow, note.isFoldedIntoRelay {
+                note.isFoldedIntoRelay = false
+                heights[index] = note.height(forWidth: width)
+            }
+        }
+        guard !hidesRelays, collapsesRelays, !rows.isEmpty else {
+            relayCapsules.values.forEach { $0.removeFromSuperview() }
+            relayCapsules = [:]
+            if !lastPublishedRelayLeadIDs.isEmpty {
+                lastPublishedRelayLeadIDs = []
+                onRelayRunsUpdated?([:])
+            }
+            return
+        }
+
+        let visualOrder = order.count == rows.count ? order : Array(rows.indices)
+        let projectScope = linkContext?.projectID?.uuidString
+        var extracted: [Int: [CoordinatorRelay.Handoff]] = [:]
+        var cardsByHandoffID: [Int: AgentPaneCard] = [:]
+        var attachedEntriesByHandoffID: [Int: [Int]] = [:]
+        var stepsByNoteEntryID: [Int: [AgentPaneActivityRow]] = [:]
+        var answersByNoteEntryID: [Int: [AgentPaneAgentRow]] = [:]
+
+        // First record each note row's real attached Activity/Answer rows so raw events preserve them.
+        for index in visualOrder {
+            guard let note = rows[index] as? ProjectNoteLineRow else { continue }
+            if !note.steps.isEmpty { stepsByNoteEntryID[note.entry.id] = note.steps }
+            if !note.answers.isEmpty { answersByNoteEntryID[note.entry.id] = note.answers }
+        }
+
+        // Extract from the RAW entry (`ProjectNoteLine.note(of:)`) instead of the lossy pre-merged
+        // `note.line` so repeated same-kind reports from the same thread are never overwritten and
+        // every event keeps its real transcript entry ID and order.
+        for index in visualOrder {
+            guard let note = rows[index] as? ProjectNoteLineRow,
+                  let rawLine = ProjectNoteLine.note(of: note.entry) else { continue }
+            // Skip Aere's duplicate `caughtUp` notice when `ProjectNoteLine.lines` already folded it.
+            if rawLine.kind == .caughtUp, note.line == nil { continue }
+
+            let attachedSteps = stepsByNoteEntryID[note.entry.id] ?? note.steps
+            let attachedAnswers = answersByNoteEntryID[note.entry.id] ?? note.answers
+            let attachedEntryIDs = attachedSteps.map(\.entry.id) + attachedAnswers.map(\.entry.id)
+            let stepCount = attachedSteps.reduce(0) { $0 + $1.stepCount }
+            let replyCount = attachedAnswers.count
+            let metaParts = [
+                stepCount > 0 ? "\(stepCount) step\(stepCount == 1 ? "" : "s")" : nil,
+                replyCount > 0 ? (replyCount == 1 ? "reply" : "\(replyCount) replies") : nil,
+            ].compactMap { $0 }
+            let meta = metaParts.joined(separator: ", ")
+            let foldedReplies = attachedAnswers.compactMap { row -> String? in
+                guard case .agent(let text) = row.entry.kind else { return nil }
+                return text
+            }
+            let foldedSteps = attachedSteps.compactMap { stepRow -> String? in
+                guard let activity = stepRow.activity else { return nil }
+                let titles = activity.tools.map(\.title).filter { !$0.isEmpty }
+                if !titles.isEmpty { return titles.joined(separator: ", ") }
+                return activity.summary
+            }
+            let direction: CoordinatorRelay.Direction = rawLine.isOutgoing ? .outgoing : .incoming
+            let verb: String
+            let outcome: CoordinatorRelay.ThreadStatus
+            switch rawLine.kind {
+            case .started: verb = "Started"; outcome = .done
+            case .asked: verb = rawLine.threads.allSatisfy(\.label.isEmpty) ? "Wrote to" : "Asked"; outcome = .done
+            case .forwarded: verb = "Forwarded"; outcome = .done
+            case .caughtUp: verb = "Caught up on"; outcome = .done
+            case .ended(let how):
+                verb = ""
+                if how == "Failed" { outcome = .failed }
+                else if how == ProjectNoteLine.stuck { outcome = .stuck }
+                else { outcome = .done }
+            case .reported, .wrote, .told: verb = ""; outcome = .done
+            }
+
+            if rawLine.threads.isEmpty {
+                let id = CoordinatorRelay.stableHandoffID(entryID: note.entry.id, offset: 0)
+                if !attachedEntryIDs.isEmpty { attachedEntriesByHandoffID[id] = attachedEntryIDs }
+                extracted[index] = [CoordinatorRelay.Handoff(
+                    id: id,
+                    entryID: note.entry.id,
+                    direction: direction,
+                    threadID: nil,
+                    projectScope: projectScope,
+                    label: "",
+                    title: rawLine.kind == .caughtUp ? "its threads" : "Thread",
+                    verb: verb,
+                    detail: "",
+                    meta: meta,
+                    foldedReplies: foldedReplies,
+                    foldedSteps: foldedSteps,
+                    outcomeStatus: outcome
+                )]
+            } else {
+                // Keep any resolved card metadata from `note.line` when matching by label.
+                let resolvedByLabel: [String: ProjectNoteLine.Thread] = Dictionary(
+                    (note.line?.threads ?? []).compactMap { t in t.label.isEmpty ? nil : (t.label, t) },
+                    uniquingKeysWith: { first, _ in first }
+                )
+                extracted[index] = rawLine.threads.enumerated().map { offset, rawThread in
+                    let id = CoordinatorRelay.stableHandoffID(entryID: note.entry.id, offset: offset)
+                    let card = rawThread.card ?? resolvedByLabel[rawThread.label]?.card
+                    if let card { cardsByHandoffID[id] = card }
+                    if offset == 0, !attachedEntryIDs.isEmpty {
+                        attachedEntriesByHandoffID[id] = attachedEntryIDs
+                    }
+                    let title = rawThread.plainName.isEmpty ? (resolvedByLabel[rawThread.label]?.plainName ?? rawThread.label) : rawThread.plainName
+                    let detail: String
+                    let trimmed = rawThread.words.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !trimmed.isEmpty {
+                        detail = trimmed
+                    } else if case .ended(let how) = rawLine.kind {
+                        detail = how
+                    } else {
+                        detail = ""
+                    }
+                    return CoordinatorRelay.Handoff(
+                        id: id,
+                        entryID: note.entry.id,
+                        direction: direction,
+                        threadID: card?.noteThread,
+                        projectScope: projectScope,
+                        label: rawThread.label,
+                        title: title,
+                        verb: verb,
+                        detail: detail,
+                        meta: offset == 0 ? meta : "",
+                        foldedReplies: offset == 0 ? foldedReplies : [],
+                        foldedSteps: offset == 0 ? foldedSteps : [],
+                        outcomeStatus: outcome
+                    )
+                }
+            }
+        }
+
+        let segments = CoordinatorRelay.segment(
+            visualOrder,
+            minimumRun: CoordinatorRelay.defaultMinimumRun,
+            handoffs: { extracted[$0] ?? [] },
+            isTransparent: { index in
+                let row = rows[index]
+                if let note = row as? ProjectNoteLineRow { return note.line == nil }
+                if let step = row as? AgentPaneActivityRow { return step.isPartOfNote }
+                if let agent = row as? AgentPaneAgentRow { return agent.isPartOfNote }
+                if let relay = row as? AgentPaneRelayRow { return relay.line == nil }
+                if let waiting = row as? AgentPaneWaitingRow { return waiting.isNothing }
+                return false
+            },
+            resolveStatus: { handoff in
+                guard let tid = handoff.threadID else { return .done }
+                return threadStatus?(tid) ?? .done
+            },
+            isCoordinatorActive: !working.isHidden
+        )
+
+        var activeLeadIDs = Set<Int>()
+        var activeRuns: [Int: (run: CoordinatorRelay.Run, cards: [Int: AgentPaneCard], attached: [Int: [Int]])] = [:]
+        var anyRunChanged = false
+        for segment in segments {
+            guard case .run(let positions, let run) = segment, let firstPos = positions.first else { continue }
+            let rowIndices = positions.map { visualOrder[$0] }
+            let leadIndex = visualOrder[firstPos]
+            let leadRow = rows[leadIndex]
+            let leadEntryID = leadRow.entry.id
+            activeLeadIDs.insert(leadEntryID)
+
+            var totalSteps = 0
+            var totalReplies = 0
+            for idx in rowIndices {
+                guard let note = rows[idx] as? ProjectNoteLineRow else { continue }
+                note.isFoldedIntoRelay = true
+                heights[idx] = 0
+                totalSteps += note.steps.reduce(0) { $0 + $1.stepCount }
+                totalReplies += note.answers.count
+            }
+            let footerParts = [
+                totalSteps > 0 ? "\(totalSteps) step\(totalSteps == 1 ? "" : "s")" : nil,
+                totalReplies > 0 ? "\(totalReplies) \(totalReplies == 1 ? "reply" : "replies")" : nil,
+            ].compactMap { $0 }
+            let foldedText = footerParts.isEmpty ? "" : "Folded: " + footerParts.joined(separator: ", ")
+
+            let runCards = run.handoffs.reduce(into: [Int: AgentPaneCard]()) { acc, handoff in
+                if let card = cardsByHandoffID[handoff.id] { acc[handoff.id] = card }
+            }
+            let runAttached = run.handoffs.reduce(into: [Int: [Int]]()) { acc, handoff in
+                if let ids = attachedEntriesByHandoffID[handoff.id] { acc[handoff.id] = ids }
+            }
+            activeRuns[leadEntryID] = (run, runCards, runAttached)
+
+            let capsule: ProjectRelayCapsuleRow
+            if let existing = relayCapsules[leadEntryID] {
+                capsule = existing
+            } else {
+                capsule = ProjectRelayCapsuleRow(entry: leadRow.entry)
+                capsule.onHeightChange = { [weak self, weak capsule] in
+                    guard let self, let capsule,
+                          let index = self.rows.firstIndex(where: { $0.entry.id == leadEntryID }) else { return }
+                    let isAbove = capsule.frame.maxY <= self.contentView.bounds.minY
+                    let follow = self.isAtBottom && (index == self.rows.count - 1 || isAbove)
+                    let held = isAbove && !follow ? self.rowInView() : nil
+                    self.heights[index] = capsule.height(forWidth: self.rowWidth)
+                    self.arranging {
+                        self.place()
+                        if follow { self.scrollToBottom() } else if let held { self.keep(held) }
+                    }
+                    self.makeNear(atEnd: follow)
+                }
+                document.addSubview(capsule, positioned: .below, relativeTo: working)
+                relayCapsules[leadEntryID] = capsule
+                anyRunChanged = true
+            }
+            capsule.style = style
+            if capsule.memory !== expansion { capsule.memory = expansion }
+            capsule.onOpenThread = { [weak self] tid in self?.onOpenThread?(tid) }
+            capsule.onOpenCard = { [weak self] card in self?.onCardAction?(card, "open") }
+            capsule.onToggleAttached = { [weak self] entryIDs, open in
+                self?.toggleRelayAttached(entryIDs, open: open)
+            }
+            capsule.onDockDrawer = onDockRelayDrawer.map { handler in { leadID, run, cards, attached in handler(leadID, run, cards, attached) } }
+            let runChanged = capsule.run != run
+                || capsule.cardsByHandoffID != runCards
+                || capsule.attachedEntriesByHandoffID != runAttached
+                || capsule.foldedStepsText != foldedText
+            capsule.update(
+                run: run,
+                cardsByHandoffID: runCards,
+                attachedEntriesByHandoffID: runAttached,
+                foldedStepsText: foldedText
+            )
+            if runChanged { anyRunChanged = true }
+            heights[leadIndex] = capsule.height(forWidth: width)
+        }
+
+        var removedAny = false
+        for (entryID, capsule) in relayCapsules where !activeLeadIDs.contains(entryID) {
+            capsule.removeFromSuperview()
+            relayCapsules.removeValue(forKey: entryID)
+            removedAny = true
+        }
+        if anyRunChanged || removedAny || activeLeadIDs != lastPublishedRelayLeadIDs {
+            lastPublishedRelayLeadIDs = activeLeadIDs
+            onRelayRunsUpdated?(activeRuns)
+        }
     }
 
     /// The steps the agent is at: the last thing in the chat while the working line shows.
@@ -2636,6 +2940,7 @@ final class AgentPaneTranscriptView: NSScrollView {
 
     /// A note that is part of a line above takes no room, and neither do folded steps a note opens.
     private func takesNoRoom(_ index: Int) -> Bool {
+        if relayCapsule(at: index) != nil { return false }
         guard heights[index] == 0 else { return false }
         let row = rows[index]
         return row is ProjectNoteLineRow || row is AgentPaneRelayRow || row is AgentPaneActivityRow || row is AgentPaneWaitingRow
@@ -2787,11 +3092,13 @@ final class AgentPaneTranscriptView: NSScrollView {
         // (Rows are being added: the order is made right after.)
         for index in order.count == rows.count ? order : Array(rows.indices) {
             let row = rows[index]
+            let capsule = relayCapsule(at: index)
             let isEmpty = takesNoRoom(index)
-            let part = Self.kind(of: row)
+            let part: AgentPaneStyle.Part = capsule != nil ? .card : Self.kind(of: row)
             if !isEmpty, let above { y += style.gap(from: above, to: part) }
             let frame = NSRect(x: x, y: y, width: width, height: heights[index])
             if row.frame != frame { row.frame = frame }
+            if let capsule, capsule.frame != frame { capsule.frame = frame }
             if isEmpty { continue }
             y += heights[index]
             above = part
@@ -2893,7 +3200,7 @@ final class AgentPaneTranscriptView: NSScrollView {
             let reading = held ?? (atEnd ? nil : readingPlace())
             let follow = atEnd && reading == nil
             arranging {
-                heights = rows.map { $0.height(forWidth: width) }
+                heights = rows.indices.map { rowHeight(at: $0, width: width) }
                 place()
                 if follow { scrollToBottom() } else if let reading { scroll(to: reading) }
             }
@@ -3031,6 +3338,11 @@ final class AgentPaneTranscriptView: NSScrollView {
 
     /// The Whisper Fold Line rows for resolved permission history (tests).
     var permissionHistoryRows: [AgentPanePermissionHistoryRow] { rows.compactMap { $0 as? AgentPanePermissionHistoryRow } }
+
+    /// The Ink Relay Capsule rows collapsing consecutive coordinator handoffs (tests).
+    var relayCapsuleRows: [ProjectRelayCapsuleRow] {
+        (order.count == rows.count ? order : Array(rows.indices)).compactMap { relayCapsule(at: $0) }
+    }
 
     /// The activity row of entry `id` (tests).
     func activityRow(_ id: Int) -> AgentPaneActivityRow? {

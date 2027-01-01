@@ -45,6 +45,24 @@ extension BrowserWindowController {
         panel.onExpand = { [weak self] in self?.toggleProjectPanelExpanded() }
         // (2026-12-16) The thread open in the panel.
         panel.onLeaveThread = { [weak self] in self?.leavePanelThread() }
+        desk.relayDrawer.onClose = { [weak desk] in desk?.closeRelayDrawer() }
+        desk.relayDrawer.onToggleAttached = { [weak self] entryIDs, open in
+            guard let self, self.hasAgentPaneController else { return }
+            self.agentPaneController.view?.transcript.toggleRelayAttached(entryIDs, open: open)
+        }
+        desk.relayDrawer.onOpenCard = { [weak self] card in
+            guard let self, self.hasAgentPaneController else { return }
+            self.agentPaneController.cardAction(card, "open")
+        }
+        desk.relayDrawer.onOpenThread = { [weak self] key in
+            guard let self else { return }
+            if let thread = ProjectSpaces.allChats.first(where: { $0.projectKey == key && $0.phase != .closed }) {
+                self.openProjectThread(ObjectIdentifier(thread))
+            } else if let project = self.openProjectID,
+                      ProjectDeletion.shownRecords(in: project).contains(where: { $0.key == key }) {
+                self.openThreadsPanelRow(.saved(key))
+            }
+        }
         let bar = panel.threadBar
         bar.onBack = { [weak self] in self?.leavePanelThread() }
         bar.onMenu = { [weak self] view in
@@ -184,6 +202,7 @@ extension BrowserWindowController {
             desk.showsThreads = false
             if openProjectID == nil, desk.pageProjectID != nil {
                 desk.closeViewer()
+                desk.closeRelayDrawer()
                 // The project page closed: its queries and tabs are forgotten.
                 desk.pageProjectID = nil
                 desk.savedQueries = [:]
@@ -201,6 +220,7 @@ extension BrowserWindowController {
             }
             // (PR C) The artifact open beside the last project's (or a plain chat's) chat closes with it.
             if desk.viewer?.artifact?.projectID != project.id { desk.closeViewer() }
+            desk.closeRelayDrawer()
             desk.pageProjectID = project.id
             desk.threadsPanel.closeNewThreadCard()
             desk.threadsPanel.select(desk.savedTabs[project.id] ?? .threads)
@@ -229,6 +249,31 @@ extension BrowserWindowController {
         let context = contextModel(for: project)
         if desk.threadsPanel.tab == .context { desk.threadsPanel.context.apply(context) }
         settings?.apply(context)
+    }
+
+    // MARK: Relay Drawer (a19 Option A)
+
+    func openRelayDrawer(
+        _ run: CoordinatorRelay.Run,
+        chat: ObjectIdentifier?,
+        leadEntryID: Int,
+        cardsByHandoffID: [Int: AgentPaneCard] = [:],
+        attachedEntriesByHandoffID: [Int: [Int]] = [:]
+    ) {
+        projectDesk.showRelayDrawer(
+            run,
+            chat: chat,
+            leadEntryID: leadEntryID,
+            cardsByHandoffID: cardsByHandoffID,
+            attachedEntriesByHandoffID: attachedEntriesByHandoffID
+        )
+    }
+
+    func refreshRelayDrawer(
+        chat: ObjectIdentifier?,
+        activeRuns: [Int: (run: CoordinatorRelay.Run, cards: [Int: AgentPaneCard], attached: [Int: [Int]])]
+    ) {
+        projectDesk.refreshRelayDrawer(chat: chat, activeRuns: activeRuns)
     }
 
     /// "t3 · Fix export".
