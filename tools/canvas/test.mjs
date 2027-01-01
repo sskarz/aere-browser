@@ -26,7 +26,7 @@ let state = {}, asked = [];
 const server = http.createServer((request, response) => {
   const name = request.url.split('?')[0];
   asked.push(name);
-  const origin = `http://${request.headers.host}`;
+  const origin = `http://127.0.0.1:${server.address().port}`;
   const canvasPolicy = `default-src 'none'; script-src 'self' ${origin} 'unsafe-inline'; style-src 'self' ${origin} 'unsafe-inline' aere-artifact://kit; font-src 'self' ${origin} data:; img-src 'self' ${origin} data: blob:; media-src 'self' ${origin} data: blob:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'self' ${origin}`;
   const send = (type, body, status = 200, csp = policy) => { response.writeHead(status, { 'Content-Type': type, 'Content-Security-Policy': csp }); response.end(body); };
   if (name === '/') return send('text/html', pageOf(state), 200, canvasPolicy);

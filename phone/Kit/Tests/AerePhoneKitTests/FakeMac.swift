@@ -74,6 +74,8 @@ final class FakeMac: @unchecked Sendable {
         /// What a press makes of one that waits.
         var pressed: [String: RemoteMedia] = [:]
         var partBytes = 1_000
+        /// Sends this many artifact part answers, then leaves later ones waiting.
+        var artifactPartLimit = Int.max
         var mark = "1"
         /// Nil: an Aere that says nothing about updates.
         var update: RemoteUpdate? = nil
@@ -151,6 +153,10 @@ final class FakeMac: @unchecked Sendable {
                 }
                 if !kept.isMute { line.send(.media(id: id, one)) }
             case .artifact(let id, _, let ask):
+                if ask.part != nil {
+                    guard kept.artifactPartLimit > 0 else { return }
+                    kept.artifactPartLimit -= 1
+                }
                 var one = kept.artifacts[ask.artifact] ?? RemoteArtifact(.missing)
                 if let part = ask.part {
                     one = RemoteArtifact(.missing)
