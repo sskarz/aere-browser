@@ -1,17 +1,23 @@
 #!/usr/bin/env python3
-"""Ratchet-gated Swift simplicity & strict-typing checks (zero external deps, <1s).
+"""Ratchet-gated Swift simplicity & strict-typing checks (zero external deps, ~2-3s).
 
-  tools/check-simplicity.py                  # check against tools/simplicity-budget.json
+  tools/check-simplicity.py                  # enforce absolute ceilings in tools/simplicity-budget.json
   tools/check-simplicity.py --update         # lower budgets to current counts (never raises)
-  tools/check-simplicity.py --against=<ref>  # fail only on violations newly added since merge-base(<ref>, HEAD)
+  tools/check-simplicity.py --against=<ref>  # fail only on net per-rule increases since merge-base(<ref>, HEAD)
   tools/check-simplicity.py --list [rule]    # print current violations (optionally filtered to one rule)
   tools/check-simplicity.py --self-test      # run built-in unit tests
 
-Scans non-test Swift sources in: Aere Browser/, Aere AgentKit/, phone/, linux/.
-Symlinks (e.g. phone/ and linux/ links into Aere AgentKit/) and test/build directories are skipped.
-Comments and string literals are masked while preserving line numbers and string interpolations.
+Note on `--against=<ref>`: compares net per-rule totals against merge-base(<ref>, HEAD), so an
+increase in one file can be offset by a decrease in another file on the same branch. The standalone
+check (no `--against`) enforces the absolute ceilings recorded in tools/simplicity-budget.json.
 
-Explicit inline waivers require a non-empty reason on the same or previous line:
+Scans non-test Swift sources in: Aere Browser/, Aere AgentKit/, phone/, linux/.
+Symlinks (including scan roots and phone/ or linux/ links into Aere AgentKit/) and test/build
+directories are skipped. Comments, strings (including raw strings), and extended regexes are
+masked while preserving line numbers and `\\(...)` interpolation code.
+
+Explicit inline waivers require a non-empty reason in a lexed `//` line comment on the same or
+previous line (waivers inside string literals are ignored):
   // simplicity:allow <rule> — <reason>
 """
 from __future__ import annotations
@@ -72,12 +78,13 @@ _RE_CODE_TOK = re.compile(r'//[^\n]*|/\*|(#+)/|(#*)("""|")|[()]')
 _RE_NON_NL = re.compile(r"[^\n]")
 _RE_EMPTY_CATCH = re.compile(r"\bcatch\b(?!\s*:)[^{};]*\{\s*\}")
 _RE_FORCE_OP = re.compile(r"(?<![.\w])(?:as|try)!(?!\s*=)")
-_RE_OPTIONAL_BOOL = re.compile(r":\s*Bool\?(?![A-Za-z0-9_])")
+_RE_OPTIONAL_BOOL = re.compile(r"(?::|->|[\(\[<,])\s*Bool\?(?![A-Za-z0-9_])")
 _RE_ANY_BAG = re.compile(r"\[\s*String\s*:\s*Any\s*\]|:\s*Any\b")
-_RE_UNKNOWN_DEFAULT = re.compile(r"@unknown\s+default\s*:")
-_RE_DEFAULT = re.compile(r"default\s*:")
 _RE_WAIVER = re.compile(r"//\s*simplicity:allow\s+([a-z_]+)\s*(?:—|–|-|:)\s*(.+)")
 
+_RE_SWITCH_TOK = re.compile(r"[()\[\]{};\n]|@unknown\b|default\s*:|[^\s()\[\]{};]+")
+_RE_DEFAULT_TOK = re.compile(r"default\s*:")
+_RE_BOOL_SEG = re.compile(r"([{};\n])")
 _RE_TYPE_DECL = re.compile(r"\b(struct|class|actor)\s+([A-Za-z_][A-Za-z0-9_]*)\b")
 _RE_TYPE_PREFIX = re.compile(
     r"^(?:@[A-Za-z_][A-Za-z0-9_.]*(?:\([^)]*\))?\s+)*"
@@ -88,12 +95,11 @@ _RE_STORED_BOOL = re.compile(
     r"(?:(?:public|private|internal|fileprivate|open|nonisolated|final|lazy|weak|unowned)"
     r"(?:\(\s*(?:set|unsafe)\s*\))?\s+)*"
     r"(?:var|let)\s+([A-Za-z_][A-Za-z0-9_]*)"
-    r"(?:\s*:\s*Bool(?![A-Za-z0-9_?])(?:\s*=\s*(?:true|false|[^;{\n]+))?"
+    r"(?:\s*:\s*Bool(?![A-Za-z0-9_?])(?:\s*=\s*(?:true|false|[^;\n]*))?"
     r"|\s*=\s*(?:true|false)\b)"
-    r"(?:\s*(\{)([^}]*))?"
 )
 _RE_STATIC_DECL = re.compile(r"\b(?:static|class)\s+(?:var|let)\b")
-_RE_OBSERVER = re.compile(r"\b(?:didSet|willSet)\b")
+_RE_OBSERVER = re.compile(r"^(?:didSet|willSet)\b")
 
 
 @dataclass(frozen=True)
@@ -108,10 +114,11 @@ def _blank_keeping_newlines(segment: str) -> str:
     return _RE_NON_NL.sub(" ", segment)
 
 
-def mask_swift(text: str) -> str:
-    """Replace comments, extended regexes, and string contents with spaces, preserving newlines and `\\(...)` code."""
+def lex_swift(text: str) -> tuple[str, dict[int, list[str]]]:
+    """Mask comments, strings, and extended regexes; return `(masked, line_comments_by_1based_line)`."""
     n = len(text)
     out: list[str] = []
+    line_comments: dict[int, list[str]] = {}
 
     def scan_string(start: int, hashes: int, multiline: bool) -> int:
         quote = '"""' if multiline else '"'
@@ -121,11 +128,13 @@ def mask_swift(text: str) -> str:
         out.append(" " * open_len)
         i = start + open_len
         if hashes == 0:
-            stop_rx = re.compile(r'\\(?:\(|.)|"""' if multiline else r'\\(?:\(|.)|["\n]')
+            stop_rx = re.compile(r'\\(?:\(|.)|"""' if multiline else r'\\(?:\(|.)|["\n]', re.S)
         else:
             esc_delim = re.escape(end_delim)
             esc_interp = re.escape(interp)
-            stop_rx = re.compile(esc_interp + "|" + esc_delim + ("" if multiline else r"|\n"))
+            esc_raw = re.escape("\\" + "#" * hashes) + r"."
+            tail = "" if multiline else r"|\n"
+            stop_rx = re.compile(f"{esc_interp}|{esc_raw}|{esc_delim}{tail}", re.S)
         while i < n:
             m = stop_rx.search(text, i)
             if not m:
@@ -144,7 +153,7 @@ def mask_swift(text: str) -> str:
             if tok == end_delim:
                 out.append(" " * len(end_delim))
                 return e
-            # Escaped char (`\\`, `\"`, etc.)
+            # Escaped character (including raw escapes like `\#"` and `\#\`).
             out.append(_blank_keeping_newlines(tok))
             i = e
         return n
@@ -173,6 +182,8 @@ def mask_swift(text: str) -> str:
                     if paren_depth == 0:
                         return i
             elif tok.startswith("//"):
+                ln = text.count("\n", 0, s) + 1
+                line_comments.setdefault(ln, []).append(tok)
                 out.append(" " * (e - s))
                 i = e
             elif tok == "/*":
@@ -205,13 +216,17 @@ def mask_swift(text: str) -> str:
         return n
 
     scan_code(0, stop_on_close_paren=False)
-    return "".join(out)
+    return "".join(out), line_comments
 
 
-def _is_waived(raw_lines: list[str], line_no: int, rule: str) -> bool:
-    for idx in (line_no - 1, line_no - 2):
-        if 0 <= idx < len(raw_lines):
-            m = _RE_WAIVER.search(raw_lines[idx])
+def mask_swift(text: str) -> str:
+    return lex_swift(text)[0]
+
+
+def _is_waived(line_comments: dict[int, list[str]], line_no: int, rule: str) -> bool:
+    for ln in (line_no, line_no - 1):
+        for comment in line_comments.get(ln, ()):
+            m = _RE_WAIVER.search(comment)
             if m and m.group(1) == rule and len(m.group(2).strip()) >= 3:
                 return True
     return False
@@ -221,88 +236,113 @@ def _line_of(text: str, offset: int) -> int:
     return text.count("\n", 0, offset) + 1
 
 
-def _find_switch_defaults(masked_lines: list[str], raw_lines: list[str], rel_path: str) -> list[Violation]:
+def _find_switch_defaults(
+    masked: str, raw_lines: list[str], line_comments: dict[int, list[str]], rel_path: str
+) -> list[Violation]:
     hits: list[Violation] = []
-    paren_depth = 0
-    for idx, line in enumerate(masked_lines, 1):
-        at_stmt_start = True
-        i = 0
-        n = len(line)
-        while i < n:
-            ch = line[i]
-            if ch in " \t":
-                i += 1
-                continue
-            if ch == "(":
-                paren_depth += 1
-                at_stmt_start = False
-                i += 1
-                continue
-            if ch == ")":
-                paren_depth = max(0, paren_depth - 1)
-                at_stmt_start = False
-                i += 1
-                continue
-            if ch in "{;}":
-                at_stmt_start = True
-                i += 1
-                continue
-            if at_stmt_start and paren_depth == 0:
-                m_unknown = _RE_UNKNOWN_DEFAULT.match(line, i)
-                if m_unknown:
-                    i = m_unknown.end()
-                    at_stmt_start = False
-                    continue
-                m_def = _RE_DEFAULT.match(line, i)
-                if m_def:
-                    if not _is_waived(raw_lines, idx, "switch_default"):
-                        hits.append(Violation("switch_default", rel_path, idx, raw_lines[idx - 1].strip()))
-                    i = m_def.end()
-                    at_stmt_start = False
-                    continue
+    delims: list[str] = []
+    at_stmt_start = True
+    saw_unknown = False
+
+    for m in _RE_SWITCH_TOK.finditer(masked):
+        tok = m.group(0)
+        if tok in ("(", "["):
+            delims.append(tok)
             at_stmt_start = False
-            i += 1
+            saw_unknown = False
+        elif tok == "{":
+            delims.append("{")
+            at_stmt_start = True
+            saw_unknown = False
+        elif tok == "}":
+            if delims and delims[-1] == "{":
+                delims.pop()
+            at_stmt_start = True
+            saw_unknown = False
+        elif tok == ")":
+            if delims and delims[-1] == "(":
+                delims.pop()
+            at_stmt_start = False
+            saw_unknown = False
+        elif tok == "]":
+            if delims and delims[-1] == "[":
+                delims.pop()
+            at_stmt_start = False
+            saw_unknown = False
+        elif tok == "\n":
+            at_stmt_start = True
+        elif tok == ";":
+            at_stmt_start = True
+            saw_unknown = False
+        elif at_stmt_start and (not delims or delims[-1] == "{"):
+            if tok == "@unknown":
+                saw_unknown = True
+            elif _RE_DEFAULT_TOK.fullmatch(tok):
+                if saw_unknown:
+                    saw_unknown = False
+                else:
+                    ln = _line_of(masked, m.start())
+                    if not _is_waived(line_comments, ln, "switch_default"):
+                        detail = raw_lines[ln - 1].strip() if 0 < ln <= len(raw_lines) else tok
+                        hits.append(Violation("switch_default", rel_path, ln, detail))
+                at_stmt_start = False
+            else:
+                at_stmt_start = False
+                saw_unknown = False
+        else:
+            at_stmt_start = False
+            saw_unknown = False
     return hits
 
 
-def _find_bool_soup(masked_lines: list[str], raw_lines: list[str], rel_path: str) -> list[Violation]:
+def _is_computed_accessor_following(masked: str, offset: int) -> bool:
+    """Return True if the next non-whitespace token after `offset` is `{` without `didSet`/`willSet`."""
+    n = len(masked)
+    i = offset
+    while i < n and masked[i].isspace():
+        i += 1
+    if i >= n or masked[i] != "{":
+        return False
+    j = i + 1
+    while j < n and masked[j].isspace():
+        j += 1
+    return _RE_OBSERVER.match(masked[j:]) is None
+
+
+def _find_bool_soup(
+    masked: str, line_comments: dict[int, list[str]], rel_path: str
+) -> list[Violation]:
     hits: list[Violation] = []
+    # Stack items: (kind, name, decl_line, body_brace_depth, stored_bool_names)
     type_stack: list[tuple[str, str, int, int, list[str]]] = []
     pending_type: tuple[str, str, int] | None = None
     brace_depth = paren_depth = bracket_depth = 0
+    pos = 0
+    n = len(masked)
 
-    for idx, line in enumerate(masked_lines, 1):
-        stripped = line.strip()
-        if type_stack and type_stack[-1][3] == brace_depth and paren_depth == 0 and bracket_depth == 0:
-            if not _RE_STATIC_DECL.search(stripped):
-                m_prop = _RE_STORED_BOOL.match(stripped)
-                if m_prop:
-                    prop_name, open_brace, after_brace = m_prop.group(1), m_prop.group(2), m_prop.group(3)
-                    is_stored = True
-                    if open_brace:
-                        body_head = (after_brace or "").strip()
-                        if not body_head:
-                            for peek in range(idx, min(len(masked_lines), idx + 3)):
-                                nb = masked_lines[peek].strip()
-                                if nb:
-                                    body_head = nb
-                                    break
-                        if not _RE_OBSERVER.match(body_head) and not _RE_OBSERVER.search(after_brace or ""):
-                            is_stored = False
-                    if is_stored:
-                        type_stack[-1][4].append(prop_name)
-
-        if paren_depth == 0 and bracket_depth == 0:
-            m_type = _RE_TYPE_DECL.search(line)
-            if m_type:
-                before = line[: m_type.start()].strip()
-                after = line[m_type.end() :].lstrip()
-                kind, name = m_type.group(1), m_type.group(2)
-                if not (kind == "class" and re.match(r"(?:func|var|let|subscript)\b", after)):
-                    if _RE_TYPE_PREFIX.match(before) and not (";" in line and "{" not in line):
-                        pending_type = (kind, name, idx)
-
-        for ch in line:
+    def handle_segment(seg_start: int, seg_end: int) -> None:
+        nonlocal pending_type, paren_depth, bracket_depth
+        seg = masked[seg_start:seg_end]
+        stripped = seg.strip()
+        if stripped:
+            if type_stack and type_stack[-1][3] == brace_depth and paren_depth == 0 and bracket_depth == 0:
+                if not _RE_STATIC_DECL.search(stripped):
+                    m_prop = _RE_STORED_BOOL.match(stripped)
+                    if m_prop:
+                        # A property with `=` is always stored (even `= { ... }()`).
+                        # Without `=`, a following `{` without `didSet`/`willSet` marks a computed property.
+                        if "=" in stripped or not _is_computed_accessor_following(masked, seg_end):
+                            type_stack[-1][4].append(m_prop.group(1))
+            if paren_depth == 0 and bracket_depth == 0:
+                m_type = _RE_TYPE_DECL.search(seg)
+                if m_type:
+                    before = seg[: m_type.start()].strip()
+                    after = seg[m_type.end() :].lstrip()
+                    kind, name = m_type.group(1), m_type.group(2)
+                    if not (kind == "class" and re.match(r"(?:func|var|let|subscript)\b", after)):
+                        if _RE_TYPE_PREFIX.match(before):
+                            pending_type = (kind, name, _line_of(masked, seg_start + m_type.start()))
+        for ch in seg:
             if ch == "(":
                 paren_depth += 1
             elif ch == ")":
@@ -311,32 +351,40 @@ def _find_bool_soup(masked_lines: list[str], raw_lines: list[str], rel_path: str
                 bracket_depth += 1
             elif ch == "]":
                 bracket_depth = max(0, bracket_depth - 1)
-            elif ch == "{":
-                brace_depth += 1
-                if pending_type is not None:
-                    kind, name, decl_line = pending_type
-                    type_stack.append((kind, name, decl_line, brace_depth, []))
-                    pending_type = None
-            elif ch == "}":
-                if type_stack and type_stack[-1][3] == brace_depth:
-                    kind, name, decl_line, _, props = type_stack.pop()
-                    if len(props) > MAX_STORED_BOOLS and not _is_waived(raw_lines, decl_line, "bool_soup"):
-                        detail = f"{kind} {name} has {len(props)} stored Bool properties: {', '.join(props)}"
-                        hits.append(Violation("bool_soup", rel_path, decl_line, detail))
-                brace_depth = max(0, brace_depth - 1)
+
+    while pos <= n:
+        m = _RE_BOOL_SEG.search(masked, pos)
+        if not m:
+            handle_segment(pos, n)
+            break
+        delim_pos = m.start()
+        delim = m.group(1)
+        handle_segment(pos, delim_pos)
+        if delim == "{":
+            brace_depth += 1
+            if pending_type is not None:
+                kind, name, decl_line = pending_type
+                type_stack.append((kind, name, decl_line, brace_depth, []))
+                pending_type = None
+        elif delim == "}":
+            if type_stack and type_stack[-1][3] == brace_depth:
+                kind, name, decl_line, _, props = type_stack.pop()
+                if len(props) > MAX_STORED_BOOLS and not _is_waived(line_comments, decl_line, "bool_soup"):
+                    detail = f"{kind} {name} has {len(props)} stored Bool properties: {', '.join(props)}"
+                    hits.append(Violation("bool_soup", rel_path, decl_line, detail))
+            brace_depth = max(0, brace_depth - 1)
+        pos = delim_pos + 1
 
     return hits
 
 
 def scan_source(rel_path: str, raw: str) -> list[Violation]:
     raw_lines = raw.splitlines()
+    masked, line_comments = lex_swift(raw)
     hits: list[Violation] = []
 
-    if len(raw_lines) > MAX_FILE_LINES and not _is_waived(raw_lines, 1, "oversized_file"):
+    if len(raw_lines) > MAX_FILE_LINES and not _is_waived(line_comments, 1, "oversized_file"):
         hits.append(Violation("oversized_file", rel_path, len(raw_lines), f"{len(raw_lines)} lines (limit {MAX_FILE_LINES})"))
-
-    masked = mask_swift(raw)
-    masked_lines = masked.splitlines()
 
     for rule, pattern in (
         ("empty_catch", _RE_EMPTY_CATCH),
@@ -346,13 +394,13 @@ def scan_source(rel_path: str, raw: str) -> list[Violation]:
     ):
         for m in pattern.finditer(masked):
             ln = _line_of(masked, m.start())
-            if _is_waived(raw_lines, ln, rule):
+            if _is_waived(line_comments, ln, rule):
                 continue
             detail = " ".join(raw_lines[ln - 1].split()) if 0 < ln <= len(raw_lines) else m.group(0)
             hits.append(Violation(rule, rel_path, ln, detail))
 
-    hits.extend(_find_switch_defaults(masked_lines, raw_lines, rel_path))
-    hits.extend(_find_bool_soup(masked_lines, raw_lines, rel_path))
+    hits.extend(_find_switch_defaults(masked, raw_lines, line_comments, rel_path))
+    hits.extend(_find_bool_soup(masked, line_comments, rel_path))
     return hits
 
 
@@ -367,7 +415,7 @@ def scan_directory(root: str) -> list[Violation]:
     violations: list[Violation] = []
     for top in SCAN_ROOTS:
         base_top = os.path.join(root, top)
-        if not os.path.isdir(base_top):
+        if os.path.islink(base_top) or not os.path.isdir(base_top):
             continue
         for base, dirs, files in os.walk(base_top):
             dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not d.endswith("Tests"))
@@ -579,6 +627,19 @@ class _SelfTests(unittest.TestCase):
         '''
         self.assertEqual(self._counts(code)["force_op"], 2)
 
+    def test_raw_string_escapes_single_and_multiline(self) -> None:
+        code = '''
+        let s1 = #"escaped \\#"# try!"#
+        let s2 = #"escaped backslash \\#\\"#; let real1 = try! f()
+        let s3 = #"""
+        inside \\#""" try! as!
+        """#
+        let real2 = x as! Int
+        let s4 = ##"wrong hash \\#" ok \\##"## as! still literal"##
+        let real3 = try! g()
+        '''
+        self.assertEqual(self._counts(code)["force_op"], 3)
+
     def test_string_interpolation_and_extended_regex_balance(self) -> None:
         code = '''
         func render(_ target: String, _ words: String) -> String {
@@ -593,30 +654,37 @@ class _SelfTests(unittest.TestCase):
         self.assertEqual(masked.count("{"), masked.count("}"))
         self.assertEqual(self._counts(code)["empty_catch"], 1)
 
-    def test_optional_bool(self) -> None:
+    def test_optional_bool_all_type_positions(self) -> None:
         code = '''
         struct S {
             var enabled: Bool?
             var normal: Bool = false
             // var commented: Bool?
             let s = "x: Bool?"
-            func f(flag: Bool?) -> Bool { return flag ?? false }
+            let t: (Bool?) = nil
+            let pair: (Int, Bool?) = (1, nil)
+            let arr: [Bool?] = []
+            let gen: Result<Bool?, Error> = .success(nil)
+            func f(flag: Bool?) -> Bool? { return flag }
         }
         '''
-        self.assertEqual(self._counts(code)["optional_bool"], 2)
+        self.assertEqual(self._counts(code)["optional_bool"], 7)
 
-    def test_any_bag_and_waiver(self) -> None:
+    def test_any_bag_and_waiver_must_be_lexed_comment(self) -> None:
         code = '''
         func f(_ a: [String: Any], _ b: Any, _ c: AnyObject, _ d: any Hashable) {}
         func g(_ ok: [String: Any]) {} // simplicity:allow any_bag — ObjC FFI boundary
         // simplicity:allow any_bag — Codable legacy payload
         let h: [String: Any] = [:]
         func badWaiver(_ z: [String: Any]) {} // simplicity:allow any_bag
+        let fake = "// simplicity:allow force_op — not a real comment"
+        let leaked = try! f()
         '''
         c = self._counts(code)
         self.assertEqual(c["any_bag"], 3)  # a, b, z
+        self.assertEqual(c["force_op"], 1)  # leaked must NOT be waived by string literal
 
-    def test_switch_default_vs_unknown_and_arg_label(self) -> None:
+    def test_switch_default_closures_multiline_unknown_and_arg_label(self) -> None:
         code = '''
         func f(_ e: E, _ x: Int) {
             switch e {
@@ -627,11 +695,27 @@ class _SelfTests(unittest.TestCase):
             case .a: break
             @unknown default: break
             }
+            switch e {
+            case .a: break
+            @unknown
+            default: break
+            }
+            foo(handler: {
+                switch x {
+                case 1: break
+                default: break
+                }
+            })
+            foo(default: 1, handler: {
+                bar(default: 2)
+            })
             call(
                 default: 42
             )
             // default:
             let s = "default: foo"
+            defaults.set(true, forKey: "k")
+            defaultBrowserRequestCount += 1
             switch x {
             case 1: break
             default:
@@ -639,22 +723,27 @@ class _SelfTests(unittest.TestCase):
             }
         }
         '''
-        self.assertEqual(self._counts(code)["switch_default"], 2)
+        self.assertEqual(self._counts(code)["switch_default"], 3)
 
-    def test_bool_soup(self) -> None:
+    def test_bool_soup_newlines_and_semicolons(self) -> None:
         code = '''
-        struct Fine {
+        struct ComputedNextLine {
             var a = false
             var b: Bool = true
             var c: Bool
-            var computed: Bool { return a }
+            var computed: Bool
+            {
+                return a
+            }
             static let k = true
         }
+        struct SingleLine { var a = true; var b = true; var c = true; var d = true }
         struct Soup {
             var a = false
             @Published var b: Bool = true
             private(set) var c = false
-            var d: Bool {
+            var d: Bool
+            {
                 didSet { print(d) }
             }
             func helper() {
@@ -663,6 +752,12 @@ class _SelfTests(unittest.TestCase):
                 let local3 = true
                 let local4 = true
             }
+        }
+        struct WithClosureInit {
+            var a = false
+            var b = false
+            var c = false
+            var d: Bool = { true }()
         }
         // simplicity:allow bool_soup — legacy wire flags pending enum migration
         struct Waived {
@@ -673,8 +768,8 @@ class _SelfTests(unittest.TestCase):
         }
         '''
         hits = [v for v in self._rules(code) if v.rule == "bool_soup"]
-        self.assertEqual(len(hits), 1)
-        self.assertIn("Soup", hits[0].detail)
+        names = [h.detail.split()[1] for h in hits]
+        self.assertEqual(names, ["SingleLine", "Soup", "WithClosureInit"])
 
     def test_oversized_file(self) -> None:
         small = "\n".join("let x = 1" for _ in range(800)) + "\n"
