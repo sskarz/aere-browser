@@ -622,8 +622,12 @@ extension MediaE2ETests {
                 wv.pageZoom = zoom
                 let zoomedFrame = await self.nextFrame(in: wv)
                 XCTAssertTrue(zoomedFrame, "zoom \(zoom): page rendered a frame")
-                let armBefore = try await self.evaluateJavaScript("window.__fx.armGeneration", in: wv) as? Int ?? -1
-                XCTAssertGreaterThanOrEqual(armBefore, 1, "zoom \(zoom): watcher was initially armed")
+                guard let armBefore = try await self.evaluateJavaScript("window.__fx.armGeneration", in: wv) as? Int,
+                      armBefore >= 1 else {
+                    XCTFail("zoom \(zoom): watcher was not initially armed")
+                    browser.closeTab(id: tab.id)
+                    return
+                }
                 _ = try await self.evaluateJavaScript("window.__fx.arm()", in: wv)
                 let armed = await self.waitUntilAsync(timeout: 5) {
                     let state = (try? await self.evaluateJavaScript(
@@ -631,7 +635,11 @@ extension MediaE2ETests {
                     guard let state, state.count == 2 else { return false }
                     return state[0].intValue == 1 && state[1].intValue > armBefore
                 }
-                XCTAssertTrue(armed, "zoom \(zoom): watcher re-armed after counter reset")
+                guard armed else {
+                    XCTFail("zoom \(zoom): watcher re-armed after counter reset timed out")
+                    browser.closeTab(id: tab.id)
+                    return
+                }
                 let paneSize = wv.frame.size
                 browser.selectTab(id: other.id)
                 let up = await self.qaWaitPresented(auto)
