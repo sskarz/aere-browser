@@ -143,10 +143,7 @@ extension AgentPaneE2ETests {
         XCTAssertFalse(artifactCards(coordinator).contains { $0.state == .refused }, "a refusal is the thread's own")
 
         let status = await projectCall(mcp, "update_status", ["text": "Comparing prices"])
-        XCTAssertFalse(status.isError, status.text)
-        XCTAssertEqual(ProjectThreadsModel.statusText(thread.projectKey), "Comparing prices")
-        let soon = await projectCall(mcp, "update_status", ["text": "Again"])
-        XCTAssertTrue(soon.text.hasPrefix("Kept the last status; try again in"), soon.text)
+        XCTAssertTrue(status.isError, status.text)
         _ = window
     }
 }

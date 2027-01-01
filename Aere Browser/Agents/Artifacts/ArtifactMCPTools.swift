@@ -8,7 +8,6 @@
 //  - `create_artifact`, `update_artifact`, `edit_artifact`, `list_artifacts`, `read_artifact`: every chat. In a project
 //    any agent of that project may change any of its artifacts (each version records who made it); a chat outside
 //    projects sees and changes only its own.
-//  - `update_status`: threads only (the one line under the thread in the threads panel).
 //
 //  No agent can delete an artifact: only the person can. Text returned from an artifact is fenced as untrusted (agents
 //  wrote it, often from web pages). Rules (owner): Aere provides only UI, skill and MCP; nothing here changes how a
@@ -22,7 +21,6 @@ import os
 @MainActor
 enum ArtifactMCPTools {
     static let artifactTools = ["create_artifact", "update_artifact", "edit_artifact", "list_artifacts", "read_artifact"]
-    static let statusTool = "update_status"
 
     /// Posted when a tool saved an artifact (object: the chat; userInfo: "artifact" UUID, "version" Int, "isUpdate" Bool,
     /// "note" String, "open" Bool, "began" Date: when the call came). The pane shows the card; the coordinator chat gets the thread's.
@@ -33,9 +31,8 @@ enum ArtifactMCPTools {
     static let making = Notification.Name("AereArtifactMaking")
 
     static func names(for id: AgentSessionID?) -> [String] {
-        guard let id, let chat = ProjectSpaces.chat(withSession: id) else { return [] }
-        let isThread = chat.projectSpaceID != nil && !chat.isCoordinator
-        return artifactTools + (isThread ? [statusTool] : [])
+        guard let id, ProjectSpaces.chat(withSession: id) != nil else { return [] }
+        return artifactTools
     }
 
     static func definitions(for id: AgentSessionID?) -> [[String: Any]] {
@@ -46,11 +43,11 @@ enum ArtifactMCPTools {
         return names(for: id).map { definition($0, includeSpecOverride: includeOverride) }
     }
 
-    static func handles(_ name: String) -> Bool { artifactTools.contains(name) || name == statusTool }
+    static func handles(_ name: String) -> Bool { artifactTools.contains(name) }
 
     // MARK: Definitions
 
-    /// Every Aere chat's agent carries these six, so they stay small (`ArtifactToolsUnitTests` holds the total): only what
+    /// Every Aere chat's agent carries these five, so they stay small (`ArtifactToolsUnitTests` holds the total): only what
     /// a correct call needs. Longer guidance is in the aere-artifacts skill; limits come back as the refusal's sentence.
     static func definition(_ name: String) -> [String: Any] {
         definition(name, includeSpecOverride: false)
@@ -125,12 +122,9 @@ enum ArtifactMCPTools {
                 "picture": ["type": "boolean"],
               ] as [String: Any],
               "required": ["artifact"]], true)
-        default:  // update_status
-            ("Set the one line the person sees under your thread: what you're doing or waiting on. Update it when your focus "
-                + "changes, not every step.",
-             ["type": "object",
-              "properties": ["text": ["type": "string", "maxLength": ArtifactLimits.statusCharacters]] as [String: Any],
-              "required": ["text"]], false)
+        default:
+            assertionFailure("Unknown artifact tool \(name)")
+            return ("", ["type": "object", "properties": [:] as [String: Any]], true)
         }
         return ["name": name, "description": description, "inputSchema": input,
                 "annotations": ["readOnlyHint": readOnly, "destructiveHint": false, "openWorldHint": false]]
@@ -143,7 +137,7 @@ enum ArtifactMCPTools {
             return error("Artifact tools are only for Aere's own agent chats.")
         }
         guard names(for: id).contains(name) else {
-            return error(name == statusTool ? "update_status is only for a project's threads." : "Unknown tool \(name).")
+            return error("Unknown tool \(name).")
         }
         guard var maker = maker(of: chat) else { return error("Aere couldn't tell which profile this chat belongs to.") }
         if maker.projectID == nil { maker.earlierChats = await EarlierChats.keys(before: chat.projectKey) }
@@ -152,14 +146,14 @@ enum ArtifactMCPTools {
 
     /// Runs a tool the chat has (`call` checked).
     static func run(_ name: String, for chat: AgentPaneChat, maker: ArtifactMaker, arguments: [String: Any]) async -> [String: Any] {
-        if name != statusTool { await AereArtifacts.waitUntilLoaded() }
+        await AereArtifacts.waitUntilLoaded()
         switch name {
         case "create_artifact": return await create(chat, maker, arguments)
         case "update_artifact": return await update(chat, maker, arguments)
         case "edit_artifact": return await edit(chat, maker, arguments)
         case "list_artifacts": return list(maker, arguments)
         case "read_artifact": return await read(maker, arguments)
-        default: return setStatus(chat, arguments)
+        default: return error("Unknown tool \(name).")
         }
     }
 
@@ -878,16 +872,6 @@ enum ArtifactMCPTools {
     /// Console errors the person's viewer saw, per artifact (filled by the viewer; read_artifact passes them on).
     static var pageErrors: [UUID: [String]] = [:]
 
-    private static func setStatus(_ chat: AgentPaneChat, _ arguments: [String: Any]) -> [String: Any] {
-        let line = AgentAttentionCaption.singleLine(arguments["text"] as? String ?? "", limit: ArtifactLimits.statusCharacters)
-        guard !line.isEmpty else { return error("update_status needs text.") }
-        guard !ProjectMCPTools.hidesText(line) else { return error("The status has characters that don't show. Write it in plain text.") }
-        switch ThreadStatusLines.set(line, for: chat.projectKey) {
-        case .wait(let seconds): return text("Kept the last status; try again in \(seconds) s.")
-        case .ok: return text("Status set. The person sees it under your thread in the threads panel.")
-        }
-    }
-
     // MARK: Results
 
     private static func announce(_ chat: AgentPaneChat, _ artifact: AereArtifact, version: Int, isUpdate: Bool, note: String, open: Bool, began: Date = Date()) {
@@ -911,29 +895,4 @@ enum ArtifactMCPTools {
         NotificationCenter.default.post(name: refused, object: chat, userInfo: ["tool": tool, "title": title, "text": why])
         return self.error(why)
     }
-}
-
-/// (Agent experience) The one line a thread set with `update_status`, by the thread's `projectKey`: the threads panel's
-/// first status-line choice. At most one every 10 s per thread. Not a report; not shown in the coordinator chat.
-@MainActor
-enum ThreadStatusLines {
-    static let minimumGap: TimeInterval = 10
-    private(set) static var lines: [UUID: (text: String, at: Date)] = [:]
-
-    enum Outcome: Equatable { case ok, wait(Int) }
-
-    static func text(for key: UUID) -> String? { lines[key]?.text }
-
-    static func set(_ text: String, for key: UUID, now: Date = Date()) -> Outcome {
-        if let last = lines[key], now.timeIntervalSince(last.at) < minimumGap {
-            return .wait(max(1, Int((minimumGap - now.timeIntervalSince(last.at)).rounded(.up))))
-        }
-        lines[key] = (text, now)
-        ProjectSpaces.changed()
-        return .ok
-    }
-
-    static func forget(_ key: UUID) { lines[key] = nil }
-
-    static func resetForTests() { lines = [:] }
 }

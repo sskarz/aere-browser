@@ -72,7 +72,7 @@ extension AgentPaneUnitTests {
             XCTAssertEqual(ProjectThreadsModel.pullRequests(in: [text]), referencePullRequests([text]), "PRs of \(text.prefix(40))")
             let first = text.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
             let plain = ProjectThreadsModel.plainText(first).trimmingCharacters(in: .whitespaces)
-            XCTAssertEqual(ProjectThreadsModel.statusLine(question: nil, status: nil, report: nil, activity: nil, lastMessage: text,
+            XCTAssertEqual(ProjectThreadsModel.statusLine(question: nil, report: nil, activity: nil, lastMessage: text,
                                                           fallback: nil),
                            plain.isEmpty ? "Starting…" : plain, "status line of \(text.prefix(40))")
         }
@@ -83,7 +83,7 @@ extension AgentPaneUnitTests {
         for _ in 0..<30 {
             rounds.append(perfMs {
                 for text in texts {
-                    _ = ProjectThreadsModel.statusLine(question: nil, status: nil, report: nil, activity: nil, lastMessage: text,
+                    _ = ProjectThreadsModel.statusLine(question: nil, report: nil, activity: nil, lastMessage: text,
                                                        fallback: nil)
                     _ = ProjectThreadsModel.pullRequests(in: [text])
                 }

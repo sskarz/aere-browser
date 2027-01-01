@@ -55,7 +55,6 @@ nonisolated enum ArtifactLimits {
     static let readCharacters = 60_000
     static let imageSide: CGFloat = 2_048
     static let maxEdits = 50
-    static let statusCharacters = 100
 }
 
 /// Purely factual save-time diagnostics computed statically (<5 ms, no WebKit).

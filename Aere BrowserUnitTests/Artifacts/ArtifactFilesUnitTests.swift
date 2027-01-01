@@ -241,25 +241,15 @@ final class ArtifactFilesUnitTests: AereUnitTestCase {
         XCTAssertEqual(stripped(plain), plain, "an ordinary drawing is left alone")
     }
 
-    func testStatusLinesAreRateLimited() {
-        ThreadStatusLines.resetForTests()
-        let key = UUID()
-        let now = Date()
-        XCTAssertEqual(ThreadStatusLines.set("Running tests", for: key, now: now), .ok)
-        XCTAssertEqual(ThreadStatusLines.set("Again", for: key, now: now.addingTimeInterval(3)), .wait(7))
-        XCTAssertEqual(ThreadStatusLines.text(for: key), "Running tests")
-        XCTAssertEqual(ThreadStatusLines.set("Waiting on review", for: key, now: now.addingTimeInterval(11)), .ok)
-        XCTAssertEqual(ThreadStatusLines.text(for: key), "Waiting on review")
-        ThreadStatusLines.resetForTests()
-    }
-
     func testSkillTextSaysWhatTheToolsDo() {
         XCTAssertTrue(ArtifactSkill.text.hasPrefix("---\nname: aere-artifacts\n"))
         XCTAssertEqual(ArtifactSkill.file.relativeFolder(for: .claude), ".claude/skills/aere-artifacts")
         XCTAssertEqual(ArtifactSkill.file.relativeFolder(for: .opencode), ".config/opencode/skills/aere-artifacts")
-        for tool in ["create_artifact", "update_artifact", "edit_artifact", "list_artifacts", "read_artifact", "update_status"] {
+        for tool in ["create_artifact", "update_artifact", "edit_artifact", "list_artifacts", "read_artifact"] {
             XCTAssertTrue(ArtifactSkill.text.contains(tool), tool)
         }
+        XCTAssertFalse(ArtifactSkill.text.contains("update_status"))
+        XCTAssertFalse(ArtifactMCPTools.handles("update_status"))
     }
 
     func testTextSlicePaginatesAndClampsBounds() {

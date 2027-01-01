@@ -142,15 +142,14 @@ extension AgentPaneUnitTests {
     }
 
     func testTheStatusLineFallsBackInOrder() {
-        func line(question: String? = nil, status: String? = nil, report: String? = nil, activity: String? = nil,
+        func line(question: String? = nil, report: String? = nil, activity: String? = nil,
                   last: String? = nil, fallback: String? = nil) -> String {
-            ProjectThreadsModel.statusLine(question: question, status: status, report: report, activity: activity, lastMessage: last,
+            ProjectThreadsModel.statusLine(question: question, report: report, activity: activity, lastMessage: last,
                                            fallback: fallback)
         }
-        XCTAssertEqual(line(question: "Run `ls` in the project", status: "Drafting"), "Needs you · Run `ls` in the project",
+        XCTAssertEqual(line(question: "Run `ls` in the project", report: "Report sent"), "Needs you · Run `ls` in the project",
                        "a question wins, said once")
         XCTAssertEqual(line(question: "Needs you · Run ls"), "Needs you · Run ls")
-        XCTAssertEqual(line(status: "Drafting the FAQ", report: "Report sent"), "Drafting the FAQ", "update_status (PR C) first")
         XCTAssertEqual(line(report: "Performance 92\nand more", activity: "Running npm test"), "Performance 92", "then the report's first line")
         XCTAssertEqual(line(activity: "Running npm test", last: "Done"), "Running npm test", "then what it runs")
         XCTAssertEqual(line(last: "\n  All done here.  \nMore"), "All done here.", "then its last message's first line")

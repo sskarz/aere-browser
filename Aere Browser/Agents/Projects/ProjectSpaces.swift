@@ -59,8 +59,6 @@ enum ProjectSpaces {
                 OtherMacsSkill.file.migrateInstalled()
             }
         }
-        // (Agent experience PR C) What a thread said with update_status is its status line.
-        ProjectThreadsModel.statusText = { ThreadStatusLines.text(for: $0) }
         observers.append(NotificationCenter.default.addObserver(forName: AgentRunSlots.didChangeNotification, object: nil,
                                                                 queue: .main) { _ in
             MainActor.assumeIsolated { changed() }

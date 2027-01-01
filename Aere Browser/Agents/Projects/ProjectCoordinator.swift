@@ -325,7 +325,6 @@ enum ProjectChatStore {
 
     static func remove(_ key: UUID) {
         records[key] = nil
-        ThreadStatusLines.forget(key)
         let file = folder.appendingPathComponent("\(key.uuidString).json")
         queue.async { try? FileManager.default.removeItem(at: file) }
     }
@@ -565,7 +564,7 @@ enum ProjectCoordinator {
     static let safeProjectTools: Set<String> = [
         "list_threads", "read_thread", "read_reports",
         "start_thread", "message_thread", "propose_threads", "resolve_thread",
-        "ask_coordinator", "report", "update_status", "ask_person",
+        "ask_coordinator", "report", "ask_person",
         "create_artifact", "update_artifact", "edit_artifact", "read_artifact", "list_artifacts",
         EarlierChatTool.name,
     ]
@@ -1183,7 +1182,6 @@ enum ProjectCoordinator {
         record.waitingForms = nil
         record.waitingOrder = nil
         ProjectChatStore.save(record)
-        ThreadStatusLines.forget(chat.projectKey)  // a finished thread isn't still "running the tests"
         ProjectSpaces.changed()
     }
 
@@ -1212,7 +1210,6 @@ enum ProjectCoordinator {
         record.waitingOrder = nil
         record.settledPulls = Array(Set((record.settledPulls ?? []) + pulls)).sorted()
         ProjectChatStore.save(record)
-        ThreadStatusLines.forget(key)
         ProjectSpaces.changed()
     }
 

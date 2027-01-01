@@ -57,6 +57,7 @@ nonisolated enum AgentSkillVersions {
             "92216c79d6f2ee8b8f23782ce74feb3f94c66d95166af799d93781a3a2e76c54",  // PR 534: notify_person, list_threads(models: true)
             "2b2e688fa548dfbc892a47b04ef1c7667215735c49a948032f066c999a7f55d8",  // PR 534 + restored thread-safety wording
             "b4f0344e90a073235ee02acb0ff0046d87211b8dd698ec135e5ba609764fa329",  // PR 552: stuck-loop and flood fuse
+            "1fbd1a10c8a7c2817a20a643122eefd333b1a59a4b9c32472a0449e51214d1d9",  // Remove update_status thread tool
         ],
         "aere-artifacts": [
             "2019799b6f84f69cdc51ccd4f207dcf46ad62050b971b97dbf12bf44bdb8146e",
@@ -67,6 +68,7 @@ nonisolated enum AgentSkillVersions {
             "49740c0f1bd8f91b0ebf0018cd1dc5da39ce840692652512e9e625d866b30f52",  // The same, without how much of a file comes at once
             "8d160f456f647bf496ce976f4f7af3183863290785b3c7f73bdda2c62e94a6cb",  // PR 527: unified interactive canvas, design.json page tabs
             "7bb524b6929a9e76e886b24679a059ddd1e7a47cbb33e4350fabe57b83fe789f",  // PR 549: based_on layering, offset/limit paging, diagnostics
+            "c633fae50615f90eda6a502660a2fa2f053a95c3cda495fb3c8503b0945afe29",  // Remove update_status thread tool
         ],
         "aere-artifacts/designs.md": [
             "367ed9dd0365515467dca2a64f1766b689eee74f200f1df3f7cfc416ddd7b5cf",

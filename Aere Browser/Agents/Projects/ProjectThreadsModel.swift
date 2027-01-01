@@ -7,10 +7,9 @@
 //  Working, Idle, Resolved), the time of its last change, its status line, and the chips under it (PR numbers and the branch found in
 //  its reports and messages).
 //
-//  The status line is the first of these that exists: the thread's latest `update_status` text (PR C fills
-//  `ProjectThreadsModel.statusText`), its latest report, its current activity while working ("Running npm test"), the
-//  first line of its last message, "Starting…". A thread that needs the person shows the question instead
-//  ("Needs you · Run `ls` in the project").
+//  The status line is the first of these that exists: its latest report, its current activity while working
+//  ("Running npm test"), the first line of its last message, "Starting…". A thread that needs the person shows the
+//  question instead ("Needs you · Run `ls` in the project").
 //
 //  Search: every word of the query must appear (case- and accent-insensitive) in the thread's title or id, its status
 //  line and latest report, its first task, its agent's name, or a PR number / branch in its reports. The index is one
@@ -178,11 +177,8 @@ struct ProjectThreadsModel: Equatable {
 
     // MARK: Status lines
 
-    /// (PR C) The thread's latest `update_status` text, by its projectKey. Nil until that tool exists.
-    static var statusText: (UUID) -> String? = { _ in nil }
-
     /// The status line of a thread from its parts (the first that exists; see the file's header).
-    nonisolated static func statusLine(question: String?, status: String?, report: String?, activity: String?,
+    nonisolated static func statusLine(question: String?, report: String?, activity: String?,
                                        lastMessage: String?, fallback: String?) -> String {
         func clean(_ text: String?, plain: Bool = true) -> String? {
             guard let text else { return nil }
@@ -192,7 +188,7 @@ struct ProjectThreadsModel: Equatable {
             return line.isEmpty ? nil : line
         }
         if let question = clean(question, plain: false) { return question.hasPrefix("Needs you") ? question : "Needs you · " + question }
-        return clean(status) ?? clean(report) ?? clean(activity) ?? clean(lastMessage) ?? clean(fallback) ?? "Starting…"
+        return clean(report) ?? clean(activity) ?? clean(lastMessage) ?? clean(fallback) ?? "Starting…"
     }
 
     /// (Play-test) One line of an agent's Markdown as plain words: "Created [README.md](file:///…)" reads "Created
@@ -364,7 +360,7 @@ struct ProjectThreadsModel: Equatable {
             // (Review) A stopped thread's line is its own ("The agent stopped (exit 3)."), not a question. (Play-test) Always: under Needs
             // you, its last report ("Done: …") said nothing of why it's there.
             var line = status.kind == .failed ? status.line
-                : statusLine(question: status.kind == .needsYou ? status.line : nil, status: statusText(chat.projectKey),
+                : statusLine(question: status.kind == .needsYou ? status.line : nil,
                              report: own.last, activity: currentActivity(of: chat), lastMessage: last, fallback: fallback)
             if group == .resolved { line = resolvedLine(resolvedRecord?.resolvedNote) }
             // (2026-12-18, thread safety) Its copy holds work nobody committed.
@@ -393,7 +389,7 @@ struct ProjectThreadsModel: Equatable {
             let own = reportsOf(record.key)
             let lastMessage = record.entries.last { $0.type == "agent" && !$0.text.isEmpty }?.text
             var line = record.resolved ? resolvedLine(record.resolvedNote)
-                : statusLine(question: nil, status: statusText(record.key), report: own.last, activity: nil,
+                : statusLine(question: nil, report: own.last, activity: nil,
                              lastMessage: lastMessage, fallback: "Asleep · a message wakes it")
             if ProjectThreadSafety.heldWork(of: record.key) != nil {
                 line = record.resolved ? line + " · " + ProjectThreadSafety.keptLine : ProjectThreadSafety.uncommittedLine + " · " + line

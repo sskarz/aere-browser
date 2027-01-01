@@ -5299,6 +5299,8 @@ enum AgentPaneFeature {
         AereSettings.shared.defaults.removeObject(forKey: AgentPaneController.placementKey)
         // (Project Spaces, step 1)
         AgentPaneChat.restAfter = 600
+        AgentPaneChat.threadRestAfter = 45
+        AgentPaneChat.projectThreadsProvider = { ProjectSpaces.activeThreads(in: $0) }
         AgentPaneController.maxAwake = 8
         AgentPaneController.testFolderPanelResult = nil
         AgentPaneController.testCopyAnswer = nil

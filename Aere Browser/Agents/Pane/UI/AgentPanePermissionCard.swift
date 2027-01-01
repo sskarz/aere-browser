@@ -767,7 +767,7 @@ enum AgentPanePermissionText {
             all[name] = keys(ProjectMCPTools.definition(name, forCoordinator: true))
         }
         // (PR 554) Include opt-in `skip_spec_reason` so permission recognition accepts override calls.
-        for name in ArtifactMCPTools.artifactTools + [ArtifactMCPTools.statusTool] {
+        for name in ArtifactMCPTools.artifactTools {
             all[name] = keys(ArtifactMCPTools.definition(name, includeSpecOverride: true))
         }
         all[EarlierChatTool.name] = keys(EarlierChatTool.definition())
@@ -1115,7 +1115,6 @@ enum AgentPanePermissionText {
         case "list_artifacts": return "wants to see the artifacts"
         case "read_artifact":
             return "wants to read " + ((arguments["artifact"] as? String).map { AgentAttentionCaption.singleLine($0, limit: 12) } ?? "an artifact")
-        case ArtifactMCPTools.statusTool: return "wants to set its status line"
         case EarlierChatTool.name: return "wants to look up the earlier chat"
         case ProjectMemoryTool.name:
             // (Project memory) Which note, in words. A call doesn't say whose memory: a project's, or that of chats outside projects.
@@ -1163,7 +1162,7 @@ enum AgentPanePermissionText {
             return [string("title").map { "“\($0)”" }, string("kind"), string("path").map { "from \($0)" }].compactMap { $0 }.joined(separator: " · ")
         case "update_artifact", "edit_artifact":
             return [string("note"), string("path").map { "from \($0)" }].compactMap { $0 }.joined(separator: " · ")
-        case "message_thread", "report", ArtifactMCPTools.statusTool:
+        case "message_thread", "report":
             return string("text") ?? ""
         case "ask_coordinator":
             return string("question") ?? ""

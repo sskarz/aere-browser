@@ -212,8 +212,9 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(threadInstructions.hasPrefix(ProjectMCPTools.threadRole), threadInstructions)
         XCTAssertFalse(threadInstructions.contains("start_thread"), "a thread isn't told to start threads")
         let threadNames = await projectToolNames(threadMCP)
-        let threadsOwn = ProjectMCPTools.threadTools + [ProjectMemoryTool.name] + ArtifactMCPTools.artifactTools + [ArtifactMCPTools.statusTool]
+        let threadsOwn = ProjectMCPTools.threadTools + [ProjectMemoryTool.name] + ArtifactMCPTools.artifactTools
         XCTAssertEqual(Array(threadNames.suffix(threadsOwn.count)), threadsOwn)
+        XCTAssertFalse(threadNames.contains("update_status"))
 
         // (Project memory) A note the coordinator saves is what the thread reads, signed by who saved it; a second
         // note on the same subject is refused and names the first.

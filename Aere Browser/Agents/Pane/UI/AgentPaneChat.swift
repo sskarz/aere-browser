@@ -543,7 +543,18 @@ final class AgentPaneChat {
         let asked = UserDefaults.standard.double(forKey: "AereAgentRestAfter")
         return asked > 0 ? asked : 600
     }()
+    /// How long a finished or reported project thread stays idle before it rests (45 s by default, freeing ~300 MB
+    /// promptly while waking transparently from disk on the next message). Override in play-tests with
+    /// `-AereThreadRestAfter <seconds>`.
+    static var threadRestAfter: TimeInterval = {
+        let asked = UserDefaults.standard.double(forKey: "AereThreadRestAfter")
+        return asked > 0 ? asked : 45
+    }()
+    /// Source of a project's open threads for `hasActiveProjectThreads` (injectable in unit tests).
+    static var projectThreadsProvider: (UUID) -> [AgentPaneChat] = { ProjectSpaces.activeThreads(in: $0) }
     private var restTimer: Timer?
+    /// The interval currently armed on `restTimer`, or `nil` when no auto-rest timer is scheduled.
+    private(set) var scheduledRestWait: TimeInterval?
     /// The agent has the session on disk (its first prompt went, or it was reopened): only then can it rest.
     private var sessionOnDisk = false
     /// The session's folder as last sent to the agent (where a wake reopens it).
@@ -846,7 +857,7 @@ final class AgentPaneChat {
     /// Commands the agent left running in the background, as it last said (0 for agents that don't say).
     private(set) var backgroundTasks = 0
     /// The agent is in a turn, one it started by itself included (only agents that say so).
-    private var agentInTurn = false
+    private(set) var agentInTurn = false
     /// (PR 2) The next answer text starts a reply of its own (the agent began a turn by itself).
     private var startsNewReply = false
     /// (Review) This turn's `.turnEnded` came while the chat still reads as running (the answer is handled a moment later).
@@ -6750,14 +6761,38 @@ final class AgentPaneChat {
 
     /// (Agent experience PR D) A chat ready with `client`, without starting an agent (the unit tests have no workspace).
     /// `info` stands in for what the agent's start would say (how it steers, for the queue tests).
-    func becomeReadyForTests(_ client: any AgentChatClient, info: AgentChatAgentInfo? = nil, session: String? = nil) {
+    func becomeReadyForTests(_ client: any AgentChatClient, info: AgentChatAgentInfo? = nil, session: String? = nil,
+                             sessionOnDisk: Bool = false, openSessionID: AgentSessionID? = nil) {
         attach(client)
+        if let openSessionID { sessionID = openSessionID }
         if let session {
             agentSessionID = session
             macsTold = AgentChatMacs.told(session)
         }
         if let info { agentInfo = info }
+        if sessionOnDisk { self.sessionOnDisk = true }
         setPhase(.ready)
+    }
+
+    /// Fires the pending auto-rest timer synchronously for deterministic unit tests (zero sleeps).
+    func fireRestTimerForTests() {
+        guard restTimer != nil else { return }
+        restTimer?.invalidate()
+        autoRestTimerFired()
+    }
+
+    /// Re-evaluates automatic resting right now (used by unit tests after changing mock state without a phase change).
+    func rescheduleRestForTests() {
+        scheduleRest()
+    }
+
+    /// Marks the last turn ended cleanly for deterministic resting tests without driving a full turn loop.
+    func markTurnFinishedForTests(wentWell: Bool = true, reported: Bool = false, cwd: String? = nil) {
+        lastTurnEndedAt = Date()
+        lastTurnWentWell = wentWell
+        lastTurnFailed = !wentWell
+        reportedThisTurn = reported
+        if let cwd { sessionCwd = cwd }
     }
 
     // MARK: Resting (Project Spaces, step 1)
@@ -6793,22 +6828,81 @@ final class AgentPaneChat {
     /// (Review) Nothing but Aere's own ask_person questions waits: they need no agent process, so the chat may rest.
     private var onlyLocalQuestionsWait: Bool { permissionQueue.allSatisfy { localQuestions.contains($0.id) } }
 
+    /// Whether this chat is a project coordinator while at least one open thread in its project is still starting,
+    /// running, waiting for a slot, or working in the background.
+    var hasActiveProjectThreads: Bool {
+        guard isCoordinator, let spaceID = projectSpaceID else { return false }
+        return Self.projectThreadsProvider(spaceID).contains { thread in
+            thread.isBusy || thread.phase == .starting || thread.isWorkingInBackground || thread.agentInTurn || thread.backgroundTasks > 0
+        }
+    }
+
+    /// The idle delay before automatic resting should fire, or `nil` when auto-resting must not be scheduled now.
+    ///
+    /// Idle resting policy:
+    /// - Never auto-rest unless `phase == .ready`, `canRest`, `onlyLocalQuestionsWait`, `!agentInTurn`,
+    ///   `!hasMessageWaiting`, and `restAfter > 0`.
+    /// - Background tasks running (`backgroundTasks > 0 || isWorkingInBackground`): keep
+    ///   `max(restAfter, restWithBackgroundAfter)` (2 hours by default) so servers/commands are not ended early.
+    /// - Finished or reported project thread (`projectSpaceID != nil && !isCoordinator &&
+    ///   (reportedThisTurn || lastTurnWentWell)`): `min(restAfter, threadRestAfter)` (45 s by default) so idle
+    ///   threads promptly free ~300 MB and resume transparently from disk on the next message.
+    /// - Coordinator while any project thread is actively working (`hasActiveProjectThreads`): deferred (`nil`;
+    ///   `scheduleRest()` re-checks after `restAfter` without resting prematurely).
+    /// - Coordinator with no active threads, standalone chats, or threads without a clean finish: `restAfter` (600 s).
+    var idleRestWait: TimeInterval? {
+        guard phase == .ready, canRest, onlyLocalQuestionsWait, !agentInTurn, !hasMessageWaiting, Self.restAfter > 0 else { return nil }
+        if backgroundTasks > 0 || isWorkingInBackground {
+            return max(Self.restAfter, Self.restWithBackgroundAfter)
+        }
+        if hasActiveProjectThreads {
+            return nil
+        }
+        let isFinishedProjectThread = projectSpaceID != nil && !isCoordinator && (reportedThisTurn || lastTurnWentWell)
+        if isFinishedProjectThread && Self.threadRestAfter > 0 {
+            return min(Self.restAfter, Self.threadRestAfter)
+        }
+        return Self.restAfter
+    }
+
     private func scheduleRest() {
         cancelRest()
         // Closing the program would end what it runs in the background, so that gets much longer (not forever).
         if agentInTurn { return watchAgentTurn() }
         takeNewVersionSoon()
         closeTakenOutFoldersLater()
-        guard canRest, onlyLocalQuestionsWait, Self.restAfter > 0 else { return }
-        let wait = backgroundTasks == 0 && !isWorkingInBackground ? Self.restAfter : max(Self.restAfter, Self.restWithBackgroundAfter)
-        restTimer = Timer.scheduledTimer(withTimeInterval: wait, repeats: false) { [weak self] _ in
-            MainActor.assumeIsolated { _ = self?.rest() }
+        guard let wait = idleRestWait else {
+            // A coordinator waits while its project's threads work; check again after `restAfter` so it still rests once they finish.
+            if phase == .ready, canRest, onlyLocalQuestionsWait, !hasMessageWaiting, hasActiveProjectThreads, Self.restAfter > 0 {
+                scheduleRestTimer(after: Self.restAfter)
+            }
+            return
         }
+        scheduleRestTimer(after: wait)
+    }
+
+    private func scheduleRestTimer(after wait: TimeInterval) {
+        scheduledRestWait = wait
+        restTimer = Timer.scheduledTimer(withTimeInterval: wait, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.autoRestTimerFired() }
+        }
+    }
+
+    private func autoRestTimerFired() {
+        restTimer = nil
+        scheduledRestWait = nil
+        guard phase == .ready, canRest, onlyLocalQuestionsWait, !agentInTurn, !hasMessageWaiting else { return }
+        if hasActiveProjectThreads {
+            if Self.restAfter > 0 { scheduleRestTimer(after: Self.restAfter) }
+            return
+        }
+        _ = rest()
     }
 
     private func cancelRest() {
         restTimer?.invalidate()
         restTimer = nil
+        scheduledRestWait = nil
         newVersionTask?.cancel()
         newVersionTask = nil
         folderCloseTask?.cancel()

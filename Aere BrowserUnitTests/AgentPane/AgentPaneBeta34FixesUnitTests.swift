@@ -135,7 +135,7 @@ final class AgentPaneBeta34FixesUnitTests: AereUnitTestCase {
             "create_artifact": ["title", "kind", "content", "path", "based_on", "summary", "open", "skip_spec_reason"],
             "update_artifact": ["artifact", "content", "path", "file", "title", "summary", "note", "skip_spec_reason"],
             "edit_artifact": ["artifact", "edits", "file", "note", "skip_spec_reason"], "list_artifacts": ["query", "made_by", "last"],
-            "read_artifact": ["artifact", "version", "file", "offset", "limit", "picture"], ArtifactMCPTools.statusTool: ["text"],
+            "read_artifact": ["artifact", "version", "file", "offset", "limit", "picture"],
             "list_chats": ["since"], "search_chats": ["query", "chat"],
             EarlierChatTool.name: ["query", "before", "message"],
             AgentMCPTools.scriptTool: ["code", "timeout", "on"], AgentMCPTools.actTool: ["command", "args", "tab", "inline", "on"],

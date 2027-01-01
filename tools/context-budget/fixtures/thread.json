@@ -475,27 +475,6 @@
         "type" : "object"
       },
       "name" : "read_artifact"
-    },
-    {
-      "annotations" : {
-        "destructiveHint" : false,
-        "openWorldHint" : false,
-        "readOnlyHint" : false
-      },
-      "description" : "Set the one line the person sees under your thread: what you're doing or waiting on. Update it when your focus changes, not every step.",
-      "inputSchema" : {
-        "properties" : {
-          "text" : {
-            "maxLength" : 100,
-            "type" : "string"
-          }
-        },
-        "required" : [
-          "text"
-        ],
-        "type" : "object"
-      },
-      "name" : "update_status"
     }
   ]
 }

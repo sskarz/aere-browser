@@ -149,11 +149,10 @@ These items are gone:
   Ready for review is a green ring with a check, Idle is a dotted circle and Resolved is a filled circle with a check.
 - **Status line**: the first of these that exists:
   1. The question ("Needs you · …").
-  2. `update_status` text (`ProjectThreadsModel.statusText`, a slot for PR C).
-  3. The latest report.
-  4. The running tool.
-  5. The last message's first line.
-  6. "Starting…".
+  2. The latest report.
+  3. The running tool.
+  4. The last message's first line.
+  5. "Starting…".
 
 ### Threads open in the panel (2026-12-16)
 
