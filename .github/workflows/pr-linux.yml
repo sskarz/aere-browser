@@ -53,6 +53,8 @@ jobs:
           # the repo total exceeds tools/test-sleep-budget.txt.
           git rev-parse --verify "origin/${BASE_REF}" >/dev/null
           ./tools/check-test-sleeps.sh --against="origin/${BASE_REF}"
+          ./tools/check-simplicity.py --self-test
+          ./tools/check-simplicity.py --against="origin/${BASE_REF}"
 
   swift:
     name: SwiftPM (${{ matrix.name }})
