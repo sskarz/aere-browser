@@ -2075,4 +2075,96 @@ final class PhoneLinkTests: XCTestCase {
         await wait("second send arrived") { sentAskedIDs().count == 2 }
         XCTAssertEqual(sentAskedIDs().last ?? nil, "")
     }
+
+    /// Offline design changes survive termination, deduplicate by change id on reload, replay once on reconnect, and clear after ack.
+    @MainActor func testKeptDesignChangesPersistDeduplicateAndReplayAfterReload() async throws {
+        let mac = FakeMac(), keys = InMemoryPhoneKeys(), me = RemoteIdentity(), key = RemoteSSHKey()
+        let keptMac = PhoneMac(mac.link)
+        _ = keys.save(me.secret, as: "identity")
+        _ = keys.save(key.secret, as: keptMac.keyName)
+        mac[\.keys] = [key.publicLine]
+        mac[\.allowed] = [me.id]
+        mac[\.projects] = [RemoteProject(id: project, name: "Site", folderLine: "", needsYou: 0, coordinator: nil, threads: [])]
+        (mac[\.showsArtifacts], mac[\.listsArtifacts], mac[\.changesDesigns]) = (true, true, true)
+        mac[\.reachable] = false
+
+        let sketch = UUID(), stem = UUID().uuidString
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(stem).json")
+        let changesFile = FileManager.default.temporaryDirectory.appendingPathComponent("\(stem)-design-changes.json")
+        defer {
+            try? FileManager.default.removeItem(at: file)
+            try? FileManager.default.removeItem(at: changesFile)
+        }
+        try JSONEncoder().encode([keptMac]).write(to: file)
+
+        let first = PhoneMacs(file: file, world: mac.world(keys))
+        first.links[0].keep(RemoteDesignEdit.Change(design: #"{"offline":true}"#), of: sketch, in: project)
+        await first.flushKeptChanges()
+        first.sleep()
+        await first.flushKeptChanges()
+
+        // A repeated entry on disk (same change id) is restored once, not replayed twice.
+        let encoder = JSONEncoder(), decoder = JSONDecoder()
+        encoder.dateEncodingStrategy = .secondsSince1970
+        decoder.dateDecodingStrategy = .secondsSince1970
+        var saved = try decoder.decode([KeptDesignChange].self, from: Data(contentsOf: changesFile))
+        saved.append(try XCTUnwrap(saved.first))
+        try encoder.encode(saved).write(to: changesFile)
+
+        mac[\.reachable] = true
+        let second = PhoneMacs(file: file, world: mac.world(keys))
+        XCTAssertEqual(second.links[0].allKeptChanges.count, 1, "duplicate change id restored once")
+        let changeID = try XCTUnwrap(second.links[0].allKeptChanges.first?.change.id)
+        let expectedProject = project
+        let isReplay: (RemoteRequest) -> Bool = { request in
+            guard case .artifactEdit(_, let project, let artifact, .design(.change(let change))) = request else { return false }
+            return project == expectedProject && artifact == sketch && change.id == changeID && change.design == #"{"offline":true}"#
+        }
+        second.wake()
+        await wait("replayed once and acknowledged") {
+            mac.requests.contains(where: isReplay) && !FileManager.default.fileExists(atPath: changesFile.path)
+        }
+        XCTAssertEqual(mac.requests.filter(isReplay).count, 1)
+        XCTAssertTrue(second.links[0].allKeptChanges.isEmpty, "cleared once the Mac acknowledged it")
+        second.sleep()
+        await second.flushKeptChanges()
+    }
+
+    /// An empty (truncated) store does not block new offline edits; the damaged file is backed up and the new edit survives reload.
+    @MainActor func testKeptDesignChangesRecoverFromEmptyStore() async throws {
+        let mac = FakeMac(), keys = InMemoryPhoneKeys(), me = RemoteIdentity(), key = RemoteSSHKey()
+        let keptMac = PhoneMac(mac.link)
+        _ = keys.save(me.secret, as: "identity")
+        _ = keys.save(key.secret, as: keptMac.keyName)
+        mac[\.keys] = [key.publicLine]
+        mac[\.allowed] = [me.id]
+        mac[\.projects] = [RemoteProject(id: project, name: "Site", folderLine: "", needsYou: 0, coordinator: nil, threads: [])]
+        (mac[\.showsArtifacts], mac[\.listsArtifacts], mac[\.changesDesigns]) = (true, true, true)
+        mac[\.reachable] = false
+
+        let sketch = UUID(), stem = UUID().uuidString
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(stem).json")
+        let changesFile = FileManager.default.temporaryDirectory.appendingPathComponent("\(stem)-design-changes.json")
+        let backupFile = FileManager.default.temporaryDirectory.appendingPathComponent("\(stem)-design-changes.corrupt.json")
+        defer {
+            try? FileManager.default.removeItem(at: file)
+            try? FileManager.default.removeItem(at: changesFile)
+            try? FileManager.default.removeItem(at: backupFile)
+        }
+        try JSONEncoder().encode([keptMac]).write(to: file)
+        try Data().write(to: changesFile)
+
+        let first = PhoneMacs(file: file, world: mac.world(keys))
+        XCTAssertTrue(first.links[0].allKeptChanges.isEmpty)
+        first.links[0].keep(RemoteDesignEdit.Change(design: #"{"afterEmpty":true}"#), of: sketch, in: project)
+        await first.flushKeptChanges()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: backupFile.path), "empty store backed up before recovery")
+
+        let reloaded = PhoneMacs(file: file, world: mac.world(keys))
+        XCTAssertEqual(reloaded.links[0].allKeptChanges.count, 1)
+        XCTAssertEqual(reloaded.links[0].allKeptChanges.first?.change.design, #"{"afterEmpty":true}"#)
+        XCTAssertTrue(try Data(contentsOf: backupFile).isEmpty, "the empty store was backed up")
+        reloaded.sleep()
+        await reloaded.flushKeptChanges()
+    }
 }
