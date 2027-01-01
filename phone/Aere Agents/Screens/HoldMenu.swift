@@ -224,12 +224,13 @@ struct HoldCard: View {
     }
 
     private func press(_ act: HoldAct) {
-        guard done == nil else { return }
+        guard done == nil, !isUnderWay else { return }
         if act.question != nil {
             // On its side a phone has no room for a question above the keyboard.
             if height == .compact { Keyboard.putAway() }
             return asks = act
         }
+        if act.works != nil { return go(act) }
         (held.now().first { $0.name == act.name } ?? act).run()
         guard act.ticks else { return close() }
         tick(act)

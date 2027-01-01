@@ -190,9 +190,17 @@ extension AppModel {
 
     /// Of one in a list, or that is open. Its Mac's own menu has the same.
     func acts(for item: RemoteArtifactItem, of project: UUID, on link: PhoneLink, in place: Naming.Place) -> [HoldAct] {
-        guard link.mayEditArtifacts(of: project), let now = link.artifacts(of: project).first(where: { $0.id == item.id }), naming?.chat != item.id else { return [] }
+        let now = link.artifacts(of: project).first(where: { $0.id == item.id }) ?? item
+        let copy = now.kind == "image" ? [HoldAct(name: "Copy Image", icon: .copy, works: {
+            let one = link.artifacts.item(now.id, in: now.chat)
+            if one.about == nil { await one.look() }
+            guard let about = one.about, about.kind == "image", let version = about.version, let file = about.file else { return false }
+            guard let found = await one.file(file, version: version) else { return false }
+            return await ImageCopy.copy(found.data, type: found.type)
+        }) {}] : []
+        guard link.mayEditArtifacts(of: project), naming?.chat != item.id else { return copy }
         let isCoordinators = link.project(project)?.coordinator?.id == now.chat, isChatThere = isCoordinators || link.thread(now.chat) != nil
-        return (isChatThere ? [HoldAct(name: "Open Its Chat", icon: .chats) {
+        return copy + (isChatThere ? [HoldAct(name: "Open Its Chat", icon: .chats) {
             if isCoordinators { self.show([.project(mac: link.id, project)]) } else if project == RemoteWire.noProject { self.show([.chat(mac: link.id, project: project, now.chat)]) } else { self.openThread(now.chat, of: project, on: link.id) }
         }] : [])
             + (link.pinsArtifacts ? [HoldAct(name: now.isPinned ? "Unpin" : "Pin", icon: .pin) { self.edit(artifact: item.id, of: project, .pin(!now.isPinned), on: link) }] : [])

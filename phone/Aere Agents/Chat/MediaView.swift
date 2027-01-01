@@ -121,6 +121,19 @@ private struct MediaTile: View {
             if !isPlaying {
                 Button(action: press) { Group { if isLine { row } else { face } }.contentShape(.rect(cornerRadius: 12)) }
                     .buttonStyle(.pressRow)
+                    .holds {
+                        guard item.kind == .picture, known == .here || known == .web else { return [] }
+                        return [HoldAct(name: "Copy Image", icon: .copy, works: {
+                            if let file = await item.whole() {
+                                let place = UUID()
+                                item.holds(true, at: place)
+                                defer { item.holds(false, at: place) }
+                                return await ImageCopy.copy(from: file)
+                            }
+                            guard let picture = item.picture else { return false }
+                            return await ImageCopy.copy(picture)
+                        }) {}]
+                    }
                     // (Not paler: what is only on its Mac still has its name.)
                     .allowsHitTesting(leads)
                     .accessibilityLabel(label).accessibilityValue(value).accessibilityHint(hint)
