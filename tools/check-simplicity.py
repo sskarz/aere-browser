@@ -99,7 +99,18 @@ _RE_STORED_BOOL = re.compile(
     r"|\s*=\s*(?:true|false)\b)"
 )
 _RE_STATIC_DECL = re.compile(r"\b(?:static|class)\s+(?:var|let)\b")
+_RE_PROP_START = re.compile(
+    r"^(?:@[A-Za-z_][A-Za-z0-9_.]*(?:\([^)]*\))?\s+)*"
+    r"(?:(?:public|private|internal|fileprivate|open|nonisolated|final|lazy|weak|unowned)"
+    r"(?:\(\s*(?:set|unsafe)\s*\))?\s+)*"
+    r"(?:var|let)\s+[A-Za-z_][A-Za-z0-9_]*\b"
+)
+_RE_DECL_START = re.compile(
+    r"^(?:@|(?:public|private|internal|fileprivate|open|nonisolated|final|static|class|override|mutating|lazy|weak|unowned|indirect)\b|"
+    r"(?:var|let|func|init|deinit|subscript|struct|class|actor|enum|protocol|extension|typealias|associatedtype|case)\b)"
+)
 _RE_OBSERVER = re.compile(r"^(?:didSet|willSet)\b")
+_CLASS_MEMBER_KEYWORDS = frozenset({"func", "var", "let", "subscript"})
 
 
 @dataclass(frozen=True)
@@ -316,32 +327,50 @@ def _find_bool_soup(
     # Stack items: (kind, name, decl_line, body_brace_depth, stored_bool_names)
     type_stack: list[tuple[str, str, int, int, list[str]]] = []
     pending_type: tuple[str, str, int] | None = None
+    pending_prop: str | None = None
     brace_depth = paren_depth = bracket_depth = 0
     pos = 0
     n = len(masked)
 
-    def handle_segment(seg_start: int, seg_end: int) -> None:
-        nonlocal pending_type, paren_depth, bracket_depth
+    def check_stored_bool(stmt: str, after_offset: int) -> None:
+        if _RE_STATIC_DECL.search(stmt):
+            return
+        m_prop = _RE_STORED_BOOL.match(stmt)
+        if not m_prop:
+            return
+        # A property with `=` is always stored (even `= { ... }()`).
+        # Without `=`, a following `{` without `didSet`/`willSet` marks a computed property.
+        if "=" in stmt or not _is_computed_accessor_following(masked, after_offset):
+            type_stack[-1][4].append(m_prop.group(1))
+
+    def handle_segment(seg_start: int, seg_end: int, delim: str) -> None:
+        nonlocal pending_type, pending_prop, paren_depth, bracket_depth
         seg = masked[seg_start:seg_end]
         stripped = seg.strip()
         if stripped:
             if type_stack and type_stack[-1][3] == brace_depth and paren_depth == 0 and bracket_depth == 0:
-                if not _RE_STATIC_DECL.search(stripped):
-                    m_prop = _RE_STORED_BOOL.match(stripped)
-                    if m_prop:
-                        # A property with `=` is always stored (even `= { ... }()`).
-                        # Without `=`, a following `{` without `didSet`/`willSet` marks a computed property.
-                        if "=" in stripped or not _is_computed_accessor_following(masked, seg_end):
-                            type_stack[-1][4].append(m_prop.group(1))
+                if pending_prop is not None and not _RE_DECL_START.match(stripped):
+                    candidate = f"{pending_prop} {stripped}"
+                    pending_prop = None
+                else:
+                    pending_prop = None
+                    candidate = stripped
+                if delim == "\n" and candidate.endswith((":", "=")) and _RE_PROP_START.match(candidate):
+                    pending_prop = candidate
+                else:
+                    check_stored_bool(candidate, seg_end)
+            else:
+                pending_prop = None
             if paren_depth == 0 and bracket_depth == 0:
                 m_type = _RE_TYPE_DECL.search(seg)
                 if m_type:
                     before = seg[: m_type.start()].strip()
-                    after = seg[m_type.end() :].lstrip()
                     kind, name = m_type.group(1), m_type.group(2)
-                    if not (kind == "class" and re.match(r"(?:func|var|let|subscript)\b", after)):
+                    if not (kind == "class" and name in _CLASS_MEMBER_KEYWORDS):
                         if _RE_TYPE_PREFIX.match(before):
                             pending_type = (kind, name, _line_of(masked, seg_start + m_type.start()))
+        elif delim != "\n":
+            pending_prop = None
         for ch in seg:
             if ch == "(":
                 paren_depth += 1
@@ -355,11 +384,13 @@ def _find_bool_soup(
     while pos <= n:
         m = _RE_BOOL_SEG.search(masked, pos)
         if not m:
-            handle_segment(pos, n)
+            handle_segment(pos, n, "")
             break
         delim_pos = m.start()
         delim = m.group(1)
-        handle_segment(pos, delim_pos)
+        handle_segment(pos, delim_pos, delim)
+        if delim in (";", "{", "}"):
+            pending_prop = None
         if delim == "{":
             brace_depth += 1
             if pending_type is not None:
@@ -759,6 +790,42 @@ class _SelfTests(unittest.TestCase):
             var c = false
             var d: Bool = { true }()
         }
+        struct WrappedStored {
+            var a = true
+            var b = true
+            var c = true
+            var d:
+                Bool = true
+        }
+        struct WrappedEquals {
+            var a = true
+            var b = true
+            var c = true
+            var d: Bool =
+                true
+        }
+        struct WrappedComputed {
+            var a = true
+            var b = true
+            var c = true
+            var computed:
+                Bool {
+                return a
+            }
+        }
+        class WithClassMembers {
+            class func f() {
+                let a = true; let b = true; let c = true; let d = true
+            }
+            class var computed: Bool {
+                let a = true; let b = true; let c = true; let d = true
+                return a
+            }
+            class subscript(i: Int) -> Bool {
+                let a = true; let b = true; let c = true; let d = true
+                return a
+            }
+        }
         // simplicity:allow bool_soup — legacy wire flags pending enum migration
         struct Waived {
             var a = false
@@ -769,7 +836,7 @@ class _SelfTests(unittest.TestCase):
         '''
         hits = [v for v in self._rules(code) if v.rule == "bool_soup"]
         names = [h.detail.split()[1] for h in hits]
-        self.assertEqual(names, ["SingleLine", "Soup", "WithClosureInit"])
+        self.assertEqual(names, ["SingleLine", "Soup", "WithClosureInit", "WrappedStored", "WrappedEquals"])
 
     def test_oversized_file(self) -> None:
         small = "\n".join("let x = 1" for _ in range(800)) + "\n"
