@@ -191,15 +191,13 @@ extension AppModel {
     /// Of one in a list, or that is open. Its Mac's own menu has the same.
     func acts(for item: RemoteArtifactItem, of project: UUID, on link: PhoneLink, in place: Naming.Place) -> [HoldAct] {
         let now = link.artifacts(of: project).first(where: { $0.id == item.id }) ?? item
-        let copy = now.kind == "image" ? [HoldAct(name: "Copy Image", icon: .copy, ticks: true) {
+        let copy = now.kind == "image" ? [HoldAct(name: "Copy Image", icon: .copy, works: {
             let one = link.artifacts.item(now.id, in: now.chat)
-            Task {
-                if one.about == nil { await one.look() }
-                guard let about = one.about, about.kind == "image", let version = about.version, let file = about.file else { return }
-                guard let found = await one.file(file, version: version) else { return }
-                ImageCopy.copy(found.data)
-            }
-        }] : []
+            if one.about == nil { await one.look() }
+            guard let about = one.about, about.kind == "image", let version = about.version, let file = about.file else { return false }
+            guard let found = await one.file(file, version: version) else { return false }
+            return await ImageCopy.copy(found.data, type: found.type)
+        }) {}] : []
         guard link.mayEditArtifacts(of: project), naming?.chat != item.id else { return copy }
         let isCoordinators = link.project(project)?.coordinator?.id == now.chat, isChatThere = isCoordinators || link.thread(now.chat) != nil
         return copy + (isChatThere ? [HoldAct(name: "Open Its Chat", icon: .chats) {

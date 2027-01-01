@@ -28,6 +28,7 @@ struct ComposerField: UIViewRepresentable {
     let staysWriting: () -> Bool
     let onFocus: (Bool) -> Void
     let onKey: (BoxKey) -> Bool
+    let fileRoom: () -> Int
     let onPasteImages: ([PickedFile]) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
@@ -43,6 +44,10 @@ struct ComposerField: UIViewRepresentable {
     func updateUIView(_ view: ComposerTextView, context: Context) {
         context.coordinator.parent = self
         configure(view, context: context)
+    }
+
+    static func dismantleUIView(_ view: ComposerTextView, coordinator: Coordinator) {
+        view.tearDown()
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: ComposerTextView, context: Context) -> CGSize? {
@@ -64,16 +69,19 @@ struct ComposerField: UIViewRepresentable {
         view.tintColor = UIColor(Color.signal)
         view.placeholderLabel.textColor = UIColor(Color.inkSoft)
         view.placeholderLabel.text = placeholder
+        view.placeholderLabel.numberOfLines = lineLimit.upperBound
         view.accessibilityLabel = accessibilityLabel
         view.showsCommands = showsCommands
         view.staysWriting = staysWriting
         view.onFocus = onFocus
         view.onKey = onKey
+        view.fileRoom = fileRoom
         view.onPasteImages = onPasteImages
         view.wantsFocus = isFocused
-        if view.text != text {
+        if view.text != text, view.markedTextRange == nil {
             view.text = text
             view.selectedRange = NSRange(location: (text as NSString).length, length: 0)
+            if text.isEmpty { view.contentOffset = .zero }
         }
         view.refreshPlaceholder()
         if isFocused {
@@ -133,6 +141,7 @@ final class ComposerTextView: UITextView {
     var onPasteImages: (([PickedFile]) -> Void)?
     var onFocus: ((Bool) -> Void)?
     var onKey: ((BoxKey) -> Bool)?
+    var fileRoom: (() -> Int)?
     var staysWriting: (() -> Bool)?
     var wantsFocus = false
     var showsCommands = false {
@@ -168,6 +177,17 @@ final class ComposerTextView: UITextView {
         addSubview(placeholderLabel)
     }
 
+    func tearDown() {
+        delegate = nil
+        pasteTask?.cancel()
+        pasteTask = nil
+        onFocus = nil
+        onKey = nil
+        fileRoom = nil
+        staysWriting = nil
+        onPasteImages = nil
+    }
+
     func refreshPlaceholder() { placeholderLabel.isHidden = !(text ?? "").isEmpty }
 
     func fittingHeight(width: CGFloat, font: UIFont) -> CGFloat {
@@ -195,10 +215,12 @@ final class ComposerTextView: UITextView {
     // simplicity:allow any_bag — UIKit's edit-menu override takes `Any?` as the sender.
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
         if action == #selector(ComposerTextView.paste(_:)) {
-            switch PhoneClipboard.current().paste {
-            case .images, .text: return true
-            case .empty: return false
-            }
+            return PhoneClipboard.hasAnything()
+        }
+        if action == #selector(ComposerTextView.plainReturn(_:)) || action == #selector(ComposerTextView.lineReturn(_:))
+            || action == #selector(ComposerTextView.commandDown(_:)) || action == #selector(ComposerTextView.commandUp(_:))
+            || action == #selector(ComposerTextView.commandFill(_:)) || action == #selector(ComposerTextView.commandClose(_:)) {
+            return !Keyboard.isComposing
         }
         return super.canPerformAction(action, withSender: sender)
     }
@@ -214,10 +236,14 @@ final class ComposerTextView: UITextView {
     }
 
     private func pasteImages(at indexes: [Int]) {
-        pasteTask?.cancel()
+        let room = max(0, fileRoom?() ?? 0)
+        let wanted = Array(indexes.prefix(room))
+        guard !wanted.isEmpty else { return }
+        let earlier = pasteTask
         pasteTask = Task { [weak self] in
-            guard let self else { return }
-            let picked = await self.pickedFiles(at: indexes)
+            _ = await earlier?.value
+            guard let self, !Task.isCancelled else { return }
+            let picked = await self.pickedFiles(at: wanted)
             guard !Task.isCancelled, !picked.isEmpty else { return }
             self.onPasteImages?(picked)
         }
@@ -225,21 +251,36 @@ final class ComposerTextView: UITextView {
 
     private func pickedFiles(at indexes: [Int]) async -> [PickedFile] {
         let board = UIPasteboard.general
-        let providers = board.itemProviders, images = board.images ?? []
+        let providers = board.itemProviders
+        var fallbackImages: [UIImage]?
         var picked: [PickedFile] = []
-        for index in indexes {
+        for (ordinal, index) in indexes.enumerated() {
             if Task.isCancelled { return [] }
-            if index < providers.count {
-                if let file = await Self.pickedFile(from: providers[index]) {
-                    picked.append(file)
-                } else if index < images.count, let data = images[index].jpegData(compressionQuality: 0.95) {
-                    picked.append(.pasted(data, ending: "jpg"))
-                }
-            } else if let image = board.image, let data = image.jpegData(compressionQuality: 0.95) {
-                picked.append(.pasted(data, ending: "jpg"))
+            if index < providers.count, let file = await Self.pickedFile(from: providers[index]) {
+                picked.append(file)
+                continue
             }
+            if fallbackImages == nil { fallbackImages = board.images ?? [] }
+            let image: UIImage? = if let fallbackImages, ordinal < fallbackImages.count {
+                fallbackImages[ordinal]
+            } else if index >= providers.count {
+                board.image
+            } else {
+                nil
+            }
+            if let image, let file = Self.fallbackFile(from: image) { picked.append(file) }
         }
         return picked
+    }
+
+    private static func fallbackFile(from image: UIImage) -> PickedFile? {
+        let alpha = image.cgImage?.alphaInfo
+        let hasAlpha = alpha == CGImageAlphaInfo.first || alpha == CGImageAlphaInfo.last || alpha == CGImageAlphaInfo.premultipliedFirst
+            || alpha == CGImageAlphaInfo.premultipliedLast || alpha == CGImageAlphaInfo.alphaOnly
+        if (hasAlpha || image.cgImage == nil), let data = image.pngData() { return .pasted(data, ending: "png") }
+        if let data = image.jpegData(compressionQuality: 0.95) { return .pasted(data, ending: "jpg") }
+        if let data = image.pngData() { return .pasted(data, ending: "png") }
+        return nil
     }
 
     private static func pickedFile(from provider: NSItemProvider) async -> PickedFile? {
@@ -273,6 +314,8 @@ final class ComposerTextView: UITextView {
     // MARK: Real keyboard
 
     override var keyCommands: [UIKeyCommand]? {
+        // What is being put together, in Japanese for one, isn't written yet: the key is for that.
+        guard !Keyboard.isComposing else { return super.keyCommands }
         var commands = super.keyCommands ?? []
         commands.append(Self.keyCommand("\r", [], #selector(plainReturn(_:))))
         commands.append(Self.keyCommand("\r", .shift, #selector(lineReturn(_:))))
@@ -296,17 +339,20 @@ final class ComposerTextView: UITextView {
     }
 
     @objc private func plainReturn(_ command: UIKeyCommand) {
+        guard !Keyboard.isComposing else { return }
+        Keyboard.dropPrediction()
         if !(onKey?(.take) ?? false) { _ = onKey?(.send) }
         if staysWriting?() != true { resignFirstResponder() }
     }
 
     @objc private func lineReturn(_ command: UIKeyCommand) {
+        guard !Keyboard.isComposing else { return }
         insertText("\n")
         scrollRangeToVisible(selectedRange)
     }
 
-    @objc private func commandDown(_ command: UIKeyCommand) { _ = onKey?(.down) }
-    @objc private func commandUp(_ command: UIKeyCommand) { _ = onKey?(.up) }
-    @objc private func commandFill(_ command: UIKeyCommand) { _ = onKey?(.fill) }
-    @objc private func commandClose(_ command: UIKeyCommand) { _ = onKey?(.close) }
+    @objc private func commandDown(_ command: UIKeyCommand) { guard !Keyboard.isComposing else { return }; _ = onKey?(.down) }
+    @objc private func commandUp(_ command: UIKeyCommand) { guard !Keyboard.isComposing else { return }; _ = onKey?(.up) }
+    @objc private func commandFill(_ command: UIKeyCommand) { guard !Keyboard.isComposing else { return }; _ = onKey?(.fill) }
+    @objc private func commandClose(_ command: UIKeyCommand) { guard !Keyboard.isComposing else { return }; _ = onKey?(.close) }
 }

@@ -37,7 +37,7 @@ struct Composer: View {
             InkBar {
                 VStack(alignment: .leading, spacing: 0) {
                     FileTiles(box: box)
-                    ComposerField(text: $app[box].text, placeholder: hint, accessibilityLabel: "Message", lineLimit: lines, isFocused: isFocused, showsCommands: app.setup == .commands, staysWriting: { app.goesOnWriting(in: box, setup: app.setup) }, onFocus: { isFocused = $0 }, onKey: keys, onPasteImages: pasted)
+                    ComposerField(text: $app[box].text, placeholder: hint, accessibilityLabel: "Message", lineLimit: lines, isFocused: isFocused, showsCommands: app.setup == .commands, staysWriting: { app.goesOnWriting(in: box, setup: app.setup) }, onFocus: { isFocused = $0 }, onKey: keys, fileRoom: { app.room(in: box) }, onPasteImages: pasted)
                         // Made anew for another size of letters: it kept the height it had for larger ones.
                         .id(textSize)
                         .padding(.horizontal, 17).padding(.top, isTight ? 6 : 14).padding(.bottom, isTight ? 0 : 6).frame(maxWidth: .infinity, alignment: .leading)

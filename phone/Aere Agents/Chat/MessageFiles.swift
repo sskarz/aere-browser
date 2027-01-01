@@ -386,7 +386,9 @@ private struct FileTile: View {
         .holds {
             guard let file, AgentMediaType(fileName: file.name)?.kind == .picture else { return [] }
             let url = copies.url(of: file)
-            return [HoldAct(name: "Copy Image", icon: .copy, ticks: true) { Task { ImageCopy.copy(from: url) } }]
+            return [HoldAct(name: "Copy Image", icon: .copy, works: {
+                await ImageCopy.copy(from: url)
+            }) {}]
         }
         .accessibilityLabel(file?.name ?? "Loading")
         .accessibilityHint("Shows it")
@@ -473,7 +475,9 @@ struct SentPictures: View {
                 .holds {
                     guard AgentMediaType(fileName: file.name)?.kind == .picture else { return [] }
                     let url = copies.url(of: file)
-                    return [HoldAct(name: "Copy Image", icon: .copy, ticks: true) { Task { ImageCopy.copy(from: url) } }]
+                    return [HoldAct(name: "Copy Image", icon: .copy, works: {
+                        await ImageCopy.copy(from: url)
+                    }) {}]
                 }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(file.name)

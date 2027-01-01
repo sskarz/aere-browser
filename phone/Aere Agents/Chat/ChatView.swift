@@ -778,7 +778,7 @@ private struct WriteBox: View {
                         }
                     }
                     FileTiles(box: box)
-                    ComposerField(text: $draft, placeholder: placeholder, accessibilityLabel: placeholder, lineLimit: fieldLines, isFocused: isWriting, showsCommands: setup == .commands, staysWriting: { app.goesOnWriting(in: box, setup: setup) }, onFocus: { isWriting = $0 }, onKey: fieldKeys, onPasteImages: fieldPasted)
+                    ComposerField(text: $draft, placeholder: placeholder, accessibilityLabel: placeholder, lineLimit: fieldLines, isFocused: isWriting, showsCommands: setup == .commands, staysWriting: { app.goesOnWriting(in: box, setup: setup) }, onFocus: { isWriting = $0 }, onKey: fieldKeys, fileRoom: { app.room(in: box) }, onPasteImages: fieldPasted)
                         // Made anew for another size of letters: it kept the height it had for larger ones.
                         .id(textSize)
                         .onChange(of: textSize) { if isWriting { Task { isWriting = true } } }
