@@ -52,7 +52,7 @@ struct Shell: View {
         let lead = app.lead, acts = app.acts, _ = app.turns
         let out = isArtifact ? 0 : isWide ? 0 : held ?? (app.isSideOut ? 1 : 0), shift = isCalm ? 0 : out
         GeometryReader { space in
-            let showsPanel = panel != nil && !isArtifact
+            let showsPanel = panel?.isEmpty == false && !isArtifact
             let plan = ShellPlan(width: space.size.width, bend: space.upright, isWide: isWide, hasSide: isArtifact ? false : hasSide, hasPanel: showsPanel, isLarge: textSize.isAccessibilitySize)
             let hidesPageStack = isArtifact && panel != nil
             ZStack(alignment: .topLeading) {
@@ -85,8 +85,8 @@ struct Shell: View {
                     .allowsHitTesting(!hidesPageStack)
                     .accessibilityHidden(out > 0 || hidesPageStack)
 
-                if let panel {
-                    PanelPages(threads: panel[0])
+                if let panel, let first = panel.first {
+                    PanelPages(threads: first)
                         .environment(\.rowButtons, buttons(ofPanel: true, on: plan.panel.width, lead, acts))
                         .frame(width: isArtifact ? plan.page.width : plan.panel.width)
                         .background((app.isTerminalInPanel ? TerminalPage.paper : Color.paper).ignoresSafeArea(edges: app.isTerminalInPanel ? [.vertical, .trailing] : .all))
@@ -177,7 +177,7 @@ struct Shell: View {
             leadingPillCount: count,
             trailingActionCount: acts.count,
             isPanel: ofPanel,
-            hasPanel: app.panel != nil
+            hasPanel: app.panel?.isEmpty == false
         )
         return RowButtons(leading: clearance.leading, trailing: clearance.trailing, isFull: clearance.isFull)
     }

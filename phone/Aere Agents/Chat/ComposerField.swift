@@ -84,11 +84,6 @@ struct ComposerField: UIViewRepresentable {
             if text.isEmpty { view.contentOffset = .zero }
         }
         view.refreshPlaceholder()
-        if isFocused {
-            if !view.isFirstResponder { view.becomeFirstResponder() }
-        } else if view.isFirstResponder {
-            view.resignFirstResponder()
-        }
     }
 
     static func font(for size: DynamicTypeSize) -> UIFont {
@@ -128,11 +123,11 @@ struct ComposerField: UIViewRepresentable {
         }
 
         func textViewDidBeginEditing(_ textView: UITextView) {
-            if !parent.isFocused { parent.onFocus(true) }
+            (textView as? ComposerTextView)?.reportFocus(true)
         }
 
         func textViewDidEndEditing(_ textView: UITextView) {
-            if parent.isFocused { parent.onFocus(false) }
+            (textView as? ComposerTextView)?.reportFocus(false)
         }
     }
 }
@@ -144,11 +139,14 @@ final class ComposerTextView: UITextView {
     var onKey: ((BoxKey) -> Bool)?
     var fileRoom: (() -> Int)?
     var staysWriting: (() -> Bool)?
-    var wantsFocus = false
+    var wantsFocus = false {
+        didSet { if wantsFocus != oldValue { scheduleFocusUpdate() } }
+    }
     var showsCommands = false {
         didSet { if showsCommands != oldValue, isFirstResponder { reloadInputViews() } }
     }
     private var pasteTask: Task<Void, Never>?
+    private var focusTask: Task<Void, Never>?
 
     func setUpField() {
         backgroundColor = .clear
@@ -182,6 +180,8 @@ final class ComposerTextView: UITextView {
         delegate = nil
         pasteTask?.cancel()
         pasteTask = nil
+        focusTask?.cancel()
+        focusTask = nil
         onFocus = nil
         onKey = nil
         fileRoom = nil
@@ -192,6 +192,7 @@ final class ComposerTextView: UITextView {
     func refreshPlaceholder() { placeholderLabel.isHidden = !(text ?? "").isEmpty }
 
     func fittingHeight(width: CGFloat, font: UIFont) -> CGFloat {
+        guard width.isFinite, width > 0 else { return ceil(font.lineHeight) }
         let words = text ?? ""
         let measured = words.isEmpty ? " " : words + (words.hasSuffix("\n") ? " " : "")
         let string = NSMutableAttributedString(string: measured)
@@ -202,13 +203,40 @@ final class ComposerTextView: UITextView {
     override func layoutSubviews() {
         super.layoutSubviews()
         refreshPlaceholder()
-        let size = placeholderLabel.sizeThatFits(CGSize(width: bounds.width, height: .greatestFiniteMagnitude))
-        placeholderLabel.frame = CGRect(x: 0, y: 0, width: bounds.width, height: min(bounds.height, size.height))
+        let width = max(0, bounds.width), height = max(0, bounds.height)
+        let size = placeholderLabel.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
+        placeholderLabel.frame = CGRect(x: 0, y: 0, width: width, height: min(height, size.height))
     }
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window != nil, wantsFocus, !isFirstResponder { becomeFirstResponder() }
+        if window == nil {
+            focusTask?.cancel()
+            focusTask = nil
+        } else {
+            scheduleFocusUpdate()
+        }
+    }
+
+    /// Responder changes run on the next main turn, never inside a SwiftUI update or layout pass.
+    func scheduleFocusUpdate() {
+        focusTask?.cancel()
+        focusTask = Task { @MainActor [weak self] in
+            guard !Task.isCancelled else { return }
+            await Task.yield()
+            guard let self, !Task.isCancelled, self.window != nil, self.wantsFocus != self.isFirstResponder else { return }
+            if self.wantsFocus {
+                _ = self.becomeFirstResponder()
+            } else {
+                _ = self.resignFirstResponder()
+            }
+        }
+    }
+
+    /// Only report a real change: a responder move that matches the desired state cannot bounce back into SwiftUI.
+    func reportFocus(_ focused: Bool) {
+        guard focused != wantsFocus else { return }
+        onFocus?(focused)
     }
 
     // MARK: Paste
@@ -257,7 +285,7 @@ final class ComposerTextView: UITextView {
         var picked: [PickedFile] = []
         for (ordinal, index) in indexes.enumerated() {
             if Task.isCancelled { return [] }
-            if index < providers.count, let file = await Self.pickedFile(from: providers[index]) {
+            if providers.indices.contains(index), let file = await Self.pickedFile(from: providers[index]) {
                 picked.append(file)
                 continue
             }
