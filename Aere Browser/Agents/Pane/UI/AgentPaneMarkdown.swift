@@ -80,9 +80,9 @@ enum AgentPaneMarkdownStyle {
                 // (2026-12-16) "[Fix export](thread:t3)": drawn as the thread's link when its project has a t3
                 // (`AgentPaneInlineLinks.decorate`), else as plain words.
                 attributes[AgentPaneInlineLinks.threadRefKey] = thread
-            } else if let url = run.link, let artifact = AereInlineRefs.artifactID(inLink: url) {
+            } else if !intent.contains(.code), let url = run.link, let artifact = AereInlineRefs.artifactID(inLink: url) {
                 // "[Title](artifact:a23)": drawn as the artifact's link when this chat's scope has an a23
-                // (`AgentPaneInlineLinks.decorate`), else as plain words.
+                // (`AgentPaneInlineLinks.decorate`), else as plain words (never inside inline code).
                 attributes[AgentPaneInlineLinks.artifactRefKey] = artifact
             } else if let url = run.link, let path = AereInlineRefs.filePath(inLink: url) {
                 // A file: a link where the chat works on this Mac (`AgentPaneInlineLinks.decorate`), else plain words.

@@ -54,7 +54,7 @@ nonisolated enum AereInlineRefs {
     private static let plainURL = try! NSRegularExpression(pattern: #"(?i)\b(?:https?|ftp|file)://[^\s<>\)\]\"]+"#)
     private static let threadID = try! NSRegularExpression(pattern: #"(?<![\w#/.@=&?-])t(\d{1,4})\b(?![.\-/@=]\w|/|@)"#)
     private static let artifactID: NSRegularExpression? = try? NSRegularExpression(
-        pattern: #"(?<![\w#/.@=&?-])a([0-9]{1,4})\b(?![.\-/@=]\w|/|@)"#)
+        pattern: #"(?<![\w#/.@=&?-])#?a([0-9]{1,4})\b(?![.\-/@=]\w|/|@)"#)
 
     /// "t3" when the project's thread t3 sent the message ("thread t3").
     static func threadLabel(from: String?) -> String? {

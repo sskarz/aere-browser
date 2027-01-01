@@ -273,8 +273,11 @@ final class AgentPaneInlineLinksUnitTests: AereUnitTestCase {
         XCTAssertNil(AereInlineRefs.artifactID(inLink: try XCTUnwrap(URL(string: "aere-artifact://kit/notebook.css"))))
         XCTAssertNil(AereInlineRefs.artifactID(inLink: try XCTUnwrap(URL(string: "https://example.com/#a23"))))
         XCTAssertNil(AereInlineRefs.artifactID(inLink: try XCTUnwrap(URL(string: "artifact:a12345"))))
-        XCTAssertEqual(AereInlineRefs.scan("See a23 and a999.", threads: false, artifacts: true).map(\.found),
-                       [.artifact("a23"), .artifact("a999")])
+        XCTAssertEqual(AereInlineRefs.scan("See a23, #a23, and a999.", threads: false, artifacts: true).map(\.found),
+                       [.artifact("a23"), .artifact("a23"), .artifact("a999")])
+        for lookalike in ["abc#a23", "##a23", "path/#a23", "https://example.com/#a23", "#a23-draft", "#a23b"] {
+            XCTAssertEqual(AereInlineRefs.scan(lookalike, threads: false, artifacts: true), [], lookalike)
+        }
     }
 
     func testArtifactLinksDrawAsCalmInkAndClickForwardsHandle() throws {
@@ -286,7 +289,7 @@ final class AgentPaneInlineLinksUnitTests: AereUnitTestCase {
         view.linkContext = context
         var clicked: URL?
         view.onOpenLink = { clicked = $0 }
-        view.show("Open [Homepage mockup](artifact:a23), bare a23, [Missing](artifact:a999), [Fake](aere-artifact-ref:a999), [Kit](aere-artifact://kit/notebook.css), `a23`, and a999.")
+        view.show("Open [Homepage mockup](artifact:a23), bare a23, hash #a23, [`a23`](artifact:a23), [Missing](artifact:a999), [Fake](aere-artifact-ref:a999), [Kit](aere-artifact://kit/notebook.css), `a23`, #a999, and a999.")
 
         let block = try XCTUnwrap(view.blockViews.first as? AgentPaneTextBlockView)
         let storage = try XCTUnwrap(block.textStorage)
@@ -301,15 +304,20 @@ final class AgentPaneInlineLinksUnitTests: AereUnitTestCase {
         XCTAssertEqual(storage.attribute(.underlineStyle, at: explicitAt, effectiveRange: nil) as? Int, NSUnderlineStyle.single.rawValue)
 
         let bareRange = ns.range(of: "bare a23")
-        let bareAt = bareRange.location + 5
-        let bareLink = try XCTUnwrap(storage.attribute(.link, at: bareAt, effectiveRange: nil) as? URL)
-        XCTAssertEqual(bareLink.absoluteString, "aere-artifact-ref:a23")
+        XCTAssertEqual((storage.attribute(.link, at: bareRange.location + 5, effectiveRange: nil) as? URL)?.absoluteString, "aere-artifact-ref:a23")
+
+        let hashRange = ns.range(of: "hash #a23")
+        XCTAssertEqual((storage.attribute(.link, at: hashRange.location + 5, effectiveRange: nil) as? URL)?.absoluteString, "aere-artifact-ref:a23")
+
+        let linkedCodeRange = ns.range(of: "#a23, a23, Missing")
+        XCTAssertNotEqual(linkedCodeRange.location, NSNotFound)
+        XCTAssertNil(storage.attribute(.link, at: linkedCodeRange.location + 6, effectiveRange: nil), "explicitly linked inline code stays plain")
 
         let codeRange = ns.range(of: "Kit, a23")
         XCTAssertNotEqual(codeRange.location, NSNotFound)
         XCTAssertNil(storage.attribute(.link, at: codeRange.location + 5, effectiveRange: nil), "inline code a23 stays plain")
 
-        for plain in ["Missing", "Fake", "Kit", "a999"] {
+        for plain in ["Missing", "Fake", "Kit", "#a999", "a999"] {
             let at = ns.range(of: plain).location
             XCTAssertNil(storage.attribute(.link, at: at, effectiveRange: nil), plain)
         }
@@ -317,6 +325,16 @@ final class AgentPaneInlineLinksUnitTests: AereUnitTestCase {
         _ = block.delegate?.textView?(block, clickedOnLink: explicitLink, at: explicitAt)
         XCTAssertEqual(clicked, explicitLink)
         XCTAssertEqual(clicked.flatMap(AgentPaneArtifactRefs.handle(in:)), "a23")
+    }
+
+    func testLinkContextUsesFallbackProfileForStandaloneChatWithNilProfile() {
+        let choice = AgentPaneAgentChoice(kind: .opencode, displayName: "OpenCode", isAvailable: true, unavailableReason: nil, models: [])
+        let chat = AgentPaneChat(choice: choice, workplace: .sameFolder(FileManager.default.temporaryDirectory))
+        addTeardownBlock { MainActor.assumeIsolated { chat.close() } }
+        let windowProfile = UUID()
+        let resolved = AgentPaneLinkContext.of(chat, fallbackProfileID: windowProfile)
+        XCTAssertNil(resolved.projectID)
+        XCTAssertEqual(resolved.profileID, windowProfile)
     }
 
     func testArtifactLinkRedrawsWhenArtifactChangesAndIgnoresFencedCode() async throws {

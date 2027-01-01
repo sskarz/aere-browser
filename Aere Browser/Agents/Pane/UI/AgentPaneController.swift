@@ -1184,7 +1184,7 @@ final class AgentPaneController {
             guard let chat else { return }
             pane.mode = .chat
             pane.transcript.mediaDesk = chat.media
-            pane.transcript.setLinkContext(AgentPaneLinkContext.of(chat), updatingRows: false)
+            pane.transcript.setLinkContext(linkContext(for: chat), updatingRows: false)
             pane.transcript.hidesRelays = !chat.isCoordinator
             pane.transcript.agentName = chat.choice.displayName
             pane.transcript.reload(chat.entries, chat: ObjectIdentifier(chat))
@@ -1217,7 +1217,7 @@ final class AgentPaneController {
             pane.nameView.show(chatName(of: chat), isNaming: chat.isNaming, of: ObjectIdentifier(chat))
             pane.headerLogo.logo = AgentBrandLogo.forAgent(chat.choice.kind.rawValue)
             pane.transcript.mediaDesk = chat.media
-            pane.transcript.setLinkContext(AgentPaneLinkContext.of(chat), updatingRows: false)
+            pane.transcript.setLinkContext(linkContext(for: chat), updatingRows: false)
             pane.transcript.hidesRelays = !chat.isCoordinator
             pane.transcript.agentName = chat.choice.displayName
             pane.transcript.reload(chat.entries, chat: ObjectIdentifier(chat))
@@ -2616,7 +2616,7 @@ final class AgentPaneController {
         switch change {
         case .entries(let indexes):
             pane.transcript.mediaDesk = chat.media
-            pane.transcript.setLinkContext(AgentPaneLinkContext.of(chat), updatingRows: true)
+            pane.transcript.setLinkContext(linkContext(for: chat), updatingRows: true)
             pane.transcript.hidesRelays = !chat.isCoordinator
             pane.transcript.agentName = chat.choice.displayName
             pane.transcript.apply(chat.entries, changed: indexes)
@@ -2625,7 +2625,7 @@ final class AgentPaneController {
             refreshWorking()
         case .reloaded:
             pane.transcript.mediaDesk = chat.media
-            pane.transcript.setLinkContext(AgentPaneLinkContext.of(chat), updatingRows: false)
+            pane.transcript.setLinkContext(linkContext(for: chat), updatingRows: false)
             pane.transcript.hidesRelays = !chat.isCoordinator
             pane.transcript.agentName = chat.choice.displayName
             pane.transcript.reload(chat.entries, chat: ObjectIdentifier(chat))
@@ -2988,12 +2988,16 @@ final class AgentPaneController {
         browser?.openTab(url: url, inBackground: false)
     }
 
+    private func linkContext(for chat: AgentPaneChat) -> AgentPaneLinkContext {
+        AgentPaneLinkContext.of(chat, fallbackProfileID: browser?.currentSpace.profileID)
+    }
+
     /// An artifact handle link ("aere-artifact-ref:a23") in an answer opens it in the artifact viewer.
     private func openArtifactRef(_ handle: String) {
         openedLinks += 1
-        let originProjectID = chat?.projectSpaceID
-        guard let profileID = chat?.profileID ?? originProjectID.flatMap(AereProjects.project)?.profileID ?? browser?.currentSpace.profileID,
-              let artifact = AereArtifacts.artifact(named: handle, projectID: originProjectID, profileID: profileID) else {
+        let context = chat.map { linkContext(for: $0) }
+            ?? AgentPaneLinkContext(projectID: nil, profileID: browser?.currentSpace.profileID)
+        guard let artifact = AgentPaneArtifactRefs.artifacts(in: context)[handle] else {
             browser?.rootView.pageNotice.show("That artifact isn\u{2019}t available here any more.", kind: .info)
             return
         }

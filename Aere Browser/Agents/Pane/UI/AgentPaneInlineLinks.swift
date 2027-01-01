@@ -250,13 +250,13 @@ struct AgentPaneLinkContext: Equatable {
 
     /// The context of `chat`: its project (threads link only there) and every folder it or its project works in.
     @MainActor
-    static func of(_ chat: AgentPaneChat) -> AgentPaneLinkContext {
+    static func of(_ chat: AgentPaneChat, fallbackProfileID: UUID? = nil) -> AgentPaneLinkContext {
         var folders: [URL] = []
         if let working = chat.workplace.workingFolder ?? chat.workplace.folder { folders.append(working) }
         if let space = chat.projectSpaceID, let project = AereProjects.project(space) {
             for folder in project.folders where !folders.contains(folder.url) { folders.append(folder.url) }
         }
-        let profileID = chat.profileID ?? chat.projectSpaceID.flatMap(AereProjects.project)?.profileID
+        let profileID = chat.profileID ?? chat.projectSpaceID.flatMap(AereProjects.project)?.profileID ?? fallbackProfileID
         return AgentPaneLinkContext(projectID: chat.projectSpaceID, profileID: profileID, folders: folders)
     }
 }

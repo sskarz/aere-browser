@@ -63,9 +63,14 @@ enum AgentPaneArtifactRefs {
             guard let handle = value as? String, let artifact = artifacts[handle],
                   count < AereInlineRefs.maxPerBlock,
                   let url = AereInlineRefs.address(ofArtifact: artifact.handle) else { return }
-            count += 1
-            out.removeAttribute(key, range: range)
-            applyAttributes(for: artifact, url: url, to: out, range: range)
+            var linkedAny = false
+            text.enumerateAttribute(AgentPaneInlineLinks.codeKey, in: range) { code, subrange, _ in
+                out.removeAttribute(key, range: subrange)
+                guard code == nil else { return }
+                linkedAny = true
+                applyAttributes(for: artifact, url: url, to: out, range: subrange)
+            }
+            if linkedAny { count += 1 }
         }
     }
 

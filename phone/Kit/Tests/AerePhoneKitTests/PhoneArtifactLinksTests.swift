@@ -8,13 +8,13 @@ final class PhoneArtifactLinksTests: XCTestCase {
     private let chatID = UUID()
     private let t3ID = UUID()
 
-    private func sampleArtifact(number: Int = 23, title: String = "Homepage mockup") -> RemoteArtifactItem {
-        RemoteArtifactItem(id: UUID(), number: number, title: title, kind: "page", by: "t3", chat: chatID, changed: Date(timeIntervalSince1970: 1_000))
+    private func sampleArtifact(number: Int = 23, title: String = "Homepage mockup", chat: UUID? = nil) -> RemoteArtifactItem {
+        RemoteArtifactItem(id: UUID(), number: number, title: title, kind: "page", by: "t3", chat: chat ?? chatID, changed: Date(timeIntervalSince1970: 1_000))
     }
 
-    private func sampleProject() -> RemoteProject {
+    private func sampleProject(id: UUID? = nil) -> RemoteProject {
         let t3 = RemoteThread(id: t3ID, label: "t3", title: "Fix export", agent: "claude", agentName: "Claude Code", group: "working")
-        return RemoteProject(id: projectID, name: "Aere", threads: [t3])
+        return RemoteProject(id: id ?? projectID, name: "Aere", threads: [t3])
     }
 
     private func attributed(_ pieces: [(String, link: String?, isCode: Bool)]) -> (AttributedString, [Range<AttributedString.Index>]) {
@@ -32,6 +32,12 @@ final class PhoneArtifactLinksTests: XCTestCase {
             if isCode { code.append(range) }
         }
         return (line, code)
+    }
+
+    private func collectedLinks(_ text: AttributedString) -> [(String, String)] {
+        text.runs.compactMap { run in
+            run.link.map { (String(text[run.range].characters), $0.absoluteString) }
+        }
     }
 
     #if canImport(Darwin)
@@ -76,8 +82,7 @@ final class PhoneArtifactLinksTests: XCTestCase {
         ] {
             XCTAssertNil(AereInlineRefs.artifactID(inLink: try XCTUnwrap(URL(string: rejected))), rejected)
         }
-        let arabicDigits = URL(string: "artifact:a%D9%A2%D9%A3")
-        if let arabicDigits {
+        if let arabicDigits = URL(string: "artifact:a%D9%A2%D9%A3") {
             XCTAssertNil(AereInlineRefs.artifactID(inLink: arabicDigits))
         }
     }
@@ -86,31 +91,43 @@ final class PhoneArtifactLinksTests: XCTestCase {
         let url = try XCTUnwrap(AereInlineRefs.address(ofArtifact: "A23"))
         XCTAssertEqual(url.absoluteString, "aere-artifact-ref:a23")
         XCTAssertEqual(AereInlineRefs.artifactRef(inPress: url), "a23")
-        XCTAssertEqual(PhoneRefs.artifactRef(in: url), "a23")
         XCTAssertNil(AereInlineRefs.artifactRef(inPress: try XCTUnwrap(URL(string: "artifact:a23"))))
         XCTAssertNil(AereInlineRefs.artifactRef(inPress: try XCTUnwrap(URL(string: "aere-artifact://kit/notebook.css"))))
         XCTAssertNil(AereInlineRefs.address(ofArtifact: "a12345"))
         XCTAssertNil(AereInlineRefs.address(ofArtifact: "t23"))
+
+        let id = UUID()
+        let phoneURL = try XCTUnwrap(PhoneRefs.address(ofArtifactID: id))
+        XCTAssertEqual(phoneURL.absoluteString, "aere-artifact-ref:\(id.uuidString)")
+        XCTAssertEqual(PhoneRefs.artifactUUID(in: phoneURL), id)
+        XCTAssertNil(PhoneRefs.artifactUUID(in: try XCTUnwrap(URL(string: "aere-artifact:\(id.uuidString)"))))
     }
 
-    func testScanFindsBareArtifactsAndSkipsLookalikes() {
-        let found = AereInlineRefs.scan("Compare t3 with a23 and **a7**.", threads: true, artifacts: true).map(\.found)
-        XCTAssertEqual(found, [.thread("t3"), .artifact("a23"), .artifact("a7")])
-        XCTAssertEqual(AereInlineRefs.scan("See a23 and a7.", threads: false, artifacts: false), [])
+    func testScanFindsBareAndHashArtifactsAndSkipsLookalikes() {
+        let found = AereInlineRefs.scan("Compare t3 with a23, #a12, and **a7**.", threads: true, artifacts: true).map(\.found)
+        XCTAssertEqual(found, [.thread("t3"), .artifact("a23"), .artifact("a12"), .artifact("a7")])
+        XCTAssertEqual(AereInlineRefs.scan("See a23 and #a7.", threads: false, artifacts: false), [])
 
         for text in [
             "an a2.micro box",
             "open a2.pdf",
             "path/a23/file",
+            "path/#a23/file",
             "a23/sub",
+            "#a23/sub",
             "ba23",
+            "abc#a23",
+            "##a23",
             "a23b",
+            "#a23b",
             "a23-draft",
+            "#a23-draft",
             "email a23@example.com",
-            "#a23",
             "a12345",
+            "#a12345",
             "curl http://example.com/?id=a23",
             "see https://example.com/a23/view",
+            "see https://example.com/#a23",
         ] {
             let artifacts = AereInlineRefs.scan(text, threads: true, artifacts: true).filter {
                 if case .artifact = $0.found { return true }
@@ -120,38 +137,74 @@ final class PhoneArtifactLinksTests: XCTestCase {
         }
     }
 
-    // MARK: PhoneRefs
+    // MARK: PhoneRefs — UUID routing & standalone scoping (P1)
 
-    func testPhoneRefsArtifactOnlyIsNotEmptyAndLinksKnownHandle() throws {
+    func testPhoneRefsArtifactOnlyIsNotEmptyAndRoutesResolvedUUID() throws {
         let a23 = sampleArtifact(number: 23, title: "Homepage mockup")
-        let refs = PhoneRefs(nil, artifacts: [a23])
+        let refs = PhoneRefs(nil, artifacts: [a23], chat: a23.chat)
         XCTAssertFalse(refs.isEmpty)
         XCTAssertEqual(refs.artifact("a23")?.id, a23.id)
         XCTAssertEqual(refs.artifact("A23")?.id, a23.id)
         XCTAssertNil(refs.artifact("a999"))
 
+        let expected = "aere-artifact-ref:\(a23.id.uuidString)"
         let (line, code) = attributed([
             ("Open ", link: nil, isCode: false),
             ("Homepage mockup", link: "artifact:a23", isCode: false),
-            (", or ", link: nil, isCode: false),
+            (", ", link: nil, isCode: false),
             ("a23", link: nil, isCode: false),
-            (", not a999.", link: nil, isCode: false),
+            (", and #a23, not a999 or #a999.", link: nil, isCode: false),
         ])
-        let linked = refs.linked(line, code: code)
-        let links = linked.runs.compactMap { run -> (String, String)? in
-            run.link.map { (String(linked[run.range].characters), $0.absoluteString) }
-        }
-        XCTAssertEqual(links.map(\.0), ["Homepage mockup", "a23"])
-        XCTAssertEqual(links.map(\.1), ["aere-artifact-ref:a23", "aere-artifact-ref:a23"])
+        let links = collectedLinks(refs.linked(line, code: code))
+        XCTAssertEqual(links.map(\.0), ["Homepage mockup", "a23", "#a23"])
+        XCTAssertEqual(links.map(\.1), [expected, expected, expected])
     }
 
-    func testPhoneRefsFlattensUnknownAndForgedArtifactLinksAndIgnoresKitCSS() throws {
+    func testStandaloneDuplicateA1IsScopedToReadingChatAndAmbiguousDropped() {
+        let chatA = UUID(), chatB = UUID(), chatC = UUID()
+        let a1ProfileA = sampleArtifact(number: 1, title: "Profile A doc", chat: chatA)
+        let a1ProfileB = sampleArtifact(number: 1, title: "Profile B doc", chat: chatB)
+        let combined = [a1ProfileA, a1ProfileB]
+
+        let refsA = PhoneRefs(nil, artifacts: combined, chat: chatA)
+        XCTAssertEqual(refsA.artifact("a1")?.id, a1ProfileA.id)
+        XCTAssertEqual(collectedLinks(refsA.linked(AttributedString("See a1 and #a1."))).map(\.1),
+                       ["aere-artifact-ref:\(a1ProfileA.id.uuidString)", "aere-artifact-ref:\(a1ProfileA.id.uuidString)"])
+
+        let refsB = PhoneRefs(nil, artifacts: combined, chat: chatB)
+        XCTAssertEqual(refsB.artifact("a1")?.id, a1ProfileB.id)
+        XCTAssertEqual(collectedLinks(refsB.linked(AttributedString("See a1."))).map(\.1),
+                       ["aere-artifact-ref:\(a1ProfileB.id.uuidString)"])
+
+        let refsC = PhoneRefs(nil, artifacts: combined, chat: chatC)
+        XCTAssertNil(refsC.artifact("a1"))
+        XCTAssertTrue(collectedLinks(refsC.linked(AttributedString("See a1."))).isEmpty)
+
+        // With no reading chat specified, ambiguous duplicate handles are dropped rather than guessing.
+        let refsNoChat = PhoneRefs(nil, artifacts: combined)
+        XCTAssertNil(refsNoChat.artifact("a1"))
+        XCTAssertTrue(collectedLinks(refsNoChat.linked(AttributedString("See a1."))).isEmpty)
+
+        // Sentinel RemoteWire.noProject behaves identically to nil project.
+        let refsSentinel = PhoneRefs(sampleProject(id: RemoteWire.noProject), artifacts: combined, chat: chatB)
+        XCTAssertEqual(refsSentinel.artifact("a1")?.id, a1ProfileB.id)
+        XCTAssertEqual(collectedLinks(refsSentinel.linked(AttributedString("See a1."))).map(\.1),
+                       ["aere-artifact-ref:\(a1ProfileB.id.uuidString)"])
+    }
+
+    // MARK: PhoneRefs — safety, code labels & rejected explicit links (P2)
+
+    func testPhoneRefsFlattensUnknownForgedAndKitCSSLinks() {
         let a23 = sampleArtifact(number: 23, title: "Homepage mockup")
         let refs = PhoneRefs(sampleProject(), artifacts: [a23])
+        let expected = "aere-artifact-ref:\(a23.id.uuidString)"
+        let forgedUUID = UUID().uuidString
         let (line, code) = attributed([
             ("Missing", link: "artifact:a999", isCode: false),
             (" ", link: nil, isCode: false),
             ("Fake", link: "aere-artifact-ref:a999", isCode: false),
+            (" ", link: nil, isCode: false),
+            ("FakeUUID", link: "aere-artifact-ref:\(forgedUUID)", isCode: false),
             (" ", link: nil, isCode: false),
             ("Upper", link: "artifact:A23", isCode: false),
             (" ", link: nil, isCode: false),
@@ -159,66 +212,85 @@ final class PhoneArtifactLinksTests: XCTestCase {
             (" ", link: nil, isCode: false),
             ("Kit", link: "aere-artifact://kit/notebook.css", isCode: false),
         ])
-        let linked = refs.linked(line, code: code)
-        let links = linked.runs.compactMap { run -> (String, String)? in
-            run.link.map { (String(linked[run.range].characters), $0.absoluteString) }
-        }
+        let links = collectedLinks(refs.linked(line, code: code))
         XCTAssertEqual(links.map(\.0), ["Upper", "Frag"])
-        XCTAssertEqual(links.map(\.1), ["aere-artifact-ref:a23", "aere-artifact-ref:a23"])
+        XCTAssertEqual(links.map(\.1), [expected, expected])
 
-        let segments = refs.segments(in: line, code: code)
-        let segLinks = segments.flatMap { segment -> [(String, String)] in
+        let segLinks = refs.segments(in: line, code: code).flatMap { segment -> [(String, String)] in
             guard case .text(let attr) = segment else { return [] }
-            return attr.runs.compactMap { run in
-                run.link.map { (String(attr[run.range].characters), $0.absoluteString) }
-            }
+            return collectedLinks(attr)
         }
         XCTAssertEqual(segLinks.map(\.0), ["Upper", "Frag"])
-        XCTAssertEqual(segLinks.map(\.1), ["aere-artifact-ref:a23", "aere-artifact-ref:a23"])
+        XCTAssertEqual(segLinks.map(\.1), [expected, expected])
     }
 
-    func testPhoneRefsSkipsCodeAndKeepsArtifactLinksInlineBesideThreadPills() {
+    func testPhoneRefsDoesNotReinterpretRejectedExplicitLinkLabelAsBare() {
+        let a23 = sampleArtifact(number: 23, title: "Homepage mockup")
+        let refs = PhoneRefs(sampleProject(), artifacts: [a23])
+        let expected = "aere-artifact-ref:\(a23.id.uuidString)"
+        let (line, code) = attributed([
+            ("a23", link: "artifact:a999", isCode: false),
+            (" and a23", link: nil, isCode: false),
+        ])
+
+        let links = collectedLinks(refs.linked(line, code: code))
+        XCTAssertEqual(links.map(\.0), ["a23"])
+        XCTAssertEqual(links.map(\.1), [expected], "only the trailing bare a23 links, never the rejected explicit label")
+
+        let segLinks = refs.segments(in: line, code: code).flatMap { segment -> [(String, String)] in
+            guard case .text(let attr) = segment else { return [] }
+            return collectedLinks(attr)
+        }
+        XCTAssertEqual(segLinks.map(\.0), ["a23"])
+        XCTAssertEqual(segLinks.map(\.1), [expected])
+    }
+
+    func testPhoneRefsSkipsBareAndExplicitlyLinkedCodeSpans() {
         let a23 = sampleArtifact(number: 23, title: "Homepage mockup")
         let refs = PhoneRefs(sampleProject(), artifacts: [a23])
         let (codeLine, codeRanges) = attributed([
             ("Keep ", link: nil, isCode: false),
             ("a23", link: nil, isCode: true),
+            (" and ", link: nil, isCode: false),
+            ("a23", link: "artifact:a23", isCode: true),
             (" plain.", link: nil, isCode: false),
         ])
-        XCTAssertTrue(refs.linked(codeLine, code: codeRanges).runs.allSatisfy { $0.link == nil })
+        XCTAssertTrue(collectedLinks(refs.linked(codeLine, code: codeRanges)).isEmpty)
         XCTAssertTrue(refs.segments(in: codeLine, code: codeRanges).allSatisfy {
             guard case .text(let attr) = $0 else { return false }
-            return attr.runs.allSatisfy { $0.link == nil }
+            return collectedLinks(attr).isEmpty
         })
+    }
 
+    func testMixedThreadAndLongArtifactLinkParagraphKeepsBothInline() {
+        let a23 = sampleArtifact(number: 23, title: "Long mockup")
+        let refs = PhoneRefs(sampleProject(), artifacts: [a23])
+        let expected = "aere-artifact-ref:\(a23.id.uuidString)"
+        let longTitle = String(repeating: "veryLongArtifactWord", count: 4)
         let (mixed, mixedCode) = attributed([
             ("Thread t3 updated ", link: nil, isCode: false),
-            ("Homepage mockup", link: "artifact:a23", isCode: false),
-            (" (a23, not a999).", link: nil, isCode: false),
+            (longTitle, link: "artifact:a23", isCode: false),
+            (" (#a23, not #a999).", link: nil, isCode: false),
         ])
         let segments = refs.segments(in: mixed, code: mixedCode)
         XCTAssertTrue(segments.contains { if case .thread(let info, _) = $0 { return info.label == "t3" }; return false })
         let artifactLinks = segments.flatMap { segment -> [(String, String)] in
             guard case .text(let attr) = segment else { return [] }
-            return attr.runs.compactMap { run in
-                run.link.map { (String(attr[run.range].characters), $0.absoluteString) }
-            }
+            return collectedLinks(attr)
         }
-        XCTAssertEqual(artifactLinks.map(\.0), ["Homepage mockup", "a23"])
-        XCTAssertEqual(artifactLinks.map(\.1), ["aere-artifact-ref:a23", "aere-artifact-ref:a23"])
+        XCTAssertEqual(artifactLinks.map(\.0), [longTitle, "#a23"])
+        XCTAssertEqual(artifactLinks.map(\.1), [expected, expected])
     }
 
     #if canImport(Darwin)
-    func testPhoneRefsParsedMarkdownSkipsInlineCodeForArtifacts() {
+    func testPhoneRefsParsedMarkdownSkipsCodeAndLinkedCodeLabels() {
         let a23 = sampleArtifact(number: 23, title: "Homepage mockup")
         let refs = PhoneRefs(sampleProject(), artifacts: [a23])
-        let line = parsed("See [Homepage mockup](artifact:a23), `a23`, a23, and a999.")
-        let linked = refs.linked(line)
-        let links = linked.runs.compactMap { run -> (String, String)? in
-            run.link.map { (String(linked[run.range].characters), $0.absoluteString) }
-        }
-        XCTAssertEqual(links.map(\.0), ["Homepage mockup", "a23"])
-        XCTAssertEqual(links.map(\.1), ["aere-artifact-ref:a23", "aere-artifact-ref:a23"])
+        let expected = "aere-artifact-ref:\(a23.id.uuidString)"
+        let line = parsed("See [Homepage mockup](artifact:a23), [`a23`](artifact:a23), `a23`, #a23, [a23](artifact:a999), and a999.")
+        let links = collectedLinks(refs.linked(line))
+        XCTAssertEqual(links.map(\.0), ["Homepage mockup", "#a23"])
+        XCTAssertEqual(links.map(\.1), [expected, expected])
     }
     #endif
 }

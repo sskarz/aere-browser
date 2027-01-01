@@ -49,18 +49,19 @@ extension EnvironmentValues {
 struct KnowsRefs: ViewModifier {
     let link: PhoneLink
     let project: UUID
+    var chat: UUID? = nil
     private let app = AppModel.shared
 
     func body(content: Content) -> some View {
         content
-            .environment(\.refs, PhoneRefs(link.project(project), artifacts: link.artifacts(of: project)))
+            .environment(\.refs, PhoneRefs(link.project(project), artifacts: link.artifacts(of: project), chat: chat))
             .environment(\.openURL, OpenURLAction { url in
                 if let id = PhoneRefs.artifact(in: url), let artifact = link.artifacts(of: project).first(where: { $0.id == id }) {
                     app.open(artifact: id, in: artifact.chat, of: project, on: link.id)
                     return .handled
                 }
-                if let handle = PhoneRefs.artifactRef(in: url) {
-                    if let artifact = link.artifacts(of: project).first(where: { "a\($0.number)" == handle }) {
+                if let id = PhoneRefs.artifactUUID(in: url) {
+                    if let artifact = link.artifacts(of: project).first(where: { $0.id == id }) {
                         app.open(artifact: artifact.id, in: artifact.chat, of: project, on: link.id)
                     }
                     return .handled
@@ -90,7 +91,7 @@ private struct BlockView: View {
     private func styled(_ text: AttributedString) -> AttributedString {
         var out = text
         for run in out.runs {
-            guard let url = run.link, PhoneRefs.artifactRef(in: url) != nil else { continue }
+            guard let url = run.link, PhoneRefs.artifactUUID(in: url) != nil else { continue }
             out[run.range].foregroundColor = Color.ink
             out[run.range].underlineStyle = .single
         }
@@ -461,6 +462,13 @@ private struct InlineTagFlowLayout: Layout {
         }
     }
 
+    private func fittedSize(of subview: LayoutSubview, maxWidth: CGFloat) -> CGSize {
+        let raw = subview.sizeThatFits(.unspecified)
+        guard maxWidth.isFinite, maxWidth > 0, raw.width > maxWidth else { return raw }
+        let wrapped = subview.sizeThatFits(ProposedViewSize(width: maxWidth, height: nil))
+        return CGSize(width: min(wrapped.width, maxWidth), height: wrapped.height)
+    }
+
     private func arrange(maxWidth: CGFloat, subviews: Subviews) -> [Line] {
         var lines: [Line] = [Line()]
         var previousWasBreak = false
@@ -474,7 +482,7 @@ private struct InlineTagFlowLayout: Layout {
                 continue
             }
             previousWasBreak = false
-            let size = subview.sizeThatFits(.unspecified)
+            let size = fittedSize(of: subview, maxWidth: maxWidth)
             let last = lines.count - 1
             if lines[last].width + size.width > maxWidth, !lines[last].indices.isEmpty {
                 lines.append(Line(indices: [idx], sizes: [size], width: size.width, height: size.height))

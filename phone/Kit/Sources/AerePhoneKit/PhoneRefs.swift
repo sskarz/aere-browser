@@ -58,11 +58,19 @@ public struct PhoneRefs: Equatable, Sendable {
     /// By their handle ("a23").
     var artifactsByHandle: [String: RemoteArtifactItem] = [:]
 
-    public init(_ project: RemoteProject?, artifacts: [RemoteArtifactItem] = []) {
+    public init(_ project: RemoteProject?, artifacts: [RemoteArtifactItem] = [], chat: UUID? = nil) {
         self.artifacts = Set(artifacts.map(\.id))
+        let isStandalone = project == nil || project?.id == RemoteWire.noProject
+        var twiceArtifacts: Set<String> = []
         for item in artifacts where item.number > 0 {
-            artifactsByHandle["a\(item.number)"] = item
+            if isStandalone, let chat, item.chat != chat { continue }
+            let handle = "a\(item.number)"
+            if let known = artifactsByHandle[handle], known.id != item.id {
+                twiceArtifacts.insert(handle)
+            }
+            artifactsByHandle[handle] = item
         }
+        twiceArtifacts.forEach { artifactsByHandle[$0] = nil }
         guard let project else { return }
         var twice: Set<Int> = []
         all = Set(project.threads.map(\.id))
@@ -105,20 +113,25 @@ public struct PhoneRefs: Equatable, Sendable {
 
     private func link(to thread: String) -> URL? { threads[thread.lowercased()].flatMap(Self.address) }
 
-    /// The scheme of an artifact handle link ("aere-artifact-ref:a23"), distinct from `aere-artifact://` web assets.
+    /// The scheme of an artifact link ("aere-artifact-ref:<uuid>"), distinct from `aere-artifact://` web assets.
     public static let artifactScheme = AereInlineRefs.artifactScheme
 
-    /// What `artifactRef(in:)` reads.
-    public static func address(ofArtifact handle: String) -> URL? { AereInlineRefs.address(ofArtifact: handle) }
+    /// What `artifactUUID(in:)` reads.
+    public static func address(ofArtifactID id: UUID) -> URL? {
+        URL(string: "\(artifactScheme):\(id.uuidString)")
+    }
 
-    /// The artifact handle ("a23"), for a link the app made (`address(ofArtifact:)`).
-    public static func artifactRef(in url: URL) -> String? { AereInlineRefs.artifactRef(inPress: url) }
+    /// The artifact UUID, for a link the app made (`address(ofArtifactID:)`).
+    public static func artifactUUID(in url: URL) -> UUID? {
+        guard url.scheme?.lowercased() == artifactScheme else { return nil }
+        return UUID(uuidString: String(url.absoluteString.dropFirst(artifactScheme.count + 1)))
+    }
 
-    /// The artifact called "a23" in the current project.
+    /// The artifact called "a23" in the current project or standalone chat.
     public func artifact(_ handle: String) -> RemoteArtifactItem? { artifactsByHandle[handle.lowercased()] }
 
     private func link(toArtifact handle: String) -> URL? {
-        artifactsByHandle[handle.lowercased()].flatMap { Self.address(ofArtifact: "a\($0.number)") }
+        artifactsByHandle[handle.lowercased()].flatMap { Self.address(ofArtifactID: $0.id) }
     }
 
     private static let fileArtifactScheme = "aere-artifact"
@@ -173,7 +186,7 @@ public struct PhoneRefs: Equatable, Sendable {
                 }
                 if let handle = AereInlineRefs.artifactID(inLink: url) {
                     var copy = AttributedString(line[run.range])
-                    copy.link = link(toArtifact: handle)
+                    copy.link = isCode ? nil : link(toArtifact: handle)
                     buffer.append(copy)
                     continue
                 }
@@ -242,12 +255,23 @@ public struct PhoneRefs: Equatable, Sendable {
     /// all of its code.
     public func linked(_ line: AttributedString, code: [Range<AttributedString.Index>] = []) -> AttributedString {
         var line = line
+        var linkEdits: [(Range<AttributedString.Index>, URL?)] = []
+        var skippedRanges: [Range<AttributedString.Index>] = []
         for run in line.runs {
             guard let url = run.link else { continue }
-            if let thread = AereInlineRefs.threadID(inLink: url) { line[run.range].link = link(to: thread) }
-            else if let handle = AereInlineRefs.artifactID(inLink: url) { line[run.range].link = link(toArtifact: handle) }
-            else if !PhoneText.mayOpen(url) { line[run.range].link = link(toFile: url) }
+            let isCode = Self.isInlineCode(run) || (!code.isEmpty && code.contains(where: { $0.overlaps(run.range) }))
+            if let thread = AereInlineRefs.threadID(inLink: url) {
+                skippedRanges.append(run.range)
+                linkEdits.append((run.range, isCode ? nil : link(to: thread)))
+            } else if let handle = AereInlineRefs.artifactID(inLink: url) {
+                skippedRanges.append(run.range)
+                linkEdits.append((run.range, isCode ? nil : link(toArtifact: handle)))
+            } else if !PhoneText.mayOpen(url) {
+                skippedRanges.append(run.range)
+                linkEdits.append((run.range, link(toFile: url)))
+            }
         }
+        for (range, url) in linkEdits { line[range].link = url }
         guard !isEmpty else { return line }
         var found: [(Range<AttributedString.Index>, URL)] = []
         for run in line.runs {
@@ -264,7 +288,9 @@ public struct PhoneRefs: Equatable, Sendable {
                 }
                 guard let url, let range = Range(match.range, in: words) else { continue }
                 let start = line.characters.index(run.range.lowerBound, offsetBy: words.distance(from: words.startIndex, to: range.lowerBound))
-                found.append((start..<line.characters.index(start, offsetBy: words.distance(from: range.lowerBound, to: range.upperBound)), url))
+                let matchRange = start..<line.characters.index(start, offsetBy: words.distance(from: range.lowerBound, to: range.upperBound))
+                guard skippedRanges.isEmpty || !skippedRanges.contains(where: { $0.overlaps(matchRange) }) else { continue }
+                found.append((matchRange, url))
             }
         }
         for (range, url) in found { line[range].link = url }
