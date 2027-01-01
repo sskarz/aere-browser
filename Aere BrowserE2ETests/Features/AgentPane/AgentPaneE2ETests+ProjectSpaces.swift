@@ -366,10 +366,11 @@ extension AgentPaneE2ETests {
         controller.startAgentThread(.claude, task: "add a readme")
         let refused = await waitUntil(timeout: 5) {
             let notice = controller.rootView.pageNotice
-            return notice.kind == .problem && notice.message.contains("has no commits yet")
+            return notice.kind == .problem && notice.message?.contains("has no commits yet") == true
         }
-        XCTAssertTrue(refused, controller.rootView.pageNotice.message)
-        XCTAssertTrue(controller.rootView.pageNotice.message.contains("In this folder"), controller.rootView.pageNotice.message)
+        let message = controller.rootView.pageNotice.message ?? ""
+        XCTAssertTrue(refused, message)
+        XCTAssertTrue(message.contains("In this folder"), message)
         XCTAssertTrue(rig.launcher.clients.isEmpty, "locked own-copy never starts in the real folder")
 
         // Switching the folder to "In this folder" explicitly allows the thread to work right there.
