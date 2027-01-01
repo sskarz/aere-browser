@@ -136,12 +136,18 @@ private struct ThreadRow: View {
 
     private var isLarge: Bool { textSize.isAccessibilitySize }
 
-    @ViewBuilder private var marks: some View {
-        if thread.isPinned == true { PenMark(.pin, side: 12, weight: 2.5).foregroundStyle(Color.signal).accessibilityLabel("Pinned") }
-        if thread.isUnseen == true { NeedDot().alignmentGuide(.firstTextBaseline) { $0[.bottom] }.accessibilityHidden(false).accessibilityLabel("New") }
-        // What its coordinator calls it.
-        if let label = thread.label { Text(verbatim: label).font(.caption.weight(.semibold)).soft() }
-        if let since = thread.since { TimelineView(.everyMinute) { _ in Text(PhoneText.ago(since)).font(.caption.weight(.semibold)).soft() } }
+    private var marks: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            if thread.isPinned == true { PenMark(.pin, side: 12, weight: 2.5).foregroundStyle(Color.signal).accessibilityLabel("Pinned") }
+            if thread.isUnseen == true { NeedDot().alignmentGuide(.firstTextBaseline) { $0[.bottom] }.accessibilityHidden(false).accessibilityLabel("New") }
+            AgentMark(kind: thread.agent, side: 15)
+                .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 }
+                .accessibilityHidden(thread.agentName.isEmpty)
+                .accessibilityLabel(thread.agentName)
+            // What its coordinator calls it.
+            if let label = thread.label { Text(verbatim: label).font(.caption.weight(.semibold)).soft().lineLimit(1) }
+            if let since = thread.since { TimelineView(.everyMinute) { _ in Text(PhoneText.ago(since)).font(.caption.weight(.semibold)).soft().lineLimit(1) } }
+        }
     }
 
     var body: some View {
@@ -195,11 +201,11 @@ private struct ThreadRow: View {
                 name().bold()
                 if !thread.line.isEmpty { Text(verbatim: line).font(.subheadline).soft().lineLimit(isLarge ? 4 : 2) }
                 // Beside the title they would leave it no room.
-                if isLarge { HStack(alignment: .firstTextBaseline, spacing: 11) { marks } }
+                if isLarge { marks }
             }
             .multilineTextAlignment(.leading)
             .frame(maxWidth: .infinity, alignment: .leading)
-            if !isLarge { marks }
+            if !isLarge { marks.fixedSize(horizontal: true, vertical: false).layoutPriority(1) }
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 9)
