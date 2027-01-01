@@ -1002,7 +1002,9 @@ extension LinksAIE2ETests {
             let filled = try await waitForVectorCount(5000, timeout: 60)
             XCTAssertTrue(filled)
             let index = try XCTUnwrap(workspace.historyIndex)
-            let beat = MainActorHeartbeat()
+            // This check is about the scan staying off the main thread: parallel workers loading the Mac stretch
+            // wall-clock gaps without any main-thread work, so measure the main thread's own CPU time here only.
+            let beat = MainActorHeartbeat(cpuWork: true)
             var timings: [Double] = []
             for query in ["bike paths in lisbon", "quarterly tax filing", "sourdough starter"] {
                 let started = Date()

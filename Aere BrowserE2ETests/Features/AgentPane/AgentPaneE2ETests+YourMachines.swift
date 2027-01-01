@@ -1423,7 +1423,7 @@ extension AgentPaneE2ETests {
         let (machine, link) = try await addMachine()
         // A port with nothing listening on it, held so no other worker's test server can take it.
         guard let closedPort = ReservedClosedPort() else { return XCTFail("No closed loopback port could be reserved") }
-        defer { _ = closedPort.port }
+        defer { withExtendedLifetime(closedPort) {} }
         let port = closedPort.port
         controller.openRemoteProject(space, on: machine.id)
         let tab = await openTheirPage(try XCTUnwrap(URL(string: "http://localhost:\(port)/")), controller)

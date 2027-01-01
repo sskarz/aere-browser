@@ -290,18 +290,21 @@ extension AgentSettingsE2ETests {
             // A fixed port of our own (away from the OS ephemeral range, which parallel test servers use).
             var fixed: AgentLoopbackReceiver?
             var fixedPort: UInt16 = 0
+            var requestedPort: UInt16 = 0
             var candidate = UInt16(30000 + Int(getpid() % 15000))
             for _ in 0..<40 where fixed == nil {
                 let receiver = AgentLoopbackReceiver(path: "/cb", expectedState: nil, port: candidate, timeout: 30)
                 if let port = try? await receiver.start() {
                     fixed = receiver
                     fixedPort = port
+                    requestedPort = candidate
                 } else {
                     candidate = candidate == 44999 ? 30000 : candidate + 1
                 }
             }
             XCTAssertNotNil(fixed, "a receiver on a fixed port must start (it threw EINVAL before)")
-            XCTAssertNotEqual(fixedPort, 0)
+            XCTAssertNotEqual(requestedPort, 0)
+            XCTAssertEqual(fixedPort, requestedPort, "the receiver listened on the fixed port it was asked for")
             let ok = await Task.detached { RawLoopback.status(RawLoopback.get(port: fixedPort, target: "/nope")) }.value
             XCTAssertEqual(ok, "404")
             if let other = RawLoopback.nonLoopbackIPv4() {

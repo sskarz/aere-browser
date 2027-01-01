@@ -1271,7 +1271,9 @@ final class ContentBlockingE2ETests: AereE2ETestCase {
 
 }
 
-/// Records the most main-thread CPU work between 10 ms timer ticks (work, not wall time: another busy worker adds none).
+/// Records the most main-thread CPU work between 10 ms timer ticks (work, not wall time: another busy worker adds
+/// none — this budget is about conversion/compile work not landing on the main thread; waits are bounded by the
+/// update/compile timeouts around it).
 @MainActor
 final class Heartbeat {
     private var timer: Timer?

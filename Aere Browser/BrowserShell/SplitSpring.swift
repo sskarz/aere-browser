@@ -449,8 +449,11 @@ final class SplitSpringRun: AereMotion.Choreography {
     /// `view`'s layer is where its frame says again.
     static func rest(_ view: NSView) {
         guard let layer = view.layer else { return }
-        for key in [positionKey, boundsKey, stretchKey, underKey] { layer.removeAnimation(forKey: key) }
+        for key in [positionKey, boundsKey, stretchKey, underKey, fadeKey] { layer.removeAnimation(forKey: key) }
         layer.zPosition = 0
+        if let pane = view as? SplitPaneView {
+            for part in [pane.header, pane.content] { part.layer?.removeAnimation(forKey: headerKey) }
+        }
     }
 
     private static func add(_ values: [Any], _ keyPath: String, key: String, duration: TimeInterval, to layer: CALayer) {

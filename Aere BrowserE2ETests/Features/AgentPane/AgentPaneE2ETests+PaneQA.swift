@@ -48,7 +48,9 @@ extension AgentPaneE2ETests {
         return try XCTUnwrap(pid, "the hostile agent wrote its pid")
     }
 
-    /// The most main-thread CPU work between 10 ms timer ticks while `body` ran (work, not wall time under load).
+    /// The most main-thread CPU work between 10 ms timer ticks while `body` ran (work, not wall time: parallel
+    /// workers loading the Mac stretch wall gaps without any main-thread work). Blocking waits stay bounded by the
+    /// turn timeouts below this budget.
     func qaLongestMainThreadStall(during body: () async throws -> Void) async rethrows -> TimeInterval {
         final class Box { var last = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID); var worst: TimeInterval = 0 }
         let box = Box()
