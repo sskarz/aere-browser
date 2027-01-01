@@ -457,7 +457,7 @@ final class RemoteProjectView: FlippedDrawnView {
 
     func presentProjectSettings(section: ProjectSettingsCard.Section = .general, writes: Bool = false) {
         guard let shown, !isAlone, let link else { return }
-        guard link.capabilities.macSharesAll else {
+        guard link.capabilities.contains(.macSharesAll) else {
             onNotice?("Update Aere on \(link.name) to view and edit project settings.")
             return
         }
@@ -575,7 +575,7 @@ final class RemoteProjectView: FlippedDrawnView {
             }
         }
         menu.addItem(.separator())
-        if link.capabilities.takesPins {
+        if link.capabilities.contains(.takesPins) {
             let isPinned = item.isPinned == true
             menu.addAction(isPinned ? "Unpin" : "Pin", "aere.menu.remote.thread.pin") { [weak self] in
                 link.press({ .edit(id: $0, chat: item.id, .pin(!isPinned)) }) { problem in if let problem { self?.onNotice?(problem) } }
@@ -613,7 +613,7 @@ final class RemoteProjectView: FlippedDrawnView {
         let menu = NSMenu()
         menu.autoenablesItems = false
         menu.addAction("Open", "aere.menu.remote.thread.open") { [weak self] in self?.openThread(item.id) }
-        if link.capabilities.takesPins {
+        if link.capabilities.contains(.takesPins) {
             let isPinned = item.isPinned == true
             menu.addAction(isPinned ? "Unpin" : "Pin", "aere.menu.remote.thread.pin") { [weak self] in
                 link.press({ .edit(id: $0, chat: item.id, .pin(!isPinned)) }) { problem in if let problem { self?.onNotice?(problem) } }

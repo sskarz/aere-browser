@@ -217,8 +217,8 @@ final class RemoteArtifactStore {
         observer.map(NotificationCenter.default.removeObserver)
     }
 
-    var canEditDesigns: Bool { editOverride != nil || (link?.isOn == true && link?.capabilities.changesDesigns == true) }
-    var canPinArtifacts: Bool { editOverride != nil || (link?.isOn == true && link?.capabilities.pinsArtifacts == true) }
+    var canEditDesigns: Bool { editOverride != nil || (link?.isOn == true && link?.capabilities.contains(.changesDesigns) == true) }
+    var canPinArtifacts: Bool { editOverride != nil || (link?.isOn == true && link?.capabilities.contains(.pinsArtifacts) == true) }
     var isConnected: Bool { connectedOverride ?? (fetchOverride != nil || link?.isOn == true) }
 
     /// Returns coverage only when it matches the selected `version` (and `stamp` when available).

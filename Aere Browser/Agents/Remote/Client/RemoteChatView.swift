@@ -712,7 +712,7 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
     }
 
     private var isOn: Bool { link?.isOn ?? false }
-    private var sharesAll: Bool { link?.capabilities.macSharesAll == true }
+    private var sharesAll: Bool { link?.capabilities.contains(.macSharesAll) == true }
 
     /// The box, the card, the working line: what stands around the entries.
     func refreshState() {
@@ -736,7 +736,7 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
         composerCard.isArchivedOff = closed != nil
         composerCard.sendButton.isEnabled = isOn && closed == nil
         composerCard.stopButton.isEnabled = isOn
-        composerCard.addButton.isHidden = !sharesAll || closed != nil || !(link?.capabilities.takesFiles == true || link?.capabilities.takesFolders == true)
+        composerCard.addButton.isHidden = !sharesAll || closed != nil || !(link?.capabilities.contains(.takesFiles) == true || link?.capabilities.contains(.takesFolders) == true)
         let status = state.map { RemoteIn.status($0.status) }
         let isRunning = state?.turnSeconds != nil || status == .working || status == .waiting
         composerCard.isTurnRunning = isRunning
@@ -829,8 +829,8 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
         let canPickAgent: Bool = {
             guard isOn, !agents.isEmpty else { return false }
             if isNew || place?.chat == nil { return true }
-            if place?.isPlain == true { return link?.capabilities.switchesAgents == true }
-            return link?.capabilities.switchesProjectAgents == true
+            if place?.isPlain == true { return link?.capabilities.contains(.switchesAgents) == true }
+            return link?.capabilities.contains(.switchesProjectAgents) == true
         }()
         if let shownKind, let shownName, sharesAll || isNew {
             agentBtn.isHidden = false
@@ -1118,16 +1118,16 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
     }
 
     private func addMenuItems() -> [AgentPaneMenuItem] {
-        let canFiles = pendingFiles.count < RemoteWire.maxSentFiles && link?.capabilities.takesFiles == true
+        let canFiles = pendingFiles.count < RemoteWire.maxSentFiles && link?.capabilities.contains(.takesFiles) == true
         let folderCount = currentChatFolders.count
         var folderTile = AgentPaneMenuItem.tile("aere.remote.add.folder", "Folder", glyph: .folder, help: "Folders on \(link?.name ?? "that Mac")")
         folderTile.badge = folderCount > 0 ? folderCount : nil
         var tiles: [AgentPaneMenuItem] = []
-        if link?.capabilities.takesFiles == true {
+        if link?.capabilities.contains(.takesFiles) == true {
             tiles.append(.tile("aere.remote.add.files", "Files", glyph: .note, help: "Attach files", isEnabled: canFiles))
             tiles.append(.tile("aere.remote.add.photos", "Images", glyph: .photo, help: "Attach images", isEnabled: canFiles))
         }
-        if link?.capabilities.takesFolders == true {
+        if link?.capabilities.contains(.takesFolders) == true {
             tiles.append(folderTile)
         }
         return tiles
@@ -1345,7 +1345,7 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
     }
 
     private func attachFromPasteboard(_ board: NSPasteboard) -> Bool {
-        guard sharesAll, link?.capabilities.takesFiles == true else { return false }
+        guard sharesAll, link?.capabilities.contains(.takesFiles) == true else { return false }
         if let urls = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
             attachURLs(urls)
             return true
