@@ -554,6 +554,7 @@ final class BrowserModel {
 
     /// Back to what the search, or the menu, was over.
     func leaveSearch() {
+        if screen == .space { spaceDraft = nil }
         let isBack = isNewTab
         screen = page == nil ? .tabs : under
         returns = isBack && isLifted
@@ -567,7 +568,45 @@ final class BrowserModel {
     }
 
     /// The Space is as it should be. In a new one the address comes next: there is nothing else in it.
-    func finishSpace() { if isNewSpace, page == nil { newTab() } else { leaveSearch() } }
+    /// In-memory draft backing the unified Space editor (`a20` v3 Option A).
+    /// Nothing is written to disk, synced, or rebuilt in WebKit until `finishSpace()` commits it.
+    var spaceDraft: PhoneSpaceEditorDraft?
+
+    @discardableResult
+    func finishSpace() -> PhoneSidebar.SpaceDraftCommitResult {
+        guard let draft = spaceDraft else {
+            keepSpaceName()
+            if isNewSpace, page == nil { newTab() } else { leaveSearch() }
+            return .applied
+        }
+        let result = browser.change { sidebar in
+            let status = sidebar.applySpaceDraftCheckingConflicts(draft)
+            if status == .applied, namesProfile == draft.spaceID { sidebar.nameProfile(asSpace: draft.spaceID) }
+            return status
+        }
+        guard result == .applied else { return result }
+        spaceDraft = nil
+        if draft.nameEdited {
+            let trimmed = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                editingName = trimmed
+                keptName = trimmed
+            }
+        }
+        if isNewSpace, page == nil { newTab() } else { leaveSearch() }
+        return .applied
+    }
+
+    func cancelSpaceEdit() {
+        let wasNew = isNewSpace
+        let spaceID = spaceDraft?.spaceID ?? editing
+        spaceDraft = nil
+        // Only a brand-new Space created on entry is discarded; existing Spaces are never overwritten on Cancel.
+        if wasNew, let spaceID, sidebar.keptSpaces.count > 1 {
+            deleteSpace(spaceID)
+        }
+        leaveSearch()
+    }
 
     /// Reads the page aloud, or ends that.
     func listen() {
@@ -615,6 +654,7 @@ final class BrowserModel {
         if id != sidebar.current { go(to: id) }
         guard let space = sidebar.space(id) else { return }
         namesProfile = nil
+        spaceDraft = PhoneSpaceEditorDraft(space: space, isNew: isNew)
         (editing, editingName, isNewSpace) = (id, isNew ? "" : space.name, isNew)
         keptName = editingName
         screen = .space

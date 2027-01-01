@@ -41,7 +41,7 @@ extension SpaceColorE2ETests {
         let home = browser.currentSpace
         _ = try await openTabAndWait(fixtureURL("/page-a"))
         let bezel = try XCTUnwrap(driver.findView(identifier: "aere.spaceBezel", in: window))
-        try chooseMenuItem("aere.menu.editSpaceColor", for: .space(home.id), in: browser)
+        browser.showSpaceColorPicker(for: home.id)
         let card = try picker(in: window)
         let field = try XCTUnwrap(driver.findView(identifier: "aere.spaceColorHex", in: window) as? NSTextField)
         let error = try XCTUnwrap(driver.findView(identifier: "aere.spaceColorHexError", in: window) as? NSTextField)
@@ -132,7 +132,7 @@ extension SpaceColorE2ETests {
         XCTAssertEqual(bezel.accessibilityValue() as? String, SpaceTheme.paper.rawValue)
         XCTAssertNil(try workspace.space(home.id)?.color)
 
-        try chooseMenuItem("aere.menu.editSpaceColor", for: .space(home.id), in: browser)
+        browser.showSpaceColorPicker(for: home.id)
         let again = try picker(in: window)
         driver.typeText("#C0392B", into: again.hexBox.field)
         XCTAssertTrue(driver.performTextCommand(#selector(NSResponder.insertNewline(_:)), in: again.hexBox.field))
@@ -142,7 +142,7 @@ extension SpaceColorE2ETests {
         assertStop(try workspace.space(home.id)?.color?.stops.first, rgb: 0xC0392B)
 
         // Reopened, the field shows the saved main colour (its full-strength dot colour).
-        try chooseMenuItem("aere.menu.editSpaceColor", for: .space(home.id), in: browser)
+        browser.showSpaceColorPicker(for: home.id)
         let third = try picker(in: window)
         XCTAssertEqual(third.hexBox.field.stringValue, SpaceColor.dotColor(try XCTUnwrap(third.stops.first), dark: false).hexString)
         XCTAssertFalse(NSApp.isActive)
@@ -216,7 +216,7 @@ extension SpaceColorE2ETests {
 
         // Applying a preset fades (by the real clock again); placing a dot on the pad previews without one.
         transition.now = { Date() }
-        try chooseMenuItem("aere.menu.editSpaceColor", for: .space(home.id), in: browser)
+        browser.showSpaceColorPicker(for: home.id)
         let card = try picker(in: window)
         let pad = try XCTUnwrap(card.pad)
         pad.layoutSubtreeIfNeeded()

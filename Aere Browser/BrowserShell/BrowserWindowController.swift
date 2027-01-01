@@ -2192,7 +2192,7 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         case .clipToEasel: clipToEasel()
         case .importBrowserData: AereAppController.shared.presentOnboarding(replay: true, startAt: .importData)
         case .replayOnboarding: AereAppController.shared.presentOnboarding(replay: true)
-        case .spaceColor: showSpaceColorPicker(for: currentSpace.id)
+        case .spaceColor: showSpaceEditor(editing: currentSpace.id)
         case .showHistory: showHistory()
         case .showLibrary: showLibrary()
         case .newProfile: showNewProfile()
@@ -2802,7 +2802,8 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
         focusSelectedContent()
     }
 
-    /// New Space (editing nil) or Edit Space.
+    /// New Space (editing nil) or Edit Space (`a20` v3 Option A · Live Tinted Studio Card).
+    /// Colour edits preview live on this window; Save keeps them, Cancel / Esc reverts them.
     func showSpaceEditor(editing spaceID: UUID?) {
         guard !isIncognito else { return }
         commandBar.dismiss()
@@ -2813,22 +2814,43 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
                                    theme: editing?.theme ?? SpaceTheme.allCases.first { theme in
                                        !workspace.spaces.contains { $0.theme == theme }
                                    } ?? .paper,
-                                   hasCustomColour: editing?.color != nil, icon: editing?.icon,
+                                   color: editing?.color, icon: editing?.icon,
                                    profileID: editing?.profileID ?? currentSpace.profileID, profiles: profiles,
                                    canDelete: editing != nil && workspace.visibleSpaces.count > 1)
+        card.onPreviewColor = { [weak self] theme, color, fades in
+            guard let self, let editing else { return }
+            self.spaceColorPreview = (editing.id, theme, color)
+            self.fadesNextSpaceLook = fades
+            self.reloadSidebar()
+        }
+        card.onCreateProfile = { [weak self] name in
+            guard let self else { throw WorkspaceError.notFound }
+            let profile = try self.workspace.createProfile(name: name)
+            return (id: profile.id, name: profile.name)
+        }
         /// Saves the editor's fields; returns the Space (new or edited), or nil after showing the error.
         let commit: (SpaceEditorCard.Result) -> UUID? = { [weak self, weak card] result in
             guard let self else { return nil }
             do {
                 if let editing {
+                    let previousColor = editing.color
                     try self.workspace.updateSpace(editing.id, name: result.name, theme: result.theme,
-                                                   profileID: result.profileID, clearsColor: result.choseTheme)
+                                                   profileID: result.profileID, clearsColor: false)
+                    self.spaceColorPreview = nil
+                    if result.updatesColor || result.color != previousColor {
+                        if result.color != previousColor { self.noteMove(.paint) }
+                        self.workspace.updateSpaceColor(editing.id, theme: result.theme, color: result.color)
+                    }
                     self.workspace.updateSpaceIcon(editing.id, icon: result.icon)
                     self.dismissOverlay()
+                    self.reloadSidebar()
                     return editing.id
                 }
                 let space = try self.workspace.createSpace(name: result.name, theme: result.theme,
                                                            profileID: result.profileID)
+                if let color = result.color {
+                    self.workspace.updateSpaceColor(space.id, theme: result.theme, color: color)
+                }
                 self.workspace.updateSpaceIcon(space.id, icon: result.icon)
                 self.dismissOverlay()
                 self.switchToSpace(space.id)
@@ -2838,14 +2860,21 @@ final class BrowserWindowController: NSWindowController, NSWindowDelegate, Works
                 return nil
             }
         }
-        card.onSave = { result in _ = commit(result) }
-        // "Custom…": save, then open the colour picker for that Space.
-        card.onCustomColour = { [weak self] result in
-            guard let id = commit(result) else { return }
-            self?.showSpaceColorPicker(for: id)
+        let revertPreview: () -> Void = { [weak self] in
+            guard let self, self.spaceColorPreview != nil else { return }
+            self.spaceColorPreview = nil
+            self.fadesNextSpaceLook = true
+            self.reloadSidebar()
         }
+        card.onSave = { result in _ = commit(result) }
+        card.onCancel = { [weak self] in
+            revertPreview()
+            self?.dismissOverlay()
+        }
+        card.onClosed = { revertPreview() }
         card.onDelete = { [weak self] in
             guard let self, let editing else { return }
+            revertPreview()
             self.dismissOverlay()
             self.confirmDeleteSpace(editing.id)
         }

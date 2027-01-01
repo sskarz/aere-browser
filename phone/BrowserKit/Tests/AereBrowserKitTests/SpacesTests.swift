@@ -36,12 +36,194 @@ import Testing
     }
 
     @Test func allThatIsOfferedCanBeDrawn() {
-        for icon in PhoneSpace.icons { #expect(PhoneLook(theme: "paper", color: nil, icon: "sf:\(icon)").icon == .symbol(icon)) }
+        #expect(PhoneSpace.icons.count == 47)
+        #expect(PhoneSpace.iconPageCount == 3)
+        #expect(PhoneSpace.iconPages.allSatisfy { $0.count == 16 })
+        #expect(PhoneSpace.iconPages[0][0] == PhoneSpace.iconDotToken)
+        for icon in PhoneSpace.icons {
+            #expect(PhoneLook(theme: "paper", color: nil, icon: "sf:\(icon)").icon == .symbol(icon))
+            #expect(PhoneSpace.iconPath(icon) != nil)
+        }
         #expect(Set(PhoneSpaceColor.allCases.map(\.encoded)).count == PhoneSpaceColor.allCases.count)
     }
 
     @Test func everyIconHasAName() {
-        #expect(PhoneSpace.icons.map(PhoneSpace.iconName) == ["House", "Briefcase", "Book", "Heart", "Star", "Music", "Airplane", "Leaf"])
+        for icon in [PhoneSpace.iconDotToken] + PhoneSpace.icons {
+            #expect(!PhoneSpace.iconName(icon).isEmpty)
+        }
+        // Legacy SF Symbol aliases remain valid and map cleanly to canonical ink icons.
+        #expect(PhoneSpace.canonicalIconID("hammer") == "wrench")
+        #expect(PhoneSpace.canonicalIconID("gamecontroller") == "gamepad")
+        #expect(PhoneSpace.canonicalIconID("music.note") == "music")
+        #expect(PhoneSpace.canonicalIconID("cart") == "bag")
+        #expect(PhoneSpace.canonicalIconID("graduationcap") == "gradcap")
+        #expect(PhoneSpace.iconName("music.note") == "Music")
+    }
+
+    @Test func unifiedEditorHelpersCoverColorIconAndInlineProfile() {
+        var sidebar = PhoneSidebar()
+        let spaceID = sidebar.current
+
+        // Scribble colour spec: presets, hex, harmony stops, intensity/grain, clear.
+        let preset = PhoneSpaceColorSpec.presetPages[0][7].spec
+        sidebar.setColorSpec(preset, ofSpace: spaceID)
+        #expect(sidebar.space(spaceID)?.look.colorSpec == preset)
+
+        let added = preset.addingStop()
+        #expect(added.stops.count == 2)
+        let tripled = added.addingStop()
+        #expect(tripled.stops.count == 3)
+        let cycled = tripled.cyclingHarmony()
+        #expect(cycled.harmony != tripled.harmony)
+        let hexed = preset.applying(hex: "#3A7BD5")
+        #expect(hexed != nil)
+        #expect(preset.applying(hex: "not-hex") == nil)
+
+        sidebar.setColorSpec(nil, ofSpace: spaceID)
+        #expect(sidebar.space(spaceID)?.look.isPlain == true)
+
+        // Icons: canonical ink, legacy alias, emoji, invalid refused, clear.
+        let r1 = sidebar.setRawIcon("paintbrush", ofSpace: spaceID)
+        #expect(r1)
+        #expect(sidebar.space(spaceID)?.look.icon == .symbol("paintbrush"))
+        let r2 = sidebar.setRawIcon("sf:music.note", ofSpace: spaceID)
+        #expect(r2)
+        #expect(sidebar.space(spaceID)?.look.icon == .symbol("music.note"))
+        #expect(sidebar.space(spaceID)?.look.inkPath == PhoneSpace.iconPath("music"))
+        let r3 = sidebar.setRawIcon("🌱", ofSpace: spaceID)
+        #expect(r3)
+        #expect(sidebar.space(spaceID)?.look.icon == .emoji("🌱"))
+        let r4 = sidebar.setRawIcon("bad icon", ofSpace: spaceID)
+        #expect(!r4)
+        #expect(sidebar.space(spaceID)?.look.icon == .emoji("🌱"))
+        let r5 = sidebar.setRawIcon(nil, ofSpace: spaceID)
+        #expect(r5)
+        #expect(sidebar.space(spaceID)?.look.icon == nil)
+
+        // Inline profile creation: rejects empty/duplicate, adds & assigns valid profile.
+        let blankProfile = sidebar.makeProfile(named: "   ", assigningToSpace: spaceID)
+        #expect(blankProfile == nil)
+        let existing = sidebar.keptProfiles[0].name
+        let dupProfile = sidebar.makeProfile(named: existing.lowercased(), assigningToSpace: spaceID)
+        #expect(dupProfile == nil)
+        let studioID = sidebar.makeProfile(named: "Studio", assigningToSpace: spaceID)
+        #expect(studioID != nil)
+        #expect(sidebar.space(spaceID)?.profile == studioID)
+        #expect(sidebar.profile(studioID!)?.name == "Studio")
+    }
+
+    @Test func draftPreventsCancelOverwriteAndPreservesEmptyPadSettings() {
+        var sidebar = PhoneSidebar()
+        let spaceID = sidebar.current
+        let originalProfile = sidebar.space(spaceID)!.profile
+        let otherProfile = sidebar.makeProfile(named: "Work")!
+
+        // 1. Open draft on an existing Space; another Mac renames & recolours it before Cancel.
+        var draft = PhoneSpaceEditorDraft(space: sidebar.space(spaceID)!, isNew: false)
+        draft.selectProfile(otherProfile)
+        let stagedProfileID = draft.stageNewProfile(named: "Temp", existingNames: sidebar.keptProfiles.map(\.name))
+        #expect(stagedProfileID != nil)
+        #expect(sidebar.space(spaceID)?.profile == originalProfile, "Draft profile edit does not mutate sidebar before Save")
+        #expect(sidebar.profile(stagedProfileID!) == nil, "Staged profile does not pollute sidebar before Save")
+
+        // Concurrent synced update from another device.
+        sidebar.renameSpace(spaceID, to: "Mac Renamed")
+        let macColor = PhoneSpaceColorSpec.presetPages[0][5].spec
+        sidebar.setColorSpec(macColor, ofSpace: spaceID)
+
+        // Discarding the draft leaves the Mac's concurrent changes and profiles untouched.
+        #expect(sidebar.space(spaceID)?.name == "Mac Renamed")
+        #expect(sidebar.space(spaceID)?.look.colorSpec == macColor)
+        #expect(sidebar.space(spaceID)?.profile == originalProfile)
+        #expect(!sidebar.keptProfiles.contains { $0.name == "Temp" })
+
+        // 2. Partial edit: edit only colour (including Dark/Intensity/Grain on empty pad), leave name untouched.
+        var emptyDraft = PhoneSpaceEditorDraft(space: sidebar.space(spaceID)!, isNew: false)
+        emptyDraft.colorSpec = PhoneSpaceColorSpec(stops: [], intensity: 0.8, grain: 0.5, mode: .dark)
+        emptyDraft.setColorSpec(emptyDraft.colorSpec.movingPrimary(to: PhoneSpaceColorSpec.Stop(hue: 0.55, saturation: 0.6)))
+        #expect(emptyDraft.colorSpec.mode == .dark, "Mode survives placing first dot")
+        #expect(emptyDraft.colorSpec.intensity == 0.8, "Intensity survives placing first dot")
+        #expect(emptyDraft.colorSpec.grain == 0.5, "Grain survives placing first dot")
+        #expect(!emptyDraft.nameEdited)
+        sidebar.applySpaceDraft(emptyDraft)
+        #expect(sidebar.space(spaceID)?.name == "Mac Renamed", "Untouched name survives Save")
+        #expect(sidebar.space(spaceID)?.look.colorSpec?.mode == .dark)
+
+        // 3. Inline profile staged in draft is created & assigned on Save.
+        var profileDraft = PhoneSpaceEditorDraft(space: sidebar.space(spaceID)!, isNew: false)
+        let pendingID = profileDraft.stageNewProfile(named: "Research", existingNames: sidebar.keptProfiles.map(\.name))
+        #expect(pendingID != nil)
+        #expect(!sidebar.keptProfiles.contains { $0.name == "Research" })
+        let researchCommit = sidebar.applySpaceDraftCheckingConflicts(profileDraft)
+        #expect(researchCommit == .applied)
+        let created = sidebar.keptProfiles.first { $0.name == "Research" }
+        #expect(created != nil)
+        #expect(sidebar.space(spaceID)?.profile == created?.id)
+
+        // 4. Name-only Save on a Space opened with an emoji preserves a concurrent icon change.
+        let setSeed = sidebar.setRawIcon("🌱", ofSpace: spaceID)
+        #expect(setSeed)
+        var emojiNameDraft = PhoneSpaceEditorDraft(space: sidebar.space(spaceID)!, isNew: false)
+        emojiNameDraft.setName("Garden")
+        #expect(!emojiNameDraft.iconEdited)
+        // Concurrent Mac icon change while editor is open.
+        let setRocket = sidebar.setRawIcon("rocket", ofSpace: spaceID)
+        #expect(setRocket)
+        let emojiCommit = sidebar.applySpaceDraftCheckingConflicts(emojiNameDraft)
+        #expect(emojiCommit == .applied)
+        #expect(sidebar.space(spaceID)?.name == "Garden")
+        #expect(sidebar.space(spaceID)?.look.icon == .symbol("rocket"), "Concurrent icon change preserved")
+
+        // 5. Staged profile name collision refuses commit with zero mutations (never silently picks another profile).
+        var collisionDraft = PhoneSpaceEditorDraft(space: sidebar.space(spaceID)!, isNew: false)
+        collisionDraft.setName("Should Not Apply")
+        let collidingPendingID = collisionDraft.stageNewProfile(named: "Colliding", existingNames: sidebar.keptProfiles.map(\.name))
+        #expect(collidingPendingID != nil)
+        // Another device creates "colliding" before Save.
+        let otherDeviceProfileID = sidebar.makeProfile(named: "colliding")!
+        let beforeProfile = sidebar.space(spaceID)?.profile
+        let beforeName = sidebar.space(spaceID)?.name
+        let collisionCommit = sidebar.applySpaceDraftCheckingConflicts(collisionDraft)
+        #expect(collisionCommit == .duplicateProfileName("Colliding"))
+        #expect(sidebar.space(spaceID)?.profile == beforeProfile)
+        #expect(sidebar.space(spaceID)?.profile != otherDeviceProfileID)
+        #expect(sidebar.space(spaceID)?.name == beforeName)
+    }
+
+    @Test func editThenRestoreEmojiClearsDirtyFlagAndPreservesConcurrentIcon() {
+        var sidebar = PhoneSidebar()
+        let spaceID = sidebar.current
+
+        // Open with emoji 🌱, edit to intermediate 🚀, then restore 🌱.
+        let setSeed = sidebar.setRawIcon("🌱", ofSpace: spaceID)
+        #expect(setSeed)
+        var draft = PhoneSpaceEditorDraft(space: sidebar.space(spaceID)!, isNew: false)
+        draft.setIcon("🚀")
+        #expect(draft.icon == "🚀" && draft.iconEdited)
+        draft.restoreInitialIcon()
+        #expect(draft.icon == "🌱" && !draft.iconEdited)
+
+        // Also verify clear -> restore path leaves iconEdited false (never saves cleared icon).
+        draft.setIcon(nil)
+        #expect(draft.icon == nil && draft.iconEdited)
+        draft.restoreInitialIcon()
+        #expect(draft.icon == "🌱" && !draft.iconEdited)
+
+        // Concurrent Mac icon change while editor is open survives Save after revert.
+        draft.setName("Reverted Emoji")
+        let setStar = sidebar.setRawIcon("star", ofSpace: spaceID)
+        #expect(setStar)
+        let commit = sidebar.applySpaceDraftCheckingConflicts(draft)
+        #expect(commit == .applied)
+        #expect(sidebar.space(spaceID)?.name == "Reverted Emoji")
+        #expect(sidebar.space(spaceID)?.look.icon == .symbol("star"))
+
+        // Opening with a symbol, typing an emoji, then clearing restores the opening symbol cleanly.
+        var symbolDraft = PhoneSpaceEditorDraft(space: sidebar.space(spaceID)!, isNew: false)
+        symbolDraft.setIcon("🔥")
+        #expect(symbolDraft.icon == "🔥" && symbolDraft.iconEdited)
+        symbolDraft.restoreInitialIcon()
+        #expect(symbolDraft.icon == "sf:star" && !symbolDraft.iconEdited)
     }
 
     @Test func aDeletedSpaceLeavesWhatIsOpen() {

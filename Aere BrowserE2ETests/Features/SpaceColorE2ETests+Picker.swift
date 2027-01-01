@@ -55,7 +55,7 @@ extension SpaceColorE2ETests {
         XCTAssertEqual(bezel.accessibilityValue() as? String, SpaceTheme.paper.rawValue)
         let paperFrame = try frameColor(in: window)
 
-        try chooseMenuItem("aere.menu.editSpaceColor", for: .space(home.id), in: browser)
+        browser.showSpaceColorPicker(for: home.id)
         let card = try picker(in: window)
         XCTAssertEqual(card.accessibilityLabel(), "Home Colour")
         let pad = try XCTUnwrap(card.pad)
@@ -161,7 +161,7 @@ extension SpaceColorE2ETests {
         XCTAssertEqual(restored.harmony, .singleAnalogous)
         XCTAssertEqual(driver.findView(identifier: "aere.spaceBezel", in: window)?.accessibilityValue() as? String, "custom")
         XCTAssertTrue(AereTheme.Swatch.isDark(browser.rootView.sidebar.effectiveAppearance))
-        try chooseMenuItem("aere.menu.editSpaceColor", for: .space(home.id), in: browser)
+        browser.showSpaceColorPicker(for: home.id)
         let reopened = try picker(in: window)
         XCTAssertEqual(reopened.pad.dots.count, 2)
         XCTAssertEqual(reopened.color, chosen)
@@ -175,34 +175,76 @@ extension SpaceColorE2ETests {
         let home = browser.currentSpace
         let bezel = try XCTUnwrap(driver.findView(identifier: "aere.spaceBezel", in: window))
 
-        // The Command Bar opens it; the arrows page the presets; a preset previews; a real Esc puts Paper back.
+        // The Command Bar "color wheel" opens the unified Space Editor (Option A) with the Scribble picker inside.
         try runCommand("color wheel", in: browser)
-        var card = try picker(in: window)
-        XCTAssertEqual(card.page, 0)
-        XCTAssertFalse(card.previousPageButton.isEnabled)
-        XCTAssertEqual(card.swatches.count, 9)
+        let editor = try XCTUnwrap(driver.findView(identifier: "aere.spaceEditorPopover", in: window) as? SpaceEditorCard)
+        XCTAssertEqual(editor.colorControls.page, 0)
+        XCTAssertFalse(editor.colorControls.previousPageButton.isEnabled)
+        XCTAssertEqual(editor.colorControls.swatches.count, 9)
         XCTAssertTrue(driver.pressElement(identifier: "aere.spaceColorPageNext", in: window))
-        XCTAssertEqual(card.page, 1)
+        XCTAssertEqual(editor.colorControls.page, 1)
         XCTAssertNotNil(driver.findView(identifier: "aere.spaceColorPreset.softBlend-1", in: window))
         XCTAssertNil(driver.findView(identifier: "aere.spaceColorPreset.soft-1", in: window), "One page at a time")
         XCTAssertTrue(driver.pressElement(identifier: "aere.spaceColorPreset.softBlend-1", in: window))
         XCTAssertEqual(driver.findView(identifier: "aere.spaceColorPreset.softBlend-1", in: window)?.accessibilityValue() as? String,
                        "selected")
-        XCTAssertEqual(card.stops.count, 3)
-        XCTAssertEqual(card.harmony, .analogous)
+        XCTAssertEqual(editor.colorControls.stops.count, 3)
+        XCTAssertEqual(editor.colorControls.harmony, .analogous)
         XCTAssertEqual(bezel.accessibilityValue() as? String, "custom")
-        saveSnapshot(of: card, "space-colour-picker-preset")
-        try await Task.sleep(for: .milliseconds(100))
-        XCTAssertTrue(window.firstResponder === card, "The card takes Esc")
+        saveSnapshot(of: editor, "space-colour-picker-preset")
+        // Verify first responder is inside the unified editor and real Escape reverts preview & closes the card.
+        let focusedInside = await waitUntil(timeout: 2) {
+            guard let responder = window.firstResponder as? NSView else { return false }
+            return responder === editor || responder.isDescendant(of: editor)
+        }
+        XCTAssertTrue(focusedInside, "Focus lives inside the unified Space Editor so Escape reaches it")
         driver.pressKey("\u{1b}", keyCode: 53, in: window)
-        XCTAssertNil(driver.findView(identifier: "aere.spaceColorPicker", in: window))
+        XCTAssertNil(driver.findView(identifier: "aere.spaceEditorPopover", in: window))
         XCTAssertNil(try workspace.space(home.id)?.color)
         XCTAssertNil(browser.spaceColorPreview)
         XCTAssertEqual(bezel.accessibilityValue() as? String, SpaceTheme.paper.rawValue, "Esc restores the old colour")
 
+        // Unified Edit Space flow: hex validation & apply, Escape reverts; reopening & Save persists.
+        try chooseMenuItem("aere.menu.editSpace", for: .space(home.id), in: browser)
+        let unified = try XCTUnwrap(driver.findView(identifier: "aere.spaceEditorPopover", in: window) as? SpaceEditorCard)
+        let hexField = unified.colorControls.hexBox.field
+        let hexError = unified.colorControls.hexError
+        driver.typeText("nothex", into: hexField)
+        XCTAssertTrue(driver.performTextCommand(#selector(NSResponder.insertNewline(_:)), in: hexField))
+        XCTAssertFalse(hexError.isHidden, "Invalid hex is rejected inline inside the unified editor")
+        driver.typeText("#3A7BD5", into: hexField)
+        XCTAssertTrue(driver.performTextCommand(#selector(NSResponder.insertNewline(_:)), in: hexField))
+        XCTAssertTrue(hexError.isHidden)
+        XCTAssertNotNil(browser.spaceColorPreview, "Applied hex previews live in the unified editor")
+        XCTAssertTrue(driver.performTextCommand(#selector(NSResponder.cancelOperation(_:)), in: hexField))
+        XCTAssertNil(driver.findView(identifier: "aere.spaceEditorPopover", in: window))
+        XCTAssertNil(browser.spaceColorPreview)
+        XCTAssertNil(try workspace.space(home.id)?.color, "Esc in unified hex field discards preview")
+
+        // Inline `+ New` profile creation & Escape closes only the inline bar on first press.
+        try chooseMenuItem("aere.menu.editSpace", for: .space(home.id), in: browser)
+        let withProfile = try XCTUnwrap(driver.findView(identifier: "aere.spaceEditorPopover", in: window) as? SpaceEditorCard)
+        XCTAssertTrue(driver.pressElement(identifier: "aere.spaceProfileNewButton", in: window))
+        XCTAssertTrue(withProfile.profileBar.isCreating)
+        driver.pressKey("\u{1b}", keyCode: 53, in: window)
+        XCTAssertFalse(withProfile.profileBar.isCreating, "First Esc closes the inline profile bar")
+        XCTAssertNotNil(driver.findView(identifier: "aere.spaceEditorPopover", in: window), "Editor stays open")
+        XCTAssertTrue(driver.pressElement(identifier: "aere.spaceProfileNewButton", in: window))
+        driver.typeText("Focus", into: withProfile.profileBar.newNameField.field)
+        XCTAssertTrue(driver.pressElement(identifier: "aere.spaceProfileNewAddButton", in: window))
+        XCTAssertEqual(driver.findView(identifier: "aere.spaceProfileOption.Focus", in: window)?.accessibilityValue() as? String, "selected")
+        XCTAssertTrue(driver.pressElement(identifier: "aere.spaceColorPreset.soft-3", in: window))
+        XCTAssertTrue(driver.pressElement(identifier: "aere.spaceSaveButton", in: window))
+        XCTAssertEqual(try workspace.space(home.id)?.profileID, try workspace.profile(named: "Focus")?.id)
+        XCTAssertEqual(try workspace.space(home.id)?.color, SpaceColor.presetPages[0][3].color)
+        // Reset back to Personal & paper for the standalone picker assertions below.
+        if let personal = try workspace.profile(named: "Personal") {
+            try workspace.updateSpace(home.id, name: home.name, theme: .paper, profileID: personal.id, clearsColor: true)
+        }
+
         // A deep preset + a click outside keeps it; the picker reopens on that preset's page.
-        try chooseMenuItem("aere.menu.editSpaceColor", for: .space(home.id), in: browser)
-        card = try picker(in: window)
+        browser.showSpaceColorPicker(for: home.id)
+        var card = try picker(in: window)
         while card.page < 4 { XCTAssertTrue(driver.pressElement(identifier: "aere.spaceColorPageNext", in: window)) }
         XCTAssertTrue(driver.pressElement(identifier: "aere.spaceColorPreset.deep-8", in: window))
         let deep = try XCTUnwrap(SpaceColor.presets.first { $0.key == "deep-8" }).color
@@ -211,7 +253,7 @@ extension SpaceColorE2ETests {
         XCTAssertEqual(try workspace.space(home.id)?.color, deep)
         _ = try await openTabAndWait(fixtureURL("/page-a"))
         saveSnapshot(window: window, "space-colour-window-deep")
-        try chooseMenuItem("aere.menu.editSpaceColor", for: .space(home.id), in: browser)
+        browser.showSpaceColorPicker(for: home.id)
         card = try picker(in: window)
         XCTAssertEqual(card.page, 4, "Reopens on the chosen preset's page")
         XCTAssertEqual(driver.findView(identifier: "aere.spaceColorPreset.deep-8", in: window)?.accessibilityValue() as? String,
@@ -225,38 +267,34 @@ extension SpaceColorE2ETests {
         try clickOutside(window)
         XCTAssertNil(try workspace.space(home.id)?.color)
 
-        // The Space editor shows "Custom…" for a custom colour; a theme chip replaces it.
-        try chooseMenuItem("aere.menu.editSpaceColor", for: .space(home.id), in: browser)
+        // The unified Space Editor shows the saved Scribble colour and lets you remove it back to plain paper.
+        browser.showSpaceColorPicker(for: home.id)
         _ = try picker(in: window)
         XCTAssertTrue(driver.pressElement(identifier: "aere.spaceColorPreset.soft-3", in: window))
         try clickOutside(window)
         XCTAssertNotNil(try workspace.space(home.id)?.color)
         try chooseMenuItem("aere.menu.editSpace", for: .space(home.id), in: browser)
-        XCTAssertEqual(driver.findView(identifier: "aere.spaceThemeOption.custom", in: window)?.accessibilityValue() as? String,
+        XCTAssertEqual(driver.findView(identifier: "aere.spaceColorPreset.soft-3", in: window)?.accessibilityValue() as? String,
                        "selected")
-        XCTAssertTrue(driver.pressElement(identifier: "aere.spaceThemeOption.blue", in: window))
+        XCTAssertTrue(driver.pressElement(identifier: "aere.spaceColorRemove", in: window))
         XCTAssertTrue(driver.pressElement(identifier: "aere.spaceSaveButton", in: window))
         XCTAssertNil(try workspace.space(home.id)?.color)
-        XCTAssertEqual(try workspace.space(home.id)?.theme, .blue)
-        XCTAssertEqual(bezel.accessibilityValue() as? String, SpaceTheme.blue.rawValue)
+        XCTAssertEqual(bezel.accessibilityValue() as? String, SpaceTheme.paper.rawValue)
 
-        // New Space → "Custom…" creates it and opens its picker.
+        // New Space sets a custom Scribble colour right inside the unified editor.
         XCTAssertTrue(driver.pressElement(identifier: "aere.newSpaceButton", in: window))
         XCTAssertTrue(driver.pressElement(identifier: "aere.menu.newSpace", in: window), "+ offers New Space")
         driver.typeText("Studio", into: try textField("aere.spaceNameInput", in: window))
-        XCTAssertTrue(driver.pressElement(identifier: "aere.spaceThemeOption.custom", in: window))
+        XCTAssertTrue(driver.pressElement(identifier: "aere.spaceColorPreset.soft-7", in: window))
+        XCTAssertTrue(driver.pressElement(identifier: "aere.spaceSaveButton", in: window))
         let studio = try XCTUnwrap(try workspace.space(named: "Studio"))
         XCTAssertEqual(browser.currentSpaceID, studio.id)
-        card = try picker(in: window)
-        XCTAssertEqual(card.accessibilityLabel(), "Studio Colour")
-        XCTAssertTrue(driver.pressElement(identifier: "aere.spaceColorPreset.soft-7", in: window))
-        try clickOutside(window)
         XCTAssertNotNil(try workspace.space(studio.id)?.color)
         XCTAssertNil(try workspace.space(home.id)?.color, "Other Spaces keep their colours")
 
-        // Back on Home: Blue again, light sidebar.
+        // Back on Home: Paper again, light sidebar.
         XCTAssertTrue(driver.pressElement(identifier: "aere.spaceButton.Home", in: window))
-        XCTAssertEqual(bezel.accessibilityValue() as? String, SpaceTheme.blue.rawValue)
+        XCTAssertEqual(bezel.accessibilityValue() as? String, SpaceTheme.paper.rawValue)
         XCTAssertFalse(AereTheme.Swatch.isDark(browser.rootView.sidebar.effectiveAppearance))
     }
 

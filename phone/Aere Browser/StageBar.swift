@@ -371,7 +371,6 @@ private struct SpaceTile: View {
             if model.sidebar.isPrivate(space: space.id) { Button("Close Private Tabs", systemImage: "xmark") { model.closePrivateTabs() } } else {
                 Button("Edit Space", systemImage: "pencil") { model.editSpace(space.id) }
                 ShareMenu { $0.share(space: space.id) }
-                Button("New Space", systemImage: "plus.square.on.square") { model.newSpace() }
                 if model.sidebar.keptSpaces.count > 1 { Button("Delete Space", systemImage: "trash", role: .destructive) { model.deletingSpace = space } }
             }
         }
@@ -381,104 +380,32 @@ private struct SpaceTile: View {
     }
 }
 
-/// Its icon. One that has none shows its first letter: nobody has to know it by its color.
+/// Its icon: hand-drawn ink vector (or private masks / emoji / first letter).
 private struct SpaceMark: View {
     let space: PhoneSpace
     /// While it is being written.
     var name: String?
     var body: some View {
         switch space.look.icon {
-        case .symbol(let name): Image(systemName: name).font(.system(size: 17, weight: .bold))
+        case .symbol(let symbolName):
+            if let path = PhoneSpace.iconPath(symbolName) {
+                PenDrawing(data: path, box: CGSize(width: 24, height: 24))
+                    .stroke(style: .init(lineWidth: 2.0, lineCap: .round, lineJoin: .round))
+                    .frame(width: 19, height: 19)
+            } else {
+                Image(systemName: symbolName).font(.system(size: 17, weight: .bold))
+            }
         case .emoji(let text): Text(text).font(.system(size: 19))
         case nil: Text(String((name ?? space.name).prefix(1)).uppercased()).font(.system(size: 19, weight: .bold, design: .serif).italic())
         }
     }
 }
 
-/// A Space's name, color and icon. The whole phone shows at once what is chosen.
+/// A Space's unified editor (`a20` v3 Option A · Live Tinted Studio Card).
 private struct SpaceFace: View {
     /// As high as it may be: on a phone on its side, with the keyboard, it scrolls.
     let most: CGFloat
-    @FocusState private var isWriting: Bool
-    @Environment(BrowserModel.self) private var model
-    @Environment(BrowserStage.self) private var stage
-
-    var body: some View {
-        ScrollView {
-            VStack(spacing: 2) {
-                if let space = model.editing.flatMap(model.sidebar.space) {
-                    name(space)
-                    HStack(spacing: 0) { ForEach(PhoneSpaceColor.allCases) { swatch($0, space) } }
-                    HStack(spacing: 0) { ForEach(PhoneSpace.icons, id: \.self) { icon($0, space) } }
-                }
-            }
-            .padding(8)
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { stage.editHeight = $0 }
-        }
-        .scrollBounceBehavior(.basedOnSize)
-        .scrollIndicators(.hidden)
-        .frame(height: max(0, most))
-        .onAppear { isWriting = model.isNewSpace }
-    }
-
-    private func name(_ space: PhoneSpace) -> some View {
-        @Bindable var model = model
-        let shape = RoundedRectangle(cornerRadius: 13, style: .continuous)
-        return HStack(spacing: 11) {
-            SpaceMark(space: space, name: model.editingName.isEmpty ? nil : model.editingName).foregroundStyle(Color.ink).frame(width: 42, height: 40)
-                .modifier(SpaceInk(look: space.look))
-                .background { SpacePaper(look: space.look).clipShape(shape) }
-                .overlay { InkOutline(corner: 13) }
-                .accessibilityHidden(true)
-            // (Upright, or Return would send the keyboard away before the address of a new Space has it.)
-            TextField("Name", text: $model.editingName, prompt: Text("Name").foregroundStyle(Color.inkSoft), axis: .vertical)
-                .lineLimit(1)
-                .font(.title3.weight(.semibold)).autocorrectionDisabled().textInputAutocapitalization(.words).submitLabel(.done)
-                .focused($isWriting)
-                .onSubmit { model.finishSpace() }
-                .onChange(of: model.editingName) { old, new in
-                    guard new.contains(where: \.isNewline) else { return }
-                    let isReturn = new.filter { !$0.isNewline } == old
-                    model.editingName = isReturn ? old : new.split(whereSeparator: \.isNewline).joined(separator: " ")
-                    if isReturn { model.finishSpace() }
-                }
-                .frame(minHeight: 52)
-            Button { model.finishSpace() } label: { PenMark(.check, weight: 2.8).frame(width: 46, height: 48) }.buttonStyle(.press).accessibilityLabel("Done")
-        }
-        .padding(.leading, 6)
-    }
-
-    private func swatch(_ paint: PhoneSpaceColor, _ space: PhoneSpace) -> some View {
-        let isOn = space.paint == paint
-        return Button { model.browser.change { $0.paintSpace(space.id, paint) } } label: {
-            SpacePaper(look: paint.look).clipShape(.circle)
-                .overlay { Circle().strokeBorder(Color.ink.opacity(0.14), lineWidth: 1.5) }
-                .overlay { InkOutline(corner: 14).opacity(isOn ? 1 : 0) }
-                .frame(width: 28, height: 28)
-                .frame(maxWidth: .infinity, minHeight: 46)
-                .contentShape(.rect)
-        }
-        .buttonStyle(InkPress(scale: 0.86))
-        .animation(.fade, value: isOn)
-        .accessibilityLabel(paint.name)
-        .accessibilityAddTraits(isOn ? .isSelected : [])
-    }
-
-    /// The one it has, pressed again, goes: then its first letter stands there.
-    private func icon(_ name: String, _ space: PhoneSpace) -> some View {
-        let isOn = space.look.icon == .symbol(name)
-        return Button { model.browser.change { $0.setIcon(isOn ? nil : name, ofSpace: space.id) } } label: {
-            Image(systemName: name).font(.system(size: 17, weight: .bold)).foregroundStyle(Color.ink)
-                .frame(width: 34, height: 34)
-                .overlay { InkOutline(corner: 11).opacity(isOn ? 1 : 0) }
-                .frame(maxWidth: .infinity, minHeight: 46)
-                .contentShape(.rect)
-        }
-        .buttonStyle(InkPress(scale: 0.86))
-        .animation(.fade, value: isOn)
-        .accessibilityLabel(PhoneSpace.iconName(name))
-        .accessibilityAddTraits(isOn ? .isSelected : [])
-    }
+    var body: some View { SpaceEditorView(most: most) }
 }
 
 // MARK: - The essential tabs

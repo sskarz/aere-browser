@@ -103,7 +103,7 @@ final class SpacesIconsSharingQAE2ETests: AereE2ETestCase {
         XCTAssertEqual(tolerated.tabCount, 0)
     }
 
-    /// Custom… with text that is not an emoji in the icon field must not wipe the Space's icon.
+    /// Saving with text that is not an emoji in the icon field must not wipe the Space's icon.
     func testCustomColourWithABadIconKeepsTheIcon() async throws {
         let window = relaunchSession(storageID: UUID(), arguments: ["-AppleInterfaceStyle", "Light"])
         let browser = try browser
@@ -113,10 +113,10 @@ final class SpacesIconsSharingQAE2ETests: AereE2ETestCase {
         browser.showSpaceEditor(editing: home.id)
         let field = try textField("aere.spaceIconEmojiField", in: window)
         field.stringValue = "not an emoji"
-        XCTAssertTrue(driver.pressElement(identifier: "aere.spaceThemeOption.custom", in: window))
+        XCTAssertTrue(driver.pressElement(identifier: "aere.spaceColorPreset.soft-3", in: window))
+        XCTAssertTrue(driver.pressElement(identifier: "aere.spaceSaveButton", in: window))
         XCTAssertEqual(home.icon, "🌱", "icon untouched")
         XCTAssertNotNil(driver.findView(identifier: "aere.spaceEditorPopover", in: window), "editor stays open with its error")
         XCTAssertEqual((driver.findView(identifier: "aere.spaceEditorError", in: window) as? NSTextField)?.isHidden, false)
-        XCTAssertNil(driver.findView(identifier: "aere.spaceColorPicker", in: window))
     }
 }

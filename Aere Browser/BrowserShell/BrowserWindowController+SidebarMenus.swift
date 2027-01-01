@@ -60,21 +60,33 @@ extension BrowserWindowController {
 
     // MARK: Spaces
 
-    private func spaceItemMenu(_ space: Space) -> ItemMenu? {
+    /// Builds the Space dot context menu (strictly 3 items: Edit Space…, Share Space…, and separated Delete Space…
+    /// when more than one Space exists). Exposed for unit testing.
+    static func buildSpaceItemMenu(visibleSpaceCount: Int, isIncognito: Bool,
+                                   onEdit: @escaping () -> Void,
+                                   onShare: @escaping () -> Void,
+                                   onDelete: @escaping () -> Void) -> ItemMenu? {
         guard !isIncognito else { return nil }
-        let id = space.id
         var menu = ItemMenu()
         menu.own = [
-            .action(.init("Edit Space…", "aere.menu.editSpace") { [weak self] in self?.showSpaceEditor(editing: id) }),
-            .action(.init("Change Icon…", "aere.menu.editSpaceIcon") { [weak self] in self?.showSpaceEditor(editing: id) }),
-            .action(.init("Edit Theme Colour…", "aere.menu.editSpaceColor") { [weak self] in self?.showSpaceColorPicker(for: id) }),
-            .action(.init("Share Space…", "aere.menu.shareSpace") { [weak self] in self?.showShareSpace(spaceID: id) }),
+            .action(.init("Edit Space…", "aere.menu.editSpace", onEdit)),
+            .action(.init("Share Space…", "aere.menu.shareSpace", onShare)),
         ]
-        menu.rename = .init("Rename Space…", "aere.menu.renameSpace") { [weak self] in self?.showRenameSpace(id) }
-        if workspace.visibleSpaces.count > 1 {
-            menu.delete = [.init("Delete Space…", "aere.menu.deleteSpace") { [weak self] in self?.confirmDeleteSpace(id) }]
+        if visibleSpaceCount > 1 {
+            menu.delete = [.init("Delete Space…", "aere.menu.deleteSpace", onDelete)]
         }
         return menu
+    }
+
+    private func spaceItemMenu(_ space: Space) -> ItemMenu? {
+        let id = space.id
+        return Self.buildSpaceItemMenu(
+            visibleSpaceCount: workspace.visibleSpaces.count,
+            isIncognito: isIncognito,
+            onEdit: { [weak self] in self?.showSpaceEditor(editing: id) },
+            onShare: { [weak self] in self?.showShareSpace(spaceID: id) },
+            onDelete: { [weak self] in self?.confirmDeleteSpace(id) }
+        )
     }
 
     func pinFromMenu(_ id: UUID) {
