@@ -39,6 +39,9 @@ public enum PhoneTopBarLayout {
     public static let sideCameraMaxY: CGFloat = 100
     /// Maximum distance from a horizontal bezel edge for an isolated side camera cutout.
     public static let sideCameraEdgeReach: CGFloat = 100
+    /// Maximum gap between glyph frames that belong to one tight status cluster (clock + Wi-Fi/battery ring).
+    /// Keeps an isolated camera cutout beside the status row (closed iPhone Duo) as its own cluster.
+    public static let cornerTightClusterGap: CGFloat = 24
     /// Breathing room above the 52 pt bar row below a non-zero top safe-area inset (keeps the 46 pt pill 6 pt below a 59 pt Dynamic Island inset).
     public static let standardTopPadding: CGFloat = 3
     /// Top padding above the 52 pt bar row in compact landscape when `safeTop == 0` without a side strip (keeps the 46 pt pill 12 pt from bezel).
@@ -174,9 +177,126 @@ public enum PhoneTopBarLayout {
 
     /// Mirrors `phone/Shared/Panes.swift`'s `clockCorner` sourcing contract:
     /// 1. Prefers top-edge-flush corner safe areas (`minY < 4`, including fractional origins).
-    /// 2. Falls back to tight top-corner status glyph clusters (`minY >= 4 && maxY < 120`, edge-anchored within 36 pt, unioned width >= 60 pt)
-    ///    so isolated side camera cutouts (~34×34 pt) are never treated as status corners.
+    /// 2. Falls back to tight top-corner status glyph clusters (`minY >= 4 && maxY < 120`, clustered within `cornerTightClusterGap`,
+    ///    edge-anchored within 36 pt, cluster width >= 60 pt) so isolated side camera cutouts (~34×34 pt) are never treated as status
+    ///    corners, and a closed iPhone Duo camera beside the status row is not swallowed into a fake corner.
     /// Rejects the centered Dynamic Island and full-width rotation-stale bars.
+    private struct CornerMatch {
+        let region: CornerRegion
+        let isTight: Bool
+    }
+
+    private static func clusterGap(_ a: CGRect, _ b: CGRect) -> CGFloat {
+        let dx = max(0, max(a.minX, b.minX) - min(a.maxX, b.maxX))
+        let dy = max(0, max(a.minY, b.minY) - min(a.maxY, b.maxY))
+        return max(dx, dy)
+    }
+
+    private static func tightClusters(of frames: [CGRect]) -> [[CGRect]] {
+        var clusters: [[CGRect]] = []
+        for frame in frames {
+            var touching: [Int] = []
+            for (index, cluster) in clusters.enumerated() where cluster.contains(where: { clusterGap($0, frame) <= cornerTightClusterGap }) {
+                touching.append(index)
+            }
+            if touching.isEmpty {
+                clusters.append([frame])
+                continue
+            }
+            var merged = [frame]
+            for index in touching.reversed() {
+                merged.append(contentsOf: clusters.remove(at: index))
+            }
+            clusters.append(merged)
+        }
+        return clusters
+    }
+
+    private static func cornerMatch(from occlusionFrames: [CGRect], in screenSize: CGSize) -> CornerMatch? {
+        let frames = validFrames(from: occlusionFrames)
+        let flush = frames.filter { $0.minY < cornerFlushTopThreshold }
+        if let first = flush.first {
+            let all = flush.reduce(first) { unionRect($0, $1) }
+            let isLeading = all.minX < cornerFlushTopThreshold
+            if isLeading || all.maxX > screenSize.width - cornerFlushTopThreshold,
+               max(all.width, all.height) < min(screenSize.width, screenSize.height) / 2 {
+                return CornerMatch(
+                    region: CornerRegion(
+                        minY: all.minY,
+                        maxY: all.maxY,
+                        width: isLeading ? all.maxX : screenSize.width - all.minX,
+                        isLeading: isLeading
+                    ),
+                    isTight: false
+                )
+            }
+        }
+        let upper = frames.filter { $0.minY >= cornerFlushTopThreshold && $0.maxY < cornerTightMaxY }
+        let half = screenSize.width / 2
+        for isLeading in [true, false] {
+            let side = upper.filter { isLeading ? $0.midX < half : $0.midX >= half }
+            let clusters = tightClusters(of: side)
+                .map { $0.reduce($0[0]) { unionRect($0, $1) } }
+                .sorted { isLeading ? $0.minX < $1.minX : $0.maxX > $1.maxX }
+            for all in clusters {
+                let nearEdge = isLeading ? all.minX < cornerTightEdgeThreshold : all.maxX > screenSize.width - cornerTightEdgeThreshold
+                guard nearEdge,
+                      all.width >= cornerStatusMinWidth,
+                      max(all.width, all.height) < min(screenSize.width, screenSize.height) / 2 else {
+                    continue
+                }
+                return CornerMatch(
+                    region: CornerRegion(
+                        minY: all.minY,
+                        maxY: all.maxY,
+                        width: isLeading ? all.maxX : screenSize.width - all.minX,
+                        isLeading: isLeading
+                    ),
+                    isTight: true
+                )
+            }
+        }
+        return nil
+    }
+
+    public static func cornerRegion(from occlusionFrames: [CGRect], in screenSize: CGSize) -> CornerRegion? {
+        cornerMatch(from: occlusionFrames, in: screenSize)?.region
+    }
+
+    /// Mirrors `phone/Shared/Panes.swift`'s `duoCamera` sourcing contract:
+    /// an isolated compact side-edge camera cutout (`minY >= 4`, `maxY < 100`, `< 60×60 pt`, within 100 pt of left/right bezel),
+    /// excluding a rect that belongs to a *tight* status glyph cluster (a Wi-Fi ring without a flush corner). A flush corner keeps its
+    /// camera cutout: a closed iPhone Duo has both the status row and the camera in the same corner.
+    public static func sideCamera(from occlusionFrames: [CGRect], in screenSize: CGSize) -> CornerRegion? {
+        let frames = validFrames(from: occlusionFrames)
+        var statusRect: CGRect?
+        if let status = cornerMatch(from: frames, in: screenSize), status.isTight {
+            statusRect = CGRect(
+                x: status.region.isLeading ? 0 : screenSize.width - status.region.width,
+                y: status.region.minY,
+                width: status.region.width,
+                height: status.region.height
+            )
+        }
+        guard let hole = frames.first(where: { rect in
+            rect.minY >= cornerFlushTopThreshold
+                && rect.maxY < sideCameraMaxY
+                && rect.width < sideCameraMaxSide
+                && rect.height < sideCameraMaxSide
+                && (rect.maxX < sideCameraEdgeReach || rect.minX > screenSize.width - sideCameraEdgeReach)
+                && statusRect.map { rectsIntersect($0, rect) } != true
+        }) else {
+            return nil
+        }
+        let isLeading = hole.midX < screenSize.width / 2
+        return CornerRegion(
+            minY: hole.minY,
+            maxY: hole.maxY,
+            width: isLeading ? hole.maxX : screenSize.width - hole.minX,
+            isLeading: isLeading
+        )
+    }
+
     private static func isNullRect(_ r: CGRect) -> Bool {
         // CoreGraphics defines CGRect.null with +infinity origin sentinel (not -infinity, used by CGRect.infinite).
         r.origin.x == .infinity || r.origin.y == .infinity
@@ -239,76 +359,6 @@ public enum PhoneTopBarLayout {
             && sa.origin.y < sb.origin.y + sb.size.height
             && sb.origin.y < sa.origin.y + sa.size.height
         #endif
-    }
-
-    public static func cornerRegion(from occlusionFrames: [CGRect], in screenSize: CGSize) -> CornerRegion? {
-        let frames = validFrames(from: occlusionFrames)
-        let flush = frames.filter { $0.minY < cornerFlushTopThreshold }
-        if let first = flush.first {
-            let all = flush.reduce(first) { unionRect($0, $1) }
-            let isLeading = all.minX < cornerFlushTopThreshold
-            if isLeading || all.maxX > screenSize.width - cornerFlushTopThreshold,
-               max(all.width, all.height) < min(screenSize.width, screenSize.height) / 2 {
-                return CornerRegion(
-                    minY: all.minY,
-                    maxY: all.maxY,
-                    width: isLeading ? all.maxX : screenSize.width - all.minX,
-                    isLeading: isLeading
-                )
-            }
-        }
-        let upper = frames.filter { $0.minY >= cornerFlushTopThreshold && $0.maxY < cornerTightMaxY }
-        let half = screenSize.width / 2
-        for isLeading in [true, false] {
-            let side = upper.filter { isLeading ? $0.midX < half : $0.midX >= half }
-            guard let first = side.first else { continue }
-            let all = side.reduce(first) { unionRect($0, $1) }
-            let nearEdge = isLeading ? all.minX < cornerTightEdgeThreshold : all.maxX > screenSize.width - cornerTightEdgeThreshold
-            guard nearEdge,
-                  all.width >= cornerStatusMinWidth,
-                  max(all.width, all.height) < min(screenSize.width, screenSize.height) / 2 else {
-                continue
-            }
-            return CornerRegion(
-                minY: all.minY,
-                maxY: all.maxY,
-                width: isLeading ? all.maxX : screenSize.width - all.minX,
-                isLeading: isLeading
-            )
-        }
-        return nil
-    }
-
-    /// Mirrors `phone/Shared/Panes.swift`'s `duoCamera` sourcing contract:
-    /// an isolated compact side-edge camera cutout (`minY >= 4`, `maxY < 100`, `< 60×60 pt`, within 100 pt of left/right bezel),
-    /// excluding any rect belonging to an identified status corner cluster.
-    public static func sideCamera(from occlusionFrames: [CGRect], in screenSize: CGSize) -> CornerRegion? {
-        let frames = validFrames(from: occlusionFrames)
-        let statusRect = cornerRegion(from: frames, in: screenSize).map { status in
-            CGRect(
-                x: status.isLeading ? 0 : screenSize.width - status.width,
-                y: status.minY,
-                width: status.width,
-                height: status.height
-            )
-        }
-        guard let hole = frames.first(where: { rect in
-            rect.minY >= cornerFlushTopThreshold
-                && rect.maxY < sideCameraMaxY
-                && rect.width < sideCameraMaxSide
-                && rect.height < sideCameraMaxSide
-                && (rect.maxX < sideCameraEdgeReach || rect.minX > screenSize.width - sideCameraEdgeReach)
-                && statusRect.map { rectsIntersect($0, rect) } != true
-        }) else {
-            return nil
-        }
-        let isLeading = hole.midX < screenSize.width / 2
-        return CornerRegion(
-            minY: hole.minY,
-            maxY: hole.maxY,
-            width: isLeading ? hole.maxX : screenSize.width - hole.minX,
-            isLeading: isLeading
-        )
     }
 
     /// Computes vertical placement for the 52 pt top bar row.

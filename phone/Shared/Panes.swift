@@ -89,11 +89,50 @@ struct TopRow: Equatable {
     static let free = TopRow(corner: ClockCorner(size: .zero, isLeading: false), isInPane: false)
 }
 
+nonisolated private struct CornerMatch {
+    let corner: ClockCorner
+    let isTight: Bool
+}
+
+nonisolated private enum CornerGeometry {
+    /// Maximum gap between glyph frames that belong to one tight status cluster (clock + Wi-Fi/battery ring).
+    /// Keeps an isolated camera cutout beside the status row (closed iPhone Duo) as its own cluster.
+    static let tightClusterGap: CGFloat = 24
+
+    static func gap(_ a: CGRect, _ b: CGRect) -> CGFloat {
+        let dx = max(0, max(a.minX, b.minX) - min(a.maxX, b.maxX))
+        let dy = max(0, max(a.minY, b.minY) - min(a.maxY, b.maxY))
+        return max(dx, dy)
+    }
+
+    static func tightClusters(of frames: [CGRect]) -> [[CGRect]] {
+        var clusters: [[CGRect]] = []
+        for frame in frames {
+            var touching: [Int] = []
+            for (index, cluster) in clusters.enumerated() where cluster.contains(where: { gap($0, frame) <= tightClusterGap }) {
+                touching.append(index)
+            }
+            if touching.isEmpty {
+                clusters.append([frame])
+                continue
+            }
+            var merged = [frame]
+            for index in touching.reversed() {
+                merged.append(contentsOf: clusters.remove(at: index))
+            }
+            clusters.append(merged)
+        }
+        return clusters
+    }
+}
+
 nonisolated private extension GeometryProxy {
     /// For a view as large as the screen. Mirrors `PhoneTopBarLayout.cornerRegion(from:in:)` (kept local so `Aere Browser` does not link `AerePhoneKit`).
-    /// Prefers flush top-corner regions (`minY < 4`), falling back to tight status glyph clusters (`minY >= 4 && maxY < 120`, width >= 60 pt)
-    /// while ignoring the centered Dynamic Island and isolated side camera holes (`duoCamera`).
-    var clockCorner: ClockCorner? {
+    /// Prefers flush top-corner regions (`minY < 4`), falling back to tight status glyph clusters (`minY >= 4 && maxY < 120`, clustered within
+    /// 24 pt, width >= 60 pt) while ignoring the centered Dynamic Island and isolated side camera holes (`duoCamera`).
+    var clockCorner: ClockCorner? { cornerMatch()?.corner }
+
+    private func cornerMatch() -> CornerMatch? {
         guard #available(iOS 27.1, *) else { return nil }
         let occlusion = reservedRegions(kind: .occlusion).map(\.frame)
         let flush = occlusion.filter { $0.minY < 4 }
@@ -102,34 +141,35 @@ nonisolated private extension GeometryProxy {
             let all = flush.reduce(first) { $0.union($1) }, isLeading = all.minX < 4
             // In the middle, as on other iPhones: that is no corner. Nor is the clock's whole row: while an iPhone turns, iOS still names it as it was upright, on a screen that is wide already.
             if isLeading || all.maxX > size.width - 4, max(all.width, all.height) < min(size.width, size.height) / 2 {
-                return ClockCorner(size: CGSize(width: isLeading ? all.maxX : size.width - all.minX, height: all.maxY), isLeading: isLeading, minY: all.minY, maxY: all.maxY)
+                return CornerMatch(corner: ClockCorner(size: CGSize(width: isLeading ? all.maxX : size.width - all.minX, height: all.maxY), isLeading: isLeading, minY: all.minY, maxY: all.maxY), isTight: false)
             }
         }
         let upper = occlusion.filter { $0.minY >= 4 && $0.maxY < 120 }
         let half = size.width / 2
         for isLeading in [true, false] {
             let side = upper.filter { isLeading ? $0.midX < half : $0.midX >= half }
-            guard let first = side.first else { continue }
-            let all = side.reduce(first) { $0.union($1) }
-            let nearEdge = isLeading ? all.minX < 36 : all.maxX > size.width - 36
-            guard nearEdge, all.width >= 60, max(all.width, all.height) < min(size.width, size.height) / 2 else { continue }
-            return ClockCorner(size: CGSize(width: isLeading ? all.maxX : size.width - all.minX, height: all.maxY), isLeading: isLeading, minY: all.minY, maxY: all.maxY)
+            let clusters = CornerGeometry.tightClusters(of: side)
+                .map { $0.dropFirst().reduce($0[0]) { $0.union($1) } }
+                .sorted { isLeading ? $0.minX < $1.minX : $0.maxX > $1.maxX }
+            for all in clusters {
+                let nearEdge = isLeading ? all.minX < 36 : all.maxX > size.width - 36
+                guard nearEdge, all.width >= 60, max(all.width, all.height) < min(size.width, size.height) / 2 else { continue }
+                return CornerMatch(corner: ClockCorner(size: CGSize(width: isLeading ? all.maxX : size.width - all.minX, height: all.maxY), isLeading: isLeading, minY: all.minY, maxY: all.maxY), isTight: true)
+            }
         }
         return nil
     }
 
     /// Only the isolated side camera cutout in it, with a little room around. Mirrors `PhoneTopBarLayout.sideCamera(from:in:)`.
     /// Preserves the exact unpadded `hole.midY` in `measuredCenterY` so side-strip top bars can lock to the real camera baseline,
-    /// and excludes any rect belonging to an identified status corner cluster.
+    /// and excludes a rect belonging to a *tight* status glyph cluster (a Wi-Fi ring without a flush corner). A flush corner keeps its
+    /// camera cutout: a closed iPhone Duo has both the status row and the camera in the same corner.
     var duoCamera: ClockCorner? {
         guard #available(iOS 27.1, *) else { return nil }
-        let statusRect = clockCorner.map { status in
-            CGRect(
-                x: status.isLeading ? 0 : size.width - status.size.width,
-                y: status.minY,
-                width: status.size.width,
-                height: max(0, status.maxY - status.minY)
-            )
+        var statusRect: CGRect?
+        if let status = cornerMatch(), status.isTight {
+            let corner = status.corner
+            statusRect = CGRect(x: corner.isLeading ? 0 : size.width - corner.size.width, y: corner.minY, width: corner.size.width, height: max(0, corner.maxY - corner.minY))
         }
         guard let hole = reservedRegions(kind: .occlusion).map(\.frame).first(where: {
                   $0.minY >= 4 && $0.maxY < 100 && $0.width < 60 && $0.height < 60 && ($0.maxX < 100 || $0.minX > size.width - 100) && statusRect?.intersects($0) != true
