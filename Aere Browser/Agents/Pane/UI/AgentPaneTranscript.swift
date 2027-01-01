@@ -186,9 +186,14 @@ final class AgentPaneQuoteChipView: FlippedDrawnView {
     }
 
     private var brandLogo: AgentBrandLogo? { AgentBrandLogo.forAgent(reply.speaker) }
-    private var arrowSize: NSSize { NSSize(width: style.room(24), height: style.room(25)) }
+    var arrowSize: NSSize {
+        NSSize(
+            width: style.room(CGFloat(AgentMessageReply.InkTetherLayout.arrowWidth)),
+            height: style.room(CGFloat(AgentMessageReply.InkTetherLayout.arrowHeight))
+        )
+    }
     private var markSide: CGFloat { style.room(13) }
-    private var trailingInset: CGFloat { style.room(16) }
+    var trailingInset: CGFloat { style.room(CGFloat(AgentMessageReply.InkTetherLayout.trailingInset)) }
     private let hoverSlack: CGFloat = 2
 
     init(reply: AgentMessageReply, identifier: String) {
@@ -255,7 +260,7 @@ final class AgentPaneQuoteChipView: FlippedDrawnView {
         return min(maxWidth, max(minimum, natural))
     }
 
-    var preferredHeight: CGFloat { style.room(25) }
+    var preferredHeight: CGFloat { arrowSize.height }
 
     override func layout() {
         super.layout()
@@ -331,8 +336,8 @@ final class AgentPaneQuoteChipView: FlippedDrawnView {
         }
 
         // Delicate hand-drawn curved ink connector (`a9` Option A, viewBox 24x25).
-        let sx = arrowW / 24
-        let sy = arrowH / 25
+        let sx = arrowW / CGFloat(AgentMessageReply.InkTetherLayout.arrowWidth)
+        let sy = arrowH / CGFloat(AgentMessageReply.InkTetherLayout.arrowHeight)
         let originX: CGFloat = alignsLeft ? trailingInset : bounds.width - trailingInset - arrowW
         let originY: CGFloat = bounds.height - arrowH + hoverLift
 
@@ -346,12 +351,15 @@ final class AgentPaneQuoteChipView: FlippedDrawnView {
         let curve = CGMutablePath()
         curve.move(to: CGPoint(x: 2.2 * sx, y: 7.2 * sy))
         curve.addCurve(
-            to: CGPoint(x: 18.2 * sx, y: 23.6 * sy),
+            to: CGPoint(
+                x: CGFloat(AgentMessageReply.InkTetherLayout.stemEndX) * sx,
+                y: CGFloat(AgentMessageReply.InkTetherLayout.stemEndY) * sy
+            ),
             control1: CGPoint(x: 12.2 * sx, y: 6.5 * sy),
             control2: CGPoint(x: 17.8 * sx, y: 9.6 * sy)
         )
         ctx.addPath(curve)
-        ctx.setLineWidth(1.65)
+        ctx.setLineWidth(CGFloat(AgentMessageReply.InkTetherLayout.curveLineWidth))
         ctx.setLineCap(.round)
 
         if isTargetAvailable {
@@ -364,10 +372,10 @@ final class AgentPaneQuoteChipView: FlippedDrawnView {
 
             let tip = CGMutablePath()
             tip.move(to: CGPoint(x: 5.6 * sx, y: 4.4 * sy))
-            tip.addLine(to: CGPoint(x: 1.8 * sx, y: 7.3 * sy))
+            tip.addLine(to: CGPoint(x: CGFloat(AgentMessageReply.InkTetherLayout.tipVertexX) * sx, y: 7.3 * sy))
             tip.addLine(to: CGPoint(x: 5.3 * sx, y: 10.2 * sy))
             ctx.addPath(tip)
-            ctx.setLineWidth(1.5)
+            ctx.setLineWidth(CGFloat(AgentMessageReply.InkTetherLayout.tipLineWidth))
             ctx.setLineCap(.round)
             ctx.setLineJoin(.round)
             let tipAlpha: CGFloat = isHovering ? 1.0 : 0.65
@@ -452,7 +460,7 @@ final class AgentPaneUserRow: AgentPaneRowView {
         }
     }
     private var files: [AgentPaneFileChip] = []
-    private var bubbleRect: NSRect = .zero
+    private(set) var bubbleRect: NSRect = .zero
     /// (2026-12-17) "Show all 87 lines" / "Show less" under a long message (`AgentPastedText.folded`).
     let moreButton = NSButton(title: "", target: nil, action: nil)
     private var moreHeight: CGFloat { style.room(18) }
@@ -651,13 +659,14 @@ final class AgentPaneUserRow: AgentPaneRowView {
         return AgentPaneFileChip.flow(files, width: width * style.bubbleFraction, alignRight: true, origin: .zero, apply: false) + 6
     }
 
-    private var tetherOverlap: CGFloat { style.room(5) }
+    private var tetherGap: CGFloat { style.room(CGFloat(AgentMessageReply.InkTetherLayout.bubbleGap)) }
+    private var plainTetherGap: CGFloat { style.room(CGFloat(AgentMessageReply.InkTetherLayout.plainBodyGap)) }
 
     override func height(forWidth width: CGFloat) -> CGFloat {
         let tw = textWidth(width)
         var h = filesHeight(width)
         let hasBubble = !text.stringValue.isEmpty
-        if let quoteChip { h += quoteChip.preferredHeight + (hasBubble ? -tetherOverlap : 4) }
+        if let quoteChip { h += quoteChip.preferredHeight + (hasBubble ? tetherGap : plainTetherGap) }
         if hasBubble {
             h += 2 * style.bubblePad.height + Self.textHeight(text, width: tw) + (isLong ? moreHeight : 0)
         }
@@ -685,7 +694,7 @@ final class AgentPaneUserRow: AgentPaneRowView {
             let qw = min(width, quoteChip.preferredWidth(maxWidth: maxTetherWidth))
             let qh = quoteChip.preferredHeight
             quoteChip.frame = NSRect(x: isFromAgent ? 0 : max(0, width - qw), y: y, width: qw, height: qh)
-            y += qh + (hasBubble ? -tetherOverlap : 4)
+            y += qh + (hasBubble ? tetherGap : plainTetherGap)
         }
         let tw = textWidth(width)
         let th = Self.textHeight(text, width: tw)
