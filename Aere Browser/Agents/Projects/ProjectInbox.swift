@@ -150,6 +150,11 @@ enum ProjectInbox {
         case tripped(ProjectLoopFuse.Reason)
     }
 
+    private struct InFlightNote {
+        let noteID: Int
+        let entries: [NoteEntry]
+    }
+    private static var inFlight: [UUID: InFlightNote] = [:]
     private static var noteEntries: [UUID: [NoteEntry]] = [:]
     private static var fuseState: [UUID: ProjectFuseState] = [:]
     private static var saidFuseTripped: Set<UUID> = []
@@ -183,8 +188,16 @@ enum ProjectInbox {
 
     // MARK: Showing cards
 
+    /// (Tests) A windowless coordinator and its threads instead of the pane registry.
+    static var liveCoordinatorForTests: ((UUID) -> AgentPaneChat?)?
+    static var threadsForTests: ((UUID) -> [AgentPaneChat])?
+    private static func threads(in project: UUID) -> [AgentPaneChat] {
+        threadsForTests?(project) ?? ProjectSpaces.threads(in: project)
+    }
+
     /// The coordinator chat cards go into now: a live one that was talked in (not the new box).
     static func liveCoordinator(in project: UUID) -> AgentPaneChat? {
+        if let liveCoordinatorForTests { return liveCoordinatorForTests(project) }
         guard let chat = ProjectSpaces.coordinator(in: project), !chat.isNewCoordinatorBox, chat.phase != .closed else { return nil }
         return chat
     }
@@ -274,7 +287,7 @@ enum ProjectInbox {
         ProjectDeletion.coordinatorStarted(chat)
         // After this turn of the main actor: the chat counts as talked in by then (its first message is in).
         Task { @MainActor in
-            for thread in ProjectSpaces.threads(in: project) where !thread.permissionQueue.isEmpty {
+            for thread in threads(in: project) where !thread.permissionQueue.isEmpty {
                 ProjectCoordinator.permissionsChanged(thread)
             }
             scheduleDelivery(project, after: .zero)
@@ -514,7 +527,7 @@ enum ProjectInbox {
         guard let since = heldSince[project] else { return nil }
         let senders = heldFrom[project] ?? [:]
         var most: TimeInterval = checks[project]?.values.map { left(of: maxSettle, since: $0) }.max() ?? 0
-        for thread in ProjectSpaces.threads(in: project) {
+        for thread in threads(in: project) {
             if let first = senders[thread.projectKey] {
                 if works(thread) { most = max(most, left(of: maxSettle, since: first)) }
             } else if isAtWork(thread) {
@@ -664,6 +677,27 @@ enum ProjectInbox {
         checkOwed(project, after: tellSettle)
     }
 
+    /// The coordinator's turn on note `noteID` started: it is no longer waiting to be delivered.
+    static func noteStarted(_ noteID: Int, in project: UUID) {
+        guard let flight = inFlight[project], flight.noteID == noteID || flight.noteID == -1 else { return }
+        inFlight[project] = nil
+    }
+
+    /// The note's turn stopped or failed before it started: what it carried waits in the inbox again.
+    static func noteStopped(_ noteID: Int, in project: UUID) {
+        guard let flight = inFlight[project], flight.noteID == noteID || flight.noteID == -1 else { return }
+        inFlight[project] = nil
+        telling.remove(project)
+        guard !flight.entries.isEmpty else {
+            if owedSince[project] != nil { checkOwed(project, after: .seconds(1)) }
+            return
+        }
+        noteEntries[project] = shortenedEntries(flight.entries + (noteEntries[project] ?? []))
+        recomputePendingState(in: project)
+        saveSoon(project)
+        scheduleDelivery(project, after: batchDelay)
+    }
+
     /// Sends the waiting notes as one message when the coordinator is idle (else they wait for its turn to end).
     /// Returns false when held (busy coordinator or tripped loop/flood fuse).
     /// Fuse state advances only after `tell` succeeds so failed delivery attempts never double-count.
@@ -680,7 +714,7 @@ enum ProjectInbox {
             tripFuse(reason, in: project, coordinator: coordinator)
             return false
         case .allow(let nextState):
-            guard let deliveredNoteID = tell(coordinator, lines, in: project) else { return false }
+            guard let deliveredNoteID = tell(coordinator, lines, in: project, entries: goEntries) else { return false }
             var committed = nextState
             let maxDepthInBatch = goEntries.compactMap { entry -> Int? in
                 guard entry.acknowledgedByPerson != true, entry.isFromThread, let key = entry.threadKey else { return nil }
@@ -912,19 +946,23 @@ enum ProjectInbox {
     /// Sends `lines` (none: only what to do now) as Aere's message, and keeps whether the coordinator still owes the person its own.
     /// Returns the created note entry id (for binding causal spawn depth) when delivered.
     @discardableResult
-    private static func tell(_ coordinator: AgentPaneChat, _ lines: [String], in project: UUID) -> Int? {
+    private static func tell(_ coordinator: AgentPaneChat, _ lines: [String], in project: UUID, entries: [NoteEntry] = []) -> Int? {
         let spoke = heardThemselves[project] ?? []
-        let open = ProjectSpaces.threads(in: project).filter { isUnfinished($0) && !spoke.contains($0.projectKey) }
+        let open = threads(in: project).filter { isUnfinished($0) && !spoke.contains($0.projectKey) }
         func names(_ threads: [AgentPaneChat]) -> [String] {
             threads.map { ProjectSpaces.threadID(of: $0) ?? "\u{201C}\(AgentAttentionCaption.singleLine(ProjectSpaces.title(of: $0), limit: 40))\u{201D}" }
         }
         let now = tellNow(atWork: names(open.filter(isAtWork)), waiting: names(open.filter { !isAtWork($0) }), owes: owedSince[project] != nil, isUrgent: urgent[project] != nil, hasProblem: hasProblem.contains(project),
                           isDue: isDue(project))
+        let previousNoteID = coordinator.entries.last(where: { $0.from == AgentPaneChat.aereNoteSource })?.id
         guard coordinator.deliver(noteMessage(lines, now: now.words), from: AgentPaneChat.aereNoteSource) else { return nil }
         let note = coordinator.entries.last(where: { $0.from == AgentPaneChat.aereNoteSource })
-        if now.folds, let note { coordinator.setFoldsAnswer(true, to: note.id) }
-        if now.isAll {
-            // (Owed until it was said: `turnEnded`.)
+        let isNew = note != nil && note?.id != previousNoteID
+        let noteID = isNew ? note?.id ?? -1 : -1
+        if coordinator.phase != .running { inFlight[project] = InFlightNote(noteID: noteID, entries: entries) }
+        if now.folds, let note, isNew { coordinator.setFoldsAnswer(true, to: note.id) }
+        if !now.folds {
+            // (What it writes now is seen, so its turn ends what was owed: `turnEnded`.)
             telling.insert(project)
             owedChecks.removeValue(forKey: project)?.cancel()
         } else {
@@ -932,7 +970,7 @@ enum ProjectInbox {
             if owedSince[project] == nil { owedSince[project] = Date() }
             checkOwed(project, after: .seconds(tellAfter))
         }
-        return note?.id ?? -1
+        return noteID
     }
 
     /// The person waited long enough, and is there to read it.
@@ -956,7 +994,7 @@ enum ProjectInbox {
     /// The last thread ended without a note (the person stopped it, or was in it), or the others take long.
     static func tellWhatIsOwed(_ project: UUID) {
         guard let since = owedSince[project] else { return }
-        let isWorking = ProjectSpaces.threads(in: project).contains(where: isUnfinished)
+        let isWorking = threads(in: project).contains(where: isUnfinished)
         guard !isWorking || isDue(project) else {
             let left = tellAfter - Date().timeIntervalSince(since)
             // (Away: `cameBack` looks again.)
@@ -1247,7 +1285,7 @@ enum ProjectInbox {
     static func awayDigestIfQuiet(_ project: UUID, told: String? = nil, isLast: Bool = false) {
         guard awaySince != nil || !isAppActive(), !ProjectSpaces.isMuted(project),
               let news = awayNews[project], told != nil || news.count > digested[project] ?? 0, isLast || !coordinatorWillTell(project),
-              !ProjectSpaces.threads(in: project).contains(where: isUnfinished),
+              !threads(in: project).contains(where: isUnfinished),
               let name = AereProjects.project(project)?.name else { return }
         digested[project] = news.count
         AgentAttentionSignals.system.postNote(identifier: digestID(project), title: AgentAttentionCaption.singleLine(name, limit: 60),
@@ -1427,6 +1465,7 @@ enum ProjectInbox {
         forgotten.insert(project)
         kept[project] = nil
         newestAway[project] = nil
+        inFlight[project] = nil
         noteEntries[project] = nil
         resetFuse(in: project)
         fuseGeneration.removeValue(forKey: project)
@@ -1447,6 +1486,9 @@ enum ProjectInbox {
     static func resetForTests() {
         kept = [:]
         newestAway = [:]
+        inFlight = [:]
+        liveCoordinatorForTests = nil
+        threadsForTests = nil
         noteEntries = [:]
         heldSince = [:]
         heldFrom = [:]

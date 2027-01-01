@@ -1477,4 +1477,138 @@ final class AgentPaneQueueUnitTests: AereUnitTestCase {
         chat.cancel()
         XCTAssertNil(AgentMonitorCenter.shared.entry(for: sessionID), "Stop must clear active browser attention state even when idle")
     }
+
+    /// (2026-12-31) A failed chat doesn't bring back a question its queued answer already answered ("Needs you" stays off).
+    func testAFailedChatDoesNotAskItsQueuedAnswersAgain() async {
+        let agent = FakeAgent()
+        let chat = await runningChat(.antigravity, steering: .promptDuringTurn, agent: agent)
+        XCTAssertTrue(chat.askPerson(saveKey))
+        XCTAssertTrue(chat.queue("Yes, do", delivery: .afterTurn, answers: saveKey))
+        agent.say(.exited(1))
+        let failed = await until { chat.hasFailed }
+        XCTAssertTrue(failed)
+        XCTAssertNil(chat.pendingPermission, "a failed chat isn't asked its answered question again")
+        XCTAssertFalse(chat.needsAnswer)
+        XCTAssertEqual(chat.draftToRestore?.text, "Yes, do", "the answer still goes back in the box")
+        await settle()
+        XCTAssertNil(chat.pendingPermission)
+    }
+
+    // MARK: Coordinator inbox notes (2026-12-31)
+
+    private func makeInboxProject(_ name: String) -> AereProject {
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent("aere-inbox-\(UUID().uuidString)", isDirectory: true)
+        let previousInbox = ProjectInbox.folderOverride, previousChats = ProjectChatStore.folderOverride
+        ProjectSpaces.resetForTests()
+        ProjectInbox.folderOverride = temp.appendingPathComponent("Inbox", isDirectory: true)
+        ProjectChatStore.folderOverride = temp.appendingPathComponent("Chats", isDirectory: true)
+        let project = AereProjects.create(name: name, icon: .stamp(.star, .ink), folders: [], coordinator: nil, profileID: UUID())
+        addTeardownBlock {
+            MainActor.assumeIsolated {
+                ProjectInbox.flushNow()
+                ProjectChatStore.flushNow()
+                ProjectInbox.folderOverride = previousInbox
+                ProjectChatStore.folderOverride = previousChats
+                ProjectSpaces.resetForTests()
+                ProjectChatStore.resetForTests()
+                if AereProjects.project(project.id) != nil { AereProjects.delete(project.id) }
+                try? FileManager.default.removeItem(at: temp)
+            }
+        }
+        return project
+    }
+
+    private func readyCoordinator(_ project: AereProject, agent: FakeAgent) async -> AgentPaneChat {
+        let choice = AgentPaneAgentChoice(kind: .codex, displayName: "Codex", isAvailable: true, unavailableReason: nil, models: [])
+        let coordinator = AgentPaneChat(choice: choice, workplace: .sameFolder(FileManager.default.temporaryDirectory), isProjectChat: true)
+        coordinator.projectSpaceID = project.id
+        coordinator.isCoordinator = true
+        addTeardownBlock { MainActor.assumeIsolated { coordinator.close() } }
+        coordinator.becomeReadyForTests(agent)
+        XCTAssertTrue(coordinator.send("Plan it", context: [], contextNames: nil))
+        let running = await until { agent.prompts.count == 1 && coordinator.phase == .running }
+        XCTAssertTrue(running)
+        agent.end(.success(.endTurn))
+        let ready = await until { coordinator.phase == .ready }
+        XCTAssertTrue(ready)
+        return coordinator
+    }
+
+    /// Stop while a coordinator's note turn waits for memory sends the note back to its inbox, not into the void.
+    func testStoppingANoteWhileItWaitsForMemoryKeepsItForTheCoordinator() async throws {
+        let project = makeInboxProject("Note Stop")
+        let agent = FakeAgent()
+        let coordinator = await readyCoordinator(project, agent: agent)
+        let thread = AgentPaneChat(choice: coordinator.choice, workplace: .sameFolder(FileManager.default.temporaryDirectory), isProjectChat: true)
+        thread.projectSpaceID = project.id
+        thread.projectThreadNumber = 1
+        thread.rename("Piece")
+        addTeardownBlock { MainActor.assumeIsolated { thread.close() } }
+        ProjectInbox.tellCoordinator(about: thread, what: "reported", text: "Done.")
+        XCTAssertEqual(ProjectInbox.waitingNotes(in: project.id).count, 1)
+        ProjectInbox.liveCoordinatorForTests = { $0 == project.id ? coordinator : nil }
+        addTeardownBlock { MainActor.assumeIsolated { ProjectInbox.liveCoordinatorForTests = nil } }
+        let slots = AgentRunSlots.shared
+        let other = AgentRunSlots.Ticket {}
+        slots.enqueue(other)
+        slots.setPressure(true)
+        addTeardownBlock { MainActor.assumeIsolated { slots.finish(other); slots.setPressure(false) } }
+        XCTAssertTrue(ProjectInbox.deliverNotes(project.id))
+        XCTAssertEqual(coordinator.phase, .waiting)
+        XCTAssertTrue(ProjectInbox.waitingNotes(in: project.id).isEmpty, "it was taken for delivery")
+        coordinator.cancel()
+        XCTAssertEqual(coordinator.phase, .ready)
+        XCTAssertEqual(ProjectInbox.waitingNotes(in: project.id).count, 1, "the note comes back")
+        XCTAssertTrue(ProjectInbox.waitingNotes(in: project.id)[0].contains("Done."))
+        XCTAssertFalse(coordinator.entries.contains { $0.from == AgentPaneChat.aereNoteSource }, "the unsent row is taken back")
+        XCTAssertFalse(coordinator.entries.contains {
+            if case .notice(let text, _) = $0.kind { text == AgentPaneChat.stoppedBeforeItStarted } else { false }
+        })
+        slots.finish(other)
+        slots.setPressure(false)
+        XCTAssertTrue(ProjectInbox.deliverNotes(project.id))
+        let sent = await until { agent.prompts.count == 2 && coordinator.phase == .running }
+        XCTAssertTrue(sent)
+        XCTAssertTrue(agent.prompts[1].contains("Done."))
+        agent.end(.success(.endTurn))
+        _ = await until { coordinator.phase == .ready }
+    }
+
+    /// The coordinator is asked for the same news once, also when what it writes is seen while other threads still work.
+    func testCoordinatorIsNotAskedTwiceForTheSameNews() async throws {
+        let project = makeInboxProject("Same News")
+        let agent = FakeAgent()
+        let coordinator = await readyCoordinator(project, agent: agent)
+        ProjectInbox.liveCoordinatorForTests = { $0 == project.id ? coordinator : nil }
+        addTeardownBlock { MainActor.assumeIsolated { ProjectInbox.liveCoordinatorForTests = nil } }
+        let failed = AgentPaneChat(choice: coordinator.choice, workplace: .sameFolder(FileManager.default.temporaryDirectory), isProjectChat: true)
+        failed.projectSpaceID = project.id
+        failed.projectThreadNumber = 1
+        failed.rename("Broken")
+        addTeardownBlock { MainActor.assumeIsolated { failed.close() } }
+        let busyAgent = FakeAgent()
+        let busy = await runningChat(.codex, steering: .none, agent: busyAgent)
+        busy.projectSpaceID = project.id
+        busy.projectThreadNumber = 2
+        busy.rename("Busy")
+        addTeardownBlock { MainActor.assumeIsolated { busy.close() } }
+        ProjectInbox.threadsForTests = { $0 == project.id ? [failed, busy] : [] }
+        ProjectInbox.tellAfter = 0
+        ProjectInbox.tellSettle = .milliseconds(30)
+        ProjectInbox.tellCoordinator(about: failed, what: "failed", text: "Boom", isProblem: true)
+        let before = coordinator.entries.filter { $0.from == AgentPaneChat.aereNoteSource }.count
+        XCTAssertTrue(ProjectInbox.deliverNotes(project.id))
+        let delivered = await until { agent.prompts.count == 2 && coordinator.phase == .running }
+        XCTAssertTrue(delivered)
+        agent.end(.success(.endTurn))
+        let ready = await until { coordinator.phase == .ready }
+        XCTAssertTrue(ready)
+        let askedAgain = await until(timeout: 0.5) {
+            coordinator.entries.filter { $0.from == AgentPaneChat.aereNoteSource }.count > before + 1
+        }
+        XCTAssertFalse(askedAgain, "the coordinator is asked for the same news once")
+        XCTAssertNil(ProjectInbox.owedSince[project.id], "it answered; nothing is owed")
+        busyAgent.end(.success(.endTurn))
+        _ = await until { busy.phase == .ready }
+    }
 }
