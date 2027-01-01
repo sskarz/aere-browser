@@ -102,8 +102,9 @@ extension AereE2ETestCase {
             self.driver.findView(identifier: "aere.extensionPermissionCard", in: window) != nil
         }
         XCTAssertTrue(shown, "The permission card appears")
-        XCTAssertTrue(driver.pressElement(identifier: allow ? "aere.extensionPermissionAllow" : "aere.extensionPermissionDeny",
-                                          in: window))
+        let buttonID = allow ? "aere.extensionPermissionAllow" : "aere.extensionPermissionDeny"
+        if shown { await waitUntilTakesAnswers(buttonID, in: window) }
+        XCTAssertTrue(driver.pressElement(identifier: buttonID, in: window))
     }
 
     func waitForExtensionsIdle() async throws {

@@ -62,7 +62,8 @@ extension AgentBridgeE2ETests {
         let safety = try XCTUnwrap(AgentSafety.shared)
         _ = await waitUntil(timeout: 10) { safety.presenter.shownCard != nil }
         let card = try XCTUnwrap(safety.presenter.shownCard, "the grant card appears")
-        try await Task.sleep(for: .milliseconds(120))  // past the (short) guard
+        let ready = await waitUntil(timeout: 3) { card.isGuardOver }
+        XCTAssertTrue(ready, "the grant card guard elapsed")
         let window = try XCTUnwrap(card.window)
         let button = try XCTUnwrap(driver.findViews(identifier: identifier, in: window).first as? NSControl, "no \(identifier)")
         window.layoutIfNeeded()

@@ -77,7 +77,7 @@ final class SecurityPopupsReportQAE2ETests: AereE2ETestCase {
     }
 
     private func press(_ identifier: String, in window: NSWindow) async throws {
-        try await Task.sleep(for: .milliseconds(650))
+        await waitUntilTakesAnswers(identifier, in: window)
         window.layoutIfNeeded()
         let button = try XCTUnwrap(driver.findView(identifier: identifier, in: window), "Missing \(identifier)")
         driver.clickInWindow(at: button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil), in: window)

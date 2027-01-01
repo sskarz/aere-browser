@@ -220,10 +220,10 @@ extension AgentPaneE2ETests {
         viewer.selectDesignPage("Mac")
         viewer.setCanvasMode(.edit)
         var macCSSColor = ""
-        for _ in 0..<80 {
+        _ = await waitUntilAsync(timeout: 8) {
             let color = try? await viewer.surface.webView?.evaluateJavaScript("(() => { const f = document.querySelector('.fr[data-frame=\"mac\"] iframe'), btn = f?.contentDocument?.getElementById('btn'); return btn ? getComputedStyle(btn).backgroundColor : ''; })()") as? String
-            if color == "rgb(37, 99, 235)" { macCSSColor = color ?? ""; break }
-            try? await Task.sleep(for: .milliseconds(100))
+            macCSSColor = color ?? ""
+            return macCSSColor == "rgb(37, 99, 235)"
         }
         XCTAssertEqual(macCSSColor, "rgb(37, 99, 235)", "nested screens/mac.css must apply in Edit mode")
     }

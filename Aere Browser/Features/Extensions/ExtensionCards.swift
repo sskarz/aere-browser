@@ -531,7 +531,7 @@ final class ExtensionPermissionCard: OverlayCardView {
         denyButton.keyEquivalent = ""
     }
 
-    private var acceptsPresses: Bool { ignoresPressesUntil.map { Date() >= $0 } ?? true }
+    var acceptsPresses: Bool { ignoresPressesUntil.map { Date() >= $0 } ?? true }
 
     init(name: String, permissions: [String], patterns: [String], offersPrivate: Bool = false) {
         var lines: [String] = []

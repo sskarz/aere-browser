@@ -1384,13 +1384,13 @@ extension AgentPaneE2ETests {
         try XCTUnwrap(row.button(for: "view")).performClick(nil)
         XCTAssertEqual(pressed, ["view"], "View thread is never held back")
 
-        try await Task.sleep(for: .seconds(0.6))
+        row.ageGuardForTests(by: AgentPanePermissionCard.answerGuardDelay + 0.1)
         // The transcript scrolled (new rows came in): the card moved under the pointer, so the guard starts again.
         scroll.contentView.scroll(to: NSPoint(x: 0, y: 60))
         scroll.reflectScrolledClipView(scroll.contentView)
         always.performClick(nil)
         XCTAssertEqual(pressed, ["view"], "too soon after it moved")
-        try await Task.sleep(for: .seconds(0.6))
+        row.ageGuardForTests(by: AgentPanePermissionCard.answerGuardDelay + 0.1)
         always.performClick(nil)
         XCTAssertEqual(pressed, ["view", "allowAlways"], "it stayed put: the press counts")
         // (PR MCP servers & skills) A view around it moves (the pane sliding, the window resized): heard when it happens,

@@ -460,7 +460,7 @@ extension AgentMonitorE2ETests {
         await e2eSnapshot(panel, "needs-you-grant")
         await saveComposedSnapshot(window: try e2eAgentWindow(), "agent-monitor-e2e-tab-row-dot")
 
-        try await pressGrantCard("aere.agentGrant.read", afterGuard: 0.6)
+        try await pressGrantCard("aere.agentGrant.read")
         let answeredReply = await client.response(pending, timeout: 15)
         let answered = try XCTUnwrap(answeredReply?["result"] as? [String: Any])
         XCTAssertFalse(answered.isToolError, answered.resultText)

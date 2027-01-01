@@ -620,9 +620,26 @@ extension MediaE2ETests {
             for zoom in [CGFloat(1.5), 0.67] {
                 let (tab, wv) = try await self.qaOpenPlayingVideo(path: "/media/lens/qa?case=plain")
                 wv.pageZoom = zoom
-                try await Task.sleep(for: .milliseconds(300))
+                let zoomedFrame = await self.nextFrame(in: wv)
+                XCTAssertTrue(zoomedFrame, "zoom \(zoom): page rendered a frame")
+                guard let armBefore = try await self.evaluateJavaScript("window.__fx.armGeneration", in: wv) as? Int,
+                      armBefore >= 1 else {
+                    XCTFail("zoom \(zoom): watcher was not initially armed")
+                    browser.closeTab(id: tab.id)
+                    return
+                }
                 _ = try await self.evaluateJavaScript("window.__fx.arm()", in: wv)
-                try await Task.sleep(for: .milliseconds(200))
+                let armed = await self.waitUntilAsync(timeout: 5) {
+                    let state = (try? await self.evaluateJavaScript(
+                        "[window.__fx.armed ? 1 : 0, window.__fx.armGeneration]", in: wv)) as? [NSNumber]
+                    guard let state, state.count == 2 else { return false }
+                    return state[0].intValue == 1 && state[1].intValue > armBefore
+                }
+                guard armed else {
+                    XCTFail("zoom \(zoom): watcher re-armed after counter reset timed out")
+                    browser.closeTab(id: tab.id)
+                    return
+                }
                 let paneSize = wv.frame.size
                 browser.selectTab(id: other.id)
                 let up = await self.qaWaitPresented(auto)
@@ -762,7 +779,10 @@ extension MediaE2ETests {
             let playing = await self.waitUntilAsync(timeout: 8) { await self.qaVideoPaused("mp-video", in: wv) == false }
             XCTAssertTrue(playing, "The muted video autoplays")
             _ = try await self.evaluateJavaScript("window.__fx.arm()", in: wv)
-            try await Task.sleep(for: .milliseconds(300))
+            let armed = await self.waitUntilAsync(timeout: 5) {
+                ((try? await self.evaluateJavaScript("window.__fx.armed", in: wv)) as? Bool) == true
+            }
+            XCTAssertTrue(armed)
             browser.selectTab(id: other.id)
             let entered = expectation(description: "manual enter")
             auto.enterManual(itemID: tab.id, workspace: browser.workspace) { _ in entered.fulfill() }
@@ -876,7 +896,7 @@ extension MediaE2ETests {
 
     /// The watcher `untouchedPage` has, as a script, for pages built here.
     nonisolated static let qaWatcherScript = """
-        window.__fx = { mutations: [], resizes: 0, scrolls: 0, vis: [], widths: [], armed: false, frames: 0, frameReady: false };
+        window.__fx = { mutations: [], resizes: 0, scrolls: 0, vis: [], widths: [], armed: false, armGeneration: 0, frames: 0, frameReady: false };
         new MutationObserver((list) => {
           if (!__fx.armed) { return; }
           for (const m of list) { __fx.mutations.push(m.type + ':' + (m.target.id || m.target.nodeName) + ':' + (m.attributeName || '')); }
@@ -885,8 +905,9 @@ extension MediaE2ETests {
         addEventListener('scroll', () => { if (__fx.armed) { __fx.scrolls++; } });
         document.addEventListener('visibilitychange', () => { if (__fx.armed) { __fx.vis.push(document.visibilityState); } });
         __fx.arm = () => {
+          __fx.armed = false;
           requestAnimationFrame(() => requestAnimationFrame(() => {
-            __fx.mutations = []; __fx.resizes = 0; __fx.scrolls = 0; __fx.vis = []; __fx.widths = []; __fx.armed = true;
+            __fx.mutations = []; __fx.resizes = 0; __fx.scrolls = 0; __fx.vis = []; __fx.widths = []; __fx.armed = true; __fx.armGeneration++;
           }));
           return 0;
         };

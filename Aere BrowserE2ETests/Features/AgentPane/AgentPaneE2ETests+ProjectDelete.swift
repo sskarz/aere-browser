@@ -145,10 +145,9 @@ extension AgentPaneE2ETests {
         XCTAssertNil(AereProjects.openProject(in: space.id), "aere.projects.openIn forgets it")
         XCTAssertFalse(ProjectSpaces.isMuted(space.id), "and the muted list")
         var stored: [ProjectRecord] = []
-        for _ in 0..<40 {
+        _ = await waitUntilAsync(timeout: 4) {
             stored = await controller.workspace.store?.projects() ?? []
-            if !stored.contains(where: { $0.id == space.id }) { break }
-            try await Task.sleep(for: .milliseconds(100))
+            return !stored.contains(where: { $0.id == space.id })
         }
         XCTAssertFalse(stored.contains { $0.id == space.id }, "the store row goes")
         XCTAssertNil(toast.superview, "the toast goes with the Undo")

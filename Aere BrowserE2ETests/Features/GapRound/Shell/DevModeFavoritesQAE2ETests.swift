@@ -125,11 +125,9 @@ final class DevModeFavoritesQAE2ETests: AereE2ETestCase {
             (function () { var big = 'x'.repeat(1000000); var i = 0;
               var t = setInterval(function () { document.title = (i % 7 === 0 ? '(' + (i % 50 + 1) + ') ' + big : '(' + (i % 50 + 1) + ') Inbox ' + i); if (++i > 300) { clearInterval(t); window.__done = true; } }, 1); })(); 0
             """, in: webView(of: tab))
-        var done = false
-        for _ in 0..<300 where !done {
-            let value = try await evaluateJavaScript("window.__done === true", in: webView(of: tab))
-            done = (value as? Bool) == true
-            if !done { try await Task.sleep(for: .milliseconds(100)) }
+        let tabWeb = try webView(of: tab)
+        let done = await waitUntilAsync(timeout: 30) {
+            (try? await self.evaluateJavaScript("window.__done === true", in: tabWeb)) as? Bool == true
         }
         XCTAssertTrue(done, "The page finished its churn")
         try await Task.sleep(for: .milliseconds(200))

@@ -24,7 +24,7 @@ extension AgentSafetyE2ETests {
         let card = try await waitForCard(timeout: 8)
         XCTAssertEqual(card.question, .open(origin: originB))
         XCTAssertTrue(card.superview !== rig.webView, "the card is Aere's view, not part of the page")
-        try await Task.sleep(nanoseconds: 150_000_000)
+        await waitForCardReady(card)
         try await clickCard("aere.agentGrant.deny")
         try await settle(1.2)  // the form (250 ms) and the pop-up loop (200 ms steps) have all run
 
