@@ -85,13 +85,6 @@ nonisolated public struct AgentChatUsage: Sendable, Equatable {
             return shape != .thoughtBesideOutput
         }
 
-        /// The share of the input that was read from the cache (0…1), when the counts add up in a known way.
-        public var cacheShare: Double? {
-            guard let read = cacheRead, let input, let shape else { return nil }
-            let allInput = shape == .cacheInsideInput ? input : input + read + (cacheWrite ?? 0)
-            return allInput > 0 ? min(1, Double(read) / Double(allInput)) : nil
-        }
-
         /// What a running total gained since it was `earlier`. Nil: nothing, or a count went back (it isn't the same total).
         public func gained(since earlier: Tokens) -> Tokens? {
             guard total > earlier.total else { return nil }

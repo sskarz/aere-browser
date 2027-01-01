@@ -192,7 +192,7 @@ final class ConnectingMac {
     }
 
     func sayProjects() {
-        say(.projects(RemoteProjects(projects, opensPorts: true, agents: agents, about: about, chats: chats)))
+        say(.projects(RemoteProjects(projects, capabilities: [.opensPorts], agents: agents, about: about, chats: chats)))
     }
 
     private func take(_ request: RemoteRequest) {

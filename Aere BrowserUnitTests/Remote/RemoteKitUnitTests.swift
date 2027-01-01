@@ -94,9 +94,9 @@ final class RemoteWireUnitTests: XCTestCase {
     /// Bug class: an older host omits `macSharesAll`; newer clients decode nil cleanly without breaking.
     func testMacSharesAllIsOptionalAndRoundTrips() {
         let older = Data(#"{"projects":[]}"#.utf8)
-        XCTAssertNil(RemoteWire.read(RemoteProjects.self, from: older)?.macSharesAll)
-        let newer = RemoteProjects([], macSharesAll: true)
-        XCTAssertEqual(RemoteWire.read(RemoteProjects.self, from: RemoteWire.line(newer))?.macSharesAll, true)
+        XCTAssertEqual(RemoteWire.read(RemoteProjects.self, from: older)?.capabilities.contains(.macSharesAll), false)
+        let newer = RemoteProjects([], capabilities: [.macSharesAll])
+        XCTAssertEqual(RemoteWire.read(RemoteProjects.self, from: RemoteWire.line(newer))?.capabilities.contains(.macSharesAll), true)
     }
 
     func testWhatANewerAereSaysIsSkippedNotAnError() {
@@ -182,7 +182,7 @@ final class RemotePortUnitTests: XCTestCase {
     }
 
     func testAnOlderAereSaysNothingAboutItsSites() {
-        XCTAssertNil(RemoteWire.read(RemoteProjects.self, from: Data(#"{"projects":[]}"#.utf8))?.opensPorts)
+        XCTAssertEqual(RemoteWire.read(RemoteProjects.self, from: Data(#"{"projects":[]}"#.utf8))?.capabilities.contains(.opensPorts), false)
         let newer = Data(#"{"n":1,"event":{"port":{"stream":2,"_1":{"shut":{"problem":"tooHot"}}}}}"#.utf8)
         XCTAssertEqual(RemoteWire.read(RemoteNumbered.self, from: newer)?.event, .port(stream: 2, .shut(problem: .lost)), "a reason it doesn't know still ends it")
     }
@@ -558,12 +558,12 @@ final class RemoteHandshakeUnitTests: XCTestCase {
                        .newChat(id: "1", chat: chat, folder: nil, agent: nil, text: "Hello"))
         let old = RemoteWire.read(RemoteProjects.self, from: Data(#"{"projects":[]}"#.utf8))
         XCTAssertNotNil(old)
-        XCTAssertNil(old?.takesPicks)
-        XCTAssertNil(old?.keepsNotes)
-        XCTAssertNil(old?.switchesAgents)
-        XCTAssertNil(old?.switchesProjectAgents)
-        XCTAssertNil(old?.makesFolders)
-        XCTAssertNil(old?.takesFolders)
+        XCTAssertEqual(old?.capabilities.contains(.takesPicks), false)
+        XCTAssertEqual(old?.capabilities.contains(.keepsNotes), false)
+        XCTAssertEqual(old?.capabilities.contains(.switchesAgents), false)
+        XCTAssertEqual(old?.capabilities.contains(.switchesProjectAgents), false)
+        XCTAssertEqual(old?.capabilities.contains(.makesFolders), false)
+        XCTAssertEqual(old?.capabilities.contains(.takesFolders), false)
         XCTAssertEqual(RemoteWire.read(RemoteRequest.self, from: Data(#"{"send":{"id":"1","project":"\#(chat.uuidString)","chat":"\#(chat.uuidString)","text":"Hello"}}"#.utf8)),
                        .send(id: "1", project: chat, chat: chat, text: "Hello"))
         XCTAssertNil(old?.signIns)
@@ -611,7 +611,7 @@ final class RemoteHandshakeUnitTests: XCTestCase {
         let whole = RemoteEvent.usage(RemoteUsage(agent: "codex", plan: "Plus", limits: [.init(id: "plan", name: "Plan", meters: [meter(0.5, resets: 60)])]))
         XCTAssertEqual(RemoteWire.read(RemoteEvent.self, from: RemoteWire.line(whole)), whole)
         XCTAssertEqual(RemoteWire.read(RemoteRequest.self, from: RemoteWire.line(RemoteRequest.usage)), .usage)
-        XCTAssertNil(RemoteWire.read(RemoteProjects.self, from: Data(#"{"projects":[]}"#.utf8))?.saysUsage)
+        XCTAssertEqual(RemoteWire.read(RemoteProjects.self, from: Data(#"{"projects":[]}"#.utf8))?.capabilities.contains(.saysUsage), false)
     }
 
     func testTokensInWords() throws {
@@ -663,7 +663,7 @@ final class RemoteHandshakeUnitTests: XCTestCase {
             XCTAssertEqual(ask.pressID, "1")
             XCTAssertEqual(RemoteWire.read(RemoteRequest.self, from: RemoteWire.line(ask)), ask)
         }
-        XCTAssertNil(RemoteWire.read(RemoteProjects.self, from: Data(#"{"projects":[]}"#.utf8))?.takesEdits, "an older Aere, or a Linux machine")
+        XCTAssertEqual(RemoteWire.read(RemoteProjects.self, from: Data(#"{"projects":[]}"#.utf8))?.capabilities.contains(.takesEdits), false, "an older Aere, or a Linux machine")
     }
 
     /// A phone on the road hears of the chats that changed, not of all of them again.
@@ -1005,5 +1005,56 @@ final class RemoteSSHUnitTests: XCTestCase {
         project.tokenTotals = totals
         let roundTripProject = try JSONDecoder().decode(RemoteProject.self, from: JSONEncoder().encode(project))
         XCTAssertEqual(roundTripProject.tokenTotals, totals)
+    }
+
+    func testRemoteProjectsPreservesTrueExplicitFalseAndOmissionOnRoundTrip() throws {
+        let fixture = Data(#"{"macSharesAll":null,"opensPorts":false,"projects":[],"takesPicks":true}"#.utf8)
+        let decoded = try XCTUnwrap(RemoteWire.read(RemoteProjects.self, from: fixture))
+        XCTAssertTrue(decoded.capabilities.contains(.takesPicks))
+        XCTAssertFalse(decoded.disabledCapabilities.contains(.takesPicks))
+        XCTAssertFalse(decoded.capabilities.contains(.opensPorts))
+        XCTAssertTrue(decoded.disabledCapabilities.contains(.opensPorts))
+        XCTAssertFalse(decoded.capabilities.contains(.macSharesAll))
+        XCTAssertFalse(decoded.disabledCapabilities.contains(.macSharesAll))
+        XCTAssertFalse(decoded.capabilities.contains(.takesPins))
+        XCTAssertFalse(decoded.disabledCapabilities.contains(.takesPins))
+
+        let encoded = String(decoding: RemoteWire.line(decoded), as: UTF8.self)
+        XCTAssertEqual(encoded, #"{"opensPorts":false,"projects":[],"takesPicks":true}"#)
+        XCTAssertNotEqual(decoded, RemoteProjects([], capabilities: [.takesPicks]), "explicit false differs from absent")
+
+        let redecoded = try XCTUnwrap(RemoteWire.read(RemoteProjects.self, from: Data(encoded.utf8)))
+        XCTAssertEqual(redecoded, decoded)
+    }
+
+    @MainActor
+    func testRemotePressQueueDropsExpiredBeforeReconnectReplay() {
+        let queue = RemotePressQueue()
+        let chat = UUID()
+        let now = Date()
+        var expiredProblem: String?
+        var freshProblem: String?
+        queue.enqueue(id: "old", request: .stop(id: "old", chat: chat), delivery: .sent, now: now.addingTimeInterval(-(RemotePressQueue.lifetime + 1))) {
+            expiredProblem = $0
+        }
+        queue.enqueue(id: "fresh", request: .stop(id: "fresh", chat: chat), delivery: .queued, now: now.addingTimeInterval(-10)) {
+            freshProblem = $0
+        }
+
+        queue.dropExpired(now: now, unsent: "unsent")
+        var replayed: [String] = []
+        queue.markSentAndResend { if let id = $0.pressID { replayed.append(id) } }
+
+        XCTAssertEqual(expiredProblem, RemotePressQueue.unsureProblem)
+        XCTAssertNil(freshProblem)
+        XCTAssertEqual(replayed, ["fresh"])
+    }
+
+    func testPhoneReconnectPrecedenceForUnseenTryLaterDuringUpdate() {
+        let policy = RemoteReconnectPolicy.phone(isUpdating: true)
+        XCTAssertFalse(policy.triesAgain(.tryLater, hasSeen: false, isSetup: false, isUpdateRestart: true))
+        XCTAssertTrue(policy.triesAgain(.tryLater, hasSeen: true, isSetup: false, isUpdateRestart: true))
+        XCTAssertTrue(policy.triesAgain(.other(nil), hasSeen: false, isSetup: false, isUpdateRestart: true))
+        XCTAssertFalse(policy.triesAgain(.other(nil), hasSeen: false, isSetup: false, isUpdateRestart: false))
     }
 }

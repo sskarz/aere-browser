@@ -138,7 +138,7 @@ final class PhonePluginsTests: XCTestCase {
     @MainActor func testTheOpenProjectIsHeardOfAgain() async {
         let mac = FakeMac(), open = UUID(), closed = UUID()
         let link = await connected(mac)
-        mac.send(.projects(RemoteProjects([open, closed].map { RemoteProject(id: $0, name: "Site", threads: []) }, changesProjects: true, setsUpProjects: true)))
+        mac.send(.projects(RemoteProjects([open, closed].map { RemoteProject(id: $0, name: "Site", threads: []) }, capabilities: [.changesProjects, .setsUpProjects])))
         await wait("its projects") { link.setsUpProjects }
         let new = RemoteProjectSettings(instructions: "New.", most: 4_000, models: [])
         mac[\.settings] = new

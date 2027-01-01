@@ -366,9 +366,12 @@ final class BackupCenter {
     private static let savedTabsCleanKey = "aere.backups.savedTabsClean"
 
     /// Which settings go into a backup and come back with one. Not the backups' own, which a restore must not undo, nor (2026-12-29) this
-    /// Mac's paired Macs and iPhones: they are as they are now.
+    /// Mac's paired Macs and iPhones: they are as they are now. Nor (2026-12-31) standing project rules or agent permission modes: a
+    /// restore must not bring back a revoked rule or an old usual mode.
     static func isBackedUp(_ key: String) -> Bool {
         key.hasPrefix("aere.") && !key.hasPrefix("aere.backups.") && key != RemoteHost.sharingKey && key != RemoteHost.devicesKey
+            && key != ProjectCoordinator.allowedKey && key != ProjectCoordinator.phoneScopedAllowedKey
+            && key != AgentPanePermissionDefault.key && !key.hasPrefix(AgentPanePermissionDefault.usualKeyPrefix)
     }
 
     /// The Settings export: this launch's `aere.*` defaults (`isBackedUp`).

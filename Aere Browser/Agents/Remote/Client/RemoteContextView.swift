@@ -304,10 +304,10 @@ final class RemoteContextView: FlippedDrawnView, NSTextFieldDelegate {
                     if let projectID = self.projectID, let latest = link.projectSettings[projectID] {
                         self.settings = latest
                     }
-                    let becameReady = (link.isOn && !self.lastIsOn) || (link.capabilities.macSharesAll && !self.lastSharesAll)
+                    let becameReady = (link.isOn && !self.lastIsOn) || (link.capabilities.contains(.macSharesAll) && !self.lastSharesAll)
                     self.lastIsOn = link.isOn
-                    self.lastSharesAll = link.capabilities.macSharesAll
-                    if becameReady, link.isOn, link.capabilities.macSharesAll {
+                    self.lastSharesAll = link.capabilities.contains(.macSharesAll)
+                    if becameReady, link.isOn, link.capabilities.contains(.macSharesAll) {
                         self.reload()
                     } else {
                         self.rebuild()
@@ -336,9 +336,9 @@ final class RemoteContextView: FlippedDrawnView, NSTextFieldDelegate {
         guard changed else {
             let becameReady: Bool
             if let link {
-                becameReady = (link.isOn && !lastIsOn) || (link.capabilities.macSharesAll && !lastSharesAll)
+                becameReady = (link.isOn && !lastIsOn) || (link.capabilities.contains(.macSharesAll) && !lastSharesAll)
                 lastIsOn = link.isOn
-                lastSharesAll = link.capabilities.macSharesAll
+                lastSharesAll = link.capabilities.contains(.macSharesAll)
             } else {
                 becameReady = false
                 lastIsOn = false
@@ -347,7 +347,7 @@ final class RemoteContextView: FlippedDrawnView, NSTextFieldDelegate {
             if let projectID, let latest = link?.projectSettings[projectID], latest != settings {
                 settings = latest
             }
-            if becameReady, link?.isOn == true, link?.capabilities.macSharesAll == true {
+            if becameReady, link?.isOn == true, link?.capabilities.contains(.macSharesAll) == true {
                 reload()
             } else {
                 listRows.forEach { $0.showTime() }
@@ -370,7 +370,7 @@ final class RemoteContextView: FlippedDrawnView, NSTextFieldDelegate {
         endSearch()
         isFetching = false
         lastIsOn = link?.isOn ?? false
-        lastSharesAll = link?.capabilities.macSharesAll ?? false
+        lastSharesAll = link?.capabilities.contains(.macSharesAll) ?? false
         // Follow even while offline or before capabilities arrive so RemoteMachineLink resubscribes on reconnect/upgrade.
         if let link {
             link.followNotes()
@@ -387,8 +387,8 @@ final class RemoteContextView: FlippedDrawnView, NSTextFieldDelegate {
             return
         }
         lastIsOn = link.isOn
-        lastSharesAll = link.capabilities.macSharesAll
-        guard link.isOn, link.capabilities.macSharesAll else {
+        lastSharesAll = link.capabilities.contains(.macSharesAll)
+        guard link.isOn, link.capabilities.contains(.macSharesAll) else {
             isFetching = false
             rebuild()
             return
@@ -557,7 +557,7 @@ final class RemoteContextView: FlippedDrawnView, NSTextFieldDelegate {
             clearItems()
             return
         }
-        guard link.capabilities.macSharesAll else {
+        guard link.capabilities.contains(.macSharesAll) else {
             scroll.isHidden = true
             statusLabel.stringValue = "Update Aere on \(link.name) to view and edit this project."
             statusLabel.isHidden = false
@@ -988,7 +988,7 @@ final class RemoteProjectSettingsCard: ProjectPanelCard {
         self.settings = link.projectSettings[project]
         self.savedInstructions = settings?.instructions ?? ""
         self.lastIsOn = link.isOn
-        self.lastSharesAll = link.capabilities.macSharesAll
+        self.lastSharesAll = link.capabilities.contains(.macSharesAll)
         modelsGroup = SettingsGroupView("Models", [modelsView])
         super.init(identifier: "aere.remote.projectSettings", label: "Project settings", title: section.title)
         link.followNotes()
@@ -1000,7 +1000,7 @@ final class RemoteProjectSettingsCard: ProjectPanelCard {
         observe()
         reloadUI()
         showSection()
-        if link.isOn, link.capabilities.macSharesAll { refreshFromHost() }
+        if link.isOn, link.capabilities.contains(.macSharesAll) { refreshFromHost() }
         if writes, link.isOn {
             focus(instructions.bodyBox.field)
         } else if let chosen = tabButtons.first(where: \.isChosen) {
@@ -1118,10 +1118,10 @@ final class RemoteProjectSettingsCard: ProjectPanelCard {
                         self.settings = latest
                         self.savedInstructions = latest.instructions
                     }
-                    let becameReady = (link.isOn && !self.lastIsOn) || (link.capabilities.macSharesAll && !self.lastSharesAll)
+                    let becameReady = (link.isOn && !self.lastIsOn) || (link.capabilities.contains(.macSharesAll) && !self.lastSharesAll)
                     self.lastIsOn = link.isOn
-                    self.lastSharesAll = link.capabilities.macSharesAll
-                    if becameReady, link.isOn, link.capabilities.macSharesAll {
+                    self.lastSharesAll = link.capabilities.contains(.macSharesAll)
+                    if becameReady, link.isOn, link.capabilities.contains(.macSharesAll) {
                         self.refreshFromHost()
                     }
                     self.reloadUI()
@@ -1131,7 +1131,7 @@ final class RemoteProjectSettingsCard: ProjectPanelCard {
     }
 
     private func refreshFromHost() {
-        guard canAct, let link, link.isOn, link.capabilities.macSharesAll, !isFetching else { return }
+        guard canAct, let link, link.isOn, link.capabilities.contains(.macSharesAll), !isFetching else { return }
         isFetching = true
         fetchGeneration += 1
         let expectedFetch = fetchGeneration

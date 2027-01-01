@@ -551,8 +551,8 @@ nonisolated enum AgentPaneMarkdownAddress: Equatable {
             var next = close + 1
             func skipSpaces() { while next < stop, all[next] == " " { next += 1 } }
             skipSpaces()
-            // (A title.)
-            if next < stop, all[next] == "\"" || all[next] == "'" {
+            // (A title needs separating whitespace before its opener.)
+            if next > close + 1, next < stop, all[next] == "\"" || all[next] == "'" {
                 guard let end = all[(next + 1)..<stop].firstIndex(of: all[next]) else { return stop < all.count ? .broken : .coming }
                 next = end + 1
                 skipSpaces()
@@ -586,8 +586,8 @@ nonisolated enum AgentPaneMarkdownAddress: Equatable {
             if ticks > 0 { lastTicks[ticks] = tick }
             tick += max(1, ticks)
         }
-        /// The "[" that are open: whether each is a picture's.
-        var opens: [Bool] = []
+        /// The "[" that are open: whether each is a picture's and where it was written in `out`.
+        var opens: [(isPicture: Bool, start: Int)] = []
         var at = 0, broken = 0
         while at < all.count {
             var end = at + 1
@@ -602,9 +602,18 @@ nonisolated enum AgentPaneMarkdownAddress: Equatable {
                 var next = end
                 while all[next] != "`" || run(next) != ticks { next += all[next] == "`" ? run(next) : 1 }
                 end = next + ticks
-            case "[": opens.append(at > 0 && all[at - 1] == "!")
+            case "[": opens.append((isPicture: at > 0 && all[at - 1] == "!", start: out.count))
             case "]":
-                guard let isPicture = opens.popLast(), at + 1 < all.count, all[at + 1] == "(", broken < mostBroken else { break }
+                guard let open = opens.popLast(), at + 1 < all.count, all[at + 1] == "(", broken < mostBroken else { break }
+                if !open.isPicture, open.start < out.count,
+                   let after = unwrappedArtifactCodeLink(all, at: at + 1, label: out[(open.start + 1)...]) {
+                    out.remove(at: open.start)
+                    if open.start > 0, out[open.start - 1] == "`" { out.insert(" ", at: open.start) }
+                    if after < all.count, all[after] == "`" { out.append(" ") }
+                    opens = []
+                    at = after
+                    continue
+                }
                 let found = read(all, at: at + 1)
                 guard case .whole(let address, let after) = found else {
                     if found != .none { broken += 1 }
@@ -612,7 +621,7 @@ nonisolated enum AgentPaneMarkdownAddress: Equatable {
                 }
                 out += "](" + encoded(address) + ")"
                 // (No link stands in another link's words.)
-                if !isPicture { opens = [] }
+                if !open.isPicture { opens = [] }
                 at = after
                 continue
             default: break
@@ -621,6 +630,79 @@ nonisolated enum AgentPaneMarkdownAddress: Equatable {
             at = end
         }
         return String(out)
+    }
+
+    /// Drops the outer `[...](artifact:...)` wrapper when the link label is an inline code span (e.g. ``[`a23`](artifact:a23)``)
+    /// because `Foundation.AttributedString(markdown:)` discards `.code` intent on any run that also carries a link.
+    private static func unwrappedArtifactCodeLink(_ all: [Character], at openParen: Int, label: ArraySlice<Character>) -> Int? {
+        guard isSingleCodeSpan(label),
+              let (raw, end) = destination(in: all, at: openParen),
+              let url = URL(string: raw),
+              AereInlineRefs.artifactID(inLink: url) != nil else { return nil }
+        return end
+    }
+
+    /// Reads a Markdown inline link destination (angle-bracketed or bare, with optional `"..."`, `'...'`, or `(...)` title).
+    /// Requires at least one space, tab, or single line ending between the destination and a title opener.
+    private static func destination(in all: [Character], at openParen: Int) -> (address: String, end: Int)? {
+        guard openParen < all.count, all[openParen] == "(" else { return nil }
+        let stop = min(all.count, openParen + longest)
+        var next = openParen + 1
+        @discardableResult func skipSep() -> Bool {
+            let start = next
+            while next < stop, all[next] == " " || all[next] == "\t" { next += 1 }
+            if next < stop, all[next] == "\r\n" || all[next] == "\n" {
+                next += 1
+                while next < stop, all[next] == " " || all[next] == "\t" { next += 1 }
+            }
+            return next > start
+        }
+        skipSep()
+        guard next < stop else { return nil }
+        let address: String
+        if all[next] == "<" {
+            guard let close = all[(next + 1)..<stop].firstIndex(where: { "<>\n\r\n".contains($0) }),
+                  all[close] == ">", close > next + 1 else { return nil }
+            address = String(all[(next + 1)..<close])
+            next = close + 1
+        } else {
+            let start = next
+            while next < stop, !all[next].isWhitespace, all[next] != ")" { next += 1 }
+            guard next > start else { return nil }
+            address = String(all[start..<next])
+        }
+        if skipSep(), let after = skipTitle(all, at: next, stop: stop) {
+            next = after
+            skipSep()
+        }
+        return next < stop && all[next] == ")" ? (address, next + 1) : nil
+    }
+
+    private static func skipTitle(_ all: [Character], at index: Int, stop: Int) -> Int? {
+        guard index < stop, "\"'(".contains(all[index]) else { return nil }
+        let closeChar: Character = all[index] == "(" ? ")" : all[index]
+        var next = index + 1
+        while next < stop, all[next] != closeChar {
+            if all[next] == "\\", next + 1 < stop { next += 2 } else { next += 1 }
+        }
+        return next < stop ? next + 1 : nil
+    }
+
+    private static func isSingleCodeSpan(_ label: ArraySlice<Character>) -> Bool {
+        let chars = Array(label)
+        guard chars.first == "`" else { return false }
+        let open = chars.prefix { $0 == "`" }.count
+        var i = open
+        while i < chars.count {
+            if chars[i] == "`" {
+                let run = chars[i...].prefix { $0 == "`" }.count
+                if run == open { return i + run == chars.count }
+                i += run
+            } else {
+                i += 1
+            }
+        }
+        return false
     }
 
     /// What can't stand in an address is written as "%20" and the like; what is written so already stays.

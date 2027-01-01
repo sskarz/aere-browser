@@ -31,6 +31,8 @@ nonisolated enum AereInlineRefs {
         case hashNumber(Int)
         /// "t3".
         case thread(String)
+        /// "a23".
+        case artifact(String)
     }
 
     struct Match: Equatable {
@@ -40,6 +42,9 @@ nonisolated enum AereInlineRefs {
 
     /// The scheme of a thread link Aere draws ("aere-thread:<thread key>").
     static let threadScheme = "aere-thread"
+    /// The scheme of an artifact handle link Aere draws ("aere-artifact-ref:a23"),
+    /// distinct from `aere-artifact://kit/...` web asset URLs so there is zero scheme collision.
+    static let artifactScheme = "aere-artifact-ref"
 
     private static let pullLink = try! NSRegularExpression(
         pattern: #"https?://(?:www\.)?github\.com/([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))/([A-Za-z0-9._-]{1,100})/pull/(\d{1,7})(?:/[A-Za-z0-9/_-]*)?(?:[?#][^\s)\]]*)?"#)
@@ -48,6 +53,8 @@ nonisolated enum AereInlineRefs {
     private static let hash = try! NSRegularExpression(pattern: #"(?<![\w#/&])#(\d{1,7})\b(?![-/]\w)"#)
     private static let plainURL = try! NSRegularExpression(pattern: #"(?i)\b(?:https?|ftp|file)://[^\s<>\)\]\"]+"#)
     private static let threadID = try! NSRegularExpression(pattern: #"(?<![\w#/.@=&?-])t(\d{1,4})\b(?![.\-/@=]\w|/|@)"#)
+    private static let artifactID: NSRegularExpression? = try? NSRegularExpression(
+        pattern: #"(?<![\w#/.@=&?-])#?a([0-9]{1,4})\b(?![.\-/@=]\w|/|@)"#)
 
     /// "t3" when the project's thread t3 sent the message ("thread t3").
     static func threadLabel(from: String?) -> String? {
@@ -56,11 +63,16 @@ nonisolated enum AereInlineRefs {
         return "t" + number
     }
 
-    /// The thread id a link's address names ("thread:t3", "aere-thread:t3", "#t3"), nil for any other address.
-    static func threadID(inLink link: URL) -> String? {
+    private static func isShortID(_ id: String, prefix: Character) -> Bool {
+        let digits = id.dropFirst()
+        return id.first == prefix && digits.count >= 1 && digits.count <= 4
+            && digits.allSatisfy { $0.isASCII && $0.isNumber }
+    }
+
+    private static func shortID(inLink link: URL, prefix: Character, schemes: [String]) -> String? {
         let scheme = link.scheme?.lowercased()
         let rest: String
-        if scheme == "thread" || scheme == "aere-thread" {
+        if let scheme, schemes.contains(scheme) {
             rest = String(link.absoluteString.drop(while: { $0 != ":" }).dropFirst()).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
         } else if scheme == nil, let fragment = link.fragment, link.path.isEmpty {
             rest = fragment
@@ -68,8 +80,30 @@ nonisolated enum AereInlineRefs {
             return nil
         }
         let id = rest.lowercased()
-        guard id.count >= 2, id.count <= 5, id.hasPrefix("t"), Int(id.dropFirst()) != nil else { return nil }
-        return id
+        return isShortID(id, prefix: prefix) ? id : nil
+    }
+
+    /// The thread id a link's address names ("thread:t3", "aere-thread:t3", "#t3"), nil for any other address.
+    static func threadID(inLink link: URL) -> String? {
+        shortID(inLink: link, prefix: "t", schemes: ["thread", threadScheme])
+    }
+
+    /// The artifact handle a link's address names ("artifact:a23", "aere-artifact-ref:a23", "#a23"), nil for any other address.
+    static func artifactID(inLink link: URL) -> String? {
+        shortID(inLink: link, prefix: "a", schemes: ["artifact", artifactScheme])
+    }
+
+    /// The address of an artifact handle link ("aere-artifact-ref:a23"); `artifactRef(inPress:)` reads it.
+    static func address(ofArtifact handle: String) -> URL? {
+        let id = handle.lowercased()
+        guard isShortID(id, prefix: "a") else { return nil }
+        return URL(string: "\(artifactScheme):\(id)")
+    }
+
+    /// The artifact handle in a link that `address(ofArtifact:)` made.
+    static func artifactRef(inPress url: URL) -> String? {
+        guard url.scheme?.lowercased() == artifactScheme else { return nil }
+        return artifactID(inLink: url)
     }
 
     /// Returns the display title for a thread pill: never cryptic bare `"t78"`, always the thread's real title
@@ -142,7 +176,7 @@ nonisolated enum AereInlineRefs {
 
     /// Every reference in `text`, in order, never overlapping (a PR link wins over the "#157" inside it), at most
     /// `maxPerBlock`.
-    static func scan(_ text: String, threads: Bool) -> [Match] {
+    static func scan(_ text: String, threads: Bool, artifacts: Bool = false) -> [Match] {
         let ns = text as NSString
         let all = NSRange(location: 0, length: ns.length)
         var found: [Match] = []
@@ -173,16 +207,27 @@ nonisolated enum AereInlineRefs {
                 }
             }
         }
-        if threads, text.contains("t") {
+        let scanThreads = threads && text.contains("t")
+        let scanArtifacts = artifacts && text.contains("a")
+        if scanThreads || scanArtifacts {
             var excluded = IndexSet()
             if text.contains("://") {
                 for urlMatch in plainURL.matches(in: text, range: all) {
                     excluded.insert(integersIn: urlMatch.range.location..<(urlMatch.range.location + urlMatch.range.length))
                 }
             }
-            for match in threadID.matches(in: text, range: all)
-                where free(match.range) && !excluded.intersects(integersIn: match.range.location..<(match.range.location + match.range.length)) {
-                take(Match(range: match.range, found: .thread("t" + ns.substring(with: match.range(at: 1)))))
+            func available(_ range: NSRange) -> Bool {
+                free(range) && !excluded.intersects(integersIn: range.location..<(range.location + range.length))
+            }
+            if scanThreads {
+                for match in threadID.matches(in: text, range: all) where available(match.range) {
+                    take(Match(range: match.range, found: .thread("t" + ns.substring(with: match.range(at: 1)))))
+                }
+            }
+            if scanArtifacts, let artifactID {
+                for match in artifactID.matches(in: text, range: all) where available(match.range) {
+                    take(Match(range: match.range, found: .artifact("a" + ns.substring(with: match.range(at: 1)))))
+                }
             }
         }
         return Array(found.sorted { $0.range.location < $1.range.location }.prefix(maxPerBlock))

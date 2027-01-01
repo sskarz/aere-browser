@@ -204,10 +204,12 @@ nonisolated public struct RemoteArtifactItem: Codable, Equatable, Sendable, Iden
     public var picture: Int
     /// Whether the person pinned this artifact. Nil from older hosts.
     public var pinned: Bool?
+    /// Owning profile (scopes standalone `RemoteWire.noProject` handles). Nil from older hosts.
+    public var profileID: UUID?
 
     public var isPinned: Bool { pinned == true }
 
-    public init(id: UUID, number: Int, title: String, kind: String, version: Int = 1, by: String, chat: UUID, changed: Date, picture: Int = 0, pinned: Bool? = nil) {
+    public init(id: UUID, number: Int, title: String, kind: String, version: Int = 1, by: String, chat: UUID, changed: Date, picture: Int = 0, pinned: Bool? = nil, profileID: UUID? = nil) {
         self.id = id
         self.number = number
         self.title = title
@@ -218,6 +220,7 @@ nonisolated public struct RemoteArtifactItem: Codable, Equatable, Sendable, Iden
         self.changed = changed
         self.picture = picture
         self.pinned = pinned
+        self.profileID = profileID
     }
 }
 

@@ -80,6 +80,10 @@ enum AgentPaneMarkdownStyle {
                 // (2026-12-16) "[Fix export](thread:t3)": drawn as the thread's link when its project has a t3
                 // (`AgentPaneInlineLinks.decorate`), else as plain words.
                 attributes[AgentPaneInlineLinks.threadRefKey] = thread
+            } else if !intent.contains(.code), let url = run.link, let artifact = AereInlineRefs.artifactID(inLink: url) {
+                // "[Title](artifact:a23)": drawn as the artifact's link when this chat's scope has an a23
+                // (`AgentPaneInlineLinks.decorate`), else as plain words (never inside inline code).
+                attributes[AgentPaneInlineLinks.artifactRefKey] = artifact
             } else if let url = run.link, let path = AereInlineRefs.filePath(inLink: url) {
                 // A file: a link where the chat works on this Mac (`AgentPaneInlineLinks.decorate`), else plain words.
                 attributes[AgentPaneInlineLinks.fileRefKey] = path
@@ -644,9 +648,9 @@ final class AgentPaneTextBlockView: NSTextView, NSTextViewDelegate {
     func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
         let url = (link as? URL) ?? (link as? String).flatMap(URL.init(string:))
         guard let url, let scheme = url.scheme?.lowercased(),
-              ["http", "https", "mailto", AereInlineRefs.threadScheme, AereInlineRefs.fileScheme].contains(scheme) else { return true }
-        // (2026-12-16) A thread's link only goes to the chat that drew it (it opens the thread in the project's panel). So does a file's.
-        if [AereInlineRefs.threadScheme, AereInlineRefs.fileScheme].contains(scheme) { onOpenLink?(url); return true }
+              ["http", "https", "mailto", AereInlineRefs.threadScheme, AereInlineRefs.fileScheme, AereInlineRefs.artifactScheme].contains(scheme) else { return true }
+        // (2026-12-16) A thread's link only goes to the chat that drew it (it opens the thread in the project's panel). So do file and artifact links.
+        if [AereInlineRefs.threadScheme, AereInlineRefs.fileScheme, AereInlineRefs.artifactScheme].contains(scheme) { onOpenLink?(url); return true }
         if let onOpenLink { onOpenLink(url) } else { NSWorkspace.shared.open(url) }
         return true
     }

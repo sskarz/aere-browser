@@ -199,7 +199,7 @@ struct ChatView: View {
         }
         .environment(\.stampColor, ProjectMark(stored: link.project(project)?.icon).color)
         .onChange(of: entries.last?.id, initial: true) { if opened == nil || entries.isEmpty { opened = entries.last?.id } }
-        .modifier(KnowsRefs(link: link, project: project))
+        .modifier(KnowsRefs(link: link, project: project, chat: chat, profileID: shown?.state.profileID))
         .onAppear {
             heights.changed = keepPlace
             unfolding.starts = { unfolds = Unfolds(row: $0, shows: $1, number: (unfolds?.number ?? 0) + 1) }
@@ -674,7 +674,7 @@ private struct WriteBox: View {
     /// Kept by the link: this view comes and goes with the page.
     @Binding var draft: String
     let send: (String) -> Void
-    @FocusState private var isWriting: Bool
+    @State private var isWriting = false
     /// Which box this is, for `AppModel.writer`.
     @State private var own = UUID()
     /// The keyboard came for this box, not for one beside it. Until it is gone, which is later than the focus.
@@ -735,6 +735,9 @@ private struct WriteBox: View {
                 draft = ""
             }
         }
+        let fieldLines = 1...(isTight ? 1 : height == .compact ? 3 : 8)
+        let fieldKeys: (BoxKey) -> Bool = { app.press($0, in: box, setup: setup, open: { asks.wrappedValue = $0 }) { if maySend { sendIt() } } }
+        let fieldPasted: ([PickedFile]) -> Void = { app.paste($0, in: box, on: link) }
         VStack(alignment: .leading, spacing: 5) {
             // Project threads show the approved top pinned Tasks pill in `ThreadTopBar`; keep bottom `StepsChip` only for plain chats.
             if hasBottomSteps, !hasKeyboard { StepsChip(steps: steps, setup: asks).padding(.trailing, 60).transition(.leavesAtOnce) }
@@ -775,8 +778,7 @@ private struct WriteBox: View {
                         }
                     }
                     FileTiles(box: box)
-                    TextField(placeholder, text: $draft, prompt: Text(placeholder).foregroundStyle(Color.inkSoft), axis: .vertical).lineLimit(1...(isTight ? 1 : height == .compact ? 3 : 8)).focused($isWriting).accessibilityLabel(placeholder)
-                        .realKeys($isWriting, stays: { app.goesOnWriting(in: box, setup: setup) }) { app.press($0, in: box, setup: setup, open: { asks.wrappedValue = $0 }) { if maySend { sendIt() } } }
+                    ComposerField(text: $draft, placeholder: placeholder, accessibilityLabel: placeholder, lineLimit: fieldLines, isFocused: isWriting, showsCommands: setup == .commands, staysWriting: { app.goesOnWriting(in: box, setup: setup) }, onFocus: { isWriting = $0 }, onKey: fieldKeys, fileRoom: { app.room(in: box) }, onPasteImages: fieldPasted)
                         // Made anew for another size of letters: it kept the height it had for larger ones.
                         .id(textSize)
                         .onChange(of: textSize) { if isWriting { Task { isWriting = true } } }
@@ -785,7 +787,7 @@ private struct WriteBox: View {
                         // (Send is there.)
                         .padding(.trailing, hasChips ? 17 : ends)
                         // Above and below the line too.
-                        .contentShape(.rect).onTapGesture { isWriting = true }
+                        .background { Color.clear.contentShape(.rect).onTapGesture { isWriting = true } }
                     if hasChips {
                         SetupChips(name: app.isSignedOut(next) ? "Sign in to \(name)" : name, options: options, setup: asks) { if let agent { AgentMark(kind: agent, side: 19) } }
                             // Room for Stop and Send from the start: they come and go, and the chips keep their place and what they say.

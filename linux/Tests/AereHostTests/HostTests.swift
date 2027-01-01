@@ -90,7 +90,7 @@ final class HostTests: XCTestCase {
         machine = try Machine()
         let mac = try allowedMac()
         XCTAssertEqual(mac.projects?.agents?.map(\.kind), ["claude", "opencode"])
-        XCTAssertEqual(mac.projects?.opensPorts, true)
+        XCTAssertEqual(mac.projects?.capabilities.contains(.opensPorts), true)
         XCTAssertEqual(mac.press { .project(id: $0, .add(folder: "~/nothing", name: nil, agent: nil)) }, "There is no folder ~/nothing on this machine.")
         _ = try machine.folder("site")
         XCTAssertNil(mac.press { .project(id: $0, .add(folder: "~/site", name: nil, agent: "opencode")) })

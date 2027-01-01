@@ -289,7 +289,9 @@ nonisolated public enum RemoteTrouble: Error, Equatable, Sendable {
     public var triesAgain: Bool {
         switch self {
         case .unreachable, .lost, .aereNotOpen, .unknownName, .offline, .nothingAnswers: true
-        default: false
+        case .remoteLoginOff, .keyRefused, .firstConnection, .hostKeyChanged, .tailscaleCheck, .aereMissing,
+             .aereMissingOnLinux, .hostNeedsUpdate, .thisMacNeedsUpdate, .sharingOff, .agentsOff, .denied,
+             .unanswered, .tryLater, .removed, .notLooking, .localNetworkOff, .otherMachine, .other: false
         }
     }
 

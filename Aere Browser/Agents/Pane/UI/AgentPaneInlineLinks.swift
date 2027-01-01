@@ -235,6 +235,7 @@ enum AereFolderRepos {
 /// What an answer's links are resolved against: its project (threads) and its folders (the repository of "PR 157").
 struct AgentPaneLinkContext: Equatable {
     var projectID: UUID?
+    var profileID: UUID? = nil
     var folders: [URL] = []
 
     /// The one GitHub repository of the folders (nil: none known yet, or more than one).
@@ -249,13 +250,14 @@ struct AgentPaneLinkContext: Equatable {
 
     /// The context of `chat`: its project (threads link only there) and every folder it or its project works in.
     @MainActor
-    static func of(_ chat: AgentPaneChat) -> AgentPaneLinkContext {
+    static func of(_ chat: AgentPaneChat, fallbackProfileID: UUID? = nil) -> AgentPaneLinkContext {
         var folders: [URL] = []
         if let working = chat.workplace.workingFolder ?? chat.workplace.folder { folders.append(working) }
         if let space = chat.projectSpaceID, let project = AereProjects.project(space) {
             for folder in project.folders where !folders.contains(folder.url) { folders.append(folder.url) }
         }
-        return AgentPaneLinkContext(projectID: chat.projectSpaceID, folders: folders)
+        let profileID = chat.profileID ?? chat.projectSpaceID.flatMap(AereProjects.project)?.profileID ?? fallbackProfileID
+        return AgentPaneLinkContext(projectID: chat.projectSpaceID, profileID: profileID, folders: folders)
     }
 }
 
@@ -354,6 +356,8 @@ enum AgentPaneInlineLinks {
 
     /// Marks a run made from `[words](thread:t3)` (its value: "t3").
     static let threadRefKey = NSAttributedString.Key("aere.inline.threadRef")
+    /// Marks a run made from `[words](artifact:a23)` (its value: "a23").
+    static let artifactRefKey = NSAttributedString.Key("aere.inline.artifactRef")
     /// Marks a run made from `[words](/a/path)` (its value: the path, `AereInlineRefs.filePath`).
     static let fileRefKey = NSAttributedString.Key("aere.inline.fileRef")
     /// Marks inline `code` (never linked).
@@ -388,6 +392,7 @@ enum AgentPaneInlineLinks {
     static func resetForTests() {
         lastThreads = [:]
         AgentPaneThreadRefs.testThreads = nil
+        AgentPaneArtifactRefs.testArtifacts = nil
     }
 
     /// Whether `text` may hold anything this draws (cheap; most paragraphs skip `decorate`).
@@ -395,9 +400,9 @@ enum AgentPaneInlineLinks {
         let string = text.string
         if string.contains("github.com/") || string.range(of: #"#\d"#, options: .regularExpression) != nil { return true }
         if string.range(of: #"(?i)\b(prs?|pull request)\b"#, options: .regularExpression) != nil { return true }
-        if string.range(of: #"\bt\d"#, options: .regularExpression) != nil { return true }
+        if string.range(of: #"\b[ta]\d"#, options: .regularExpression) != nil { return true }
         var found = false
-        for key in [threadRefKey, fileRefKey] where !found {
+        for key in [threadRefKey, artifactRefKey, fileRefKey] where !found {
             text.enumerateAttribute(key, in: NSRange(location: 0, length: text.length)) { value, _, stop in
                 if value != nil { found = true; stop.pointee = true }
             }
@@ -430,6 +435,9 @@ enum AgentPaneInlineLinks {
             install()
             return now
         } ?? [:]
+        let hasArtifacts = AgentPaneArtifactRefs.hasCandidate(in: text, key: artifactRefKey)
+        if hasArtifacts { AgentPaneArtifactRefs.installObserver() }
+        let artifacts = hasArtifacts ? AgentPaneArtifactRefs.artifacts(in: context) : [:]
         let repo = context.repo
         let out = NSMutableAttributedString(attributedString: text)
         var edits: [(NSRange, NSAttributedString)] = []
@@ -444,6 +452,7 @@ enum AgentPaneInlineLinks {
             let words = (text.string as NSString).substring(with: range)
             edits.append((range, threadLink(thread, words: words, base: text.attributes(at: range.location, effectiveRange: nil))))
         }
+        AgentPaneArtifactRefs.apply(to: out, from: text, key: artifactRefKey, artifacts: artifacts, count: &count)
         text.enumerateAttribute(fileRefKey, in: whole) { value, range, _ in
             guard let path = value as? String, let url = AereInlineRefs.address(ofFile: path) else { return }
             // (It keeps its words as they are styled.)
@@ -462,11 +471,11 @@ enum AgentPaneInlineLinks {
                 ?? NSAttributedString(string: words, attributes: base)))
         }
 
-        // Plain words: a bare PR address, "PR 157", "#157", "t3".
+        // Plain words: a bare PR address, "PR 157", "#157", "t3", "a23".
         text.enumerateAttributes(in: whole) { attributes, range, _ in
-            guard attributes[.link] == nil, attributes[threadRefKey] == nil, attributes[fileRefKey] == nil, attributes[codeKey] == nil else { return }
+            guard attributes[.link] == nil, attributes[threadRefKey] == nil, attributes[artifactRefKey] == nil, attributes[fileRefKey] == nil, attributes[codeKey] == nil else { return }
             let piece = (text.string as NSString).substring(with: range)
-            for match in AereInlineRefs.scan(piece, threads: !threads.isEmpty) where count < AereInlineRefs.maxPerBlock {
+            for match in AereInlineRefs.scan(piece, threads: !threads.isEmpty, artifacts: !artifacts.isEmpty) where count < AereInlineRefs.maxPerBlock {
                 count += 1
                 let at = NSRange(location: range.location + match.range.location, length: match.range.length)
                 let words = (piece as NSString).substring(with: match.range)
@@ -490,6 +499,9 @@ enum AgentPaneInlineLinks {
                 case .thread(let id):
                     guard let thread = threads[id] else { continue }
                     edits.append((at, threadLink(thread, words: words, base: attributes)))
+                case .artifact(let handle):
+                    guard let artifact = artifacts[handle] else { continue }
+                    edits.append((at, AgentPaneArtifactRefs.link(artifact, words: words, base: attributes)))
                 }
             }
         }

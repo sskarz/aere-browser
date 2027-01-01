@@ -91,7 +91,10 @@ public final class RemoteDirectLine {
         } catch let problem as RemoteSecureLine.Problem {
             socket.close()
             end(.problem(problem))
-        } catch {}
+        } catch {
+            socket.close()
+            end(.problem(.broken))
+        }
     }
 
     private func hear(_ frame: RemoteSecureLine.Frame) {
