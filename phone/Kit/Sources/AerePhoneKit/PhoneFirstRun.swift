@@ -480,7 +480,7 @@ public final class PhoneFirstRun {
             if digits != code { digits = code }
             page = .wait
         } else if let trouble = link.trouble { stopped(trouble) }
-        else if page == .digits || page == .wait, [.connecting, .off].contains(link.state) {
+        else if page == .digits || page == .wait, link.state.isConnecting || link.state == .off {
             // The app was away: the old digits are over, and the Mac asks with new ones.
             if link.isDirect { page = .mac } else { page = .scan }
             isBusy = true

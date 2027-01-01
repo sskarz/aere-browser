@@ -84,15 +84,8 @@ extension PhoneLink {
 
     public func text(of file: String, owner: UUID) async -> PhoneNoteText {
         guard isOn, keepsNotes else { return .noAnswer }
-        let id = UUID().uuidString
-        return await withCheckedContinuation { continuation in
-            readings[id] = continuation
-            ask(.note(id: id, owner: owner, file: file))
-            let seconds = 10 * second
-            Task { [weak self] in
-                try? await Task.sleep(for: .seconds(seconds))
-                self?.readings.removeValue(forKey: id)?.resume(returning: .noAnswer)
-            }
+        return await readings.ask(timeoutSeconds: 10 * second, fallback: .noAnswer) {
+            ask(.note(id: $0, owner: owner, file: file))
         }
     }
 
@@ -148,11 +141,7 @@ extension PhoneLink {
 
     func askForNotes() { if notePages > 0, keepsNotes { ask(.notes(true)) } }
 
-    func endReadings() {
-        let waiting = readings.values
-        readings = [:]
-        waiting.forEach { $0.resume(returning: .noAnswer) }
-    }
+    func endReadings() { readings.cancelAll(with: .noAnswer) }
 }
 
 struct PhoneNotePlace: Hashable {

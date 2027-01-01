@@ -1596,7 +1596,7 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 5) { !phone.projects.isEmpty }
         XCTAssertEqual(phone.projects.first?.projects.map(\.name), ["Field Notes"])
         XCTAssertNotNil(phone.projects.first?.projects.first?.icon)
-        XCTAssertNil(phone.projects.first?.opensPorts, "sites of this Mac aren't for phones")
+        XCTAssertEqual(phone.projects.first?.capabilities.contains(.opensPorts), false, "sites of this Mac aren't for phones")
 
         // The question waits; its picture was sent already.
         XCTAssertTrue(coordinator.send("[ask always]", context: [], contextNames: nil))
@@ -1625,7 +1625,7 @@ extension AgentPaneE2ETests {
         XCTAssertNil(coordinator.pendingPermission)
 
         // (2026-12-29) What the agent itself offers to allow for good can be allowed here too.
-        XCTAssertEqual(phone.projects.last?.takesFreeModes, true)
+        XCTAssertEqual(phone.projects.last?.capabilities.contains(.takesFreeModes), true)
         _ = await waitUntil(timeout: 5) { !coordinator.isBusy }
         XCTAssertTrue(coordinator.send("[ask always]", context: [], contextNames: nil))
         _ = await waitUntil(timeout: 5) { coordinator.pendingPermission != nil }
@@ -2190,7 +2190,7 @@ extension AgentPaneE2ETests {
         }
         func hears(_ text: String, in id: UUID) -> Bool { now(id)?.entries.contains { $0.text.contains(text) } == true }
         func live(_ id: UUID) -> AgentPaneChat? { ProjectSpaces.allChats.first { $0.projectKey == id } }
-        XCTAssertTrue(phone.projects.contains { $0.switchesAgents == true })
+        XCTAssertTrue(phone.projects.contains { $0.capabilities.contains(.switchesAgents) })
 
         let first = UUID(), second = UUID(), third = UUID()
         phone.ask(.watch(chat: first, have: nil, most: 40))
@@ -2256,7 +2256,7 @@ extension AgentPaneE2ETests {
             }
             XCTAssertTrue(done, line: line)
         }
-        XCTAssertEqual(phone.projects.last?.switchesProjectAgents, true)
+        XCTAssertEqual(phone.projects.last?.capabilities.contains(.switchesProjectAgents), true)
         let codex = RemoteNextAgent(agent: "codex", picks: [:]), claude = RemoteNextAgent(agent: "claude", picks: [:])
 
         // The coordinator.
@@ -2731,7 +2731,7 @@ extension AgentPaneE2ETests {
         }
         func value(_ kind: String, of chat: UUID?) -> String? { offers(chat)?.first { $0.kind == kind }?.value }
         _ = await waitUntil(timeout: 5) { offers(nil) != nil }
-        XCTAssertEqual(phone.projects.last?.takesPicks, true)
+        XCTAssertEqual(phone.projects.last?.capabilities.contains(.takesPicks), true)
         XCTAssertEqual(offers(nil)?.first { $0.kind == "mode" }?.choices.filter { $0.onlyThere == true }.map(\.value), ["bypassPermissions"])
         let models = try XCTUnwrap(offers(nil)?.first { $0.kind == "model" }), model = try XCTUnwrap(models.choices.first { $0.value != models.value }?.value)
         phone.ask(.folders(id: "f1", path: "~/code"))
@@ -2807,7 +2807,7 @@ extension AgentPaneE2ETests {
             return phone.answer(to: id) ?? "no answer"
         }
         _ = await waitUntil(timeout: 5) { offered() != nil }
-        XCTAssertEqual(phone.projects.last?.takesSettings, true)
+        XCTAssertEqual(phone.projects.last?.capabilities.contains(.takesSettings), true)
         XCTAssertNil(said(), "only while its page is open there")
         phone.ask(.settings(true))
         _ = await waitUntil(timeout: 5) { said() != nil }
@@ -2916,14 +2916,14 @@ extension AgentPaneE2ETests {
             RemoteHostProjects.homeOverride = nil
             try? FileManager.default.removeItem(at: home)
         }
-        XCTAssertEqual(phone.projects.last?.makesProjects, true)
+        XCTAssertEqual(phone.projects.last?.capabilities.contains(.makesProjects), true)
         let count = AereProjects.allOpen().count, id = UUID()
         phone.ask(.project(id: "p1", .add(folder: "~/.keys", name: "Keys", agent: "claude", id: UUID())))
         phone.ask(.project(id: "p2", .add(folder: "/", name: "All", agent: "claude", id: UUID())))
         phone.ask(.project(id: "p3", .add(folder: "~/site", name: nil, agent: "claude", id: id)))
         phone.ask(.project(id: "p4", .add(folder: "~/site", name: nil, agent: "claude", id: id)))
         phone.ask(.project(id: "p6", .folder(project: space, path: "~/.keys", .add)))
-        XCTAssertEqual(phone.projects.last?.makesFolders, true)
+        XCTAssertEqual(phone.projects.last?.capabilities.contains(.makesFolders), true)
         for (id, path) in [("m1", "~/new"), ("m2", "~/site/next"), ("m3", "~/.keys/new"), ("m4", "~/.new"), ("m5", "~/../elsewhere"), ("m6", home.path + "-beside"), ("m7", "~/site/no/such"), ("m8", "~/site")] {
             phone.ask(.project(id: id, .makeFolder(path: path)))
         }
@@ -2958,7 +2958,7 @@ extension AgentPaneE2ETests {
             ProjectModels.resetForTests()
             ProjectSpaces.setMuted(space, false)
         }
-        XCTAssertEqual(phone.projects.last?.changesProjects, true)
+        XCTAssertEqual(phone.projects.last?.capabilities.contains(.changesProjects), true)
         func done(_ id: String) async -> String? {
             _ = await waitUntil(timeout: 8) { phone.answer(to: id) != nil }
             return phone.answer(to: id) ?? "no answer"
@@ -3180,7 +3180,7 @@ extension AgentPaneE2ETests {
         _ = try await ProjectSkills.add(home.appendingPathComponent("skill"), to: space)
         ProjectCoordinator.allow("edit", in: space)
         let phone = try await allowedPhone()
-        XCTAssertEqual(phone.projects.last?.setsUpProjects, true)
+        XCTAssertEqual(phone.projects.last?.capabilities.contains(.setsUpProjects), true)
         func change(_ id: String, _ change: RemoteProjectChange) async -> String? {
             phone.ask(.project(id: id, change))
             _ = await waitUntil(timeout: 10) { phone.answer(to: id) != nil }
@@ -3329,7 +3329,7 @@ extension AgentPaneE2ETests {
         let (_, controller, window, space, coordinator, _) = try await machinesRig()
         let panes = controller.agentPaneController, phone = try await allowedPhone(), first = window.firstResponder
         func rows() -> [RemoteThread] { phone.projects.last?.projects.first { $0.id == space }?.threads ?? [] }
-        XCTAssertEqual(phone.projects.last?.startsThreads, true)
+        XCTAssertEqual(phone.projects.last?.capabilities.contains(.startsThreads), true)
 
         let key = UUID(), file = Data("Water at six".utf8), id = UUID()
         phone.ask(.file(id: "f1", RemoteFilePart(file: id, name: "Notes.txt", total: file.count, from: 0, data: file)))
@@ -3585,7 +3585,7 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(coordinator.send("[media]", context: [], contextNames: nil))
         _ = await waitUntil(timeout: 10) { !coordinator.isBusy && coordinator.entries.count > 2 }
         let phone = try await allowedPhone()
-        XCTAssertEqual(phone.projects.last?.showsMedia, true)
+        XCTAssertEqual(phone.projects.last?.capabilities.contains(.showsMedia), true)
         func ask(_ target: String, _ part: RemoteMediaAsk.Part? = nil, press: RemoteMediaAsk.Press? = nil, in chat: UUID? = nil) async -> RemoteMedia? {
             let id = UUID().uuidString
             phone.ask(.media(id: id, chat: chat ?? key, RemoteMediaAsk(target, press: press, part: part)))
@@ -3670,7 +3670,7 @@ extension AgentPaneE2ETests {
         }
 
         let phone = try await allowedPhone()
-        XCTAssertEqual(phone.projects.last?.showsArtifacts, true)
+        XCTAssertEqual(phone.projects.last?.capabilities.contains(.showsArtifacts), true)
         func ask(_ artifact: UUID, _ file: String? = nil, version: Int = 1, from: Int = 0) async -> RemoteArtifact? {
             let id = UUID().uuidString
             phone.ask(.artifact(id: id, chat: key, RemoteArtifactAsk(artifact, part: file.map { .init(version: version, file: $0, from: from) })))
@@ -3748,7 +3748,7 @@ extension AgentPaneE2ETests {
         }
         let plan = try await make("Garden plan")
         let phone = try await allowedPhone()
-        XCTAssertEqual(phone.projects.last?.listsArtifacts, true)
+        XCTAssertEqual(phone.projects.last?.capabilities.contains(.listsArtifacts), true)
         func list(_ project: UUID) -> [RemoteArtifactItem]? { phone.events.lazy.compactMap { if case .artifacts(project, let list) = $0 { list } else { nil } }.last }
         func change(_ id: String, _ artifact: UUID, _ edit: RemoteArtifactEdit, in project: UUID) async -> String? {
             phone.ask(.artifactEdit(id: id, project: project, artifact: artifact, edit))
@@ -3941,7 +3941,7 @@ extension AgentPaneE2ETests {
         func said(_ agent: String, in chat: UUID? = nil) -> RemoteUsage? {
             phone.events.reversed().lazy.compactMap { if case .usage(let said) = $0, said.agent == agent, said.chat == chat { said } else { nil } }.first
         }
-        XCTAssertEqual(phone.projects.last?.saysUsage, true)
+        XCTAssertEqual(phone.projects.last?.capabilities.contains(.saysUsage), true)
         XCTAssertNil(said("claude"), "nobody looks at it, so nobody is asked")
         phone.ask(.usage)
         _ = await waitUntil(timeout: 5) { said("claude")?.isComing == true }
@@ -4545,7 +4545,7 @@ extension AgentPaneE2ETests {
         addTeardownBlock { @MainActor in AgentPaneOptionsMemory.clear() }
 
         let (machine, link) = try await addMachine()
-        XCTAssertTrue(link.capabilities.macSharesAll)
+        XCTAssertTrue(link.capabilities.contains(.macSharesAll))
         controller.openRemoteProject(space, on: machine.id)
         window.layoutIfNeeded()
 

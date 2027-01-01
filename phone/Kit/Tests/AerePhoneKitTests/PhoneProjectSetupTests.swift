@@ -116,7 +116,7 @@ final class PhoneProjectSetupTests: XCTestCase {
         await wait("on") { link.isFresh && link.mayChange(project: home.id) }
         XCTAssertFalse(link.setsUpProjects)
         XCTAssertFalse(link.mayChangeArchived)
-        func say(_ archived: [RemoteProject]?, _ projects: [RemoteProject]? = nil) { mac.send(.projects(RemoteProjects(projects ?? [home], changesProjects: true, setsUpProjects: true, archived: archived))) }
+        func say(_ archived: [RemoteProject]?, _ projects: [RemoteProject]? = nil) { mac.send(.projects(RemoteProjects(projects ?? [home], capabilities: [.changesProjects, .setsUpProjects], archived: archived))) }
         say([old])
         await wait("one") { link.archived == [old] }
         say(nil)

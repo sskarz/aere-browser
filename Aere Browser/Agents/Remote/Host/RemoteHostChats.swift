@@ -34,9 +34,10 @@ enum RemoteHostChats {
             }, threadAgent: ProjectModels.threadAgent(of: project)?.rawValue, threadModels: models(for: .thread, in: project.id), isMuted: ProjectSpaces.isMuted(project.id) ? true : nil,
                                  coordinatorModels: models(for: .coordinator, in: project.id),
                                  tokenTotals: projectTotals.isEmpty ? nil : projectTotals)
-        }, opensPorts: true, agents: RemoteHostProjects.agents ?? [], looksForAgents: RemoteHostProjects.agents == nil ? true : nil,
-           about: RemoteDirectCenter.shared.about, chats: plain(), takesPicks: true, showsMedia: true, saysUsage: true, keepsNotes: true, switchesAgents: true, takesEdits: true, takesPins: true, takesFiles: true, startsThreads: true, makesProjects: true, changesProjects: true, showsArtifacts: true, listsArtifacts: true, setsUpProjects: true,
-           archived: archived(), signIns: RemoteHostSignIns.shared.offers, switchesProjectAgents: true, makesFolders: true, takesFreeModes: true, takesSettings: true, takesFolders: true, changesDesigns: true, pluginAgents: RemoteHostPlugins.agents, macSharesAll: true, pinsArtifacts: true)
+        }, capabilities: RemoteHostProjects.agents == nil ? [.macHost, .looksForAgents] : .macHost,
+           agents: RemoteHostProjects.agents ?? [],
+           about: RemoteDirectCenter.shared.about, chats: plain(),
+           archived: archived(), signIns: RemoteHostSignIns.shared.offers, pluginAgents: RemoteHostPlugins.agents)
     }
 
     private static func archived() -> [RemoteProject] {

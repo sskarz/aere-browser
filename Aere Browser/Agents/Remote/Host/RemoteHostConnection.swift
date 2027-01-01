@@ -658,7 +658,7 @@ final class RemoteHostConnection {
         guard isPhone else { return send(.projects(projects)) }
         // The list goes out with every change of a thread: a phone on the road gets each picture once.
         var light = projects
-        light.opensPorts = nil
+        light.capabilities.remove(.opensPorts)
         light.addresses = addresses
         addresses = nil
         light.leaveOutChats(known: hadChats)

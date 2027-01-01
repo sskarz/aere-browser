@@ -223,7 +223,7 @@ struct TroubleHelp: View {
 
     var body: some View {
         // It also tries by itself: then there is nothing to press.
-        let isTrying = link.state == .connecting
+        let isTrying = link.state.isConnecting
         VStack(alignment: .leading, spacing: 8) {
             Text(text.detail).font(.subheadline).soft()
             switch text.help {

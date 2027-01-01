@@ -148,11 +148,11 @@ final class AgentTaskItemsUnitTests: XCTestCase {
     func testRemoteProjectsTakesPinsOptionalDecoding() throws {
         let oldJSON = #"{"projects":[]}"#
         let old = try JSONDecoder().decode(RemoteProjects.self, from: Data(oldJSON.utf8))
-        XCTAssertNil(old.takesPins)
+        XCTAssertFalse(old.capabilities.contains(.takesPins))
 
-        let modern = RemoteProjects([], takesEdits: true, takesPins: true)
+        let modern = RemoteProjects([], capabilities: [.takesEdits, .takesPins])
         let decoded = try JSONDecoder().decode(RemoteProjects.self, from: JSONEncoder().encode(modern))
-        XCTAssertEqual(decoded.takesPins, true)
+        XCTAssertTrue(decoded.capabilities.contains(.takesPins))
     }
 
     func testRemoteStepsRoundTripAndProgress() {

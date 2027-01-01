@@ -65,7 +65,7 @@ extension AgentPaneE2ETests {
             onLine?(RemoteWire.line(RemoteNumbered(n: number, event: event)))
         }
         func sayProjects() {
-            say(.projects(RemoteProjects(there.projects, opensPorts: true, agents: there.agents, linuxProgram: there.version)))
+            say(.projects(RemoteProjects(there.projects, capabilities: [.opensPorts], agents: there.agents, linuxProgram: there.version)))
         }
         private func take(_ line: Data) {
             guard case .project(let id, let change)? = RemoteWire.read(RemoteRequest.self, from: line) else { return }

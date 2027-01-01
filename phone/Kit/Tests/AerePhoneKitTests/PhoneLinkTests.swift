@@ -688,7 +688,7 @@ final class PhoneLinkTests: XCTestCase {
         let making = Task { await link.makeProject(id, name: " Water\n the ferns ", folder: nil, agent: "codex") }
         await wait("asked") { mac.requests.contains { if case .project(_, .add(folder: "", name: "Water the ferns", agent: "codex", icon: nil, id: id)) = $0 { true } else { false } } }
         XCTAssertNil(link.project(id))
-        mac.send(.projects(RemoteProjects([RemoteProject(id: id, name: "Water the ferns")], makesProjects: true)))
+        mac.send(.projects(RemoteProjects([RemoteProject(id: id, name: "Water the ferns")], capabilities: [.makesProjects])))
         let made = await making.value
         XCTAssertNil(made)
         XCTAssertNotNil(link.project(id))
@@ -717,7 +717,7 @@ final class PhoneLinkTests: XCTestCase {
         func say(_ change: (inout RemoteProject) -> Void) {
             var now = home
             change(&now)
-            mac.send(.projects(RemoteProjects([now], changesProjects: true)))
+            mac.send(.projects(RemoteProjects([now], capabilities: [.changesProjects])))
         }
         // Refused: as before.
         mac[\.refusal] = "Not now."
@@ -769,7 +769,7 @@ final class PhoneLinkTests: XCTestCase {
         let putAway = await link.change(project: home.id, .archive)
         XCTAssertNil(putAway)
         XCTAssertNil(link.project(home.id))
-        mac.send(.projects(RemoteProjects([], changesProjects: true)))
+        mac.send(.projects(RemoteProjects([], capabilities: [.changesProjects])))
         await wait("gone there") { !link.mayChange(project: home.id) }
         // Brought back there: it is here again.
         say { _ in }
@@ -815,7 +815,7 @@ final class PhoneLinkTests: XCTestCase {
         }
         var now = home
         now.threads.insert(plain("Fix the header", "working", id: id), at: 0)
-        mac.send(.projects(RemoteProjects([now], chats: [], startsThreads: true)))
+        mac.send(.projects(RemoteProjects([now], capabilities: [.startsThreads], chats: [])))
         await wait("listed once") { again.project(home.id)?.threads.map(\.id) == [id] + before && again.thread(id)?.line != "Starting" }
         again.send("And the footer", project: home.id, chat: id)
         await wait("a message like any other") { mac.requests.contains { if case .send(_, home.id, id, "And the footer", _, _, _, _) = $0 { true } else { false } } }
@@ -827,7 +827,7 @@ final class PhoneLinkTests: XCTestCase {
         await wait("not sent") { again.undelivered.first?.problem?.contains("too old") == true }
         XCTAssertFalse(mac.requests.contains { if case .newChat(_, late, _, _, _, _, _, _) = $0 { true } else { false } })
         // The same while the line is down: what it could before doesn't count.
-        mac.send(.projects(RemoteProjects([now], chats: [], startsThreads: true)))
+        mac.send(.projects(RemoteProjects([now], capabilities: [.startsThreads], chats: [])))
         await wait("it can again") { again.startsThreads }
         again.sleep()
         mac[\.startsThreads] = nil
@@ -1230,7 +1230,7 @@ final class PhoneLinkTests: XCTestCase {
         // Reopened again: a list from before all of this doesn't show it resolved.
         let reopen = Task { await link.edit(chat, .reopen) }
         await wait("reopened") { link.thread(chat)?.group == "idle" }
-        mac.send(.projects(RemoteProjects([site("review")], chats: [plain], takesEdits: true)))
+        mac.send(.projects(RemoteProjects([site("review")], capabilities: [.takesEdits], chats: [plain])))
         await wait("the Mac's list") { link.thread(chat)?.group == "review" }
         XCTAssertEqual(link.thread(chat)?.title, "Photo grid", "not in its list yet")
         answer(count: 3)
@@ -1242,9 +1242,9 @@ final class PhoneLinkTests: XCTestCase {
         // That Mac's list comes: from now on it says how things are.
         var now = site("resolved")
         now.threads[0].title = "Photo grid"
-        mac.send(.projects(RemoteProjects([now], chats: [plain], takesEdits: true)))
+        mac.send(.projects(RemoteProjects([now], capabilities: [.takesEdits], chats: [plain])))
         now.threads[0].title = "Named at the Mac"
-        mac.send(.projects(RemoteProjects([now], chats: [plain], takesEdits: true)))
+        mac.send(.projects(RemoteProjects([now], capabilities: [.takesEdits], chats: [plain])))
         await wait("the Mac's own name") { link.thread(chat)?.title == "Named at the Mac" }
 
         let refusal = Task { await link.edit(plain.id, .delete) }
@@ -1265,7 +1265,7 @@ final class PhoneLinkTests: XCTestCase {
         // A thread's work is brought in: into the branch that was shown, and its row says what that Mac says.
         let shown = RemoteMerge(into: "main", commits: 2, commit: "2f1c")
         now.threads[0].merge = shown
-        mac.send(.projects(RemoteProjects([now], chats: [plain], takesEdits: true)))
+        mac.send(.projects(RemoteProjects([now], capabilities: [.takesEdits], chats: [plain])))
         await wait("it can be brought in") { link.thread(chat)?.merge?.asks == nil && link.thread(chat)?.merge?.commits == 2 }
         mac[\.refusal] = "~/site isn\u{2019}t on main any more."
         let elsewhere = await link.bringIn(chat, shown)
@@ -1839,7 +1839,7 @@ final class PhoneLinkTests: XCTestCase {
         let alone = link.startChat(agent: "codex", text: "And on", picks: ["model": "small"], goesOnFrom: old.id)
         await wait("refused once more") { link.undelivered.count == 1 }
         XCTAssertTrue(link.isThere(old.id))
-        mac.send(.projects(RemoteProjects([], agents: mac[\.agents], chats: [], takesPicks: true, switchesAgents: true)))
+        mac.send(.projects(RemoteProjects([], capabilities: [.takesPicks, .switchesAgents], agents: mac[\.agents], chats: [])))
         await wait("deleted") { !link.isThere(old.id) }
         link.edit(link.undelivered[0].id)
         XCTAssertEqual(link.draft(project: RemoteWire.noProject, chat: alone), "And on")

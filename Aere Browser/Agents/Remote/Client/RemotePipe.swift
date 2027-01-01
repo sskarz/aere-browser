@@ -74,21 +74,13 @@ final class RemoteSSHPipe: RemotePipe {
     }
 
     nonisolated private static func readLines(_ handle: FileHandle, _ take: (Data) -> Void) {
-        var rest = Data()
+        var buffer = RemoteLineBuffer()
+        var chunk = [UInt8](repeating: 0, count: 64 * 1024)
         while true {
-            var chunk = [UInt8](repeating: 0, count: 64 * 1024)
             let count = chunk.withUnsafeMutableBytes { Darwin.read(handle.fileDescriptor, $0.baseAddress, $0.count) }
             if count < 0, errno == EINTR { continue }
             guard count > 0 else { return }
-            var from = 0
-            for index in 0..<count where chunk[index] == 0x0A {
-                rest.append(contentsOf: chunk[from..<index])
-                if !rest.isEmpty, rest.count <= RemoteWire.maxLineBytes { take(rest) }
-                rest = Data()
-                from = index + 1
-            }
-            // A line that never ends isn't kept: only that it was too long.
-            if rest.count <= RemoteWire.maxLineBytes { rest.append(contentsOf: chunk[from..<count]) }
+            buffer.feed(chunk[..<count], onLine: take)
         }
     }
 

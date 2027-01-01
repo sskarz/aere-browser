@@ -662,8 +662,8 @@ nonisolated public enum RemoteEnding: String, Codable, Equatable, Sendable {
 
 nonisolated public struct RemoteProjects: Codable, Equatable, Sendable {
     public var projects: [RemoteProject]
-    /// Sites that run there can be opened from here (`RemoteRequest.port`). Nil: an Aere from before that.
-    public var opensPorts: Bool?
+    /// Bitset of all 24 wire capability flags (including dynamic `looksForAgents`). Encodes/decodes identically to the legacy `Bool?` JSON keys.
+    public var capabilities: RemoteCapabilities
     /// (To a phone) Where this Mac can be reached now, as in its setup link: Tailscale may have come on since, or its network changed.
     public var addresses: [String]?
     /// Projects there are made, renamed and removed from here (`RemoteRequest.project`), with one of these agents. Nil: an Aere on a Mac
@@ -671,105 +671,88 @@ nonisolated public struct RemoteProjects: Codable, Equatable, Sendable {
     public var agents: [RemoteAgent]?
     /// The version of the program on a Linux machine (`RemoteLinux.version`). Nil: a Mac.
     public var linuxProgram: String?
-    /// It just started there and doesn't know its agents yet: `agents` is empty for now.
-    public var looksForAgents: Bool?
     /// What that Mac is and where it is to be found. Nil: an Aere from before the direct connection.
     public var about: RemoteAbout?
     /// The chats there outside projects, the newest first (`RemoteWire.noProject`). Nil: an Aere from before that.
     /// To a phone only when one came, went or moved: otherwise nil is as before, and `changedChats` has the rows that say something else now.
     public var chats: [RemoteThread]?
     public var changedChats: [RemoteThread]?
-    /// A chat's folder, model, mode and thinking can be picked from a phone (`RemoteChatSetup`, `RemoteRequest.option`).
-    public var takesPicks: Bool?
-    /// Threads and chats can be renamed, resolved, closed and deleted from afar (`RemoteRequest.edit`).
-    public var takesEdits: Bool?
-    /// Host understands `RemoteChatEdit.pin(Bool)` and persists pinned threads. Nil on older hosts.
-    public var takesPins: Bool?
-    /// A phone's message can bring files (`RemoteRequest.file`).
-    public var takesFiles: Bool?
-    /// A project's threads can be started from a phone (`RemoteRequest.newChat`).
-    public var startsThreads: Bool?
-    /// A phone can make a project (`RemoteProjectChange.add`).
-    public var makesProjects: Bool?
-    /// A phone can rename, mute and archive a project and change its instructions and models (`RemoteProjectSettings`).
-    public var changesProjects: Bool?
-    /// And the rest of how it is set up, its icon, its coordinator's chat, those that are archived and which are deleted.
-    public var setsUpProjects: Bool?
     /// (To a phone) The projects that are archived there: only their names and icons. Only when that changed: nil is as before.
     public var archived: [RemoteProject]?
-    /// A phone gets the pictures, videos and sounds of a chat (`RemoteRequest.media`).
-    public var showsMedia: Bool?
-    /// A phone can open what the agents made (`RemoteRequest.artifact`).
-    public var showsArtifacts: Bool?
-    /// And is told what there is (`RemoteEvent.artifacts`), with its versions, and changes it (`RemoteRequest.artifactEdit`).
-    public var listsArtifacts: Bool?
-    /// Designs are changed and commented on from a phone (`RemoteArtifactEdit.design`).
-    public var changesDesigns: Bool?
-    /// It says to a phone what its agents say about their usage (`RemoteUsage`).
-    public var saysUsage: Bool?
-    /// A phone can read and change what its agents remember across chats (`RemoteNotes`).
-    public var keepsNotes: Bool?
-    /// A chat outside projects can go on with another agent (`RemoteChatSetup.goesOnFrom`).
-    public var switchesAgents: Bool?
-    /// And so can a project's thread or its coordinator (`RemoteRequest.send`).
-    public var switchesProjectAgents: Bool?
-    /// A phone can make a folder (`RemoteProjectChange.makeFolder`).
-    public var makesFolders: Bool?
-    /// A phone that warned the person may pick a mode in which an agent never asks (`RemoteOption.Choice.onlyThere`), and allow what an agent
-    /// asks for good (ACP's `allow_always`).
-    public var takesFreeModes: Bool?
-    /// A phone sees and changes how the agents there work (`RemoteAgentSettings`).
-    public var takesSettings: Bool?
-    /// Folders come and go in a chat there, also from a phone (`RemoteRequest.chatFolder`).
-    public var takesFolders: Bool?
     /// The agents that are signed out there, or soon will be, and can be signed in again from a phone (`RemoteRequest.signIn`). Nil: an Aere
     /// from before that, where it is done at the Mac.
     public var signIns: [RemoteSignInOffer]?
     /// The agents whose plugins and skills a phone can see and change (`RemoteRequest.plugins`), whether they are on that Mac or not.
     public var pluginAgents: [RemoteAgent]?
-    /// This host also answers desktop Macs for options, commands, usage, project settings, notes, artifacts, media and files
-    /// (earlier Mac hosts answered only phones for these).
-    public var macSharesAll: Bool?
-    /// This host supports pinning and unpinning artifacts (`RemoteArtifactEdit.pin`).
-    public var pinsArtifacts: Bool?
-    public init(_ projects: [RemoteProject], opensPorts: Bool? = nil, agents: [RemoteAgent]? = nil, linuxProgram: String? = nil, looksForAgents: Bool? = nil,
-                about: RemoteAbout? = nil, chats: [RemoteThread]? = nil, addresses: [String]? = nil, takesPicks: Bool? = nil, showsMedia: Bool? = nil, saysUsage: Bool? = nil,
-                keepsNotes: Bool? = nil, switchesAgents: Bool? = nil, takesEdits: Bool? = nil, takesPins: Bool? = nil, takesFiles: Bool? = nil, startsThreads: Bool? = nil, makesProjects: Bool? = nil, changesProjects: Bool? = nil,
-                showsArtifacts: Bool? = nil, listsArtifacts: Bool? = nil, setsUpProjects: Bool? = nil, archived: [RemoteProject]? = nil, signIns: [RemoteSignInOffer]? = nil,
-                switchesProjectAgents: Bool? = nil, makesFolders: Bool? = nil, takesFreeModes: Bool? = nil, takesSettings: Bool? = nil, takesFolders: Bool? = nil, changesDesigns: Bool? = nil, pluginAgents: [RemoteAgent]? = nil, macSharesAll: Bool? = nil, pinsArtifacts: Bool? = nil) {
-        self.pinsArtifacts = pinsArtifacts
-        self.macSharesAll = macSharesAll
-        self.takesFolders = takesFolders
-        self.changesDesigns = changesDesigns
-        self.takesFreeModes = takesFreeModes
-        self.takesSettings = takesSettings
-        self.makesFolders = makesFolders
-        self.switchesProjectAgents = switchesProjectAgents
-        self.signIns = signIns
-        self.pluginAgents = pluginAgents
-        self.setsUpProjects = setsUpProjects
-        self.archived = archived
-        self.listsArtifacts = listsArtifacts
-        self.showsArtifacts = showsArtifacts
-        self.changesProjects = changesProjects
-        self.startsThreads = startsThreads
-        self.makesProjects = makesProjects
-        self.takesFiles = takesFiles
-        self.takesEdits = takesEdits
-        self.takesPins = takesPins
-        self.keepsNotes = keepsNotes
-        self.switchesAgents = switchesAgents
-        self.showsMedia = showsMedia
-        self.takesPicks = takesPicks
-        self.saysUsage = saysUsage
-        self.addresses = addresses
-        self.about = about
-        self.chats = chats
+
+    public init(_ projects: [RemoteProject], capabilities: RemoteCapabilities = [], agents: [RemoteAgent]? = nil,
+                linuxProgram: String? = nil, about: RemoteAbout? = nil, chats: [RemoteThread]? = nil,
+                addresses: [String]? = nil, archived: [RemoteProject]? = nil, signIns: [RemoteSignInOffer]? = nil,
+                pluginAgents: [RemoteAgent]? = nil) {
         self.projects = projects
-        self.opensPorts = opensPorts
+        self.capabilities = capabilities
         self.agents = agents
         self.linuxProgram = linuxProgram
-        self.looksForAgents = looksForAgents
+        self.about = about
+        self.chats = chats
+        self.addresses = addresses
+        self.archived = archived
+        self.signIns = signIns
+        self.pluginAgents = pluginAgents
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case projects, addresses, agents, linuxProgram, about, chats, changedChats, archived, signIns, pluginAgents
+    }
+
+    private struct CapabilityKey: CodingKey {
+        var stringValue: String
+        init?(stringValue: String) { self.stringValue = stringValue }
+        var intValue: Int? { nil }
+        init?(intValue: Int) { nil }
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        projects = try c.decode([RemoteProject].self, forKey: .projects)
+        addresses = try c.decodeIfPresent([String].self, forKey: .addresses)
+        agents = try c.decodeIfPresent([RemoteAgent].self, forKey: .agents)
+        linuxProgram = try c.decodeIfPresent(String.self, forKey: .linuxProgram)
+        about = try c.decodeIfPresent(RemoteAbout.self, forKey: .about)
+        chats = try c.decodeIfPresent([RemoteThread].self, forKey: .chats)
+        changedChats = try c.decodeIfPresent([RemoteThread].self, forKey: .changedChats)
+        archived = try c.decodeIfPresent([RemoteProject].self, forKey: .archived)
+        signIns = try c.decodeIfPresent([RemoteSignInOffer].self, forKey: .signIns)
+        pluginAgents = try c.decodeIfPresent([RemoteAgent].self, forKey: .pluginAgents)
+        let caps = try decoder.container(keyedBy: CapabilityKey.self)
+        var set = RemoteCapabilities()
+        for cap in RemoteCapability.allCases {
+            if let key = CapabilityKey(stringValue: cap.rawValue),
+               try caps.decodeIfPresent(Bool.self, forKey: key) == true {
+                set.set(cap, true)
+            }
+        }
+        capabilities = set
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(projects, forKey: .projects)
+        try c.encodeIfPresent(addresses, forKey: .addresses)
+        try c.encodeIfPresent(agents, forKey: .agents)
+        try c.encodeIfPresent(linuxProgram, forKey: .linuxProgram)
+        try c.encodeIfPresent(about, forKey: .about)
+        try c.encodeIfPresent(chats, forKey: .chats)
+        try c.encodeIfPresent(changedChats, forKey: .changedChats)
+        try c.encodeIfPresent(archived, forKey: .archived)
+        try c.encodeIfPresent(signIns, forKey: .signIns)
+        try c.encodeIfPresent(pluginAgents, forKey: .pluginAgents)
+        var caps = encoder.container(keyedBy: CapabilityKey.self)
+        for cap in RemoteCapability.allCases where capabilities.contains(cap) {
+            if let key = CapabilityKey(stringValue: cap.rawValue) {
+                try caps.encode(true, forKey: key)
+            }
+        }
     }
 
     /// What a phone that knows `known` still has to hear of the chats.
