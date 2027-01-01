@@ -716,7 +716,7 @@ extension PerfAndDeadCodeE2ETests {
         weakB.value = sidebar.rows.first
         try workspace.deleteSpace(browser.currentSpaceID)
         let moved = await waitUntil(timeout: 5) {
-            browser.currentSpaceID != b.id && weakB.value == nil && shellQATabRows(in: sidebar).count == sidebar.rows.count
+            browser.currentSpaceID != b.id && weakB.value == nil && self.shellQATabRows(in: sidebar).count == sidebar.rows.count
         }
         XCTAssertTrue(moved, "The window moved on and B's rows are not parked")
         XCTAssertNotEqual(browser.currentSpaceID, b.id)
