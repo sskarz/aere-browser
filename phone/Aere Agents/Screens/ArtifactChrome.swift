@@ -293,13 +293,14 @@ private struct ArtifactDialRange: View {
     }
 
     var body: some View {
+        let lower = min(low, high), upper = max(low, high)
         VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text(verbatim: name).font(.footnote.weight(.semibold))
                 Spacer()
                 Text(verbatim: "\(shown(draft))\(unit)").font(.caption.monospacedDigit()).soft()
             }
-            Slider(value: $draft, in: low...high, step: max(step, 0.0001)) { editing in
+            Slider(value: $draft, in: lower...upper, step: max(step, 0.0001)) { editing in
                 isEditing = editing
                 if !editing { design.setDial(dialID, number: draft) }
             }
@@ -311,22 +312,15 @@ private struct ArtifactDialRange: View {
     }
 
     private func shown(_ number: Double) -> String {
-        number.rounded() == number ? String(Int(number)) : String(format: "%.1f", number)
+        guard number.isFinite else { return "—" }
+        return number.rounded() == number ? String(format: "%.0f", number) : String(format: "%.1f", number)
     }
 }
 
 private func cssColour(_ value: String) -> Color {
     let text = value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    if text.hasPrefix("#") {
-        let digits = String(text.dropFirst())
-        let padded = digits.count == 3 ? digits.map { "\($0)\($0)" }.joined() : digits
-        if let number = UInt32(padded.prefix(6), radix: 16), padded.count >= 6 {
-            return Color(.sRGB, red: Double((number >> 16) & 255) / 255, green: Double((number >> 8) & 255) / 255, blue: Double(number & 255) / 255)
-        }
-    }
-    if text.hasPrefix("rgb"), let open = text.firstIndex(of: "("), let close = text.firstIndex(of: ")") {
-        let parts = text[text.index(after: open)..<close].split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
-        if parts.count >= 3 { return Color(.sRGB, red: min(1, parts[0] / 255), green: min(1, parts[1] / 255), blue: min(1, parts[2] / 255)) }
+    if let colour = PhoneCSSColour(text) {
+        return Color(.sRGB, red: colour.red, green: colour.green, blue: colour.blue)
     }
     let named: [String: Color] = ["white": .white, "black": .black, "red": .red, "green": .green, "blue": .blue,
                                   "gray": .gray, "grey": .gray, "orange": .orange, "yellow": .yellow, "purple": .purple, "pink": .pink, "brown": .brown]

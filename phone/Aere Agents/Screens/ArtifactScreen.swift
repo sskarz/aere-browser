@@ -508,10 +508,10 @@ final class ArtifactPage: NSObject, Identifiable {
     /// One drawn for a wider screen is as wide as it was drawn, and all of it fits.
     private func fit(_ frame: ArtifactDesign.Frame) {
         guard let web else { return }
-        let all = web.configuration.userContentController, isWide = frame.width > web.bounds.width + 1 && web.bounds.width > 0
+        let all = web.configuration.userContentController, isWide = frame.width.isFinite && frame.width > web.bounds.width + 1 && web.bounds.width > 0
         all.removeAllUserScripts()
         all.addUserScript(WKUserScript(source: ArtifactRules.script, injectionTime: .atDocumentStart, forMainFrameOnly: false))
-        let width = isWide ? "width=\(Int(frame.width))" : "width=device-width,initial-scale=1"
+        let width = isWide ? "width=\(Int(min(frame.width, 100_000)))" : "width=device-width,initial-scale=1"
         all.addUserScript(WKUserScript(source: "{ const all = document.createElement('meta'); all.name = 'viewport'; all.content = '\(width)'; document.head?.append(all) }", injectionTime: .atDocumentEnd, forMainFrameOnly: true))
     }
 
