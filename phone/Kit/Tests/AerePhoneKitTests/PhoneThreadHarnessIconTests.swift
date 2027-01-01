@@ -27,7 +27,7 @@ final class PhoneThreadHarnessIconTests: XCTestCase {
     }
 
     func testEveryMarkHasItsOwnPath() {
-        XCTAssertEqual(Set(AgentBrandMark.allCases.map(\.rawValue)).count, AgentBrandMark.allCases.count)
+        XCTAssertEqual(Set(AgentBrandMark.allCases.map(\.pathData)).count, AgentBrandMark.allCases.count)
         for mark in AgentBrandMark.allCases {
             XCTAssertEqual(AgentBrandMark.forAgent(mark.rawValue), mark)
             XCTAssertFalse(mark.pathData.isEmpty, mark.rawValue)

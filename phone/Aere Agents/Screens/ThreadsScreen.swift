@@ -140,10 +140,13 @@ private struct ThreadRow: View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             if thread.isPinned == true { PenMark(.pin, side: 12, weight: 2.5).foregroundStyle(Color.signal).accessibilityLabel("Pinned") }
             if thread.isUnseen == true { NeedDot().alignmentGuide(.firstTextBaseline) { $0[.bottom] }.accessibilityHidden(false).accessibilityLabel("New") }
-            AgentMark(kind: thread.agent, side: 15).alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 }
+            AgentMark(kind: thread.agent, side: 15)
+                .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 1 }
+                .accessibilityHidden(thread.agentName.isEmpty)
+                .accessibilityLabel(thread.agentName)
             // What its coordinator calls it.
-            if let label = thread.label { Text(verbatim: label).font(.caption.weight(.semibold)).soft() }
-            if let since = thread.since { TimelineView(.everyMinute) { _ in Text(PhoneText.ago(since)).font(.caption.weight(.semibold)).soft() } }
+            if let label = thread.label { Text(verbatim: label).font(.caption.weight(.semibold)).soft().lineLimit(1) }
+            if let since = thread.since { TimelineView(.everyMinute) { _ in Text(PhoneText.ago(since)).font(.caption.weight(.semibold)).soft().lineLimit(1) } }
         }
     }
 
@@ -202,7 +205,7 @@ private struct ThreadRow: View {
             }
             .multilineTextAlignment(.leading)
             .frame(maxWidth: .infinity, alignment: .leading)
-            if !isLarge { marks }
+            if !isLarge { marks.fixedSize(horizontal: true, vertical: false).layoutPriority(1) }
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 9)
