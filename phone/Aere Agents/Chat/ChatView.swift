@@ -11,6 +11,13 @@ import Foundation
 import SwiftUI
 import UIKit
 
+/// One horizontal edge column and one vertical breathing rhythm for prose, handoffs, cards, and the composer.
+enum ChatLayout {
+    static let inset: CGFloat = 16
+    static let gap: CGFloat = 12
+    static let maxWidth: CGFloat = 700
+}
+
 struct ChatView: View {
     let link: PhoneLink
     let project: UUID
@@ -256,7 +263,7 @@ struct ChatView: View {
         ScrollView {
             // Not a lazy one: that guesses how tall what it hasn't drawn is, so after a very long answer the chat opened on an empty
             // page. What comes at once is little (`PhoneLink.firstEntries`).
-            VStack(alignment: .leading, spacing: 15) {
+            VStack(alignment: .leading, spacing: ChatLayout.gap) {
                 if let chat {
                     if let there { all(of: there, chat) }
                     else if link.gone.contains(chat) { NoticeView(text: link.archived.contains { $0.id == project } ? link.goneText(of: project) : "This chat isn\u{2019}t on \(link.name) any more.") }
@@ -405,7 +412,7 @@ struct ChatView: View {
                     Text(closed).font(.subheadline).soft()
                         .padding(.horizontal, 16).padding(.vertical, 12)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                }.standsAtBottom()
+                }.standsAtBottom(inset: ChatLayout.inset, widest: ChatLayout.maxWidth)
             } else {
                 let draftBinding = Binding<String>(
                     get: { link.draft(project: project, chat: chat) },
@@ -515,12 +522,12 @@ struct ChatView: View {
     @ViewBuilder private func ending(of there: RemoteChat) -> some View {
         // (Also above a question that it doesn't wait for.)
         if let work {
-            // (15 is the page's own space above it.)
+            // (`ChatLayout.gap` is the page's own space above it.)
             WorkLine(work: work, isOpen: live.flatMap { $0.activity?.tools.isEmpty == false ? openSteps.contains($0.id) : nil }) { [id = live?.id] in
                 // (No `unfolding`: the page holds its end, so what was pressed stays under the finger and the steps open above it.)
                 if let id { withAnimation(Feel.quiet.moving(isCalm) ?? .fade) { openSteps.formSymmetricDifference([id]) } }
             }
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { tail = $0 + 15 + (there.state.ask == nil ? room : 0) }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { tail = $0 + ChatLayout.gap + (there.state.ask == nil ? room : 0) }
         }
         if let ask = there.state.ask {
             let words = PhoneText.waiting(ask, agent: there.state.agentName)
@@ -555,14 +562,14 @@ struct ChatView: View {
     private var spaceToMessage: Double {
         guard let there, there.id == chat, there.state.ask == nil, link.waiting(in: there).isEmpty, PhoneText.waitsAtTheMac(there.state) == nil, work == nil else { return 0 }
         let rows = standing(there)
-        return rows.isEmpty ? 0 : PhoneChatRow.gapToMessage(below: rows) - 15
+        return rows.isEmpty ? 0 : PhoneChatRow.gapToMessage(below: rows) - ChatLayout.gap
     }
 }
 
 private struct OnThePage: ViewModifier {
     func body(content: Content) -> some View {
         // On a wide screen lines stay as long as they are good to read.
-        content.frame(maxWidth: 700).frame(maxWidth: .infinity).padding(.horizontal, 20).padding(.vertical, 8)
+        content.frame(maxWidth: ChatLayout.maxWidth).frame(maxWidth: .infinity).padding(.horizontal, ChatLayout.inset).padding(.top, ChatLayout.gap).padding(.bottom, 8)
     }
 }
 
@@ -827,7 +834,7 @@ private struct WriteBox: View {
         // A new turn begins without one.
         .onChange(of: steps.isEmpty) { if steps.isEmpty, setup == .steps { setup = nil } }
         // (What comes and goes with the keyboard has no motion of its own: it takes the keyboard's.)
-        .standsAtBottom()
+        .standsAtBottom(inset: ChatLayout.inset, widest: ChatLayout.maxWidth)
         .onChange(of: setup != nil) { if setup != nil { app.openCard = (own, { setup = nil }) } else if app.openCard?.box == own { app.openCard = nil } }
         .background { if app.isAtRest(at: box) { ShortcutKey(name: "Write", key: .return, with: []) { isWriting = true } } }
         .onChange(of: isWriting) {

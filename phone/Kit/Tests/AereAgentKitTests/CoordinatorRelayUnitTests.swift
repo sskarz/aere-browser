@@ -137,6 +137,7 @@ final class CoordinatorRelayUnitTests: XCTestCase {
         XCTAssertEqual(liveRun.activeThreadCount, 2)
         XCTAssertEqual(liveRun.groups.prefix(2).map(\.threadID), [t1, t2])
         XCTAssertEqual(liveRun.timeline.map(\.id), Array((1...11).reversed()))
+        XCTAssertEqual(liveRun.rowTitle, "Working \u{00B7} 5 threads")
 
         // Active-to-settled transition with identical entries.
         let settledSegments = segment(eleven, status: [:])
@@ -145,8 +146,9 @@ final class CoordinatorRelayUnitTests: XCTestCase {
         }
         XCTAssertFalse(settledRun.isLive)
         XCTAssertEqual(settledRun.activeThreadCount, 0)
-        XCTAssertEqual(settledRun.headline, "11 thread handoffs")
+        XCTAssertEqual(settledRun.headline, "11 handoffs")
         XCTAssertEqual(settledRun.countLabel, "5 threads")
+        XCTAssertEqual(settledRun.rowTitle, "11 handoffs \u{00B7} 5 threads")
         XCTAssertTrue(settledRun.groups.allSatisfy { $0.status == .done })
     }
 

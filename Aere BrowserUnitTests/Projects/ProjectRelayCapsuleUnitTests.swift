@@ -121,6 +121,23 @@ final class ProjectRelayCapsuleUnitTests: AereUnitTestCase {
         XCTAssertEqual(routedCards.count, 1)
     }
 
+    func testQuietHandoffRowShowsActiveAndSettledTitles() throws {
+        var isRunning = true
+        let transcript = makeCoordinatorTranscript(status: { [keys] id in
+            id == keys["t1"]! && isRunning ? .running : .done
+        })
+        transcript.reload([person("Go"), started("t1"), asked("t2", "Check")])
+        transcript.layoutSubtreeIfNeeded()
+        let capsule = try XCTUnwrap(transcript.relayCapsuleRows.first)
+        XCTAssertEqual(capsule.quietRowTitle, "Working \u{00B7} 2 threads")
+        XCTAssertEqual(capsule.height(forWidth: 500), 38, "quiet live row keeps one-line breathing height")
+        isRunning = false
+        transcript.refreshRelays()
+        transcript.layoutSubtreeIfNeeded()
+        XCTAssertEqual(capsule.quietRowTitle, "2 handoffs \u{00B7} 2 threads")
+        XCTAssertEqual(capsule.height(forWidth: 500), 24, "quiet settled row is borderless and compact")
+    }
+
     func testRepeatedReportsFromSameThreadPreserveBothRawEventsAndStableIDs() throws {
         let transcript = makeCoordinatorTranscript()
         let firstReport = reported("t1", "First report")

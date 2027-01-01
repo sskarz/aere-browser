@@ -11,6 +11,11 @@
 
 import AppKit
 
+/// Shared vertical breathing gap around chips, cards, handoff rows, and the composer.
+enum ChatColumn {
+    static let gap: CGFloat = 12
+}
+
 struct AgentPaneStyle: Equatable {
     nonisolated enum Kind { case page, panel, side }
 
@@ -131,17 +136,17 @@ struct AgentPaneStyle: Equatable {
         case divider
     }
 
-    /// The space between a row and the one above it.
+    /// The space between a row and the one above it: one 10–14 pt breathing rhythm around chips, cards and handoff rows.
     func gap(from above: Part, to part: Part) -> CGFloat {
         switch (above, part) {
-        case (.person, .person), (.person, .small): return 8
+        case (.person, .person), (.person, .small): return 12
         case (.divider, _), (_, .divider), (.person, _), (_, .person): return turnGap
         case (.line, .line): return 4
         case (.line, _): return 8
         // The agent goes on after some words: more steps, then the rest of the answer.
-        case (_, .line): return isSide ? 20 : 24
+        case (_, .line): return 10
         case (_, .small), (.answer, .answer): return 12
-        default: return 16
+        default: return 12
         }
     }
 }

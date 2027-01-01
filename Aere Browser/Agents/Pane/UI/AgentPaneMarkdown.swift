@@ -76,9 +76,9 @@ enum AgentPaneMarkdownStyle {
                 attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue
                 attributes[.underlineColor] = AereTheme.Swatch.inkFaint.nsColor
                 attributes[.toolTip] = url.absoluteString
-            } else if let url = run.link, let thread = AereInlineRefs.threadID(inLink: url) {
+            } else if !intent.contains(.code), let url = run.link, let thread = AereInlineRefs.threadID(inLink: url) {
                 // (2026-12-16) "[Fix export](thread:t3)": drawn as the thread's link when its project has a t3
-                // (`AgentPaneInlineLinks.decorate`), else as plain words.
+                // (`AgentPaneInlineLinks.decorate`), else as plain words (never inside inline code).
                 attributes[AgentPaneInlineLinks.threadRefKey] = thread
             } else if !intent.contains(.code), let url = run.link, let artifact = AereInlineRefs.artifactID(inLink: url) {
                 // "[Title](artifact:a23)": drawn as the artifact's link when this chat's scope has an a23
@@ -324,14 +324,16 @@ enum AgentPaneSyntax {
 
 // MARK: - Views
 
-/// Shades inline code behind its words only, with the same height on every line. By itself the shade of code that wraps runs on to the
-/// end of the line, and wherever its paragraph goes on below it takes in the space between the two lines.
+/// Shades inline code and soft-tinted thread mentions behind their words only, with the same height on every line. By itself the
+/// shade of code or a mention that wraps runs on to the end of the line, and wherever its paragraph goes on below it takes in the
+/// space between the two lines.
 @MainActor
 final class AgentPaneLayoutManager: NSLayoutManager {
     override func fillBackgroundRectArray(_ rectArray: UnsafePointer<NSRect>, count rectCount: Int,
                                           forCharacterRange charRange: NSRange, color: NSColor) {
         guard let storage = textStorage, let container = textContainers.first, NSMaxRange(charRange) <= storage.length, charRange.length > 0,
-              storage.attribute(AgentPaneInlineLinks.codeKey, at: charRange.location, effectiveRange: nil) != nil,
+              storage.attribute(AgentPaneInlineLinks.codeKey, at: charRange.location, effectiveRange: nil) != nil
+                || storage.attribute(AgentPaneInlineLinks.threadMentionKey, at: charRange.location, effectiveRange: nil) != nil,
               // The person's selection keeps its own shape.
               !(firstTextView?.selectedRanges.contains { NSIntersectionRange($0.rangeValue, charRange) == charRange } ?? false) else {
             return super.fillBackgroundRectArray(rectArray, count: rectCount, forCharacterRange: charRange, color: color)

@@ -2029,14 +2029,14 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
         if !composerCard.isHidden {
             let height = composerCard.height(forWidth: width)
             composerCard.frame = NSRect(x: x, y: bottom - height, width: width, height: height)
-            bottom -= height + 8
+            bottom -= height + ChatColumn.gap
         }
         let fieldWidth = width - AereTheme.compactShadowOffset
         let queueHeight = queueView.height(forWidth: width)
         queueView.isHidden = queueHeight == 0
         if queueHeight > 0 {
             queueView.frame = NSRect(x: x, y: bottom - queueHeight, width: fieldWidth, height: queueHeight)
-            bottom -= queueHeight + 8
+            bottom -= queueHeight + ChatColumn.gap
         }
         if let card {
             card.frame = card.frame(over: NSRect(x: x, y: 0, width: width, height: bottom))

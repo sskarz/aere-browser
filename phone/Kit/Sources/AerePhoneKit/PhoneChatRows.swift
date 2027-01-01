@@ -368,17 +368,15 @@ public struct PhoneChatRow: Equatable, Sendable, Identifiable {
     /// The space to a message that comes below the last of `rows`.
     public static func gapToMessage(below rows: [PhoneChatRow]) -> Double { rows.last.map { gap(from: $0.part, to: .person) } ?? 0 }
 
-    /// The Mac's (`AgentPaneStyle.gap`). A line there is only as high as its words, here also as a finger needs it: that much is taken off.
+    /// The Mac's (`AgentPaneStyle.gap`) with one 10–14 pt breathing rhythm: line rows carry their own `air`.
     static func gap(from above: Part, to part: Part) -> Double {
         let air = 11.0
         switch (above, part) {
-        case (.line, .line): return 0
-        case (.person, .person), (.person, .small): return 8
+        case (.person, .person), (.person, .small): return 12
         case (.divider, _), (_, .divider), (.person, _), (_, .person): return above == .line || part == .line ? 28 - air : 28
-        case (.line, _): return 8 - air
-        case (_, .line): return 20 - air
+        case (.line, _), (_, .line): return 0
         case (_, .small), (.answer, .answer): return 12
-        default: return 16
+        default: return 12
         }
     }
 }
