@@ -2114,10 +2114,13 @@ final class PhoneLinkTests: XCTestCase {
         mac[\.reachable] = true
         let second = PhoneMacs(file: file, world: mac.world(keys))
         XCTAssertEqual(second.links[0].allKeptChanges.count, 1, "duplicate change id restored once")
-        second.wake()
-        let isReplay = { (request: RemoteRequest) in
-            if case .artifactEdit(_, _, _, .design(.change(let change))) = request { change.design == #"{"offline":true}"# } else { false }
+        let changeID = try XCTUnwrap(second.links[0].allKeptChanges.first?.change.id)
+        let expectedProject = project
+        let isReplay: (RemoteRequest) -> Bool = { request in
+            guard case .artifactEdit(_, let project, let artifact, .design(.change(let change))) = request else { return false }
+            return project == expectedProject && artifact == sketch && change.id == changeID && change.design == #"{"offline":true}"#
         }
+        second.wake()
         await wait("replayed once and acknowledged") {
             mac.requests.contains(where: isReplay) && !FileManager.default.fileExists(atPath: changesFile.path)
         }
@@ -2158,7 +2161,9 @@ final class PhoneLinkTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: backupFile.path), "empty store backed up before recovery")
 
         let reloaded = PhoneMacs(file: file, world: mac.world(keys))
+        XCTAssertEqual(reloaded.links[0].allKeptChanges.count, 1)
         XCTAssertEqual(reloaded.links[0].allKeptChanges.first?.change.design, #"{"afterEmpty":true}"#)
+        XCTAssertTrue(try Data(contentsOf: backupFile).isEmpty, "the empty store was backed up")
         reloaded.sleep()
         await reloaded.flushKeptChanges()
     }
