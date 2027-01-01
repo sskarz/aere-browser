@@ -448,24 +448,25 @@ final class ProjectDeskView: FlippedDrawnView {
         _ run: CoordinatorRelay.Run,
         chat: ObjectIdentifier? = nil,
         leadEntryID: Int? = nil,
-        cardsByHandoffID: [Int: AgentPaneCard] = [:]
+        cardsByHandoffID: [Int: AgentPaneCard] = [:],
+        attachedEntriesByHandoffID: [Int: [Int]] = [:]
     ) {
         let key = RelayDrawerKey(chat: chat, leadEntryID: leadEntryID ?? run.id)
         relayDrawerKey = key
-        relayDrawer.show(run, cardsByHandoffID: cardsByHandoffID)
+        relayDrawer.show(run, cardsByHandoffID: cardsByHandoffID, attachedEntriesByHandoffID: attachedEntriesByHandoffID)
         refreshVisibility()
     }
 
     func refreshRelayDrawer(
         chat: ObjectIdentifier?,
-        activeRuns: [Int: (run: CoordinatorRelay.Run, cards: [Int: AgentPaneCard])]
+        activeRuns: [Int: (run: CoordinatorRelay.Run, cards: [Int: AgentPaneCard], attached: [Int: [Int]])]
     ) {
         guard let key = relayDrawerKey, key.chat == chat else { return }
         guard let match = activeRuns[key.leadEntryID] else {
             closeRelayDrawer()
             return
         }
-        relayDrawer.show(match.run, cardsByHandoffID: match.cards)
+        relayDrawer.show(match.run, cardsByHandoffID: match.cards, attachedEntriesByHandoffID: match.attached)
     }
 
     func closeRelayDrawer() {

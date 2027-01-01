@@ -46,6 +46,10 @@ extension BrowserWindowController {
         // (2026-12-16) The thread open in the panel.
         panel.onLeaveThread = { [weak self] in self?.leavePanelThread() }
         desk.relayDrawer.onClose = { [weak desk] in desk?.closeRelayDrawer() }
+        desk.relayDrawer.onToggleAttached = { [weak self] entryIDs, open in
+            guard let self, self.hasAgentPaneController else { return }
+            self.agentPaneController.view?.transcript.toggleRelayAttached(entryIDs, open: open)
+        }
         desk.relayDrawer.onOpenCard = { [weak self] card in
             guard let self, self.hasAgentPaneController else { return }
             self.agentPaneController.cardAction(card, "open")
@@ -253,14 +257,21 @@ extension BrowserWindowController {
         _ run: CoordinatorRelay.Run,
         chat: ObjectIdentifier?,
         leadEntryID: Int,
-        cardsByHandoffID: [Int: AgentPaneCard] = [:]
+        cardsByHandoffID: [Int: AgentPaneCard] = [:],
+        attachedEntriesByHandoffID: [Int: [Int]] = [:]
     ) {
-        projectDesk.showRelayDrawer(run, chat: chat, leadEntryID: leadEntryID, cardsByHandoffID: cardsByHandoffID)
+        projectDesk.showRelayDrawer(
+            run,
+            chat: chat,
+            leadEntryID: leadEntryID,
+            cardsByHandoffID: cardsByHandoffID,
+            attachedEntriesByHandoffID: attachedEntriesByHandoffID
+        )
     }
 
     func refreshRelayDrawer(
         chat: ObjectIdentifier?,
-        activeRuns: [Int: (run: CoordinatorRelay.Run, cards: [Int: AgentPaneCard])]
+        activeRuns: [Int: (run: CoordinatorRelay.Run, cards: [Int: AgentPaneCard], attached: [Int: [Int]])]
     ) {
         projectDesk.refreshRelayDrawer(chat: chat, activeRuns: activeRuns)
     }

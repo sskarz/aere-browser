@@ -7,7 +7,8 @@
 //  while keeping `PhoneChatRow.rows(...)` unchanged for single-line note behavior and tests.
 //  When `rawEntries` is supplied, reads raw note events directly (`PhoneNoteLine.of`) so
 //  repeated same-kind reports from the same thread are never overwritten and every event
-//  keeps its stable original transcript entry ID and order. Pure SwiftPM Linux-safe.
+//  keeps its stable original transcript entry ID and order — including when open/live activity
+//  rows are moved after a note batch by `PhoneChatRow.rows(...)`. Pure SwiftPM Linux-safe.
 //
 
 import AereAgentKit
@@ -48,22 +49,27 @@ public extension PhoneChatRow {
             return rows.map { .row($0) }
         }
 
-        // Index raw note entries in original transcript order so merged rows do not lose
-        // repeated same-kind events (e.g. two consecutive reports from t1) or their true IDs.
+        // Index raw entries by ID so note spans never depend on rendered order (open/live activity
+        // rows can be reordered after their batch by `PhoneChatRow.rows`).
         let rawIndexByID: [Int: Int] = Dictionary(
             rawEntries.enumerated().map { ($1.id, $0) },
             uniquingKeysWith: { first, _ in first }
         )
-        let knownThreadsByLabel: [String: PhoneNoteLine.Thread] = {
-            var map: [String: PhoneNoteLine.Thread] = [:]
-            for row in rows {
-                guard case .note(let line, _) = row.kind else { continue }
-                for thread in line.threads where !thread.label.isEmpty && thread.id != nil {
-                    map[thread.label] = thread
-                }
-            }
-            return map
-        }()
+        let foldedAnswerIDs = rawEntries.isEmpty ? [] : PhoneNoteLine.foldedAnswers(rawEntries)
+
+        // Stop candidates are every rendered note's start index plus every non-step rendered break row,
+        // strictly sorted. Each note row claims raw indices in `startIdx..<firstStopStrictlyAfterStart`,
+        // guaranteeing a valid non-reversed range even when an open activity row moved after the note.
+        let noteStartIndices: [Int] = rows.compactMap { row in
+            if case .note = row.kind { return rawIndexByID[row.id] }
+            return nil
+        }
+        let breakIndices: [Int] = rows.compactMap { row in
+            if case .note = row.kind { return nil }
+            if case .entry(let entry, _) = row.kind, PhoneChatRow.isSteps(entry) { return nil }
+            return rawIndexByID[row.id]
+        }
+        let stopCandidates = (noteStartIndices + breakIndices).sorted()
 
         func handoffs(fromLine line: PhoneNoteLine, entryID: Int, steps: [RemoteEntry]) -> [CoordinatorRelay.Handoff] {
             let meta = Self.stepsMeta(for: steps)
@@ -120,11 +126,11 @@ public extension PhoneChatRow {
                 )]
             }
 
+            // Preserve each thread's true `id` (nil if unresolved) so `CoordinatorRelay.Run.resolveIdentities`
+            // detects conflicting UUIDs for the same label instead of silently misrouting.
             return line.threads.enumerated().map { offset, thread in
                 let id = CoordinatorRelay.stableHandoffID(entryID: entryID, offset: offset)
-                let resolved = (thread.id == nil && !thread.label.isEmpty) ? knownThreadsByLabel[thread.label] : nil
-                let effectiveID = thread.id ?? resolved?.id
-                let effectiveTitle = thread.title.isEmpty ? (resolved?.title ?? thread.label) : thread.title
+                let title = thread.title.isEmpty ? thread.label : thread.title
                 let rawWords = line.words(of: thread)
                 let detail: String
                 if !rawWords.isEmpty {
@@ -138,10 +144,10 @@ public extension PhoneChatRow {
                     id: id,
                     entryID: entryID,
                     direction: direction,
-                    threadID: effectiveID,
+                    threadID: thread.id,
                     projectScope: projectScope,
                     label: thread.label,
-                    title: RemoteNames.oneLine(PhoneText.visible(effectiveTitle), limit: 120),
+                    title: RemoteNames.oneLine(PhoneText.visible(title), limit: 120),
                     verb: verb,
                     detail: detail,
                     meta: offset == 0 ? meta : "",
@@ -152,13 +158,7 @@ public extension PhoneChatRow {
             }
         }
 
-        // Track note-entry positions spanned by each `PhoneChatRow` when `rawEntries` is provided.
-        let nonNoteBoundaries: [Int] = rows.compactMap { row in
-            guard case .note = row.kind else { return rawIndexByID[row.id] }
-            return nil
-        }.sorted()
-
-        func makeHandoffs(from row: PhoneChatRow, rowPosition: Int) -> ([CoordinatorRelay.Handoff], [Int: [RemoteEntry]]) {
+        func makeHandoffs(from row: PhoneChatRow) -> ([CoordinatorRelay.Handoff], [Int: [RemoteEntry]]) {
             guard case .note(let line, let steps) = row.kind else { return ([], [:]) }
             guard !rawEntries.isEmpty, let startIdx = rawIndexByID[row.id] else {
                 let items = handoffs(fromLine: line, entryID: row.id, steps: steps)
@@ -166,17 +166,11 @@ public extension PhoneChatRow {
                 return (items, stepMap)
             }
 
-            // Find the end boundary (next rendered row's raw index, or end of rawEntries).
-            var endIdx = rawEntries.count
-            for nextRow in rows[(rowPosition + 1)...] {
-                if let idx = rawIndexByID[nextRow.id] {
-                    endIdx = idx
-                    break
-                }
-            }
-            // Stop at any non-note boundary inside the span just in case.
-            if let cut = nonNoteBoundaries.first(where: { $0 > startIdx && $0 < endIdx }) {
-                endIdx = cut
+            let endIdx = stopCandidates.first(where: { $0 > startIdx }) ?? rawEntries.count
+            guard startIdx < endIdx else {
+                let items = handoffs(fromLine: line, entryID: row.id, steps: steps)
+                let stepMap = steps.isEmpty ? [:] : [row.id: steps]
+                return (items, stepMap)
             }
 
             var collected: [CoordinatorRelay.Handoff] = []
@@ -184,7 +178,12 @@ public extension PhoneChatRow {
             var attachedFirst = false
             for idx in startIdx..<endIdx {
                 let entry = rawEntries[idx]
-                guard let rawLine = PhoneNoteLine.of(entry, inCoordinator: true) else { continue }
+                guard let rawLine = PhoneNoteLine.of(entry, inCoordinator: true) else {
+                    if !PhoneChatRow.isSteps(entry) && !foldedAnswerIDs.contains(entry.id) && !PhoneChatRow.isRelay(entry) {
+                        break
+                    }
+                    continue
+                }
                 // Skip duplicate `caughtUp` notice when `PhoneNoteLine.lines` already folded it.
                 if rawLine.kind == .caughtUp, idx != startIdx { continue }
                 let rowSteps = (!attachedFirst && !steps.isEmpty) ? steps : []
@@ -206,8 +205,8 @@ public extension PhoneChatRow {
         var stepMapsByRow: [[Int: [RemoteEntry]]] = []
         extracted.reserveCapacity(rows.count)
         stepMapsByRow.reserveCapacity(rows.count)
-        for (idx, row) in rows.enumerated() {
-            let (items, map) = makeHandoffs(from: row, rowPosition: idx)
+        for row in rows {
+            let (items, map) = makeHandoffs(from: row)
             extracted.append(items)
             stepMapsByRow.append(map)
         }

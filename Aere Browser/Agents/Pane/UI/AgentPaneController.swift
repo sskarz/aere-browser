@@ -1050,9 +1050,15 @@ final class AgentPaneController {
             return .done
         }
         if !isThreadPane {
-            pane.transcript.onDockRelayDrawer = { [weak self] leadEntryID, run, cards in
+            pane.transcript.onDockRelayDrawer = { [weak self] leadEntryID, run, cards, attached in
                 guard let self else { return }
-                self.browser?.openRelayDrawer(run, chat: self.chat.map(ObjectIdentifier.init), leadEntryID: leadEntryID, cardsByHandoffID: cards)
+                self.browser?.openRelayDrawer(
+                    run,
+                    chat: self.chat.map(ObjectIdentifier.init),
+                    leadEntryID: leadEntryID,
+                    cardsByHandoffID: cards,
+                    attachedEntriesByHandoffID: attached
+                )
             }
             pane.transcript.onRelayRunsUpdated = { [weak self] activeRuns in
                 guard let self else { return }

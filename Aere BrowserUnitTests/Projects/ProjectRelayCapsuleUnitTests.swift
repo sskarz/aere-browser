@@ -186,18 +186,46 @@ final class ProjectRelayCapsuleUnitTests: AereUnitTestCase {
         desk.showsThreads = true
         desk.panelShown = false
         let chatID = ObjectIdentifier(self)
-        let leadID = transcript.relayCapsuleRows[0].entry.id
-        let run = transcript.relayCapsuleRows[0].run
-        let cards = transcript.relayCapsuleRows[0].cardsByHandoffID
-        desk.showRelayDrawer(run, chat: chatID, leadEntryID: leadID, cardsByHandoffID: cards)
+
+        // Test docked drawer native `Steps` toggle + reload clearing through the real transcript callback.
+        let stepEntry = steps()
+        let dockEntries = [
+            person("Check"),
+            reported("t1", "Long report"),
+            toldWhileOthersWork("t1"),
+            stepEntry,
+            agent("Folded reply"),
+            asked("t2", "Follow up"),
+        ]
+        transcript.onRelayRunsUpdated = { activeRuns in
+            desk.refreshRelayDrawer(chat: chatID, activeRuns: activeRuns)
+        }
+        desk.relayDrawer.onToggleAttached = { [weak transcript] entryIDs, open in
+            transcript?.toggleRelayAttached(entryIDs, open: open)
+        }
+        transcript.reload(dockEntries, chat: chatID)
+        transcript.layoutSubtreeIfNeeded()
+
+        let lead = try XCTUnwrap(transcript.relayCapsuleRows.first)
+        desk.showRelayDrawer(
+            lead.run,
+            chat: chatID,
+            leadEntryID: lead.entry.id,
+            cardsByHandoffID: lead.cardsByHandoffID,
+            attachedEntriesByHandoffID: lead.attachedEntriesByHandoffID
+        )
         desk.layoutSubtreeIfNeeded()
         XCTAssertFalse(desk.relayDrawer.isHidden)
-        XCTAssertEqual(desk.relayDrawerKey, .init(chat: chatID, leadEntryID: leadID))
-        // Different chat update does not disturb open drawer.
-        desk.refreshRelayDrawer(chat: ObjectIdentifier(transcript), activeRuns: [:])
-        XCTAssertFalse(desk.relayDrawer.isHidden)
-        // Same chat losing that run clears the drawer.
-        desk.refreshRelayDrawer(chat: chatID, activeRuns: [:])
+        XCTAssertEqual(desk.relayDrawerKey, .init(chat: chatID, leadEntryID: lead.entry.id))
+
+        let dockedStepsBtn = try XCTUnwrap(desk.relayDrawer.stepsButtons.first)
+        dockedStepsBtn.performClick(nil)
+        transcript.layoutSubtreeIfNeeded()
+        XCTAssertGreaterThan(transcript.rows[3].frame.height, 0, "docked drawer toggles real activity row")
+        XCTAssertGreaterThan(transcript.rows[4].frame.height, 0, "docked drawer toggles real folded reply row")
+
+        // Reloading the SAME chat without its sole capsule must publish `[:]` and clear the docked drawer.
+        transcript.reload([person("Just a plain message"), agent("Only an answer.")], chat: chatID)
         XCTAssertTrue(desk.relayDrawer.isHidden)
         XCTAssertNil(desk.relayDrawerKey)
     }

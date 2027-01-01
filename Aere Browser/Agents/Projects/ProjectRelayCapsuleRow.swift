@@ -45,7 +45,7 @@ final class ProjectRelayCapsuleRow: AgentPaneRowView {
         didSet { inspectorView.onToggleAttached = onToggleAttached }
     }
 
-    var onDockDrawer: ((Int, CoordinatorRelay.Run, [Int: AgentPaneCard]) -> Void)? {
+    var onDockDrawer: ((Int, CoordinatorRelay.Run, [Int: AgentPaneCard], [Int: [Int]]) -> Void)? {
         didSet {
             inspectorView.canDock = onDockDrawer != nil
             needsLayout = true
@@ -104,7 +104,7 @@ final class ProjectRelayCapsuleRow: AgentPaneRowView {
         }
         inspectorView.onDock = { [weak self] in
             guard let self else { return }
-            self.onDockDrawer?(self.entry.id, self.run, self.cardsByHandoffID)
+            self.onDockDrawer?(self.entry.id, self.run, self.cardsByHandoffID, self.attachedEntriesByHandoffID)
         }
 
         addSubview(capsuleView)
@@ -1123,6 +1123,7 @@ final class ProjectRelayDrawerView: FlippedDrawnView {
     private var tab: CoordinatorRelay.Tab = .byThread
     private(set) var run: CoordinatorRelay.Run?
     private var cardsByHandoffID: [Int: AgentPaneCard] = [:]
+    private var attachedEntriesByHandoffID: [Int: [Int]] = [:]
 
     var onOpenThread: ((UUID) -> Void)? {
         didSet { inspectorView.onOpenThread = onOpenThread }
@@ -1130,12 +1131,16 @@ final class ProjectRelayDrawerView: FlippedDrawnView {
     var onOpenCard: ((AgentPaneCard) -> Void)? {
         didSet { inspectorView.onOpenCard = onOpenCard }
     }
+    var onToggleAttached: (([Int], Bool) -> Void)? {
+        didSet { inspectorView.onToggleAttached = onToggleAttached }
+    }
     var onClose: (() -> Void)?
 
     var byThreadButton: NSButton { inspectorView.byThreadButton }
     var timelineButton: NSButton { inspectorView.timelineButton }
     var rowButtons: [NSButton] { inspectorView.rowToggleButtons }
     var openButtons: [NSButton] { inspectorView.rowOpenButtons }
+    var stepsButtons: [NSButton] { inspectorView.rowStepsButtons }
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -1156,18 +1161,33 @@ final class ProjectRelayDrawerView: FlippedDrawnView {
         inspectorView.onTabChange = { [weak self] tab in
             guard let self, let run = self.run else { return }
             self.tab = tab
-            self.inspectorView.update(run: run, cardsByHandoffID: self.cardsByHandoffID, tab: tab)
+            self.inspectorView.update(
+                run: run,
+                cardsByHandoffID: self.cardsByHandoffID,
+                attachedEntriesByHandoffID: self.attachedEntriesByHandoffID,
+                tab: tab
+            )
         }
         addSubview(inspectorView)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    func show(_ run: CoordinatorRelay.Run, cardsByHandoffID: [Int: AgentPaneCard] = [:]) {
+    func show(
+        _ run: CoordinatorRelay.Run,
+        cardsByHandoffID: [Int: AgentPaneCard] = [:],
+        attachedEntriesByHandoffID: [Int: [Int]] = [:]
+    ) {
         self.run = run
         self.cardsByHandoffID = cardsByHandoffID
+        self.attachedEntriesByHandoffID = attachedEntriesByHandoffID
         titleLabel.stringValue = run.drawerTitle
-        inspectorView.update(run: run, cardsByHandoffID: cardsByHandoffID, tab: tab)
+        inspectorView.update(
+            run: run,
+            cardsByHandoffID: cardsByHandoffID,
+            attachedEntriesByHandoffID: attachedEntriesByHandoffID,
+            tab: tab
+        )
         needsLayout = true
     }
 

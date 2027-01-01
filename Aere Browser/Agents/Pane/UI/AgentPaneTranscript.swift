@@ -2044,11 +2044,25 @@ final class AgentPaneTranscriptView: NSScrollView {
     /// (a19 Option A) Resolves live status for a thread referenced inside a coordinator Ink Relay Capsule.
     var threadStatus: ((UUID) -> CoordinatorRelay.ThreadStatus)?
     /// (a19 Option A) Optional handler to dock a coordinator Ink Relay Capsule into a side drawer.
-    var onDockRelayDrawer: ((Int, CoordinatorRelay.Run, [Int: AgentPaneCard]) -> Void)?
+    var onDockRelayDrawer: ((Int, CoordinatorRelay.Run, [Int: AgentPaneCard], [Int: [Int]]) -> Void)?
     /// (a19 Option A) Fired whenever active relay capsules change so a docked side drawer stays in sync or clears.
-    var onRelayRunsUpdated: (([Int: (run: CoordinatorRelay.Run, cards: [Int: AgentPaneCard])]) -> Void)?
+    var onRelayRunsUpdated: (([Int: (run: CoordinatorRelay.Run, cards: [Int: AgentPaneCard], attached: [Int: [Int]])]) -> Void)?
     /// (a19 Option A) Whether consecutive coordinator note rows collapse into an Ink Relay Capsule.
     var collapsesRelays = true
+
+    /// Expands or collapses original `AgentPaneActivityRow` / `AgentPaneAgentRow` entries attached to a relay.
+    func toggleRelayAttached(_ entryIDs: [Int], open: Bool) {
+        let targetSet = Set(entryIDs)
+        guard !targetSet.isEmpty else { return }
+        arranging {
+            for (idx, row) in rows.enumerated() where targetSet.contains(row.entry.id) {
+                if let step = row as? AgentPaneActivityRow { step.setOpen(open) }
+                else if let answer = row as? AgentPaneAgentRow { answer.setOpen(open) }
+                heights[idx] = row.height(forWidth: rowWidth)
+            }
+            place()
+        }
+    }
 
     /// Recomputes relay capsules without rebuilding transcript rows (e.g. when a thread's status changes).
     func refreshRelays() {
@@ -2170,6 +2184,9 @@ final class AgentPaneTranscriptView: NSScrollView {
     private var order: [Int] = []
     /// (a19 Option A) Active Ink Relay Capsule views keyed by the lead note row's entry id.
     private var relayCapsules: [Int: ProjectRelayCapsuleRow] = [:]
+    /// Lead entry IDs last published to `onRelayRunsUpdated`, preserved across `reload` so a reloaded
+    /// transcript with zero runs still publishes `[:]` and clears any docked drawer.
+    private var lastPublishedRelayLeadIDs: Set<Int> = []
 
     private func relayCapsule(at index: Int) -> ProjectRelayCapsuleRow? {
         guard rows.indices.contains(index) else { return nil }
@@ -2656,6 +2673,10 @@ final class AgentPaneTranscriptView: NSScrollView {
         guard !hidesRelays, collapsesRelays, !rows.isEmpty else {
             relayCapsules.values.forEach { $0.removeFromSuperview() }
             relayCapsules = [:]
+            if !lastPublishedRelayLeadIDs.isEmpty {
+                lastPublishedRelayLeadIDs = []
+                onRelayRunsUpdated?([:])
+            }
             return
         }
 
@@ -2800,7 +2821,7 @@ final class AgentPaneTranscriptView: NSScrollView {
         )
 
         var activeLeadIDs = Set<Int>()
-        var activeRuns: [Int: (run: CoordinatorRelay.Run, cards: [Int: AgentPaneCard])] = [:]
+        var activeRuns: [Int: (run: CoordinatorRelay.Run, cards: [Int: AgentPaneCard], attached: [Int: [Int]])] = [:]
         var anyRunChanged = false
         for segment in segments {
             guard case .run(let positions, let run) = segment, let firstPos = positions.first else { continue }
@@ -2831,7 +2852,7 @@ final class AgentPaneTranscriptView: NSScrollView {
             let runAttached = run.handoffs.reduce(into: [Int: [Int]]()) { acc, handoff in
                 if let ids = attachedEntriesByHandoffID[handoff.id] { acc[handoff.id] = ids }
             }
-            activeRuns[leadEntryID] = (run, runCards)
+            activeRuns[leadEntryID] = (run, runCards, runAttached)
 
             let capsule: ProjectRelayCapsuleRow
             if let existing = relayCapsules[leadEntryID] {
@@ -2860,18 +2881,9 @@ final class AgentPaneTranscriptView: NSScrollView {
             capsule.onOpenThread = { [weak self] tid in self?.onOpenThread?(tid) }
             capsule.onOpenCard = { [weak self] card in self?.onCardAction?(card, "open") }
             capsule.onToggleAttached = { [weak self] entryIDs, open in
-                guard let self else { return }
-                let targetSet = Set(entryIDs)
-                self.arranging {
-                    for (idx, row) in self.rows.enumerated() where targetSet.contains(row.entry.id) {
-                        if let step = row as? AgentPaneActivityRow { step.setOpen(open) }
-                        else if let answer = row as? AgentPaneAgentRow { answer.setOpen(open) }
-                        self.heights[idx] = row.height(forWidth: self.rowWidth)
-                    }
-                    self.place()
-                }
+                self?.toggleRelayAttached(entryIDs, open: open)
             }
-            capsule.onDockDrawer = onDockRelayDrawer.map { handler in { leadID, run, cards in handler(leadID, run, cards) } }
+            capsule.onDockDrawer = onDockRelayDrawer.map { handler in { leadID, run, cards, attached in handler(leadID, run, cards, attached) } }
             let runChanged = capsule.run != run
                 || capsule.cardsByHandoffID != runCards
                 || capsule.attachedEntriesByHandoffID != runAttached
@@ -2892,7 +2904,8 @@ final class AgentPaneTranscriptView: NSScrollView {
             relayCapsules.removeValue(forKey: entryID)
             removedAny = true
         }
-        if anyRunChanged || removedAny {
+        if anyRunChanged || removedAny || activeLeadIDs != lastPublishedRelayLeadIDs {
+            lastPublishedRelayLeadIDs = activeLeadIDs
             onRelayRunsUpdated?(activeRuns)
         }
     }

@@ -163,4 +163,44 @@ final class PhoneRelayGroupingTests: XCTestCase {
         let threadDisplay = PhoneChatRow.displayItems(from: threadRows, inCoordinator: false)
         XCTAssertTrue(threadDisplay.allSatisfy { if case .row = $0 { true } else { false } })
     }
+
+    func testOpenActivityMovedAfterNotesDoesNotTrapOrDropHandoffs() {
+        let openAct = steps(2, 1)
+        let entries = [
+            started(1, 1, "Build"),
+            openAct,
+            report(3, 2, "Tests", "All green"),
+        ]
+        // Pass `open: [2]` so `PhoneChatRow.rows` moves the open activity row after the notes.
+        let rows = PhoneChatRow.rows(
+            PhoneText.shown(entries),
+            inCoordinator: true,
+            isWhole: true,
+            open: [2]
+        ) { _ in nil }
+        let display = PhoneChatRow.displayItems(from: rows, inCoordinator: true, rawEntries: entries, projectScope: "projA")
+        guard case .relay(_, let run, _, _, _, _) = display.first else {
+            return XCTFail("Expected capsule containing start and report without trapping")
+        }
+        XCTAssertEqual(run.handoffCount, 2)
+        XCTAssertEqual(run.handoffs.map(\.entryID), [1, 3])
+        XCTAssertTrue(display.contains { if case .row(let row) = $0 { row.id == 2 } else { false } },
+                      "open activity row stays reachable")
+    }
+
+    func testAmbiguousLabelAcrossDistinctUUIDsDoesNotMisrouteUnresolvedReference() {
+        let entries = [
+            card(1, #""asked":{"thread":"\#(Self.ids[1])","name":"t1 \#u{00B7} First","text":"One"}"#),
+            card(2, #""asked":{"thread":"\#(Self.ids[2])","name":"t1 \#u{00B7} Second","text":"Two"}"#),
+            said(3, "1 thread update.\n- t1 (Unknown) finished", from: RemoteEntry.threadUpdates),
+        ]
+        let rows = buildRows(entries)
+        let display = PhoneChatRow.displayItems(from: rows, inCoordinator: true, rawEntries: entries, projectScope: "projA")
+        guard case .relay(_, let run, _, _, _, _) = display.first else {
+            return XCTFail("Expected relay capsule")
+        }
+        let unresolved = run.handoffs.first(where: { $0.entryID == 3 })
+        XCTAssertNotNil(unresolved)
+        XCTAssertNil(unresolved?.threadID, "ambiguous t1 must stay nil rather than misrouting to ids[2]")
+    }
 }

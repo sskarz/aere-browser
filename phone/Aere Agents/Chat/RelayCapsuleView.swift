@@ -317,14 +317,20 @@ private struct RelayDrawerSheet: View {
             .padding(.vertical, 10)
 
             ScrollView {
+                // Assign ONE owner handoff per entryID across the entire run so sibling handoffs
+                // never render duplicate StepsView blocks in either `By thread` or `Timeline`.
+                let globalStepOwnerByEntry: [Int: Int] = Dictionary(
+                    run.handoffs.map { ($0.entryID, $0.id) },
+                    uniquingKeysWith: { first, _ in first }
+                )
                 LazyVStack(alignment: .leading, spacing: 4) {
                     if selectedTab == .byThread {
                         ForEach(run.groups) { group in
-                            groupRow(group)
+                            groupRow(group, globalStepOwnerByEntry: globalStepOwnerByEntry)
                         }
                     } else {
                         ForEach(run.timeline) { handoff in
-                            timelineRow(handoff)
+                            timelineRow(handoff, ownsEntrySteps: globalStepOwnerByEntry[handoff.entryID] == handoff.id)
                         }
                     }
                     if !steps.isEmpty, expandedGroups.isEmpty, expandedHandoffs.isEmpty {
@@ -358,7 +364,7 @@ private struct RelayDrawerSheet: View {
         .accessibilityAddTraits(active ? .isSelected : [])
     }
 
-    @ViewBuilder private func groupRow(_ group: CoordinatorRelay.ThreadGroup) -> some View {
+    @ViewBuilder private func groupRow(_ group: CoordinatorRelay.ThreadGroup, globalStepOwnerByEntry: [Int: Int]) -> some View {
         let openable = group.threadID.flatMap(reachableThread)
         let isOpen = expandedGroups.contains(group.id)
         let safeID = group.id.replacingOccurrences(of: ":", with: ".").replacingOccurrences(of: "|", with: ".")
@@ -412,13 +418,9 @@ private struct RelayDrawerSheet: View {
                 }
             }
             if isOpen {
-                let firstHandoffIDByEntry: [Int: Int] = Dictionary(
-                    group.handoffs.map { ($0.entryID, $0.id) },
-                    uniquingKeysWith: { first, _ in first }
-                )
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(group.handoffs) { handoff in
-                        handoffDetailCard(handoff, showsEntrySteps: firstHandoffIDByEntry[handoff.entryID] == handoff.id)
+                        handoffDetailCard(handoff, showsEntrySteps: globalStepOwnerByEntry[handoff.entryID] == handoff.id)
                     }
                 }
                 .padding(.leading, 10)
@@ -433,10 +435,10 @@ private struct RelayDrawerSheet: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    @ViewBuilder private func timelineRow(_ handoff: CoordinatorRelay.Handoff) -> some View {
+    @ViewBuilder private func timelineRow(_ handoff: CoordinatorRelay.Handoff, ownsEntrySteps: Bool) -> some View {
         let openable = handoff.threadID.flatMap(reachableThread)
         let isOpen = expandedHandoffs.contains(handoff.id)
-        let entrySteps = stepsByEntry[handoff.entryID] ?? []
+        let entrySteps = ownsEntrySteps ? (stepsByEntry[handoff.entryID] ?? []) : []
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .center, spacing: 8) {
                 Button {
@@ -506,10 +508,9 @@ private struct RelayDrawerSheet: View {
                             .textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    // StepsView already renders agent entries; only fall back to plain replies when no StepsView entries exist.
                     if !entrySteps.isEmpty {
                         StepsView(steps: entrySteps, media: media)
-                    } else {
+                    } else if ownsEntrySteps {
                         ForEach(Array(handoff.foldedReplies.enumerated()), id: \.offset) { _, reply in
                             Text(verbatim: reply)
                                 .font(.footnote)
