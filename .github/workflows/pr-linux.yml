@@ -1,7 +1,8 @@
 name: Linux PR Checks
 
 # Free Ubuntu 24.04 PR gate (0 Mac mini load, 0 macOS runner slots).
-# Runs static guards and the three Linux-capable SwiftPM test packages.
+# Runs static guards and all three Linux-capable SwiftPM test packages:
+# phone/Kit, phone/BrowserKit, and linux.
 
 on:
   pull_request:
@@ -24,6 +25,7 @@ jobs:
   guards:
     name: Static Guards
     runs-on: ubuntu-24.04
+    # Hard ceiling: raising a timeout requires human approval (Maxime Desalle #11).
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
@@ -51,6 +53,8 @@ jobs:
           # the repo total exceeds tools/test-sleep-budget.txt.
           git rev-parse --verify "origin/${BASE_REF}" >/dev/null
           ./tools/check-test-sleeps.sh --against="origin/${BASE_REF}"
+          ./tools/check-simplicity.py --self-test
+          ./tools/check-simplicity.py --against="origin/${BASE_REF}"
 
   swift:
     name: SwiftPM (${{ matrix.name }})
@@ -60,15 +64,16 @@ jobs:
       run:
         # Container jobs default to sh (Ubuntu Noble dash), which lacks pipefail.
         shell: bash
+    # Hard ceiling: raising a timeout requires human approval (Maxime Desalle #11).
     timeout-minutes: 20
     strategy:
-      # Run packages independently so a break in one does not hide the others.
-      # phone/Kit is intentionally omitted until its two unguarded `import CoreGraphics`
-      # lines (PhoneTopBarLayout.swift:12, PhonePolishTests.swift:4) gain
-      # `#if canImport(CoreGraphics)` guards and are verified on Linux.
+      # Run all three packages independently so a break in one does not hide the others.
       fail-fast: false
       matrix:
         include:
+          - name: phone/Kit
+            path: phone/Kit
+            apt_packages: ""
           - name: phone/BrowserKit
             path: phone/BrowserKit
             # Required by phone/BrowserKit/Sources/SQLite3/shim.h (<sqlite3.h>).

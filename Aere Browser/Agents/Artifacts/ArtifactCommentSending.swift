@@ -133,6 +133,9 @@ enum ArtifactCommentSending {
     /// Sends the artifact's unsent comments to `target`.
     static func send(_ id: UUID, to target: ArtifactCommentTarget, pane: AgentPaneController?) async -> Outcome {
         guard waking[id] == nil else { return .kept(why: "Your comments are already on their way.") }
+        await ArtifactComments.load(id)?.value
+        guard waking[id] == nil else { return .kept(why: "Your comments are already on their way.") }
+        guard ArtifactComments.isReady(id) else { return .kept(why: ArtifactComments.notReadyMessage) }
         guard let artifact = AereArtifacts.artifact(id), !ArtifactComments.drafts(id).isEmpty else { return .kept(why: "There are no comments to send.") }
         if let project = AereProjects.project(artifact.projectID), project.isArchived {
             return .kept(why: "\(project.name) is archived. Unarchive it to send your comments.")
@@ -257,6 +260,7 @@ enum ArtifactCommentSending {
     /// The chat is ready: the message goes as if typed there. Files waiting in its composer stay there. A comment the person
     /// is rewriting right now (it opened while the chat woke, or in another view) stays too.
     static func post(_ id: UUID, to target: ArtifactCommentTarget, _ chat: AgentPaneChat) -> Outcome {
+        guard ArtifactComments.isReady(id) else { return .kept(why: ArtifactComments.notReadyMessage) }
         let all = ArtifactComments.drafts(id)  // as they are now: a note may have changed while the chat woke
         guard let artifact = AereArtifacts.artifact(id), !all.isEmpty else { return .kept(why: "There are no comments to send.") }
         let open = ArtifactCommentsController.beingRewritten(of: id)
@@ -267,7 +271,8 @@ enum ArtifactCommentSending {
         cameBack[id] = nil
         // Marked first: the chat may say at once that it can't.
         ArtifactComments.markSent(ids, of: id, to: target.label, key: chat.projectKey, at: sentAt, onWay: true)
-        let went = chat.send(ArtifactComment.message(artifact, drafts), context: [], contextNames: nil, takesFiles: false) { arrived in
+        let sent = ids.compactMap { ArtifactComments.comment($0, of: id) }
+        let went = chat.send(ArtifactComment.message(artifact, sent), context: [], contextNames: nil, takesFiles: false) { arrived in
             if !arrived { cameBack[id] = "\(target.title) stopped before it read your comments. They’re here to send again." }
             let count = ArtifactComments.settle(ids, of: id, arrived: arrived)
             if count == 0 { cameBack[id] = nil }

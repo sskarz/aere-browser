@@ -63,7 +63,7 @@ final class AgentPaneQuestionCard: AgentPanePermissionCard {
     private let askerLabel = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 12.5, weight: .semibold), selectable: false)
     private let topicLabel = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 12.5), swatch: .inkSecondary, selectable: false)
     let positionLabel = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 12, weight: .medium), swatch: .inkSecondary, selectable: false)
-    private let questionLabel = AgentPaneRowView.label("", font: AereTheme.nsTitleFont(size: 17, weight: .bold), selectable: false)
+    let questionLabel = AgentPaneRowView.label("", font: AereTheme.nsTitleFont(size: 17, weight: .bold), selectable: false)
     let moreButton = AgentQuestionMoreButton(frame: .zero)
     private(set) var artifactRow: AgentQuestionArtifactRow?
     private(set) var threadFooter: AgentQuestionThreadFooter?
@@ -119,7 +119,7 @@ final class AgentPaneQuestionCard: AgentPanePermissionCard {
         }
         positionLabel.alignment = .center
         questionLabel.stringValue = fullText
-        questionLabel.lineBreakMode = .byTruncatingTail
+        questionLabel.lineBreakMode = .byWordWrapping
         moreButton.target = self
         moreButton.action = #selector(morePressed)
         ScribbleLabels.identify(moreButton, "aere.agentPane.question.more", label: clampState.toggleAccessibilityLabel)

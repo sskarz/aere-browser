@@ -59,6 +59,7 @@ enum ArtifactMCPTools {
         let string: [String: Any] = ["type": "string"]
         let skip: [String: Any] = ["type": "string", "description": "Override reason for spec."]
         let artifact: [String: Any] = ["type": "string", "description": "Its id, e.g. a4."]
+        let resolveComments: [String: Any] = ["type": "array", "items": ["type": "integer"], "description": "Comment #s addressed."]
         let (description, input, readOnly): (String, [String: Any], Bool) = switch name {
         case "create_artifact":
             {
@@ -81,7 +82,8 @@ enum ArtifactMCPTools {
             {
                 var props: [String: Any] = ["artifact": artifact, "content": string, "path": string,
                                             "file": ["type": "string", "description": "A frame or slide."],
-                                            "title": string, "summary": string, "note": string]
+                                            "title": string, "summary": string, "note": string,
+                                            "resolve_comments": resolveComments]
                 if includeSpecOverride { props["skip_spec_reason"] = skip }
                 return ("Replace an artifact's content with a new version. Give `content` or `path`, and a short `note` saying what changed.",
                     ["type": "object", "properties": props, "required": ["artifact", "note"]], false)
@@ -95,6 +97,7 @@ enum ArtifactMCPTools {
                                         "required": ["old_text", "new_text"]] as [String: Any]] as [String: Any],
                     "file": ["type": "string", "description": "Default: main file."],
                     "note": string,
+                    "resolve_comments": resolveComments,
                 ]
                 if includeSpecOverride { props["skip_spec_reason"] = skip }
                 return ("Make small text changes to a design, slides, page, doc or diagram (use `file` for a frame, slide or design.json). "
@@ -472,6 +475,59 @@ enum ArtifactMCPTools {
                                               kind: artifact.kind, by: ArtifactCards.by(maker)))
     }
 
+    nonisolated struct ParsedResolveComments: Equatable {
+        var isPresent = false
+        var numbers: [Int] = []
+        var invalidCount = 0
+        var notAnArray = false
+    }
+
+    nonisolated static func parseResolveComments(_ arguments: [String: Any]) -> ParsedResolveComments {
+        guard let raw = arguments["resolve_comments"] else { return ParsedResolveComments() }
+        guard let list = raw as? [Any] else {
+            return ParsedResolveComments(isPresent: true, notAnArray: true)
+        }
+        var parsed = ParsedResolveComments(isPresent: true)
+        var seen = Set<Int>()
+        for item in list {
+            if let number = strictInt(item), number > 0 {
+                if seen.insert(number).inserted { parsed.numbers.append(number) }
+            } else {
+                parsed.invalidCount += 1
+            }
+        }
+        return parsed
+    }
+
+    private static func resolveComments(_ request: ParsedResolveComments, on artifact: AereArtifact, by chatKey: UUID) async -> String {
+        guard request.isPresent else { return "" }
+        await ArtifactComments.load(artifact.id)?.value
+        let outcome = request.numbers.isEmpty ? ArtifactComments.ResolveResult() : ArtifactComments.resolve(request.numbers, of: artifact.id, by: chatKey)
+        var parts: [String] = []
+        if !outcome.resolved.isEmpty {
+            let list = outcome.resolved.map(String.init).joined(separator: ", ")
+            parts.append("Resolved comment\(outcome.resolved.count == 1 ? "" : "s") \(list).")
+        }
+        if !outcome.alreadyResolved.isEmpty {
+            let list = outcome.alreadyResolved.map(String.init).joined(separator: ", ")
+            parts.append("Already resolved: \(list).")
+        }
+        if !outcome.ambiguous.isEmpty {
+            let list = outcome.ambiguous.map(String.init).joined(separator: ", ")
+            parts.append("Ambiguous comment number\(outcome.ambiguous.count == 1 ? "" : "s") on \(artifact.handle) (left open): \(list).")
+        }
+        if !outcome.notFound.isEmpty {
+            let list = outcome.notFound.map(String.init).joined(separator: ", ")
+            parts.append("Comment\(outcome.notFound.count == 1 ? "" : "s") not found on \(artifact.handle): \(list).")
+        }
+        if request.notAnArray {
+            parts.append("Ignored invalid resolve_comments (expected an array of positive integers).")
+        } else if request.invalidCount > 0 {
+            parts.append("Ignored \(request.invalidCount) invalid comment number\(request.invalidCount == 1 ? "" : "s").")
+        }
+        return parts.isEmpty ? "" : " " + parts.joined(separator: " ")
+    }
+
     private static func note(_ arguments: [String: Any]) -> String {
         AereArtifacts.clip(arguments["note"] as? String ?? "", ArtifactLimits.noteCharacters)
     }
@@ -488,9 +544,10 @@ enum ArtifactMCPTools {
         let title = (arguments["title"] as? String).flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
         if let title, ProjectMCPTools.hidesText(title) { return error("The title has characters that don't show. Write it in plain text.") }
         if let slip = contentSlip(arguments, kind: artifact.kind, isNew: false) { return error(slip) }
+        let resolveRequest = parseResolveComments(arguments)
         let summary = arguments["summary"] as? String
         let hasContent = arguments["content"] is String || arguments["path"] is String
-        guard hasContent || title != nil || summary != nil else { return error("Give content, path, or a new title or summary.") }
+        guard hasContent || title != nil || summary != nil || resolveRequest.isPresent else { return error("Give content, path, or a new title or summary.") }
         let file = (arguments["file"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         // (A path to one page is that page, not the whole design.)
         let isPage = arguments["content"] is String || ["html", "htm"].contains(((arguments["path"] as? String ?? "") as NSString).pathExtension.lowercased())
@@ -564,16 +621,18 @@ enum ArtifactMCPTools {
             case .unchanged(let current):
                 let specLine = hasContent ? specFeedback(activeCoverage, skipReason: nil, projectID: maker.projectID,
                                                          profileID: maker.profileID, excluding: artifact.id, isNew: false, basedOnHandle: nil) : ""
-                if current.title != artifact.title { return text("Renamed \(current.handle) to \"\(current.title)\" (still v\(current.latestVersion))." + (hasContent ? diag + specLine : "")) }
-                if current.summary != artifact.summary { return text("Saved \(current.handle)'s new summary (still v\(current.latestVersion))." + (hasContent ? diag + specLine : "")) }
-                return text("No change: \(current.handle) is already this (v\(current.latestVersion))." + diag + specLine)
+                let resolved = await resolveComments(resolveRequest, on: current, by: maker.chatKey)
+                if current.title != artifact.title { return text("Renamed \(current.handle) to \"\(current.title)\" (still v\(current.latestVersion))." + (hasContent ? diag + specLine : "") + resolved) }
+                if current.summary != artifact.summary { return text("Saved \(current.handle)'s new summary (still v\(current.latestVersion))." + (hasContent ? diag + specLine : "") + resolved) }
+                return text("No change: \(current.handle) is already this (v\(current.latestVersion))." + diag + specLine + resolved)
             case .saved(let current, let version):
                 let overrideRecorded = spec?.mode == .requireOverride && activeCoverage?.isComplete == false && skipReason != nil
                 let specLine = hasContent ? specFeedback(activeCoverage, skipReason: overrideRecorded ? skipReason : nil, projectID: maker.projectID,
                                                          profileID: maker.profileID, excluding: artifact.id, isNew: false, basedOnHandle: nil) : ""
                 ticket.saved(current, version: version, isUpdate: true, note: finalNote, joins: into == version)
-                announce(chat, current, version: version, isUpdate: true, note: note, open: false, began: began)
-                return text("Saved \(current.handle) · \"\(current.title)\" v\(version) (\(note)). The person's open views show it now." + diag + specLine)
+                announce(chat, current, version: version, isUpdate: true, note: note, open: false, began: began, resolvesExplicitly: resolveRequest.isPresent)
+                let resolved = await resolveComments(resolveRequest, on: current, by: maker.chatKey)
+                return text("Saved \(current.handle) · \"\(current.title)\" v\(version) (\(note)). The person's open views show it now." + diag + specLine + resolved)
             }
         } catch let slip as EditSlip {
             return error(slip.text)
@@ -672,6 +731,7 @@ enum ArtifactMCPTools {
             }
             edits.append((old, new))
         }
+        let resolveRequest = parseResolveComments(arguments)
         let given = (arguments["file"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         let turn = chat.turnStartedAt, into = ArtifactDesignEdits.version(of: artifact, in: maker.chatKey, turn: turn)
         let spec = maker.projectID.flatMap { ArtifactSpecStore.spec(for: $0, kind: artifact.kind) }
@@ -728,15 +788,17 @@ enum ArtifactMCPTools {
             case .unchanged(let current):
                 let specLine = specFeedback(activeCoverage, skipReason: nil, projectID: maker.projectID,
                                             profileID: maker.profileID, excluding: artifact.id, isNew: false, basedOnHandle: nil)
-                return text("No change: \(current.handle) is already this (v\(current.latestVersion))." + diag + specLine)
+                let resolved = await resolveComments(resolveRequest, on: current, by: maker.chatKey)
+                return text("No change: \(current.handle) is already this (v\(current.latestVersion))." + diag + specLine + resolved)
             case .saved(let current, let version):
                 let overrideRecorded = spec?.mode == .requireOverride && activeCoverage?.isComplete == false && skipReason != nil
                 let specLine = specFeedback(activeCoverage, skipReason: overrideRecorded ? skipReason : nil, projectID: maker.projectID,
                                             profileID: maker.profileID, excluding: artifact.id, isNew: false, basedOnHandle: nil)
                 ArtifactDesignEdits.saved(current, version: version, by: maker.chatKey, turn: turn)
                 ticket.saved(current, version: version, isUpdate: true, note: finalNote, joins: into == version)
-                announce(chat, current, version: version, isUpdate: true, note: note, open: false, began: began)
-                return text("Saved \(current.handle) v\(version) (\(edits.count) edit\(edits.count == 1 ? "" : "s"): \(note))." + diag + specLine)
+                announce(chat, current, version: version, isUpdate: true, note: note, open: false, began: began, resolvesExplicitly: resolveRequest.isPresent)
+                let resolved = await resolveComments(resolveRequest, on: current, by: maker.chatKey)
+                return text("Saved \(current.handle) v\(version) (\(edits.count) edit\(edits.count == 1 ? "" : "s"): \(note))." + diag + specLine + resolved)
             }
         } catch let slip as EditSlip {
             return error(slip.text)
@@ -876,9 +938,11 @@ enum ArtifactMCPTools {
 
     // MARK: Results
 
-    private static func announce(_ chat: AgentPaneChat, _ artifact: AereArtifact, version: Int, isUpdate: Bool, note: String, open: Bool, began: Date = Date()) {
+    private static func announce(_ chat: AgentPaneChat, _ artifact: AereArtifact, version: Int, isUpdate: Bool, note: String, open: Bool,
+                                 began: Date = Date(), resolvesExplicitly: Bool = false) {
         NotificationCenter.default.post(name: saved, object: chat, userInfo: ["artifact": artifact.id, "version": version,
-                                                                             "isUpdate": isUpdate, "note": note, "open": open, "began": began])
+                                                                             "isUpdate": isUpdate, "note": note, "open": open, "began": began,
+                                                                             "resolvesExplicitly": resolvesExplicitly])
     }
 
     /// Words only: where an answer has a `structuredContent` too, Claude Code hands its model that and leaves the words out.

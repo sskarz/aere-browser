@@ -164,7 +164,8 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(viewer.designPages, ["Mac", "iPhone", "Rust"])
         XCTAssertEqual(viewer.activeDesignPage, "Mac")
         XCTAssertFalse(viewer.pageTabsView.isHidden)
-        XCTAssertEqual(viewer.modeToggle.frame.width, 204, accuracy: 0.5)
+        XCTAssertEqual(viewer.modeToggle.frame.width, viewer.modeToggle.preferredSize.width, accuracy: 0.5)
+        XCTAssertGreaterThan(viewer.modeToggle.frame.minY, viewer.topBarHeight)
 
         var macReady = false
         var macSrcdoc = ""

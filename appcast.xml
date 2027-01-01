@@ -5,6 +5,17 @@
         <link>https://raw.githubusercontent.com/sskarz/aere-browser/main/appcast.xml</link>
         <language>en</language>
         <item>
+            <title>Aere Browser 1.0.0 (v1.0.0-beta.61)</title>
+            <pubDate>Fri, 01 Jan 2027 03:20:17 +0000</pubDate>
+            <sparkle:version>2295</sparkle:version>
+            <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <description sparkle:format="markdown"><![CDATA[Ink Relay Capsule and grouped thread drawer for coordinator handoffs, visual role cards in project and AI Agents settings, and artifact pinning, specs, and interactive iframe gestures.
+
+Ink Tether sent replies across Mac, iPhone, and Duo, live Tasks pill and thread links, loop and flood fuse, leaner thread tools (no update_status) with 45s idle resting, unified remote Context/Settings views, native WebKit offscreen extension support, and iPhone Agents polish.]]></description>
+            <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.61/Aere-Browser-1.0.0-2295.dmg" length="58482956" type="application/octet-stream" sparkle:edSignature="l1PW6tjfJu4Dh61MWah699NAxGYK1m5kvAMJi8KY67kA1NELP8UsDVDQ1o2HGqv5MNlzj+YUL2Gd0FJZmRSCCg=="/>
+        </item>
+        <item>
             <title>Aere Browser 1.0.0 (v1.0.0-beta.60)</title>
             <pubDate>Thu, 31 Dec 2026 16:45:47 +0000</pubDate>
             <sparkle:version>2130</sparkle:version>
@@ -120,19 +131,6 @@ What you sent in forms no longer stays in saved tabs, projects use fewer tokens,
 Chat text runs behind Cue down to the message box, the start page's logo comes to rest, and Aere is ready for the new iPhone apps.
 ]]></description>
             <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.52/Aere-Browser-1.0.0-1728.dmg" length="41868516" type="application/octet-stream" sparkle:edSignature="qdISQvY6YxVPMg3gOyOKs9ZFB7Qv0XQa/bctreNPbmlOag7F2neSvPABEUd43zZ5fqpEBADRs+6HJmlAZiyvDg=="/>
-        </item>
-        <item>
-            <title>Aere Browser 1.0.0 (v1.0.0-beta.51)</title>
-            <pubDate>Fri, 25 Dec 2026 13:14:34 +0000</pubDate>
-            <sparkle:version>1696</sparkle:version>
-            <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-            <link>https://github.com/sskarz/aere-browser/releases/tag/v1.0.0-beta.51</link>
-            <description sparkle:format="markdown"><![CDATA[Websites follow your light or dark look, agent chats show pictures and videos, and Cue is the face of Aere's agents.
-
-Your other Macs' open tabs stand under Today, every Mac in Your Machines can be connected, and a closed full-screen video no longer lies over the next page.
-]]></description>
-            <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.51/Aere-Browser-1.0.0-1696.dmg" length="40111401" type="application/octet-stream" sparkle:edSignature="AeCr/US5SkV4X4gAoxk9LdgqOAncJU/2urexTe4pkpkXPGBZ0itaIx7WYZP/ZirsA4+ZDmZ+g14B59xPyP9QCg=="/>
         </item>
     </channel>
 </rss>

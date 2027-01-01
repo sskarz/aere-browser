@@ -23,11 +23,12 @@ extension ArtifactViewerView {
         return isRemote ? remote?.canEditDesigns == true : true
     }
 
-    /// The strip at the bottom where the canvas has its tools.
+    /// The strip at the bottom where the canvas has its tools (Option C floating palette in Interact; stacked drawing toolbar above it in Edit/Comment).
     var toolsPlace: NSRect? {
         guard surface.canvas != nil, isCanvas else { return nil }  // (A doc has none.)
         let place = surface.frame
-        return NSRect(x: place.minX, y: place.maxY - 64, width: place.width, height: 64)
+        let height: CGFloat = canvasMode == .interact ? 64 : 118
+        return NSRect(x: place.minX, y: place.maxY - height, width: place.width, height: height)
     }
 
     /// What a toast stands at the bottom of: above the canvas's tools.
@@ -60,8 +61,29 @@ extension ArtifactViewerView {
         }
         if let rawMode = message["mode"] as? String, let next = CanvasMode(rawValue: rawMode), next != canvasMode {
             canvasMode = next
-            modeToggle.mode = next
             commentButtonIsOn = next == .comment
+            refreshModePalette()
+        }
+        let rawZoom = (message["zoom"] as? NSNumber)?.doubleValue
+        let rawPct = (message["zoomPercent"] as? NSNumber)?.intValue
+        if rawZoom != nil || rawPct != nil {
+            var changed = false
+            if let rawZoom, rawZoom.isFinite {
+                let clamped = min(4.0, max(0.03, rawZoom))
+                if abs(clamped - canvasZoom) > 0.0005 {
+                    canvasZoom = clamped
+                    if rawPct == nil { canvasZoomPercent = Int((clamped * 100).rounded()) }
+                    changed = true
+                }
+            }
+            if let rawPct {
+                let clampedPct = min(400, max(3, rawPct))
+                if clampedPct != canvasZoomPercent {
+                    canvasZoomPercent = clampedPct
+                    changed = true
+                }
+            }
+            if changed { refreshModePalette() }
         }
         if let nextPage = message["page"] as? String, designPages.contains(nextPage), nextPage != activeDesignPage {
             activeDesignPage = nextPage
@@ -97,6 +119,7 @@ extension ArtifactViewerView {
         if isNew {
             state["canEdit"] = canChange
             state["isStill"] = false
+            state["hostModeBar"] = !isSlides
             state["mode"] = canvasMode.rawValue
             if let activeDesignPage { state["page"] = activeDesignPage }
             state["comments"] = toldComments()
@@ -211,17 +234,39 @@ extension ArtifactViewerView {
         if let done = id("resolve") { return comments.resolve(done) }
         guard let browser else { return }
         guard !browser.isIncognito else { return browser.rootView.pageNotice.show("Agents aren’t available in private windows.", kind: .problem) }
-        if let again = id("send") { return ArtifactDesignComments.send(again, of: artifact, pane: browser.agentPaneController) }
-        guard let place = ArtifactDesignPlace(comment), let text = comment["text"] as? String, let version else { return }
-        guard let added = ArtifactDesignComments.add(place, text, to: artifact, version: version) else {
-            return browser.rootView.pageNotice.show("A design holds \(ArtifactComments.most) comments at most. Resolve some first.", kind: .problem)
+        if let again = id("send") {
+            Task { @MainActor [weak browser] in
+                await ArtifactComments.load(artifact.id)?.value
+                guard ArtifactComments.isReady(artifact.id) else {
+                    browser?.rootView.pageNotice.show(ArtifactComments.notReadyMessage, kind: .problem)
+                    return
+                }
+                guard let browser else { return }
+                ArtifactDesignComments.send(again, of: artifact, pane: browser.agentPaneController)
+            }
+            return
         }
-        surface.canvas?.call("aereCanvas.openComment(id)", ["id": added.id.uuidString])
-        ArtifactDesignComments.send(added.id, of: artifact, pane: browser.agentPaneController)
+        guard let place = ArtifactDesignPlace(comment), let text = comment["text"] as? String, let version else { return }
+        Task { @MainActor [weak self, weak browser] in
+            switch await ArtifactDesignComments.addLoaded(place, text, to: artifact, version: version) {
+            case .added(let added):
+                if self?.artifactID == artifact.id {
+                    self?.surface.canvas?.call("aereCanvas.openComment(id)", ["id": added.id.uuidString])
+                }
+                if let browser { ArtifactDesignComments.send(added.id, of: artifact, pane: browser.agentPaneController) }
+            case .full:
+                browser?.rootView.pageNotice.show("A design holds \(ArtifactComments.most) comments at most. Resolve some first.", kind: .problem)
+            case .empty:
+                break
+            case .notLoaded:
+                browser?.rootView.pageNotice.show(ArtifactComments.notReadyMessage, kind: .problem)
+            }
+        }
     }
 
     /// The canvas shows them as pins.
     func tellComments() {
+        refreshModePalette()
         guard let canvas = surface.canvas, canvas.isReady, artifactID != nil else { return }
         canvas.call("aereCanvas.comments(list)", ["list": toldComments()])
     }

@@ -648,7 +648,67 @@ final class Beta60UXUnitTests: AereUnitTestCase {
         XCTAssertGreaterThan(tether.frame.width, 0)
         XCTAssertLessThanOrEqual(tether.frame.maxX, narrowWidth, "tether must not overflow even below 80pt")
         XCTAssertGreaterThanOrEqual(tether.frame.minX, 0)
-        XCTAssertLessThanOrEqual(tether.frame.maxY, h)
+        XCTAssertLessThan(tether.frame.maxY, row.bubbleRect.minY, "tether must stay strictly above the bubble")
+        XCTAssertFalse(tether.frame.intersects(row.bubbleRect), "tether must not overlap the bubble frame")
+        XCTAssertLessThanOrEqual(row.bubbleRect.maxY, h)
+    }
+
+    func testInkTetherSitsStrictlyAboveBubbleAcrossSizesAndZooms() throws {
+        let reply = AgentMessageReply(messageID: 1, speaker: "Antigravity", excerpt: "On it — I pulled your earlier Claude screen")
+        let trimmed = AgentMessageReply(messageID: AgentMessageReply.discardedMessageID, speaker: "Codex", excerpt: "Earlier note")
+        let cases: [(text: String, from: String?, reply: AgentMessageReply, checkFlatTop: Bool)] = [
+            ("Yes publish it", nil, reply, true),
+            ("Line one of a longer sent message\nwith enough text to span multiple lines across the bubble.", nil, reply, true),
+            ("Hi", nil, reply, false),
+            ("Yes publish it", nil, trimmed, true),
+            ("Replying to your note from thread t2.", "thread t2", reply, true),
+        ]
+        let styles: [AgentPaneStyle] = [
+            AgentPaneStyle(kind: .side, tint: nil, scale: 0.75),
+            AgentPaneStyle(kind: .side, tint: nil, scale: 1.0),
+            AgentPaneStyle(kind: .panel, tint: nil, scale: 1.0),
+            AgentPaneStyle(kind: .page, tint: nil, scale: 1.0),
+            AgentPaneStyle(kind: .side, tint: nil, scale: 1.5),
+            AgentPaneStyle(kind: .page, tint: nil, scale: 2.0),
+        ]
+        let width: CGFloat = 380
+
+        for style in styles {
+            for sample in cases {
+                var entry = AgentPaneEntry(id: 20, kind: .user(text: sample.text, context: nil))
+                entry.from = sample.from
+                entry.replyTo = sample.reply
+                let row = AgentPaneUserRow(entry: entry)
+                row.style = style
+                let h = row.height(forWidth: width)
+                row.frame = NSRect(x: 0, y: 0, width: width, height: h)
+                row.layoutSubtreeIfNeeded()
+
+                let tether = try XCTUnwrap(row.quoteChip)
+                XCTAssertFalse(row.bubbleRect.isEmpty)
+                XCTAssertLessThan(tether.frame.maxY, row.bubbleRect.minY, "tether must sit strictly above bubble for \(sample.text) at \(style.kind) \(style.scale)x")
+                XCTAssertFalse(tether.frame.intersects(row.bubbleRect), "tether frame must not overlap bubble frame")
+                XCTAssertLessThanOrEqual(row.bubbleRect.maxY, h)
+
+                let arrowH = Double(tether.arrowSize.height)
+                let stemBottomInRow = Double(tether.frame.maxY) - arrowH + AgentMessageReply.InkTetherLayout.stemBottomY(inBoxHeight: arrowH)
+                let paintedGap = Double(row.bubbleRect.minY) - stemBottomInRow
+                XCTAssertGreaterThanOrEqual(paintedGap, 2.0, "painted stem gap must stay >= 2 pt at \(style.kind) \(style.scale)x")
+
+                let sx = Double(tether.arrowSize.width) / AgentMessageReply.InkTetherLayout.arrowWidth
+                let stemOffsetFromArrowEdge = Double(tether.arrowSize.width) - AgentMessageReply.InkTetherLayout.stemEndX * sx
+                let stemCenterX = row.isFromAgent
+                    ? Double(tether.frame.minX + tether.trailingInset) + stemOffsetFromArrowEdge
+                    : Double(tether.frame.maxX - tether.trailingInset) - stemOffsetFromArrowEdge
+                XCTAssertGreaterThan(stemCenterX, Double(row.bubbleRect.minX))
+                XCTAssertLessThan(stemCenterX, Double(row.bubbleRect.maxX))
+                if sample.checkFlatTop {
+                    let r = Double(style.bubbleRadius)
+                    XCTAssertGreaterThanOrEqual(stemCenterX, Double(row.bubbleRect.minX) + r, "stem should clear leading corner radius")
+                    XCTAssertLessThanOrEqual(stemCenterX, Double(row.bubbleRect.maxX) - r, "stem should clear trailing corner radius")
+                }
+            }
+        }
     }
 
     func testReplyPulseHighlightWorksWithReduceMotionAndReplacesPreviousLayers() {

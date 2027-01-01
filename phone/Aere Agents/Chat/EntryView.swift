@@ -205,11 +205,15 @@ private struct SwipeToReply: ViewModifier {
 /// Hand-drawn curved ink connector from `a9` Option A (`viewBox="0 0 24 25"`).
 nonisolated private struct InkTetherCurve: Shape {
     func path(in rect: CGRect) -> Path {
-        let sx = rect.width / 24, sy = rect.height / 25
+        let sx = rect.width / CGFloat(AgentMessageReply.InkTetherLayout.arrowWidth)
+        let sy = rect.height / CGFloat(AgentMessageReply.InkTetherLayout.arrowHeight)
         var p = Path()
         p.move(to: CGPoint(x: rect.minX + 2.2 * sx, y: rect.minY + 7.2 * sy))
         p.addCurve(
-            to: CGPoint(x: rect.minX + 18.2 * sx, y: rect.minY + 23.6 * sy),
+            to: CGPoint(
+                x: rect.minX + CGFloat(AgentMessageReply.InkTetherLayout.stemEndX) * sx,
+                y: rect.minY + CGFloat(AgentMessageReply.InkTetherLayout.stemEndY) * sy
+            ),
             control1: CGPoint(x: rect.minX + 12.2 * sx, y: rect.minY + 6.5 * sy),
             control2: CGPoint(x: rect.minX + 17.8 * sx, y: rect.minY + 9.6 * sy)
         )
@@ -220,10 +224,11 @@ nonisolated private struct InkTetherCurve: Shape {
 /// Arrow tip at the upper-left end of the ink tether (`a9` Option A, `viewBox="0 0 24 25"`).
 nonisolated private struct InkTetherTip: Shape {
     func path(in rect: CGRect) -> Path {
-        let sx = rect.width / 24, sy = rect.height / 25
+        let sx = rect.width / CGFloat(AgentMessageReply.InkTetherLayout.arrowWidth)
+        let sy = rect.height / CGFloat(AgentMessageReply.InkTetherLayout.arrowHeight)
         var p = Path()
         p.move(to: CGPoint(x: rect.minX + 5.6 * sx, y: rect.minY + 4.4 * sy))
-        p.addLine(to: CGPoint(x: rect.minX + 1.8 * sx, y: rect.minY + 7.3 * sy))
+        p.addLine(to: CGPoint(x: rect.minX + CGFloat(AgentMessageReply.InkTetherLayout.tipVertexX) * sx, y: rect.minY + 7.3 * sy))
         p.addLine(to: CGPoint(x: rect.minX + 5.3 * sx, y: rect.minY + 10.2 * sy))
         return p
     }
@@ -252,15 +257,15 @@ private struct InkTetherView: View {
         ZStack {
             if isTargetAvailable {
                 InkTetherCurve()
-                    .stroke(Color.inkSoft.opacity(0.62), style: StrokeStyle(lineWidth: 1.65, lineCap: .round))
+                    .stroke(Color.inkSoft.opacity(0.62), style: StrokeStyle(lineWidth: CGFloat(AgentMessageReply.InkTetherLayout.curveLineWidth), lineCap: .round))
                 InkTetherTip()
-                    .stroke(Color.inkSoft.opacity(0.65), style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
+                    .stroke(Color.inkSoft.opacity(0.65), style: StrokeStyle(lineWidth: CGFloat(AgentMessageReply.InkTetherLayout.tipLineWidth), lineCap: .round, lineJoin: .round))
             } else {
                 InkTetherCurve()
-                    .stroke(faintColor, style: StrokeStyle(lineWidth: 1.65, lineCap: .round, dash: [2.5, 3.5]))
+                    .stroke(faintColor, style: StrokeStyle(lineWidth: CGFloat(AgentMessageReply.InkTetherLayout.curveLineWidth), lineCap: .round, dash: [2.5, 3.5]))
             }
         }
-        .frame(width: 24, height: 25)
+        .frame(width: CGFloat(AgentMessageReply.InkTetherLayout.arrowWidth), height: CGFloat(AgentMessageReply.InkTetherLayout.arrowHeight))
         .scaleEffect(x: alignsLeft ? -1 : 1, y: 1)
         .fixedSize()
         .accessibilityHidden(true)
@@ -294,7 +299,7 @@ private struct InkTetherView: View {
                 arrowGlyph
             }
         }
-        .padding(alignsLeft ? .leading : .trailing, alignsLeft ? 2 : 16)
+        .padding(alignsLeft ? .leading : .trailing, alignsLeft ? 2 : CGFloat(AgentMessageReply.InkTetherLayout.trailingInset))
         .contentShape(.rect)
 
         if isInteractive, let onJump {
@@ -426,7 +431,7 @@ struct Bubble: View {
                     isTargetAvailable: canJump,
                     onJump: onJumpToMessage.map { jump in { jump(safeReply.messageID) } }
                 )
-                .padding(.bottom, hasBubbleContent ? -5 : 4)
+                .padding(.bottom, hasBubbleContent ? CGFloat(AgentMessageReply.InkTetherLayout.bubbleGap) : CGFloat(AgentMessageReply.InkTetherLayout.plainBodyGap))
                 .zIndex(2)
             }
             if hasBubbleContent {

@@ -38,7 +38,7 @@ const canvas = (() => {
   const it = {
     root, world, over,
     design: Design.read({}), files: {}, pages: new Map(), notes: new Map(),
-    canEdit: true, isWorking: false, isPhone: false, isStill: false, problems: {},
+    canEdit: true, isWorking: false, isPhone: false, isStill: false, hostModeBar: false, problems: {},
     mode: 'interact', page: null,
     x: 0, y: 0, zoom: 1, loads: 0, tool: 'select', pick: null, hover: null, typing: null, comments: [], draft: null, openComment: null,
     past: [], next: [], step: null, inset: 0, below: 0, isFitted: true,
@@ -77,7 +77,7 @@ const canvas = (() => {
   it.frame = (id) => it.design.frames.find((frame) => frame.id === id) ?? null;
   it.pageOf = (frame) => it.pages.get(frame.id)?.page ?? null;
 
-  let lastSentZoom = null;
+  let lastSentZoom = null, lastHostZoomPct = null;
   const place = () => {
     world.style.transform = `translate(${it.x}px, ${it.y}px) scale(${it.zoom})`;
     root.style.setProperty('--u', String(1 / it.zoom));
@@ -87,6 +87,13 @@ const canvas = (() => {
     if (lastSentZoom === null || Math.abs(it.zoom - lastSentZoom) > 0.002) {
       lastSentZoom = it.zoom;
       for (const { page } of it.pages.values()) page.setScale?.(it.zoom);
+    }
+    if (it.isLoaded && !it.isStill && Number.isFinite(it.zoom)) {
+      const pct = Math.round(it.zoom * 100);
+      if (pct !== lastHostZoomPct) {
+        lastHostZoomPct = pct;
+        send({ zoom: pct / 100, zoomPercent: pct });
+      }
     }
   };
 
@@ -617,6 +624,10 @@ const canvas = (() => {
     if (state.isPhone !== undefined) { it.isPhone = !!state.isPhone; document.documentElement.classList.toggle('phone', it.isPhone); }
     // Only to be looked at, without a tool in sight: a small picture, a file that is saved.
     if (state.isStill !== undefined) { it.isStill = !!state.isStill; document.documentElement.classList.toggle('still', it.isStill); if (it.isStill) { it.mode = 'edit'; root.dataset.mode = 'edit'; } }
+    if (state.hostModeBar !== undefined) {
+      it.hostModeBar = !!state.hostModeBar;
+      root.classList.toggle('has-host-mode-bar', it.hostModeBar);
+    }
     if (state.mode && ['interact', 'edit', 'comment'].includes(state.mode) && !it.isStill) {
       it.mode = state.mode;
       root.dataset.mode = it.mode;

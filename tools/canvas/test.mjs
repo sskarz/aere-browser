@@ -1509,6 +1509,116 @@ test('interactive iframe protects editable keys, handles RTL/root overflow, and 
   near(await lab.js(() => canvas.zoom), zoomBeforeChk, 0.001, 'checkbox focus keeps zoom shortcut');
 }, { plain: true, state: { files: { 'board.html': interactiveHTML }, design: interactiveDesign, mode: 'interact' } });
 
+test('option C: zoom telemetry, mode shortcuts 1/2/3, and cleared bottom toolbar offset', async (lab) => {
+  await lab.settle();
+  const initialZooms = await lab.told('zoom');
+  const initialPcts = await lab.told('zoomPercent');
+  assert.ok(initialZooms.length >= 1, 'canvas should report initial zoom');
+  assert.equal(initialZooms.length, initialPcts.length, 'zoom and zoomPercent emit together');
+  assert.ok(Number.isFinite(initialZooms.at(-1)) && initialZooms.at(-1) >= 0.03 && initialZooms.at(-1) <= 4);
+
+  // Authoritative whole percent prevents rounding mismatch (e.g. 0.8849 -> 88%, never 0.885 -> 89%).
+  await lab.js(() => canvas.setView(0, 0, 0.8849));
+  await lab.settle();
+  const pctAfterEdge = (await lab.told('zoomPercent')).at(-1);
+  const zoomAfterEdge = (await lab.told('zoom')).at(-1);
+  assert.equal(pctAfterEdge, 88);
+  assert.equal(Math.round(zoomAfterEdge * 100), 88);
+
+  // Zoom in reports updated percent; repeated render at same percent does not spam.
+  await lab.js(() => aereCanvas.zoom(1.5));
+  await lab.settle();
+  const afterZoom = await lab.told('zoom');
+  assert.ok(afterZoom.length > initialZooms.length + 1, 'zoom change must emit zoom message');
+  assert.ok(afterZoom.at(-1) > zoomAfterEdge);
+  await lab.js(() => canvas.draw());
+  await lab.settle();
+  assert.equal((await lab.told('zoom')).length, afterZoom.length, 'unchanged zoom percent must deduplicate');
+
+  // hostModeBar hides duplicate .zz zoom readout in desktop Edit/Comment .tools bar.
+  await lab.js(() => aereCanvas.load({ hostModeBar: true }));
+  await lab.key('2');
+  assert.equal(await lab.js(() => canvas.mode), 'edit');
+  const toolsBottom = await lab.js(() => parseFloat(getComputedStyle(document.querySelector('.tools')).bottom));
+  assert.ok(toolsBottom >= 64, `expected .tools bottom >= 64px in Edit mode, got ${toolsBottom}`);
+  assert.equal(await lab.js(() => document.querySelector('[data-id="zoom.fit"]').hidden), true);
+  assert.equal(await lab.js(() => document.querySelector('.cv').classList.contains('has-host-mode-bar')), true);
+  await lab.key('3');
+  assert.equal(await lab.js(() => canvas.mode), 'comment');
+  assert.equal(await lab.js(() => canvas.tool), 'comment');
+  await lab.key('1');
+  assert.equal(await lab.js(() => canvas.mode), 'interact');
+  assert.equal(await lab.js(() => canvas.tool), 'select');
+
+  // Switching interact <-> comment never reloads iframe state.
+  const loadsBefore = await lab.js(() => canvas.loads);
+  await lab.key('3');
+  await lab.key('1');
+  assert.equal(await lab.js(() => canvas.loads), loadsBefore);
+
+  // Comment badge count mirrors open comments array.
+  await lab.js(() => aereCanvas.comments([
+    { id: 'c1', number: 1, state: 'open', text: 'One', frame: 'page', at: [0.2, 0.2], on: [0.2, 0.2] },
+    { id: 'c2', number: 2, state: 'sent', text: 'Two', frame: 'page', at: [0.5, 0.5], on: [0.5, 0.5] },
+  ]));
+  await lab.settle();
+  assert.equal(await lab.js(() => document.querySelectorAll('.pin .pn').length), 2);
+});
+
+test('option C on phone: hostModeBar removes duplicate dock comment button and keeps cramped inset', async (lab) => {
+  await lab.js(() => aereCanvas.load({ hostModeBar: true, below: 64 }));
+  await lab.settle();
+  assert.equal(await lab.page.locator('[data-id="dock.play"]').count(), 1);
+  assert.equal(await lab.page.locator('[data-id="dock.ask"]').count(), 1);
+  assert.equal(await lab.page.locator('[data-id="dock.comment"]').count(), 0);
+  const crampedWithHost = await lab.js(() => {
+    const cv = document.querySelector('.cv');
+    cv.classList.add('cramped');
+    return parseFloat(getComputedStyle(document.querySelector('.dock')).bottom);
+  });
+  assert.ok(crampedWithHost >= 64, `cramped dock must preserve host clearance when palette visible, got ${crampedWithHost}`);
+  await lab.js(() => aereCanvas.load({ hostModeBar: false }));
+  await lab.settle();
+  assert.equal(await lab.page.locator('[data-id="dock.comment"]').count(), 1);
+  const crampedWithoutHost = await lab.js(() => {
+    const cv = document.querySelector('.cv');
+    cv.classList.add('cramped');
+    return parseFloat(getComputedStyle(document.querySelector('.dock')).bottom);
+  });
+  assert.equal(crampedWithoutHost, 14, 'cramped dock drops to 14px when native palette is hidden');
+}, { phone: true });
+
+test('option C: interactive iframe forwards un-prevented 1/2/3 mode shortcuts', async (lab) => {
+  const boardHTML = `<!doctype html><html><body>
+    <input id="inp" value="abc">
+    <button id="stop" type="button">Stop</button>
+    <script>
+      document.getElementById('stop').addEventListener('keydown', (e) => { if (e.key === '2') e.preventDefault(); });
+    </script>
+  </body></html>`;
+  const boardDesign = JSON.stringify({ frames: [{ id: 'b', name: 'Board', file: 'board.html', width: 600, height: 400, x: 0, y: 0 }] });
+  await lab.js(([html, d]) => aereCanvas.load({ files: { 'board.html': html }, design: d, mode: 'interact' }), [boardHTML, boardDesign]);
+  await lab.page.waitForFunction(() => document.querySelector('.art iframe')?.dataset.aereLoaded === '1');
+  await lab.settle();
+
+  // Typing in an input inside the iframe does NOT switch mode.
+  await lab.page.frameLocator('.art iframe').locator('#inp').focus();
+  await lab.page.keyboard.press('2');
+  await lab.settle();
+  assert.equal(await lab.js(() => canvas.mode), 'interact');
+
+  // An iframe handler calling preventDefault() keeps the key.
+  await lab.page.frameLocator('.art iframe').locator('#stop').focus();
+  await lab.page.keyboard.press('2');
+  await lab.settle();
+  assert.equal(await lab.js(() => canvas.mode), 'interact');
+
+  // Un-prevented '3' on a focused non-field switches to Comment mode.
+  await lab.page.keyboard.press('3');
+  await lab.settle();
+  assert.equal(await lab.js(() => canvas.mode), 'comment');
+}, { plain: true });
+
 // MARK: Running them
 
 const browser = await chromium.launch();

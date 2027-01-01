@@ -105,7 +105,7 @@ nonisolated enum ArtifactSkill {
 
     - Say one line in chat naming it ("Made a4 · Pricing page"). Don't paste its content again.
     - Pass open: true only when the person asked to see it now.
-    - When comments arrive ("Comments on a4 … (v3)"), address every numbered one in one update_artifact or edit_artifact with a note.
+    - When comments arrive ("Comments on a4 … (v3)" or "Comment 1 on a4: …"), pass `resolve_comments` (e.g. `[1, 2]`) on `update_artifact` or `edit_artifact` with the comment numbers you addressed, and leave any unaddressed or clarifying comment open.
 
     ## In a project
 
