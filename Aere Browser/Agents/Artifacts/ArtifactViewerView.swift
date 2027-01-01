@@ -12,6 +12,7 @@
 
 import AereAgentKit
 import AppKit
+import QuartzCore
 
 @MainActor
 final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
@@ -60,6 +61,8 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
     var playing: String?
     /// Active mode on the unified pan/zoom canvas (defaults to live interactive boards).
     var canvasMode: CanvasMode = .interact
+    /// Live zoom factor reported by the unified pan/zoom canvas (`1.0` = 100%).
+    var canvasZoom: Double = 1
     /// Optional page tabs defined in `design.json` (`"pages"` / per-frame `"page"`). Shown when count >= 2.
     var designPages: [String] = []
     var activeDesignPage: String?
@@ -209,6 +212,9 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
         modeToggle.onSelect = { [weak self] mode in
             self?.setCanvasMode(mode)
         }
+        modeToggle.onResetZoom = { [weak self] in
+            self?.surface.canvas?.stepZoom(0)
+        }
         pageTabsView.onSelect = { [weak self] page in
             self?.selectDesignPage(page)
         }
@@ -227,6 +233,21 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
     /// The toolbar's empty parts don't reach what is under the viewer.
     override func mouseDown(with event: NSEvent) {}
     override func mouseUp(with event: NSEvent) {}
+    override func keyDown(with event: NSEvent) {
+        guard !isRenaming,
+              version != nil,
+              isCanvas, !isSlides, playing == nil,
+              event.modifierFlags.intersection([.command, .control, .option]).isEmpty,
+              let chars = event.charactersIgnoringModifiers else {
+            return super.keyDown(with: event)
+        }
+        switch chars {
+        case "1": setCanvasMode(.interact)
+        case "2": setCanvasMode(.edit)
+        case "3": setCanvasMode(.comment)
+        default: super.keyDown(with: event)
+        }
+    }
 
     var browser: BrowserWindowController? { window?.windowController as? BrowserWindowController }
 
@@ -258,6 +279,7 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
             leaveDesign()
             setPageWidth(nil)
             canvasMode = .interact
+            canvasZoom = 1
             designPages = []
             activeDesignPage = nil
         }
@@ -281,6 +303,7 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
             leaveDesign()
             setPageWidth(nil)
             canvasMode = .interact
+            canvasZoom = 1
             designPages = []
             activeDesignPage = nil
         }
@@ -423,6 +446,7 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
             (version, shownHash) = (row.version, row.sha256)
         }
         refresh()
+        refreshModePalette()
         tellComments()
     }
 
@@ -709,6 +733,21 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
 
     // MARK: The bar
 
+    /// Number of open comments shown on the floating Option C Comment button badge.
+    var openCommentCount: Int {
+        guard let artifactID, version != nil else { return 0 }
+        if let remote { return remote.designComments(of: artifactID).count }
+        return ArtifactComments.open(artifactID).count
+    }
+
+    func refreshModePalette() {
+        let before = modeToggle.preferredSize.width
+        modeToggle.mode = canvasMode
+        modeToggle.commentCount = openCommentCount
+        modeToggle.zoomPercent = Int((canvasZoom * 100).rounded())
+        if modeToggle.preferredSize.width != before { relayout() }
+    }
+
     func refreshBar() {
         let artifact = version == nil ? nil : self.artifact
         if let artifact {
@@ -720,7 +759,7 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
             captionLabel.stringValue = caption(artifact)
             widthButton.title = pageWidth?.title ?? "Fit"
             widthButton.setAccessibilityValue(widthButton.title)
-            modeToggle.mode = canvasMode
+            refreshModePalette()
             pageTabsView.show(pages: designPages, active: activeDesignPage)
             playButton.glyph = playing == nil ? .play : .easel
             playButton.setAccessibilityLabel(isSlides ? "Present" : playing == nil ? "Play" : "Back to the design")
@@ -794,7 +833,6 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
         place(shareButton, shown: showsArtifact)
         place(openInTabButton, shown: showsArtifact && beside && onOpenInTab != nil)
         let showsModeToggle = showsArtifact && isCanvas && !isSlides && playing == nil
-        place(modeToggle, shown: showsModeToggle, width: ArtifactCanvasModeToggle.preferredSize.width, height: ArtifactCanvasModeToggle.preferredSize.height)
         place(playButton, shown: showsArtifact && isSlides)
         if playing != nil || showsModeToggle { commentButton?.isHidden = true } else if let commentButton {
             comments.button.isCompact = !beside || bounds.width < 560
@@ -856,6 +894,18 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
         surface.frame = NSRect(x: beside ? 1 : 0, y: contentTop, width: max(0, bounds.width - (beside ? 1 : 0)), height: max(0, bounds.height - contentTop - tray))
         comments.overlay.frame = surface.frame
         comments.overlay.isHidden = !showsArtifact
+        modeToggle.isHidden = !showsModeToggle
+        if showsModeToggle {
+            let size = modeToggle.preferredSize
+            let capsuleWidth = size.width - ArtifactCanvasModeToggle.shadowOffset
+            let capsuleHeight = size.height - ArtifactCanvasModeToggle.shadowOffset
+            let minX = surface.frame.minX + 8
+            let maxX = max(minX, surface.frame.maxX - size.width - 8)
+            let centeredX = (surface.frame.midX - capsuleWidth / 2).rounded()
+            let paletteX = min(maxX, max(minX, centeredX))
+            let paletteY = (surface.frame.maxY - 16 - capsuleHeight).rounded()
+            modeToggle.frame = NSRect(x: paletteX, y: max(surface.frame.minY + 8, paletteY), width: size.width, height: size.height)
+        }
         let hasMessage = message != nil
         messageLabel.isHidden = !hasMessage
         messageRetryButton.isHidden = !(hasMessage && messageOffersRetry)
@@ -954,14 +1004,48 @@ final class ArtifactTitleLabel: NSTextField {
     }
 }
 
-/// Clean hand-drawn segmented pill for switching unified HTML/design canvas artifacts between Interact (default live mode), Edit (scripts paused), and Comment (pins over live state).
+/// Compact floating Scribble bottom tool palette (`a21` Option C): bespoke hand-inked mode icons, sliding ink capsule, comment-count badge, active mode label, and clickable zoom readout.
 final class ArtifactCanvasModeToggle: FlippedDrawnView {
-    static let preferredSize = NSSize(width: 204, height: 26)
+    static let capsuleHeight: CGFloat = 38
+    static let shadowOffset: CGFloat = 3
+    static let iconButtonSize = NSSize(width: 34, height: 30)
+    private static let horizontalPadding: CGFloat = 4
+    private static let iconGap: CGFloat = 2
+    private static let separatorLead: CGFloat = 5
+    private static let separatorWidth: CGFloat = 1.5
+    private static let separatorTrail: CGFloat = 6
+    private static let readoutGap: CGFloat = 6
+    private static let trailingPadding: CGFloat = 10
 
     var mode: ArtifactViewerView.CanvasMode = .interact {
         didSet {
             guard mode != oldValue else { return }
+            modeLabel.stringValue = mode.title
             refreshAccessibility()
+            needsLayout = true
+            animateSlider = true
+            needsDisplay = true
+        }
+    }
+    var commentCount: Int = 0 {
+        didSet {
+            let clamped = max(0, commentCount)
+            if clamped != commentCount { commentCount = clamped; return }
+            guard commentCount != oldValue else { return }
+            badgeView.count = commentCount
+            refreshAccessibility()
+            needsLayout = true
+            needsDisplay = true
+        }
+    }
+    var zoomPercent: Int = 100 {
+        didSet {
+            let clamped = min(400, max(3, zoomPercent))
+            if clamped != zoomPercent { zoomPercent = clamped; return }
+            guard zoomPercent != oldValue else { return }
+            zoomButton.title = "\(zoomPercent)%"
+            zoomButton.setAccessibilityLabel("Zoom \(zoomPercent)%")
+            needsLayout = true
             needsDisplay = true
         }
     }
@@ -970,31 +1054,192 @@ final class ArtifactCanvasModeToggle: FlippedDrawnView {
         set { mode = newValue ? .interact : .edit }
     }
     var onSelect: ((ArtifactViewerView.CanvasMode) -> Void)?
+    var onResetZoom: (() -> Void)?
 
+    /// Exposed for unit tests.
+    var badgeText: String? { badgeView.text }
+    var activeLabelText: String { modeLabel.stringValue }
+    let zoomButton = NSButton(title: "100%", target: nil, action: nil)
+
+    var preferredSize: NSSize {
+        let labelWidth = ceil(modeLabel.attributedStringValue.size().width)
+        let zoomWidth = ceil(zoomButton.attributedTitle.size().width) + 2
+        let iconsWidth = CGFloat(buttons.count) * Self.iconButtonSize.width + CGFloat(max(0, buttons.count - 1)) * Self.iconGap
+        let width = Self.horizontalPadding + iconsWidth + Self.separatorLead + Self.separatorWidth + Self.separatorTrail
+            + labelWidth + Self.readoutGap + zoomWidth + Self.trailingPadding
+        return NSSize(width: ceil(width) + Self.shadowOffset, height: Self.capsuleHeight + Self.shadowOffset)
+    }
+
+    private let sliderView = SliderCapsuleView()
     private let buttons: [(mode: ArtifactViewerView.CanvasMode, button: NSButton)]
+    private let badgeView = CommentBadgeView()
+    private let modeLabel = NSTextField(labelWithString: ArtifactViewerView.CanvasMode.interact.title)
+    private var hasPlacedSlider = false
+    private var animateSlider = false
+    private var separatorX: CGFloat = 0
+
+    private final class SliderCapsuleView: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+
+    private final class CommentBadgeView: FlippedDrawnView {
+        var count: Int = 0 {
+            didSet {
+                isHidden = count <= 0
+                needsDisplay = true
+            }
+        }
+        var text: String? { count > 0 ? (count > 99 ? "99+" : "\(count)") : nil }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        var preferredSize: NSSize {
+            guard let text else { return .zero }
+            let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 9.5, weight: .heavy)]
+            let textWidth = ceil((text as NSString).size(withAttributes: attrs).width)
+            return NSSize(width: max(15, textWidth + 7), height: 15)
+        }
+
+        override func draw(_ dirtyRect: NSRect) {
+            guard let text, let ctx = NSGraphicsContext.current?.cgContext else { return }
+            let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+            let pill = CGPath(roundedRect: bounds.insetBy(dx: 0.9, dy: 0.9), cornerWidth: bounds.height / 2, cornerHeight: bounds.height / 2, transform: nil)
+            ctx.addPath(pill)
+            ctx.setFillColor(AereTheme.Swatch.accent.cgColor(dark: dark))
+            ctx.fillPath()
+            ctx.addPath(pill)
+            ctx.setStrokeColor(AereTheme.Swatch.card.cgColor(dark: dark))
+            ctx.setLineWidth(1.8)
+            ctx.strokePath()
+
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.monospacedDigitSystemFont(ofSize: 9.5, weight: .heavy),
+                .foregroundColor: AereTheme.Swatch.card.resolved(dark: dark),
+            ]
+            let size = (text as NSString).size(withAttributes: attrs)
+            (text as NSString).draw(at: NSPoint(x: ((bounds.width - size.width) / 2).rounded(), y: ((bounds.height - size.height) / 2).rounded()), withAttributes: attrs)
+        }
+    }
 
     override init(frame frameRect: NSRect) {
         buttons = ArtifactViewerView.CanvasMode.allCases.map { mode in
-            (mode, NSButton(title: mode.title, target: nil, action: nil))
+            (mode, NSButton(title: "", target: nil, action: nil))
         }
-        super.init(frame: NSRect(origin: frameRect.origin, size: Self.preferredSize))
+        super.init(frame: frameRect)
         ScribbleLabels.identify(self, "aere.artifact.mode", label: "Canvas mode")
         setAccessibilityRole(.tabGroup)
+
+        sliderView.wantsLayer = true
+        sliderView.layer?.cornerRadius = Self.iconButtonSize.height / 2
+        sliderView.setAccessibilityElement(false)
+        addSubview(sliderView)
+
         for (index, entry) in buttons.enumerated() {
             let button = entry.button
             button.isBordered = false
             button.setButtonType(.momentaryChange)
-            button.font = AereTheme.nsBodyFont(size: 11.5, weight: .semibold)
+            button.image = Self.iconImage(for: entry.mode)
+            button.imagePosition = .imageOnly
+            button.imageScaling = .scaleNone
+            button.toolTip = Self.tooltip(for: entry.mode)
             button.tag = index
             button.target = self
             button.action = #selector(segmentPressed(_:))
             ScribbleLabels.identify(button, "aere.artifact.mode.\(entry.mode.rawValue)", label: entry.mode.title)
             addSubview(button)
         }
+
+        badgeView.isHidden = true
+        badgeView.setAccessibilityElement(false)
+        addSubview(badgeView)
+
+        modeLabel.font = AereTheme.nsBodyFont(size: 12, weight: .bold)
+        modeLabel.textColor = AereTheme.Swatch.ink.nsColor
+        modeLabel.lineBreakMode = .byClipping
+        modeLabel.maximumNumberOfLines = 1
+        ScribbleLabels.identify(modeLabel, "aere.artifact.mode.label", label: "Active mode")
+        modeLabel.setAccessibilityElement(false)
+        addSubview(modeLabel)
+
+        zoomButton.isBordered = false
+        zoomButton.setButtonType(.momentaryChange)
+        zoomButton.font = NSFont.monospacedSystemFont(ofSize: 11, weight: .bold)
+        zoomButton.toolTip = "Show everything (\u{2318}0)"
+        zoomButton.target = self
+        zoomButton.action = #selector(zoomResetPressed)
+        ScribbleLabels.identify(zoomButton, "aere.artifact.zoom", label: "Zoom 100%")
+        zoomButton.setAccessibilityHelp("Show everything")
+        addSubview(zoomButton)
+
+        frame.size = preferredSize
         refreshAccessibility()
+        updateColors()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    func button(for mode: ArtifactViewerView.CanvasMode) -> NSButton? {
+        buttons.first(where: { $0.mode == mode })?.button
+    }
+
+    static func tooltip(for mode: ArtifactViewerView.CanvasMode) -> String {
+        switch mode {
+        case .interact: "Interact (1)"
+        case .edit: "Edit (2)"
+        case .comment: "Comment (3)"
+        }
+    }
+
+    static func iconPath(for mode: ArtifactViewerView.CanvasMode) -> String {
+        switch mode {
+        case .interact: "M6.5 4.2L17.5 11.4 11.8 12.6 9.3 18.2Z"
+        case .edit: "M5 19L6.2 14.8 15.8 5.2 18.8 8.2 9.2 17.8ZM13.8 7.2L16.8 10.2"
+        case .comment: "M5 5.5H19V15.5H11.5L7.2 19.5V15.5H5Z"
+        }
+    }
+
+    private static func iconImage(for mode: ArtifactViewerView.CanvasMode) -> NSImage {
+        let image = NSImage(size: NSSize(width: 16, height: 16), flipped: true) { _ in
+            guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
+            let scale: CGFloat = 16.0 / 24.0
+            let path = CGMutablePath()
+            switch mode {
+            case .interact:
+                path.move(to: CGPoint(x: 6.5 * scale, y: 4.2 * scale))
+                path.addLine(to: CGPoint(x: 17.5 * scale, y: 11.4 * scale))
+                path.addLine(to: CGPoint(x: 11.8 * scale, y: 12.6 * scale))
+                path.addLine(to: CGPoint(x: 9.3 * scale, y: 18.2 * scale))
+                path.closeSubpath()
+            case .edit:
+                path.move(to: CGPoint(x: 5 * scale, y: 19 * scale))
+                path.addLine(to: CGPoint(x: 6.2 * scale, y: 14.8 * scale))
+                path.addLine(to: CGPoint(x: 15.8 * scale, y: 5.2 * scale))
+                path.addLine(to: CGPoint(x: 18.8 * scale, y: 8.2 * scale))
+                path.addLine(to: CGPoint(x: 9.2 * scale, y: 17.8 * scale))
+                path.closeSubpath()
+                path.move(to: CGPoint(x: 13.8 * scale, y: 7.2 * scale))
+                path.addLine(to: CGPoint(x: 16.8 * scale, y: 10.2 * scale))
+            case .comment:
+                path.move(to: CGPoint(x: 5 * scale, y: 5.5 * scale))
+                path.addLine(to: CGPoint(x: 19 * scale, y: 5.5 * scale))
+                path.addLine(to: CGPoint(x: 19 * scale, y: 15.5 * scale))
+                path.addLine(to: CGPoint(x: 11.5 * scale, y: 15.5 * scale))
+                path.addLine(to: CGPoint(x: 7.2 * scale, y: 19.5 * scale))
+                path.addLine(to: CGPoint(x: 7.2 * scale, y: 15.5 * scale))
+                path.addLine(to: CGPoint(x: 5 * scale, y: 15.5 * scale))
+                path.closeSubpath()
+            }
+            ctx.addPath(path)
+            ctx.setStrokeColor(NSColor.black.cgColor)
+            ctx.setLineWidth(2.0 * scale)
+            ctx.setLineCap(.round)
+            ctx.setLineJoin(.round)
+            ctx.strokePath()
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }
 
     @objc private func segmentPressed(_ sender: NSButton) {
         guard buttons.indices.contains(sender.tag) else { return }
@@ -1003,35 +1248,109 @@ final class ArtifactCanvasModeToggle: FlippedDrawnView {
         onSelect?(picked)
     }
 
+    @objc private func zoomResetPressed() {
+        onResetZoom?()
+    }
+
     private func refreshAccessibility() {
         for entry in buttons {
             entry.button.setAccessibilityValue(entry.mode == mode ? "1" : "0")
+            if entry.mode == .comment, commentCount > 0 {
+                let noun = commentCount == 1 ? "1 open comment" : "\(commentCount) open comments"
+                entry.button.setAccessibilityHelp("\(Self.tooltip(for: entry.mode)). \(noun)")
+            } else {
+                entry.button.setAccessibilityHelp(Self.tooltip(for: entry.mode))
+            }
         }
+    }
+
+    private func updateColors() {
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        sliderView.layer?.backgroundColor = AereTheme.Swatch.ink.cgColor(dark: dark)
+        for entry in buttons {
+            entry.button.contentTintColor = (entry.mode == mode ? AereTheme.Swatch.onInk : AereTheme.Swatch.inkSecondary).resolved(dark: dark)
+        }
+        modeLabel.textColor = AereTheme.Swatch.ink.resolved(dark: dark)
+        zoomButton.contentTintColor = AereTheme.Swatch.inkSecondary.resolved(dark: dark)
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updateColors()
+        badgeView.needsDisplay = true
+        needsDisplay = true
     }
 
     override func layout() {
         super.layout()
-        let count = CGFloat(buttons.count)
-        let segWidth = (bounds.width - 4) / max(1, count)
+        let capsuleHeight = max(0, bounds.height - Self.shadowOffset)
+        let buttonY = ((capsuleHeight - Self.iconButtonSize.height) / 2).rounded()
+        var x = Self.horizontalPadding
         for (index, entry) in buttons.enumerated() {
-            entry.button.frame = NSRect(x: 2 + CGFloat(index) * segWidth, y: 2, width: segWidth, height: bounds.height - 4)
+            entry.button.frame = NSRect(x: x, y: buttonY, width: Self.iconButtonSize.width, height: Self.iconButtonSize.height)
+            x += Self.iconButtonSize.width + (index < buttons.count - 1 ? Self.iconGap : 0)
         }
+
+        if let commentFrame = button(for: .comment)?.frame {
+            let badgeSize = badgeView.preferredSize
+            badgeView.frame = NSRect(x: (commentFrame.maxX - badgeSize.width + 3).rounded(), y: (commentFrame.minY - 3).rounded(),
+                                     width: badgeSize.width, height: badgeSize.height)
+        }
+
+        separatorX = x + Self.separatorLead
+        let readoutX = separatorX + Self.separatorWidth + Self.separatorTrail
+        let labelSize = modeLabel.attributedStringValue.size()
+        let labelWidth = ceil(labelSize.width)
+        let labelHeight = ceil(labelSize.height)
+        modeLabel.frame = NSRect(x: readoutX, y: ((capsuleHeight - labelHeight) / 2).rounded(), width: labelWidth, height: labelHeight)
+
+        let zoomWidth = ceil(zoomButton.attributedTitle.size().width) + 2
+        zoomButton.frame = NSRect(x: readoutX + labelWidth + Self.readoutGap, y: ((capsuleHeight - 24) / 2).rounded(), width: zoomWidth, height: 24)
+
+        if let activeFrame = button(for: mode)?.frame {
+            let shouldAnimate = hasPlacedSlider && animateSlider && !AereTheme.systemReducesMotion()
+            hasPlacedSlider = true
+            animateSlider = false
+            if shouldAnimate {
+                NSAnimationContext.runAnimationGroup { ctx in
+                    ctx.duration = 0.24
+                    ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1.18, 0.36, 1)
+                    ctx.allowsImplicitAnimation = true
+                    sliderView.animator().frame = activeFrame
+                }
+            } else {
+                sliderView.frame = activeFrame
+            }
+        }
+        updateColors()
     }
 
     override func draw(_ dirtyRect: NSRect) {
         guard let ctx = NSGraphicsContext.current?.cgContext else { return }
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        let pill = CGPath(roundedRect: bounds.insetBy(dx: 0.75, dy: 0.75), cornerWidth: 12, cornerHeight: 12, transform: nil)
-        ScribbleFlat.fill(ctx, pill, .card, dark: dark)
-        ScribbleFlat.stroke(ctx, pill, .inkFaint, width: 1.2, dark: dark)
+        let capsuleRect = CGRect(x: 0, y: 0, width: max(0, bounds.width - Self.shadowOffset), height: max(0, bounds.height - Self.shadowOffset))
+        let radius = capsuleRect.height / 2
+        let shadowPath = CGPath(roundedRect: capsuleRect.offsetBy(dx: Self.shadowOffset, dy: Self.shadowOffset), cornerWidth: radius, cornerHeight: radius, transform: nil)
+        let ink = AereTheme.Swatch.ink.cgColor(dark: dark)
+        let shadowColor = dark ? (ink.copy(alpha: 0.28) ?? ink) : ink
+        ScribbleTexture.fillChecker(ctx, area: shadowPath, color: shadowColor, cell: AereTheme.checkerCell)
 
-        if let active = buttons.first(where: { $0.mode == mode })?.button {
-            let thumb = CGPath(roundedRect: active.frame.insetBy(dx: 1, dy: 1), cornerWidth: 9.5, cornerHeight: 9.5, transform: nil)
-            ScribbleFlat.fill(ctx, thumb, .ink, dark: dark)
-        }
+        let face = CGPath(roundedRect: capsuleRect, cornerWidth: radius, cornerHeight: radius, transform: nil)
+        ctx.addPath(face)
+        ctx.setFillColor(AereTheme.Swatch.card.cgColor(dark: dark))
+        ctx.fillPath()
 
-        for entry in buttons {
-            entry.button.contentTintColor = (entry.mode == mode ? AereTheme.Swatch.onInk : AereTheme.Swatch.inkSecondary).resolved(dark: dark)
+        let strokeRect = capsuleRect.insetBy(dx: 0.95, dy: 0.95)
+        let stroke = CGPath(roundedRect: strokeRect, cornerWidth: strokeRect.height / 2, cornerHeight: strokeRect.height / 2, transform: nil)
+        ctx.addPath(stroke)
+        ctx.setStrokeColor(ink)
+        ctx.setLineWidth(1.9)
+        ctx.strokePath()
+
+        if separatorX > 0 {
+            let lineTop = ((capsuleRect.height - 18) / 2).rounded()
+            ctx.setFillColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark))
+            ctx.fill(CGRect(x: separatorX, y: lineTop, width: Self.separatorWidth, height: 18))
         }
     }
 }

@@ -433,7 +433,7 @@
   // MARK: What a phone has at the bottom while nothing is picked
 
   const dock = make('div', 'dock ui', { role: 'toolbar', 'aria-label': 'Design' });
-  const drawDock = once((canEdit, tool, isSlides) => [canEdit, tool, isSlides], (canEdit, tool, isSlides) => {
+  const drawDock = once((canEdit, tool, isSlides, hostModeBar) => [canEdit, tool, isSlides, hostModeBar], (canEdit, tool, isSlides, hostModeBar) => {
     const round = (id, label, name, act, isOn) => ink(button(id, label, icon(name, 22, 1.7), act, 'rnd' + (isOn ? ' on' : '')), { radius: 23, seed: 40 + label.length });
     const field = make('textarea', '', { rows: '1', 'aria-label': 'Ask for a change', 'data-id': 'dock.ask', placeholder: 'Ask for a change' });
     const go = button('dock.send', 'Send', '\u2191', () => { const text = field.value.trim(); if (!text) return; send({ ask: { text } }); field.value = ''; go.hidden = true; field.blur(); }, 'go');
@@ -441,7 +441,7 @@
     field.addEventListener('input', () => { go.hidden = !field.value.trim(); });
     dock.replaceChildren(...[round('dock.play', isSlides ? 'Present' : 'Play', 'play', () => { const frame = it.nearestFrame(); if (frame) send({ play: { frame: frame.id } }); }, true),
       canEdit ? ink(make('div', 'fld', {}, field, go), { radius: 18, seed: 61 }) : null,
-      canEdit ? round('dock.comment', 'Comment', 'comment', () => it.setTool(tool === 'comment' ? 'select' : 'comment'), tool === 'comment') : null].filter(Boolean));
+      canEdit && !hostModeBar ? round('dock.comment', 'Comment', 'comment', () => it.setTool(tool === 'comment' ? 'select' : 'comment'), tool === 'comment') : null].filter(Boolean));
   });
   /// The frame in the middle of the screen, or the one closest to it.
   it.nearestFrame = () => {
@@ -511,8 +511,8 @@
     if (isQuick) {
       drawQuick(pick, palette(pick.frame));
       if (!quick.parentElement) over.append(quick);
-      const w = quick.offsetWidth, h = quick.offsetHeight, right = box.width - it.inset;
-      const top = r.top - h - 14 >= 8 ? r.top - h - 14 : r.top + r.height + 14 + h <= box.height - 76 ? r.top + r.height + 14 : Math.max(8, Math.min(box.height - h - 76, r.top + 8));
+      const w = quick.offsetWidth, h = quick.offsetHeight, right = box.width - it.inset, bottomClear = it.mode === 'interact' ? 76 : 120;
+      const top = r.top - h - 14 >= 8 ? r.top - h - 14 : r.top + r.height + 14 + h <= box.height - bottomClear ? r.top + r.height + 14 : Math.max(8, Math.min(box.height - h - bottomClear, r.top + 8));
       quick.style.left = `${Math.max(8, Math.min(right - w - 8, r.left - 4))}px`;
       quick.style.top = `${top}px`;
     } else quick.remove();
@@ -544,7 +544,7 @@
     if (holds !== 'pick') inSight = aside = null;
 
     const isDock = it.isPhone && !it.isStill && !isSheet && it.design.frames.length > 0;
-    if (isDock) { if (!dock.parentElement) root.append(dock); drawDock(it.canEdit, it.tool, it.design.isSlides); } else dock.remove();
+    if (isDock) { if (!dock.parentElement) root.append(dock); drawDock(it.canEdit, it.tool, it.design.isSlides, it.hostModeBar); } else dock.remove();
 
     drawComments();
   });

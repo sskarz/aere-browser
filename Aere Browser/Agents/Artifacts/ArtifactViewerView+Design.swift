@@ -23,11 +23,12 @@ extension ArtifactViewerView {
         return isRemote ? remote?.canEditDesigns == true : true
     }
 
-    /// The strip at the bottom where the canvas has its tools.
+    /// The strip at the bottom where the canvas has its tools (Option C floating palette in Interact; stacked drawing toolbar above it in Edit/Comment).
     var toolsPlace: NSRect? {
         guard surface.canvas != nil, isCanvas else { return nil }  // (A doc has none.)
         let place = surface.frame
-        return NSRect(x: place.minX, y: place.maxY - 64, width: place.width, height: 64)
+        let height: CGFloat = canvasMode == .interact ? 64 : 118
+        return NSRect(x: place.minX, y: place.maxY - height, width: place.width, height: height)
     }
 
     /// What a toast stands at the bottom of: above the canvas's tools.
@@ -60,8 +61,15 @@ extension ArtifactViewerView {
         }
         if let rawMode = message["mode"] as? String, let next = CanvasMode(rawValue: rawMode), next != canvasMode {
             canvasMode = next
-            modeToggle.mode = next
             commentButtonIsOn = next == .comment
+            refreshModePalette()
+        }
+        if let rawZoom = (message["zoom"] as? NSNumber)?.doubleValue, rawZoom.isFinite {
+            let clamped = min(4.0, max(0.03, rawZoom))
+            if abs(clamped - canvasZoom) > 0.0005 {
+                canvasZoom = clamped
+                refreshModePalette()
+            }
         }
         if let nextPage = message["page"] as? String, designPages.contains(nextPage), nextPage != activeDesignPage {
             activeDesignPage = nextPage
@@ -97,6 +105,7 @@ extension ArtifactViewerView {
         if isNew {
             state["canEdit"] = canChange
             state["isStill"] = false
+            state["hostModeBar"] = true
             state["mode"] = canvasMode.rawValue
             if let activeDesignPage { state["page"] = activeDesignPage }
             state["comments"] = toldComments()
@@ -222,6 +231,7 @@ extension ArtifactViewerView {
 
     /// The canvas shows them as pins.
     func tellComments() {
+        refreshModePalette()
         guard let canvas = surface.canvas, canvas.isReady, artifactID != nil else { return }
         canvas.call("aereCanvas.comments(list)", ["list": toldComments()])
     }

@@ -595,6 +595,9 @@
       return;
     }
     if (event.ctrlKey || event.metaKey) return;
+    if (!event.altKey && !it.isStill && !it.isPhone && !it.design.isSlides && (key === '1' || key === '2' || key === '3')) {
+      return act(() => it.setMode(key === '1' ? 'interact' : key === '2' ? 'edit' : 'comment'));
+    }
     if (key === ' ' && !event.target.closest?.('button, [role="switch"]')) { if (!isSpace) { isSpace = true; root.classList.add('space'); } return event.preventDefault(); }
     if (key === 'Escape') {
       if (it.closeMenu?.()) return event.preventDefault();

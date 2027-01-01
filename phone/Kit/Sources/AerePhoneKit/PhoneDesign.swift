@@ -54,6 +54,9 @@ public final class PhoneDesign {
     public let isLatest: Bool
     /// Active canvas mode (`"interact"` default, `"edit"`, or `"comment"`).
     public private(set) var mode: String = "interact"
+    /// Live canvas zoom factor (`1.0` = 100%).
+    public private(set) var zoom: Double = 1.0
+    public var zoomPercent: Int { Int((zoom * 100).rounded()) }
     /// Optional page tabs from `design.json` (`"pages"` / per-frame `"page"`). Shown when count >= 2.
     public private(set) var pages: [String] = []
     public private(set) var activePage: String?
@@ -114,6 +117,7 @@ public final class PhoneDesign {
         var ready: Bool?
         var design: String?
         var mode: String?
+        var zoom: Double?
         var page: String?
         var changed: Changed?
         var ask: Ask?
@@ -146,6 +150,9 @@ public final class PhoneDesign {
         }
         if let rawMode = told.mode, ["interact", "edit", "comment"].contains(rawMode) {
             mode = rawMode
+        }
+        if let rawZoom = told.zoom, rawZoom.isFinite {
+            zoom = min(4.0, max(0.03, rawZoom))
         }
         if let nextPage = told.page, pages.contains(nextPage) {
             activePage = nextPage
@@ -245,7 +252,7 @@ public final class PhoneDesign {
         var comments: [RemoteDesignComment]
     }
     private struct First: Encodable {
-        let isPhone = true, isStill = false
+        let isPhone = true, isStill = false, hostModeBar = true
         let mode: String
         let page: String?
         let below: Double
@@ -258,6 +265,12 @@ public final class PhoneDesign {
         mode = next
         guard isReady, let encoded = try? JSONEncoder().encode(next) else { return }
         call("setMode", String(decoding: encoded, as: UTF8.self)) { _ in }
+    }
+
+    /// Fits all visible frames/notes back into the viewport.
+    public func resetZoom() {
+        guard isReady else { return }
+        call("fit", "null") { _ in }
     }
 
     /// Switches the active page tab when `pages.count >= 2`.

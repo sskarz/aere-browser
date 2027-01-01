@@ -524,8 +524,23 @@ final class PhoneDesignTests: XCTestCase {
         let (_, design) = await open()
         design.hear(try! JSONSerialization.data(withJSONObject: ["ready": true, "design": paged]))
         XCTAssertEqual(design.mode, "interact")
+        XCTAssertEqual(design.zoomPercent, 100)
         XCTAssertEqual(design.pages, ["Mac", "iPhone", "Rust"])
         XCTAssertEqual(design.activePage, "Mac")
+
+        // First load tells the canvas the native Option C mode bar is hosted outside the web view.
+        let firstLoad = said.first(where: { $0.name == "load" })?.state
+        XCTAssertEqual(firstLoad?["hostModeBar"] as? Bool, true)
+
+        design.hear(Data(#"{"zoom":0.88}"#.utf8))
+        XCTAssertEqual(design.zoomPercent, 88)
+        design.hear(Data(#"{"zoom":9.5}"#.utf8))
+        XCTAssertEqual(design.zoomPercent, 400)
+        design.hear(Data(#"{"zoom":0.001}"#.utf8))
+        XCTAssertEqual(design.zoomPercent, 3)
+
+        design.resetZoom()
+        XCTAssertEqual(said.last?.name, "fit")
 
         design.setPage("iPhone")
         XCTAssertEqual(design.activePage, "iPhone")

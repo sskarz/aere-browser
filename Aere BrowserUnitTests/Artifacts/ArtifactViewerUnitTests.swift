@@ -19,6 +19,8 @@ final class ArtifactViewerUnitTests: AereUnitTestCase {
     }
 
     override func tearDown() async throws {
+        ArtifactDesignComments.resetForTests()
+        ArtifactComments.resetForTests()
         ArtifactDeletion.resetForTests()
         AereArtifacts.resetForTests()
         AereArtifacts.storageOverride = nil
@@ -221,13 +223,81 @@ final class ArtifactViewerUnitTests: AereUnitTestCase {
         XCTAssertTrue(view.playButton.isHidden, "slides use playButton; pages and designs use Interact/Edit/Comment toggle")
         XCTAssertEqual(view.canvasMode, .interact, "boards open interactive by default")
         XCTAssertEqual(view.modeToggle.mode, .interact)
+        XCTAssertEqual(view.modeToggle.activeLabelText, "Interact")
+        XCTAssertGreaterThan(view.modeToggle.frame.minY, view.topBarHeight, "Option C palette floats at bottom, keeping top bar clear")
+        XCTAssertEqual(view.modeToggle.frame.midY, view.surface.frame.maxY - 16 - ArtifactCanvasModeToggle.capsuleHeight / 2 + ArtifactCanvasModeToggle.shadowOffset / 2, accuracy: 2)
+        XCTAssertEqual(view.modeToggle.accessibilityIdentifier(), "aere.artifact.mode")
+        XCTAssertEqual(view.modeToggle.button(for: .interact)?.accessibilityIdentifier(), "aere.artifact.mode.interact")
+        XCTAssertEqual(view.modeToggle.button(for: .edit)?.accessibilityIdentifier(), "aere.artifact.mode.edit")
+        XCTAssertEqual(view.modeToggle.button(for: .comment)?.accessibilityIdentifier(), "aere.artifact.mode.comment")
+        XCTAssertEqual(view.modeToggle.button(for: .interact)?.accessibilityValue() as? String, "1")
+        XCTAssertEqual(view.modeToggle.button(for: .edit)?.accessibilityValue() as? String, "0")
+        XCTAssertEqual(ArtifactCanvasModeToggle.tooltip(for: .interact), "Interact (1)")
+        XCTAssertEqual(ArtifactCanvasModeToggle.tooltip(for: .edit), "Edit (2)")
+        XCTAssertEqual(ArtifactCanvasModeToggle.tooltip(for: .comment), "Comment (3)")
+        XCTAssertEqual(view.modeToggle.zoomButton.accessibilityIdentifier(), "aere.artifact.zoom")
+        XCTAssertEqual(view.modeToggle.zoomButton.title, "100%")
+        XCTAssertEqual(view.modeToggle.zoomButton.accessibilityLabel(), "Zoom 100%")
+
+        view.modeToggle.zoomPercent = 88
+        XCTAssertEqual(view.modeToggle.zoomButton.title, "88%")
+        XCTAssertEqual(view.modeToggle.zoomButton.accessibilityLabel(), "Zoom 88%")
+        view.modeToggle.zoomPercent = 999
+        XCTAssertEqual(view.modeToggle.zoomPercent, 400)
+        view.modeToggle.zoomPercent = 1
+        XCTAssertEqual(view.modeToggle.zoomPercent, 3)
+
+        var didResetZoom = false
+        view.modeToggle.onResetZoom = { didResetZoom = true }
+        view.modeToggle.zoomButton.performClick(nil)
+        XCTAssertTrue(didResetZoom, "clicking the zoom readout resets/fits the canvas")
+
+        XCTAssertNil(view.modeToggle.badgeText, "badge stays hidden with zero comments")
+        view.modeToggle.commentCount = 3
+        XCTAssertEqual(view.modeToggle.badgeText, "3")
+        XCTAssertTrue(view.modeToggle.button(for: .comment)?.accessibilityHelp()?.contains("3 open comments") == true)
+        view.modeToggle.commentCount = 120
+        XCTAssertEqual(view.modeToggle.badgeText, "99+")
+        view.modeToggle.commentCount = 0
+        XCTAssertNil(view.modeToggle.badgeText)
+
         view.setCanvasMode(.edit)
         XCTAssertEqual(view.canvasMode, .edit)
         XCTAssertEqual(view.modeToggle.mode, .edit)
+        XCTAssertEqual(view.modeToggle.activeLabelText, "Edit")
+        XCTAssertEqual(view.modeToggle.button(for: .edit)?.accessibilityValue() as? String, "1")
+        XCTAssertEqual(view.modeToggle.button(for: .interact)?.accessibilityValue() as? String, "0")
         view.setCanvasMode(.comment)
         XCTAssertEqual(view.canvasMode, .comment)
         XCTAssertEqual(view.modeToggle.mode, .comment)
+        XCTAssertEqual(view.modeToggle.activeLabelText, "Comment")
+        XCTAssertEqual(view.modeToggle.button(for: .comment)?.accessibilityValue() as? String, "1")
         XCTAssertTrue(view.pageTabsView.isHidden, "single-page designs hide page tabs")
+
+        if let key1 = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: "1", charactersIgnoringModifiers: "1", isARepeat: false, keyCode: 18) {
+            view.keyDown(with: key1)
+            XCTAssertEqual(view.canvasMode, .interact)
+        }
+        if let cmd2 = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command], timestamp: 0, windowNumber: 0, context: nil, characters: "2", charactersIgnoringModifiers: "2", isARepeat: false, keyCode: 19) {
+            view.keyDown(with: cmd2)
+            XCTAssertEqual(view.canvasMode, .interact, "modified number keys must not switch canvas mode")
+        }
+        if let key2 = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: "2", charactersIgnoringModifiers: "2", isARepeat: false, keyCode: 19) {
+            view.keyDown(with: key2)
+            XCTAssertEqual(view.canvasMode, .edit)
+        }
+        if let key3 = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: "3", charactersIgnoringModifiers: "3", isARepeat: false, keyCode: 20) {
+            view.keyDown(with: key3)
+            XCTAssertEqual(view.canvasMode, .comment)
+        }
+
+        // Open ArtifactComments update the Option C badge count automatically.
+        let artifact = try XCTUnwrap(AereArtifacts.artifact(page.id))
+        let place = try XCTUnwrap(ArtifactDesignPlace(["frame": "page", "name": "Page", "at": [0.5, 0.5], "on": [0.5, 0.5]]))
+        _ = ArtifactDesignComments.add(place, "Tighter spacing", to: artifact, version: 1)
+        view.refreshBar()
+        XCTAssertEqual(view.openCommentCount, 1)
+        XCTAssertEqual(view.modeToggle.badgeText, "1")
 
         view.designPages = ["Mac", "iPhone", "Rust"]
         view.activeDesignPage = "Mac"
