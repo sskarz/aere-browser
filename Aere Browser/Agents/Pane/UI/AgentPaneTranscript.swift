@@ -3103,7 +3103,7 @@ final class AgentPaneTranscriptView: NSScrollView {
             let row = rows[index]
             let capsule = relayCapsule(at: index)
             let isEmpty = takesNoRoom(index)
-            let part: AgentPaneStyle.Part = capsule != nil ? .card : Self.kind(of: row)
+            let part: AgentPaneStyle.Part = capsule != nil ? .line : Self.kind(of: row)
             if !isEmpty, let above { y += style.gap(from: above, to: part) }
             let frame = NSRect(x: x, y: y, width: width, height: heights[index])
             if row.frame != frame { row.frame = frame }

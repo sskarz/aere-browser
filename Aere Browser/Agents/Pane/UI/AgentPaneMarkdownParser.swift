@@ -606,7 +606,7 @@ nonisolated enum AgentPaneMarkdownAddress: Equatable {
             case "]":
                 guard let open = opens.popLast(), at + 1 < all.count, all[at + 1] == "(", broken < mostBroken else { break }
                 if !open.isPicture, open.start < out.count,
-                   let after = unwrappedArtifactCodeLink(all, at: at + 1, label: out[(open.start + 1)...]) {
+                   let after = unwrappedCodeLink(all, at: at + 1, label: out[(open.start + 1)...]) {
                     out.remove(at: open.start)
                     if open.start > 0, out[open.start - 1] == "`" { out.insert(" ", at: open.start) }
                     if after < all.count, all[after] == "`" { out.append(" ") }
@@ -632,13 +632,14 @@ nonisolated enum AgentPaneMarkdownAddress: Equatable {
         return String(out)
     }
 
-    /// Drops the outer `[...](artifact:...)` wrapper when the link label is an inline code span (e.g. ``[`a23`](artifact:a23)``)
-    /// because `Foundation.AttributedString(markdown:)` discards `.code` intent on any run that also carries a link.
-    private static func unwrappedArtifactCodeLink(_ all: [Character], at openParen: Int, label: ArraySlice<Character>) -> Int? {
+    /// Drops the outer `[...](...)` wrapper when the link label is an inline code span naming a thread or artifact
+    /// (e.g. ``[`a23`](artifact:a23)``) because `Foundation.AttributedString(markdown:)` discards `.code` intent on any
+    /// run that also carries a link.
+    private static func unwrappedCodeLink(_ all: [Character], at openParen: Int, label: ArraySlice<Character>) -> Int? {
         guard isSingleCodeSpan(label),
               let (raw, end) = destination(in: all, at: openParen),
               let url = URL(string: raw),
-              AereInlineRefs.artifactID(inLink: url) != nil else { return nil }
+              AereInlineRefs.artifactID(inLink: url) != nil || AereInlineRefs.threadID(inLink: url) != nil else { return nil }
         return end
     }
 

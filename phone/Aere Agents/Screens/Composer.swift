@@ -57,7 +57,7 @@ struct Composer: View {
             .offersCommands(in: box, isWriting: isFocused, setup: $app.setup)
             if thread == nil, !isOverKeyboard || height != .compact { WhereLine(link: link, isNew: true, setup: Binding { app.setup } set: { app.ask($0) }) }
         }
-        .standsAtBottom()
+        .standsAtBottom(inset: ChatLayout.inset, widest: ChatLayout.maxWidth)
         .dynamicTypeSize(...DynamicTypeSize.accessibility2)
         .onAppear {
             app.bringMessageBack()

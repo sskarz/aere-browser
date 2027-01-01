@@ -272,7 +272,7 @@ enum ProjectMCPTools {
                         "description": "Leave out for the project's own, the person's pick. Set it only if they ask for another."],
               "model": ["type": "string", "description": "Live model id (list_threads with models: true)."],
               "effort": ["type": "string", "description": "Live effort id for that model."],
-              "title": ["type": "string", "maxLength": maxTitleCharacters, "description": "A short name (default: from the task)."],
+              "title": ["type": "string", "maxLength": maxTitleCharacters, "description": "A short, plain 2\u{2013}5 word name (default: from the task)."],
               "task": string,
               "pass_on": passOnProperty,
               "workplace": ["type": "string", "enum": ["own_copy", "project_folder"],

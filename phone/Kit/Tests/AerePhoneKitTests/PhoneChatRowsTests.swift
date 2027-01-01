@@ -149,8 +149,8 @@ final class PhoneChatRowsTests: XCTestCase {
 
     func testTheSpaceBetweenRows() {
         let all = rows([said(0, "a"), said(1, "b"), answer(2), steps(3), answer(4), started(5, 1, "Paint"), report(6, 2, "Glue"), said(7, "c")])
-        XCTAssertEqual(all.map(\.gap), [0, 8, 28, 9, -3, 9, 0, 17])
-        XCTAssertEqual(PhoneChatRow.gapToMessage(below: all), 8)
+        XCTAssertEqual(all.map(\.gap), [0, 12, 28, 0, 0, 0, 0, 17])
+        XCTAssertEqual(PhoneChatRow.gapToMessage(below: all), 12)
         XCTAssertEqual(PhoneChatRow.gapToMessage(below: []), 0)
     }
 
@@ -284,7 +284,7 @@ final class PhoneChatRowsTests: XCTestCase {
 
         let alone = rows([said(0, "Go"), saved, answer(3)])
         XCTAssertEqual(alone.map(\.id), [0, 1, 3])
-        XCTAssertEqual(alone.map(\.gap), [0, 17, -3], "as below and above any line of steps")
+        XCTAssertEqual(alone.map(\.gap), [0, 17, 0], "as below and above any line of steps")
         XCTAssertNil(PhoneText.savedSteps(RemoteEntry(id: 4, kind: "agent", text: "Earlier: no")))
     }
 

@@ -351,6 +351,13 @@
           "path" : {
             "type" : "string"
           },
+          "resolve_comments" : {
+            "description" : "Comment #s addressed.",
+            "items" : {
+              "type" : "integer"
+            },
+            "type" : "array"
+          },
           "summary" : {
             "type" : "string"
           },
@@ -403,6 +410,13 @@
           },
           "note" : {
             "type" : "string"
+          },
+          "resolve_comments" : {
+            "description" : "Comment #s addressed.",
+            "items" : {
+              "type" : "integer"
+            },
+            "type" : "array"
           }
         },
         "required" : [

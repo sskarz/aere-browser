@@ -35,7 +35,7 @@ final class PhoneThreadLinksAndTasksTests: XCTestCase {
     #if canImport(Darwin)
     private func parsed(_ markdown: String) -> (AttributedString, [Range<AttributedString.Index>]) {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace, failurePolicy: .returnPartiallyParsedIfPossible)
-        let line = (try? AttributedString(markdown: markdown, options: options)) ?? AttributedString(markdown)
+        let line = (try? AttributedString(markdown: PhoneText.markdown(markdown), options: options)) ?? AttributedString(markdown)
         let code = line.runs.filter { $0.inlinePresentationIntent?.contains(.code) == true }.map(\.range)
         return (line, code)
     }
@@ -173,6 +173,38 @@ final class PhoneThreadLinksAndTasksTests: XCTestCase {
     }
 
     #if canImport(Darwin)
+    func testInlineCodeThreadAndArtifactLinksSurviveTogetherInOneParagraph() throws {
+        let a23 = RemoteArtifactItem(id: UUID(), number: 23, title: "Quiet ink mockup", kind: "design", by: "t3", chat: UUID(), changed: Date(timeIntervalSince1970: 1_000))
+        let refs = PhoneRefs(sampleProject(), artifacts: [a23])
+        let (line, _) = parsed("Run `aere-keyboard` with [Spaces editor](thread:t3), a23, and [`a23`](artifact:a23).")
+        let segments = refs.segments(in: line)
+
+        let thread = segments.compactMap { segment -> (UUID, String)? in
+            if case .thread(let info, let title) = segment { return (info.id, title) }
+            return nil
+        }
+        XCTAssertEqual(thread.map(\.0), [t3ID])
+        XCTAssertEqual(thread.map(\.1), ["Spaces editor"])
+
+        let textSegments = segments.compactMap { segment -> AttributedString? in
+            if case .text(let attr) = segment { return attr }
+            return nil
+        }
+        let codeSpans = textSegments.flatMap { attr in
+            attr.runs.filter { $0.inlinePresentationIntent?.contains(.code) == true }.map { String(attr[$0.range].characters) }
+        }
+        XCTAssertEqual(codeSpans, ["aere-keyboard", "a23"], "inline code stays monospaced-ready after segmentation")
+
+        var combined = AttributedString()
+        textSegments.forEach { combined.append($0) }
+        let links = combined.runs.compactMap { run in run.link.map { (String(combined[run.range].characters), $0.absoluteString) } }
+        XCTAssertEqual(links.map(\.0), ["a23"], "only bare a23 links; linked code [`a23`] stays plain")
+        XCTAssertEqual(links.map(\.1), ["aere-artifact-ref:\(a23.id.uuidString)"])
+
+        let (codeThread, _) = parsed("Keep [`t3`](thread:t3) plain.")
+        XCTAssertFalse(refs.segments(in: codeThread).contains { if case .thread = $0 { return true }; return false })
+    }
+
     func testPhoneRefsSegmentsWithoutExplicitCodeArraySkipsInlineCode() {
         let refs = PhoneRefs(sampleProject())
         let (line, _) = parsed("See `t3` and then t3 and `t78` and t78.")

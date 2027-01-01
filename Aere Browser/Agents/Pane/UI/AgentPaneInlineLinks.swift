@@ -362,6 +362,8 @@ enum AgentPaneInlineLinks {
     static let fileRefKey = NSAttributedString.Key("aere.inline.fileRef")
     /// Marks inline `code` (never linked).
     static let codeKey = NSAttributedString.Key("aere.inline.code")
+    /// Marks a soft-tinted inline thread mention (`a23` Option A) so its tint hugs the words on every wrapped line.
+    static let threadMentionKey = NSAttributedString.Key("aere.inline.threadMention")
     /// Marks what this file drew (a test reads what it is).
     static let drawnKey = NSAttributedString.Key("aere.inline.drawn")
 
@@ -539,138 +541,37 @@ enum AgentPaneInlineLinks {
         return out
     }
 
-    private static func threadLink(_ thread: AgentPaneThreadRefs.Thread, words: String, base: [NSAttributedString.Key: Any]) -> NSAttributedString {
+    /// Option A (`a23`): soft accent-tinted inline thread mention with a leading state mark inside the native text run.
+    /// The title wraps word-by-word at the paragraph's own width and never truncates or overflows.
+    static func threadLink(_ thread: AgentPaneThreadRefs.Thread, words: String, base: [NSAttributedString.Key: Any]) -> NSAttributedString {
         let shownTitle = AereInlineRefs.displayTitle(forWords: words, threadTitle: thread.title, threadID: thread.id)
+        let isResolved = thread.state == .resolved
         var attributes = base
         attributes.removeValue(forKey: threadRefKey)
         attributes[.link] = URL(string: "\(AereInlineRefs.threadScheme):\(thread.key.uuidString)")!
         attributes[.underlineStyle] = 0
         attributes[.underlineColor] = NSColor.clear
-        attributes[.foregroundColor] = (thread.state == .resolved ? AereTheme.Swatch.inkSecondary : AereTheme.Swatch.ink).nsColor
+        attributes[.foregroundColor] = (isResolved ? AereTheme.Swatch.inkSecondary : AereTheme.Swatch.unread).nsColor
+        attributes[.backgroundColor] = NSColor(name: nil) { appearance in
+            let dark = AereTheme.Swatch.isDark(appearance)
+            let base = isResolved ? AereTheme.Swatch.ink : AereTheme.Swatch.unread
+            return base.resolved(dark: dark).withAlphaComponent(isResolved ? (dark ? 0.08 : 0.065) : (dark ? 0.15 : 0.10))
+        }
         attributes[.toolTip] = "\(thread.id) · \(thread.title) · \(thread.state.name)"
         attributes[drawnKey] = "thread:\(thread.id):\(thread.state)"
-        let font = base[.font] as? NSFont ?? AgentPaneMarkdownStyle.bodyFont
-        return hairlineTag(thread: thread, title: shownTitle, font: font, attributes: attributes)
-    }
-
-    /// Option B · Hand-Drawn Hairline Tag attachment (card fill, 1.5pt ink border, 7pt radius, hard ink offset shadow,
-    /// live state mark, and real thread title — never cryptic bare "tN").
-    private static func hairlineTag(thread: AgentPaneThreadRefs.Thread, title: String, font: NSFont,
-                                    attributes: [NSAttributedString.Key: Any]) -> NSAttributedString {
-        let tagFont = NSFont.systemFont(ofSize: max(11, font.pointSize - 1.25), weight: .semibold)
-        let style = NSMutableParagraphStyle()
-        style.lineBreakMode = .byTruncatingTail
-        let measured = (title as NSString).boundingRect(
-            with: NSSize(width: 260, height: 100),
-            options: [.usesLineFragmentOrigin, .usesFontLeading],
-            attributes: [.font: tagFont]
-        )
-        let textWidth = ceil(min(260, measured.width))
-        let iconSide: CGFloat = 12
-        let padLeft: CGFloat = 6
-        let iconGap: CGFloat = 4.5
-        let padRight: CGFloat = 8
-        let shadowOffset: CGFloat = thread.state == .resolved ? 1.0 : 1.5
-        let tagHeight = ceil(max(19, font.capHeight + 10))
-        let tagWidth = ceil(padLeft + iconSide + iconGap + textWidth + padRight)
-        let totalSize = NSSize(width: tagWidth + shadowOffset + 1.5, height: tagHeight + shadowOffset + 1.5)
-
-        let image = NSImage(size: totalSize, flipped: true) { _ in
-            guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
-            let dark = AereTheme.Swatch.isDark(NSAppearance.currentDrawing())
-            let isResolved = thread.state == .resolved
-            let pillRect = CGRect(x: 0.75, y: 0.75, width: tagWidth - 0.5, height: tagHeight - 0.5)
-            let radius: CGFloat = 7
-
-            // Hard offset shadow (Option B)
-            let shadowRect = pillRect.offsetBy(dx: shadowOffset, dy: shadowOffset)
-            let shadowPath = CGPath(roundedRect: shadowRect, cornerWidth: radius, cornerHeight: radius, transform: nil)
-            if isResolved {
-                ctx.setFillColor(AereTheme.Swatch.rule.cgColor(dark: dark))
-            } else if dark {
-                ctx.setFillColor(NSColor.white.withAlphaComponent(0.28).cgColor)
-            } else {
-                ctx.setFillColor(AereTheme.Swatch.ink.cgColor(dark: false))
-            }
-            ctx.addPath(shadowPath)
-            ctx.fillPath()
-
-            // Card fill + 1.5pt ink border
-            let pillPath = CGPath(roundedRect: pillRect, cornerWidth: radius, cornerHeight: radius, transform: nil)
-            ctx.setFillColor(AereTheme.Swatch.card.cgColor(dark: dark))
-            ctx.addPath(pillPath)
-            ctx.fillPath()
-
-            let borderSwatch: AereTheme.Swatch = isResolved ? .inkSecondary : .ink
-            ctx.setStrokeColor(borderSwatch.cgColor(dark: dark))
-            ctx.setLineWidth(1.5)
-            ctx.addPath(pillPath)
-            ctx.strokePath()
-
-            // Tiny live state mark inside pill
-            let iconRect = CGRect(x: pillRect.minX + padLeft, y: pillRect.midY - iconSide / 2, width: iconSide, height: iconSide).insetBy(dx: 0.9, dy: 0.9)
-            drawThreadMark(state: thread.state, in: iconRect, ctx: ctx, dark: dark)
-
-            // Real thread title
-            let textColor = (isResolved ? AereTheme.Swatch.inkSecondary : AereTheme.Swatch.ink).nsColor
-            let textRect = CGRect(x: pillRect.minX + padLeft + iconSide + iconGap,
-                                  y: pillRect.midY - ceil(tagFont.capHeight) / 2 - 2.0,
-                                  width: textWidth,
-                                  height: ceil(tagFont.ascender - tagFont.descender) + 1)
-            (title as NSString).draw(in: textRect, withAttributes: [
-                .font: tagFont,
-                .foregroundColor: textColor,
-                .paragraphStyle: style,
-            ])
-            return true
+        attributes[threadMentionKey] = true
+        let baseFont = base[.font] as? NSFont ?? AgentPaneMarkdownStyle.bodyFont
+        attributes[.font] = AereTheme.nsBodyFont(size: max(11, baseFont.pointSize - 0.5), weight: .semibold)
+        let out = NSMutableAttributedString()
+        let leading = NSMutableAttributedString(attributedString: mark(.thread(thread.state), font: baseFont, attributes: attributes))
+        if let attachment = leading.attribute(.attachment, at: 0, effectiveRange: nil) as? NSTextAttachment {
+            attachment.image?.accessibilityDescription = "\(shownTitle), \(thread.state.name) thread"
         }
-        image.accessibilityDescription = "\(title), \(thread.state.name) thread"
-
-        let attachment = NSTextAttachment()
-        attachment.image = image
-        attachment.bounds = NSRect(x: 0, y: floor((font.ascender + font.descender - totalSize.height) / 2),
-                                   width: totalSize.width, height: totalSize.height)
-        let out = NSMutableAttributedString(attachment: attachment)
-        out.addAttributes(attributes, range: NSRange(location: 0, length: out.length))
+        out.append(leading)
+        out.append(gap(attributes))
+        out.append(NSAttributedString(string: shownTitle, attributes: attributes))
         out.addAttribute(.underlineStyle, value: 0, range: NSRange(location: 0, length: out.length))
         return out
-    }
-
-    private static func drawThreadMark(state: AgentPaneThreadRefs.State, in r: CGRect, ctx: CGContext, dark: Bool) {
-        let ink: AereTheme.Swatch = switch state {
-        case .needsYou: .accent
-        case .working: .unread
-        case .idle: .inkSecondary
-        case .resolved: .inkSecondary
-        }
-        ctx.saveGState()
-        ctx.setLineWidth(1.4)
-        ctx.setLineCap(.round)
-        ctx.setLineJoin(.round)
-        ctx.setStrokeColor(ink.cgColor(dark: dark))
-        ctx.setFillColor(ink.cgColor(dark: dark))
-        switch state {
-        case .working:
-            ctx.setStrokeColor(ink.cgColor(dark: dark).copy(alpha: 0.28) ?? ink.cgColor(dark: dark))
-            ctx.strokeEllipse(in: r)
-            ctx.setStrokeColor(ink.cgColor(dark: dark))
-            let center = CGPoint(x: r.midX, y: r.midY)
-            ctx.addArc(center: center, radius: r.width / 2, startAngle: -.pi / 2, endAngle: .pi / 3, clockwise: false)
-            ctx.strokePath()
-        case .needsYou:
-            ctx.strokeEllipse(in: r)
-            ctx.fillEllipse(in: r.insetBy(dx: r.width * 0.28, dy: r.height * 0.28))
-        case .idle:
-            ctx.strokeEllipse(in: r)
-            ctx.fillEllipse(in: r.insetBy(dx: r.width * 0.34, dy: r.height * 0.34))
-        case .resolved:
-            ctx.strokeEllipse(in: r)
-            ctx.move(to: CGPoint(x: r.minX + r.width * 0.27, y: r.midY + r.height * 0.02))
-            ctx.addLine(to: CGPoint(x: r.minX + r.width * 0.44, y: r.minY + r.height * 0.68))
-            ctx.addLine(to: CGPoint(x: r.minX + r.width * 0.74, y: r.minY + r.height * 0.32))
-            ctx.strokePath()
-        }
-        ctx.restoreGState()
     }
 
     // MARK: Marks
@@ -721,7 +622,12 @@ enum AgentPaneInlineLinks {
             ctx.setLineJoin(.round)
             switch kind {
             case .thread(let state):
-                let ink: AereTheme.Swatch = state == .needsYou ? .accent : (state == .resolved ? .ink : .inkSecondary)
+                let ink: AereTheme.Swatch = switch state {
+                case .needsYou: .accent
+                case .working: .unread
+                case .idle: .inkSecondary
+                case .resolved: .ink
+                }
                 ctx.setStrokeColor(ink.cgColor(dark: dark))
                 ctx.setFillColor(ink.cgColor(dark: dark))
                 switch state {

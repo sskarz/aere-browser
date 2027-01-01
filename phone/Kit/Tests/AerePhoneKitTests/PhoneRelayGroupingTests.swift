@@ -166,6 +166,28 @@ final class PhoneRelayGroupingTests: XCTestCase {
         XCTAssertTrue(threadDisplay.allSatisfy { if case .row = $0 { true } else { false } })
     }
 
+    func testQuietHandoffRowTitlesForActiveAndSettledRuns() {
+        let entries = [
+            started(1, 1, "PR 552"),
+            asked(2, 2, "a14 Phase 2", "Wire pinned bar"),
+        ]
+        let rows = buildRows(entries)
+        let live = PhoneChatRow.displayItems(
+            from: rows,
+            inCoordinator: true,
+            rawEntries: entries,
+            projectScope: "projA",
+            threadStatus: { $0 == Self.ids[1] ? .running : .done }
+        )
+        let settled = PhoneChatRow.displayItems(from: rows, inCoordinator: true, rawEntries: entries, projectScope: "projA")
+        guard case .relay(_, let liveRun, _, _, _, _) = live.first,
+              case .relay(_, let settledRun, _, _, _, _) = settled.first else {
+            return XCTFail("Expected relay runs")
+        }
+        XCTAssertEqual(liveRun.rowTitle, "Working \u{00B7} 1 thread")
+        XCTAssertEqual(settledRun.rowTitle, "2 handoffs \u{00B7} 2 threads")
+    }
+
     func testOpenActivityMovedAfterNotesDoesNotTrapOrDropHandoffs() {
         let openAct = steps(2, 1)
         let entries = [

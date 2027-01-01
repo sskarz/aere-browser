@@ -871,7 +871,7 @@ final class AgentPaneView: ScribbleDrawnView {
         let boxIsTaken = questionTakesBox && !isBox
         composerCard.isHidden = !showsComposer || boxIsTaken
         questionCard?.standsForBox = boxIsTaken
-        let side: CGFloat = isInTab ? 0 : 10
+        let side: CGFloat = isInTab ? 0 : AgentPaneTranscriptView.inset
         // The part of the page the panel leaves (all of it unless a narrow window's panel lies over it).
         let uncovered = bounds.width - coveredTrailing
         let shownWidth = isHero && coveredTrailing > 0 && uncovered >= 280 ? uncovered - 2 * PageColumn.tightMargin
@@ -884,7 +884,7 @@ final class AgentPaneView: ScribbleDrawnView {
         if showsComposer, !isBox, !boxIsTaken {
             let h = composerCard.height(forWidth: composerWidth)
             composerCard.frame = NSRect(x: composerX, y: bottom - h, width: composerWidth, height: h)
-            bottom -= h + 8
+            bottom -= h + ChatColumn.gap
         }
         // (2026-12-17) Queued messages right above the box.
         let fieldWidth = composerWidth - AereTheme.compactShadowOffset  // (the box's own shadow)
@@ -892,7 +892,7 @@ final class AgentPaneView: ScribbleDrawnView {
         queueView.isHidden = queueHeight == 0
         if queueHeight > 0 {
             queueView.frame = NSRect(x: composerX, y: bottom - queueHeight, width: fieldWidth, height: queueHeight)
-            bottom -= queueHeight + 8
+            bottom -= queueHeight + ChatColumn.gap
         }
         // A card that waits for the person is as wide as the composer: above it, or (a question) in its place when it is empty.
         if let card = permissionCard {
@@ -905,7 +905,7 @@ final class AgentPaneView: ScribbleDrawnView {
         if !plan.isHidden {
             let h = min(planHeight, max(0, (bottom - y) / 2))
             plan.frame = NSRect(x: composerX, y: bottom - h, width: fieldWidth, height: h)
-            bottom -= h + 8
+            bottom -= h + ChatColumn.gap
         }
         // Cue looks over the topmost of them, while that leaves enough of the chat, and the chat goes on behind him, down to
         // that edge.

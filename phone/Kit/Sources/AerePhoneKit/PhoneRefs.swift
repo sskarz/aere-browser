@@ -182,7 +182,11 @@ public struct PhoneRefs: Equatable, Sendable {
                 || (!code.isEmpty && code.contains(where: { $0.overlaps(run.range) }))
             if let url = run.link {
                 if let label = AereInlineRefs.threadID(inLink: url) {
-                    if let info = info(for: label) {
+                    if isCode {
+                        var plain = AttributedString(line[run.range])
+                        plain.link = nil
+                        buffer.append(plain)
+                    } else if let info = info(for: label) {
                         flushBuffer()
                         let words = String(line[run.range].characters)
                         let shown = AereInlineRefs.displayTitle(forWords: words, threadTitle: info.title, threadID: info.label)

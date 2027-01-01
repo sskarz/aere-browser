@@ -6,7 +6,7 @@
 //  handoff/update rows across Mac (Aere Browser) and iPhone/Duo (Aere Agents).
 //
 //  Single isolated handoffs stay as compact quiet note lines; consecutive runs of 2+ logical handoffs
-//  collapse into one Ink Relay Capsule with live/settled states and an expandable Grouped Thread Drawer
+//  collapse into one quiet Option A disclosure row with live/settled states and an expandable Grouped Thread Drawer
 //  supporting `By thread` and `Timeline` views while preserving full unclipped text, replies, and steps.
 //  Pure Foundation, Linux SwiftPM-safe.
 //
@@ -319,21 +319,20 @@ nonisolated public enum CoordinatorRelay {
         /// Up to 5 compact status dots for the capsule header row.
         public var statusDots: [ThreadStatus] { groups.prefix(5).map(\.status) }
 
-        /// Primary headline matching `a19` Option A.
+        /// Primary phrase matching `a23` Option A (`Working` / `N handoffs`).
         public var headline: String {
-            if isLive {
-                return "Coordinating \(threadCount) thread\(threadCount == 1 ? "" : "s")"
-            }
-            return "\(handoffCount) thread handoff\(handoffCount == 1 ? "" : "s")"
+            if isLive { return "Working" }
+            return "\(handoffCount) handoff\(handoffCount == 1 ? "" : "s")"
         }
 
-        /// Secondary count chip matching `a19` Option A.
+        /// Live rows count active threads; settled rows count every thread in the run (`a23` Option A).
         public var countLabel: String {
-            if isLive {
-                return "\(handoffCount) handoff\(handoffCount == 1 ? "" : "s")"
-            }
-            return "\(threadCount) thread\(threadCount == 1 ? "" : "s")"
+            let shown = isLive && activeThreadCount > 0 ? activeThreadCount : threadCount
+            return "\(shown) thread\(shown == 1 ? "" : "s")"
         }
+
+        /// Quiet borderless disclosure row title (`Working · 3 threads` / `4 handoffs · 4 threads`).
+        public var rowTitle: String { "\(headline) \u{00B7} \(countLabel)" }
 
         /// Live subtitle showing the latest handoff direction and target.
         public var latestSubtitle: String? {

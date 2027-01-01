@@ -98,12 +98,15 @@ final class AgentPaneInlineLinksUnitTests: AereUnitTestCase {
         XCTAssertEqual(drawn(text), ["thread:t3:working"])
         let attachment = try XCTUnwrap(text.attribute(.attachment, at: 8, effectiveRange: nil) as? NSTextAttachment)
         XCTAssertEqual(attachment.image?.accessibilityDescription, "Fix export, Working thread")
-        let tip = try XCTUnwrap(text.attribute(.toolTip, at: 8, effectiveRange: nil) as? String)
+        let titleAt = (text.string as NSString).range(of: "Fix export").location
+        XCTAssertNotEqual(titleAt, NSNotFound)
+        let tip = try XCTUnwrap(text.attribute(.toolTip, at: titleAt, effectiveRange: nil) as? String)
         XCTAssertTrue(tip.contains("Fix export"))
         XCTAssertTrue(tip.contains("t3"))
-        let link = try XCTUnwrap(text.attribute(.link, at: 8, effectiveRange: nil) as? URL)
+        let link = try XCTUnwrap(text.attribute(.link, at: titleAt, effectiveRange: nil) as? URL)
         XCTAssertEqual(AgentPaneThreadRefs.key(in: link), threadKey)
-        XCTAssertEqual(text.attribute(.underlineStyle, at: 8, effectiveRange: nil) as? Int, 0)
+        XCTAssertEqual(text.attribute(.underlineStyle, at: titleAt, effectiveRange: nil) as? Int, 0)
+        XCTAssertNotNil(text.attribute(.backgroundColor, at: titleAt, effectiveRange: nil))
     }
 
     func testABareThreadIDOfThisProjectIsLinkedAndOthersAreNot() throws {
@@ -111,19 +114,67 @@ final class AgentPaneInlineLinksUnitTests: AereUnitTestCase {
         XCTAssertEqual(drawn(decorated), ["thread:t3:working"])
         let attachment = try XCTUnwrap(decorated.attribute(.attachment, at: 6, effectiveRange: nil) as? NSTextAttachment)
         XCTAssertEqual(attachment.image?.accessibilityDescription, "Fix export, Working thread", "never cryptic bare t3")
+        XCTAssertTrue(decorated.string.contains("Fix export"))
         XCTAssertEqual(drawn(AgentPaneInlineLinks.decorate(paragraph("Run `t3` now."), in: context)), [], "never inside code")
         let plain = AgentPaneLinkContext(projectID: nil, folders: [])
         XCTAssertEqual(drawn(AgentPaneInlineLinks.decorate(paragraph("[Fix export](thread:t3)"), in: plain)), [], "not a project chat")
     }
 
-    func testHairlineTagHasNoUnderlineAndCoversFullPill() throws {
-        let text = AgentPaneInlineLinks.decorate(paragraph("Started [t3](thread:t3)."), in: context)
-        let at = 8
-        let attachment = try XCTUnwrap(text.attribute(.attachment, at: at, effectiveRange: nil) as? NSTextAttachment)
-        XCTAssertNotNil(attachment.image)
-        XCTAssertEqual(attachment.image?.accessibilityDescription, "Fix export, Working thread")
-        XCTAssertEqual(text.attribute(.underlineStyle, at: at, effectiveRange: nil) as? Int, 0)
-        XCTAssertNotNil(text.attribute(.link, at: at, effectiveRange: nil))
+    func testInlineThreadMentionHasSoftTintWrapsTitleWithoutTruncationAndHasNoUnderline() throws {
+        let text = AgentPaneInlineLinks.decorate(paragraph("Started [Spaces editor and artifact palette](thread:t3)."), in: context)
+        let ns = text.string as NSString
+        let titleRange = ns.range(of: "Spaces editor and artifact palette")
+        XCTAssertNotEqual(titleRange.location, NSNotFound)
+        for offset in [0, 14, titleRange.length - 1] {
+            let at = titleRange.location + offset
+            XCTAssertEqual(text.attribute(.underlineStyle, at: at, effectiveRange: nil) as? Int, 0)
+            XCTAssertNotNil(text.attribute(.backgroundColor, at: at, effectiveRange: nil), "tint covers every wrapped word")
+            XCTAssertNotNil(text.attribute(.link, at: at, effectiveRange: nil))
+        }
+        let paragraphStyle = text.attribute(.paragraphStyle, at: titleRange.location, effectiveRange: nil) as? NSParagraphStyle
+        XCTAssertEqual(paragraphStyle?.lineBreakMode, .byWordWrapping, "long titles wrap instead of truncating")
+        let attachment = try XCTUnwrap(text.attribute(.attachment, at: 8, effectiveRange: nil) as? NSTextAttachment)
+        XCTAssertNotNil(attachment.image, "subtle leading mark sits inside the run")
+    }
+
+    func testThreadMentionAndArtifactLinkStayInlineTogether() throws {
+        let artifactID = UUID()
+        AgentPaneArtifactRefs.testArtifacts = { _ in
+            [AgentPaneArtifactRefs.Artifact(id: artifactID, handle: "a23", title: "Quiet ink mockup")]
+        }
+        let text = AgentPaneInlineLinks.decorate(paragraph("See [Fix export](thread:t3) and [Homepage mockup](artifact:a23)."), in: context)
+        XCTAssertEqual(drawn(text), ["thread:t3:working", "artifact-ref:a23"])
+        let threadAt = (text.string as NSString).range(of: "Fix export").location
+        let artifactAt = (text.string as NSString).range(of: "Homepage mockup").location
+        XCTAssertNotNil(text.attribute(.backgroundColor, at: threadAt, effectiveRange: nil))
+        XCTAssertEqual(text.attribute(.underlineStyle, at: threadAt, effectiveRange: nil) as? Int, 0)
+        XCTAssertNotNil(text.attribute(.link, at: artifactAt, effectiveRange: nil))
+        XCTAssertEqual(text.attribute(.underlineStyle, at: artifactAt, effectiveRange: nil) as? Int, NSUnderlineStyle.single.rawValue)
+    }
+
+    func testInlineCodeStylingSurvivesBoldItalicStrikethroughAndLinksInOneParagraph() throws {
+        let artifactID = UUID()
+        AgentPaneArtifactRefs.testArtifacts = { _ in
+            [AgentPaneArtifactRefs.Artifact(id: artifactID, handle: "a23", title: "Quiet ink mockup")]
+        }
+        let text = AgentPaneInlineLinks.decorate(paragraph("**Bold** *italic* ~~gone~~ `aere-keyboard` [Homepage mockup](artifact:a23)"), in: context)
+        let ns = text.string as NSString
+        let codeAt = ns.range(of: "aere-keyboard").location
+        let codeFont = try XCTUnwrap(text.attribute(.font, at: codeAt, effectiveRange: nil) as? NSFont)
+        XCTAssertTrue(codeFont.fontDescriptor.symbolicTraits.contains(.monoSpace), "inline code uses a monospaced font")
+        XCTAssertNotNil(text.attribute(.backgroundColor, at: codeAt, effectiveRange: nil), "inline code has a soft background tint")
+        XCTAssertNil(text.attribute(.link, at: codeAt, effectiveRange: nil), "inline code is not auto-linked")
+        let boldAt = ns.range(of: "Bold").location
+        let boldFont = try XCTUnwrap(text.attribute(.font, at: boldAt, effectiveRange: nil) as? NSFont)
+        XCTAssertTrue(boldFont.fontDescriptor.symbolicTraits.contains(.bold))
+        let italicAt = ns.range(of: "italic").location
+        let italicFont = try XCTUnwrap(text.attribute(.font, at: italicAt, effectiveRange: nil) as? NSFont)
+        let italicSlant = (text.attribute(.obliqueness, at: italicAt, effectiveRange: nil) as? NSNumber)?.doubleValue ?? 0
+        XCTAssertTrue(italicFont.fontDescriptor.symbolicTraits.contains(.italic) || italicSlant > 0)
+        let strikeAt = ns.range(of: "gone").location
+        XCTAssertEqual(text.attribute(.strikethroughStyle, at: strikeAt, effectiveRange: nil) as? Int, NSUnderlineStyle.single.rawValue)
+        let linkAt = ns.range(of: "Homepage mockup").location
+        XCTAssertEqual((text.attribute(.link, at: linkAt, effectiveRange: nil) as? URL)?.absoluteString, "aere-artifact-ref:a23")
     }
 
     func testFencedCodeBlockNeverAutoLinksBareThreadID() throws {

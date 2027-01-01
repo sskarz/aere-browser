@@ -58,6 +58,7 @@ nonisolated enum AgentSkillVersions {
             "2b2e688fa548dfbc892a47b04ef1c7667215735c49a948032f066c999a7f55d8",  // PR 534 + restored thread-safety wording
             "b4f0344e90a073235ee02acb0ff0046d87211b8dd698ec135e5ba609764fa329",  // PR 552: stuck-loop and flood fuse
             "1fbd1a10c8a7c2817a20a643122eefd333b1a59a4b9c32472a0449e51214d1d9",  // Remove update_status thread tool
+            "7ed47156bc110551c77a1e9e49953d0c2d1bf8087c3c77e9b13d0bcb98e87114",  // a23 Option A: short plain 2-5 word thread titles
         ],
         "aere-artifacts": [
             "2019799b6f84f69cdc51ccd4f207dcf46ad62050b971b97dbf12bf44bdb8146e",

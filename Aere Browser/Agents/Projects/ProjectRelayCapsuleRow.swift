@@ -2,14 +2,13 @@
 //  ProjectRelayCapsuleRow.swift
 //  Aere Browser
 //
-//  (a19 Option A) Ink Relay Capsule + expandable Grouped Thread Drawer for Mac coordinator transcripts.
-//  Consecutive `ProjectNoteLineRow` entries collapse into a single calm capsule:
-//  - Live: ink border + hard offset shadow, blue-tinted opposing-arrow glyph with smooth opposing motion,
-//    thread/handoff counts, status dots, and latest handoff subtitle.
-//  - Settled: quiet border, soft field fill, no shadow, concise summary.
-//  - Click: expands smoothly into the Grouped Thread Drawer (`By thread` / `Timeline`) where every row
-//    reuses stable AppKit controls, expands inline to show full unclipped text, folded coordinator replies,
-//    and step titles, and keeps a separate `Open` button wired to `onOpenCard` (preserving cross-project
+//  (a23 Option A, Quiet Ink Stream) Quiet borderless coordinator handoff disclosure row + Grouped Thread Drawer for Mac.
+//  Consecutive `ProjectNoteLineRow` entries collapse into a single calm row:
+//  - Live: blue live dot, `Working · N threads`, and the latest handoff subtitle.
+//  - Settled: quiet `N handoffs · N threads` without a border, card fill, or shadow.
+//  - Click: expands smoothly (respecting Reduce Motion) into the Grouped Thread Drawer (`By thread` / `Timeline`)
+//    where every row reuses stable AppKit controls, expands inline to show full unclipped text, folded coordinator
+//    replies, and step titles, and keeps a separate `Open` button wired to `onOpenCard` (preserving cross-project
 //    routing) with an optional `Side drawer` dock action hosted by `ProjectDeskView`.
 //
 
@@ -64,6 +63,9 @@ final class ProjectRelayCapsuleRow: AgentPaneRowView {
     var selectedTab: CoordinatorRelay.Tab {
         memory?.relayInspectorTab[entry.id] ?? localTab
     }
+
+    /// Quiet Option A row text (`Working · N threads` / `N handoffs · N threads`), for tests.
+    var quietRowTitle: String { run.rowTitle }
 
     var byThreadButton: NSButton { inspectorView.byThreadButton }
     var timelineButton: NSButton { inspectorView.timelineButton }
@@ -199,26 +201,22 @@ final class ProjectRelayCapsuleRow: AgentPaneRowView {
     }
 
     private var capsuleHeight: CGFloat {
-        let base: CGFloat = run.isLive ? 52 : 42
-        return style.room(base)
+        style.room(run.isLive ? 38 : 24)
     }
 
     override func height(forWidth width: CGFloat) -> CGFloat {
         let capH = capsuleHeight
-        let shadowRoom: CGFloat = run.isLive ? 3 : 0
-        guard isExpanded else { return capH + shadowRoom }
-        return capH + shadowRoom + 8 + inspectorView.preferredHeight(forWidth: width)
+        guard isExpanded else { return capH }
+        return capH + ChatColumn.gap + inspectorView.preferredHeight(forWidth: width)
     }
 
     override func layout() {
         super.layout()
-        let shadowRoom: CGFloat = run.isLive ? 3 : 0
-        let capWidth = max(40, bounds.width - shadowRoom)
-        let capFrame = NSRect(x: 0, y: 0, width: capWidth, height: capsuleHeight)
+        let capFrame = NSRect(x: 0, y: 0, width: bounds.width, height: capsuleHeight)
         capsuleView.frame = capFrame
         toggleButton.frame = capFrame
         if isExpanded {
-            let inspY = capFrame.maxY + shadowRoom + 8
+            let inspY = capFrame.maxY + ChatColumn.gap
             let inspH = inspectorView.preferredHeight(forWidth: bounds.width)
             inspectorView.frame = NSRect(x: 0, y: inspY, width: bounds.width, height: inspH)
         }
@@ -231,40 +229,32 @@ final class ProjectRelayCapsuleRow: AgentPaneRowView {
     }
 }
 
-// MARK: - Capsule Surface
+// MARK: - Quiet Ink Stream Row
 
 private final class RelayCapsuleSurfaceView: FlippedDrawnView {
     var style: AgentPaneStyle = .side { didSet { applyLabels() } }
     private var run = CoordinatorRelay.Run(id: 0, handoffs: [], groups: [], isLive: false, isTrailing: false, activeThreadCount: 0)
     private var isOpen = false
-    private let headlineLabel = NSTextField(labelWithString: "")
-    private let countLabel = NSTextField(labelWithString: "")
+    private let titleLabel = NSTextField(labelWithString: "")
     private let subtitleLabel = NSTextField(labelWithString: "")
-    private let glyphView = RelayArrowsGlyphView(frame: .zero)
     private let chevronLabel = NSTextField(labelWithString: "")
-    private var dotViews: [NSView] = []
+    private let liveDot = NSView(frame: .zero)
     private var lastSubtitleText = ""
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
         setAccessibilityElement(false)
-        [headlineLabel, countLabel, subtitleLabel, chevronLabel].forEach {
+        [titleLabel, subtitleLabel, chevronLabel].forEach {
             $0.lineBreakMode = .byTruncatingTail
             $0.maximumNumberOfLines = 1
             $0.setAccessibilityElement(false)
             addSubview($0)
         }
-        glyphView.setAccessibilityElement(false)
-        addSubview(glyphView)
-        for _ in 0..<5 {
-            let dot = NSView(frame: .zero)
-            dot.wantsLayer = true
-            dot.isHidden = true
-            dot.setAccessibilityElement(false)
-            addSubview(dot)
-            dotViews.append(dot)
-        }
+        chevronLabel.alignment = .center
+        liveDot.wantsLayer = true
+        liveDot.setAccessibilityElement(false)
+        addSubview(liveDot)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -275,7 +265,6 @@ private final class RelayCapsuleSurfaceView: FlippedDrawnView {
         self.isOpen = isOpen
         self.lastSubtitleText = run.latestSubtitle ?? ""
         applyLabels()
-        glyphView.isLive = run.isLive
         if subtitleChanged, run.isLive, !AereTheme.reduceMotion, window != nil {
             let fade = CABasicAnimation(keyPath: "opacity")
             fade.fromValue = 0.25
@@ -286,280 +275,70 @@ private final class RelayCapsuleSurfaceView: FlippedDrawnView {
             subtitleLabel.layer?.add(fade, forKey: "relay.sub.swap")
         }
         needsLayout = true
-        needsDisplay = true
     }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()
         applyLabels()
-        needsDisplay = true
     }
 
     private func applyLabels() {
         let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        let mainFont = AereTheme.nsBodyFont(size: style.sized(13), weight: run.isLive ? .bold : .semibold)
-        let countFont = NSFont.monospacedDigitSystemFont(ofSize: style.sized(12.5), weight: run.isLive ? .semibold : .medium)
-        let subFont = AereTheme.nsBodyFont(size: style.sized(12), weight: .medium)
-        headlineLabel.font = mainFont
-        headlineLabel.textColor = run.isLive
-            ? AereTheme.Swatch.ink.resolved(dark: dark)
+        let active = run.isLive
+        titleLabel.font = AereTheme.nsBodyFont(size: style.sized(13), weight: .bold)
+        titleLabel.textColor = active
+            ? AereTheme.Swatch.ink.resolved(dark: dark).withAlphaComponent(0.86)
             : AereTheme.Swatch.inkSecondary.resolved(dark: dark)
-        headlineLabel.stringValue = run.headline
+        titleLabel.stringValue = run.rowTitle
 
-        countLabel.font = countFont
-        countLabel.textColor = run.isLive
-            ? AereTheme.Swatch.ink.resolved(dark: dark)
-            : AereTheme.Swatch.inkSecondary.resolved(dark: dark)
-        countLabel.stringValue = "\u{00B7} \(run.countLabel)"
-
-        subtitleLabel.font = subFont
-        subtitleLabel.textColor = AereTheme.Swatch.inkSecondary.resolved(dark: dark)
+        subtitleLabel.font = AereTheme.nsBodyFont(size: style.sized(12), weight: .semibold)
+        subtitleLabel.textColor = AereTheme.Swatch.inkSecondary.resolved(dark: dark).withAlphaComponent(0.8)
         subtitleLabel.stringValue = run.latestSubtitle ?? ""
-        subtitleLabel.isHidden = !run.isLive || (run.latestSubtitle ?? "").isEmpty
+        subtitleLabel.isHidden = !active || (run.latestSubtitle ?? "").isEmpty
 
-        chevronLabel.font = AereTheme.nsBodyFont(size: style.sized(12.5), weight: .semibold)
-        chevronLabel.textColor = AereTheme.Swatch.inkSecondary.resolved(dark: dark)
-        if isOpen {
-            chevronLabel.stringValue = "\u{25B4}" // ▴
-        } else if run.isLive {
-            chevronLabel.stringValue = "\u{25BE}" // ▾
+        chevronLabel.font = AereTheme.nsBodyFont(size: style.sized(13), weight: .semibold)
+        chevronLabel.textColor = AereTheme.Swatch.inkSecondary.resolved(dark: dark).withAlphaComponent(0.75)
+        chevronLabel.stringValue = isOpen ? "\u{25BE}" : "\u{203A}"
+
+        liveDot.isHidden = !active
+        liveDot.layer?.cornerRadius = 3.5
+        liveDot.layer?.backgroundColor = AereTheme.Swatch.unread.resolved(dark: dark).cgColor
+        if active, !AereTheme.reduceMotion {
+            if liveDot.layer?.animation(forKey: "relay.dot.pulse") == nil {
+                let pulse = CABasicAnimation(keyPath: "opacity")
+                pulse.fromValue = 1.0
+                pulse.toValue = 0.45
+                pulse.duration = 0.8
+                pulse.autoreverses = true
+                pulse.repeatCount = .infinity
+                pulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+                liveDot.layer?.add(pulse, forKey: "relay.dot.pulse")
+            }
         } else {
-            chevronLabel.stringValue = "\u{25B8}" // ▸
-        }
-
-        let dots = run.statusDots
-        for (idx, dot) in dotViews.enumerated() {
-            guard idx < dots.count else {
-                dot.isHidden = true
-                dot.layer?.removeAnimation(forKey: "relay.dot.pulse")
-                continue
-            }
-            dot.isHidden = false
-            dot.layer?.cornerRadius = 3
-            let status = dots[idx]
-            let color: NSColor = switch status {
-            case .running: AereTheme.Swatch.unread.resolved(dark: dark)
-            case .needsYou: AereTheme.Swatch.warningText.resolved(dark: dark)
-            case .failed, .stuck: AereTheme.Swatch.accent.resolved(dark: dark)
-            case .done: AereTheme.Swatch.review.resolved(dark: dark).withAlphaComponent(0.8)
-            }
-            dot.layer?.backgroundColor = color.cgColor
-            if status == .running, run.isLive, !AereTheme.reduceMotion {
-                if dot.layer?.animation(forKey: "relay.dot.pulse") == nil {
-                    let pulse = CABasicAnimation(keyPath: "opacity")
-                    pulse.fromValue = 1.0
-                    pulse.toValue = 0.38
-                    pulse.duration = AereMotion.Timing.relayPulseHalfCycle
-                    pulse.autoreverses = true
-                    pulse.repeatCount = .infinity
-                    pulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-                    dot.layer?.add(pulse, forKey: "relay.dot.pulse")
-                }
-            } else {
-                dot.layer?.removeAnimation(forKey: "relay.dot.pulse")
-                dot.layer?.opacity = 1
-            }
+            liveDot.layer?.removeAnimation(forKey: "relay.dot.pulse")
+            liveDot.layer?.opacity = 1
         }
     }
 
     override func layout() {
         super.layout()
-        let padL: CGFloat = 11
-        let padR: CGFloat = 13
-        let glyphSize = style.room(26)
-        glyphView.frame = NSRect(x: padL, y: (bounds.height - glyphSize) / 2, width: glyphSize, height: glyphSize)
-
-        let chevW: CGFloat = 16
+        let chevW: CGFloat = 14
         let chevH = ceil(chevronLabel.attributedStringValue.size().height)
-        chevronLabel.frame = NSRect(x: bounds.width - padR - chevW, y: (bounds.height - chevH) / 2, width: chevW, height: chevH)
+        chevronLabel.frame = NSRect(x: max(0, bounds.width - chevW), y: (bounds.height - chevH) / 2, width: chevW, height: chevH)
 
-        let bodyX = glyphView.frame.maxX + 10
-        let bodyMaxW = max(20, chevronLabel.frame.minX - 8 - bodyX)
-
-        let showDots = bounds.width >= 360 && !run.statusDots.isEmpty
-        let dotsCount = showDots ? run.statusDots.count : 0
-        let dotsW: CGFloat = showDots ? CGFloat(dotsCount) * 6 + CGFloat(max(0, dotsCount - 1)) * 3 + 6 : 0
-
-        let countSize = countLabel.attributedStringValue.size()
-        let countW = ceil(countSize.width) + 2
-        let headH = ceil(headlineLabel.attributedStringValue.size().height)
-        let headAvail = max(24, bodyMaxW - countW - dotsW - 6)
-        let headNat = ceil(headlineLabel.attributedStringValue.size().width) + 2
-        let headW = min(headNat, headAvail)
-
-        let topY: CGFloat
-        if !subtitleLabel.isHidden {
-            let subH = ceil(subtitleLabel.attributedStringValue.size().height)
-            let totalH = headH + 2 + subH
-            topY = max(4, (bounds.height - totalH) / 2)
-            subtitleLabel.frame = NSRect(x: bodyX - 2, y: topY + headH + 2, width: bodyMaxW + 4, height: subH)
-        } else {
-            topY = max(4, (bounds.height - headH) / 2)
-        }
-
-        headlineLabel.frame = NSRect(x: bodyX - 2, y: topY, width: headW + 4, height: headH)
-        let countX = bodyX + headW + 4
-        countLabel.frame = NSRect(x: countX - 2, y: topY, width: countW + 4, height: headH)
-
-        if showDots {
-            var dx = countX + countW + 4
-            let dy = topY + (headH - 6) / 2
-            for idx in 0..<dotViews.count {
-                if idx < dotsCount {
-                    dotViews[idx].frame = NSRect(x: dx, y: dy, width: 6, height: 6)
-                    dotViews[idx].isHidden = false
-                    dx += 9
-                } else {
-                    dotViews[idx].isHidden = true
-                }
-            }
-        } else {
-            dotViews.forEach { $0.isHidden = true }
-        }
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        let radius: CGFloat = 14
-        let borderW: CGFloat = (run.isLive || isOpen) ? 1.7 : 1.3
-        let rect = bounds.insetBy(dx: borderW / 2, dy: borderW / 2)
-        let path = CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
-
+        let leading: CGFloat = run.isLive ? 14 : 0
         if run.isLive {
-            let shadowRect = rect.offsetBy(dx: 3, dy: 3)
-            let shadowPath = CGPath(roundedRect: shadowRect, cornerWidth: radius, cornerHeight: radius, transform: nil)
-            let shadowColor = dark ? NSColor.white.withAlphaComponent(0.22) : AereTheme.Swatch.ink.resolved(dark: false).withAlphaComponent(0.88)
-            ctx.addPath(shadowPath)
-            ctx.setFillColor(shadowColor.cgColor)
-            ctx.fillPath()
+            liveDot.frame = NSRect(x: 0, y: floor((bounds.height - 7) / 2), width: 7, height: 7)
         }
-
-        let fillColor: NSColor = (run.isLive || isOpen)
-            ? AereTheme.Swatch.card.resolved(dark: dark)
-            : AereTheme.Swatch.field.resolved(dark: dark)
-        let strokeColor: NSColor = (run.isLive || isOpen)
-            ? AereTheme.Swatch.ink.resolved(dark: dark)
-            : AereTheme.Swatch.rule.resolved(dark: dark)
-
-        ctx.addPath(path)
-        ctx.setFillColor(fillColor.cgColor)
-        ctx.fillPath()
-        ctx.addPath(path)
-        ctx.setStrokeColor(strokeColor.cgColor)
-        ctx.setLineWidth(borderW)
-        ctx.strokePath()
-    }
-}
-
-private final class RelayArrowsGlyphView: FlippedDrawnView {
-    var isLive = false {
-        didSet {
-            guard isLive != oldValue else { return }
-            updateMotion()
-            needsDisplay = true
+        let headH = ceil(titleLabel.attributedStringValue.size().height)
+        let showsSubtitle = !subtitleLabel.isHidden
+        let subH = showsSubtitle ? ceil(subtitleLabel.attributedStringValue.size().height) : 0
+        let totalH = headH + (showsSubtitle ? 1 + subH : 0)
+        let topY = max(0, floor((bounds.height - totalH) / 2))
+        titleLabel.frame = NSRect(x: leading, y: topY, width: max(20, bounds.width - leading - chevW - 6), height: headH)
+        if showsSubtitle {
+            subtitleLabel.frame = NSRect(x: 14, y: topY + headH + 1, width: max(20, bounds.width - 14 - chevW - 6), height: subH)
         }
-    }
-    private let topArrow = CAShapeLayer()
-    private let bottomArrow = CAShapeLayer()
-
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        wantsLayer = true
-        [topArrow, bottomArrow].forEach {
-            $0.fillColor = nil
-            $0.lineWidth = 1.7
-            $0.lineCap = .round
-            $0.lineJoin = .round
-            layer?.addSublayer($0)
-        }
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        needsDisplay = true
-        updatePaths()
-    }
-
-    override func layout() {
-        super.layout()
-        updatePaths()
-        updateMotion()
-    }
-
-    private func updatePaths() {
-        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        let stroke = isLive
-            ? AereTheme.Swatch.unread.cgColor(dark: dark)
-            : AereTheme.Swatch.ink.cgColor(dark: dark)
-        let side: CGFloat = min(bounds.width, bounds.height) * 0.62
-        let ox = (bounds.width - side) / 2
-        let oy = (bounds.height - side) / 2
-        let sx = side / 18.0
-        let sy = side / 18.0
-
-        let top = CGMutablePath()
-        top.move(to: CGPoint(x: ox + 2.5 * sx, y: oy + 6 * sy))
-        top.addLine(to: CGPoint(x: ox + 12.5 * sx, y: oy + 6 * sy))
-        top.move(to: CGPoint(x: ox + 9.5 * sx, y: oy + 3.2 * sy))
-        top.addLine(to: CGPoint(x: ox + 12.6 * sx, y: oy + 6 * sy))
-        top.addLine(to: CGPoint(x: ox + 9.5 * sx, y: oy + 8.8 * sy))
-        topArrow.path = top
-        topArrow.strokeColor = stroke
-
-        let bottom = CGMutablePath()
-        bottom.move(to: CGPoint(x: ox + 15.5 * sx, y: oy + 12 * sy))
-        bottom.addLine(to: CGPoint(x: ox + 5.5 * sx, y: oy + 12 * sy))
-        bottom.move(to: CGPoint(x: ox + 8.5 * sx, y: oy + 9.2 * sy))
-        bottom.addLine(to: CGPoint(x: ox + 5.4 * sx, y: oy + 12 * sy))
-        bottom.addLine(to: CGPoint(x: ox + 8.5 * sx, y: oy + 14.8 * sy))
-        bottomArrow.path = bottom
-        bottomArrow.strokeColor = stroke
-    }
-
-    private func updateMotion() {
-        topArrow.removeAllAnimations()
-        bottomArrow.removeAllAnimations()
-        guard isLive, !AereTheme.reduceMotion else { return }
-        let a = CABasicAnimation(keyPath: "transform.translation.x")
-        a.fromValue = -1.0
-        a.toValue = 2.0
-        a.duration = AereMotion.Timing.relaySlideHalfCycle
-        a.autoreverses = true
-        a.repeatCount = .infinity
-        a.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        topArrow.add(a, forKey: "relay.slide.a")
-
-        let b = CABasicAnimation(keyPath: "transform.translation.x")
-        b.fromValue = 1.0
-        b.toValue = -2.0
-        b.duration = AereMotion.Timing.relaySlideHalfCycle
-        b.autoreverses = true
-        b.repeatCount = .infinity
-        b.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        bottomArrow.add(b, forKey: "relay.slide.b")
-    }
-
-    override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
-        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
-        let rect = bounds.insetBy(dx: 0.65, dy: 0.65)
-        let path = CGPath(roundedRect: rect, cornerWidth: 9, cornerHeight: 9, transform: nil)
-        let fill = isLive
-            ? AereTheme.Swatch.unread.resolved(dark: dark).withAlphaComponent(dark ? 0.24 : 0.12)
-            : AereTheme.Swatch.ink.resolved(dark: dark).withAlphaComponent(dark ? 0.08 : 0.05)
-        let border = isLive
-            ? AereTheme.Swatch.unread.resolved(dark: dark).withAlphaComponent(0.55)
-            : AereTheme.Swatch.rule.resolved(dark: dark)
-        ctx.addPath(path)
-        ctx.setFillColor(fill.cgColor)
-        ctx.fillPath()
-        ctx.addPath(path)
-        ctx.setStrokeColor(border.cgColor)
-        ctx.setLineWidth(1.3)
-        ctx.strokePath()
     }
 }
 

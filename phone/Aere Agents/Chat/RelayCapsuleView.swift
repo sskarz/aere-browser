@@ -2,11 +2,10 @@
 //  RelayCapsuleView.swift
 //  Aere Agents
 //
-//  (a19 Option A) Ink Relay Capsule + Grouped Thread Drawer sheet for Standard iPhone and iPhone Duo.
-//  Consecutive coordinator↔thread handoffs collapse into one calm capsule:
-//  - Live: blue-tinted opposing-arrow glyph with smoothly interpolated motion, thread/handoff counts,
-//    status dots on wider layouts (Duo Opened / Landscape), and latest live handoff subtitle.
-//  - Settled: quiet subtle card surface without shadow showing total handoffs and threads.
+//  (a23 Option A) Quiet borderless coordinator handoff row + Grouped Thread Drawer sheet for Standard iPhone and iPhone Duo.
+//  Consecutive coordinator↔thread handoffs collapse into one calm disclosure row:
+//  - Live: blue live dot, `Working · N threads` with the latest handoff subtitle.
+//  - Settled: quiet `N handoffs · N threads` without a border or card fill.
 //  - Tap: opens the Grouped Thread Drawer sheet with `By thread` and `Timeline` views. Each row
 //    expands inline to show full unclipped handoff text, folded replies, and attached steps; a
 //    separate `Open` button jumps directly to that thread.
@@ -26,96 +25,60 @@ struct RelayCapsuleView: View {
 
     @State private var isSheetOpen = false
     @State private var selectedTab: CoordinatorRelay.Tab = .byThread
-    @State private var pulsePhase: CGFloat = 0
-    @State private var bump = false
-    @Environment(\.colorScheme) private var scheme
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @State private var pulse = false
     @Environment(\.accessibilityReduceMotion) private var isCalm
     @Environment(\.dynamicTypeSize) private var textSize
     private let app = AppModel.shared
 
-    private var showDots: Bool {
-        horizontalSizeClass == .regular && !textSize.isAccessibilitySize && !run.statusDots.isEmpty
-    }
-
-    private var borderColor: Color {
-        if run.isLive || isSheetOpen { return .ink }
-        return .line
-    }
-
-    private var borderWidth: CGFloat {
-        run.isLive || isSheetOpen ? 1.7 : 1.3
-    }
-
-    private var shadowColor: Color {
-        scheme == .dark ? Color.white.opacity(0.22) : Color.ink.opacity(0.88)
-    }
-
     var body: some View {
-        Button {
-            isSheetOpen = true
-        } label: {
-            HStack(alignment: textSize.isAccessibilitySize ? .top : .center, spacing: 10) {
-                relayGlyph
-                VStack(alignment: .leading, spacing: 2) {
-                    headerLine
-                    if run.isLive, let subtitle = run.latestSubtitle {
-                        Text(verbatim: subtitle)
-                            .font(.system(.caption, design: .rounded, weight: .semibold))
-                            .foregroundStyle(Color.inkSoft)
-                            .lineLimit(textSize.isAccessibilitySize ? 3 : 1)
-                            .id(subtitle)
-                            .transition(isCalm ? .opacity : .asymmetric(
-                                insertion: .opacity.combined(with: .offset(y: 6)),
-                                removal: .opacity.combined(with: .offset(y: -4))
-                            ))
+        Button { isSheetOpen = true } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 7) {
+                    if run.isLive {
+                        Circle()
+                            .fill(Color(.stampBlue))
+                            .frame(width: 7, height: 7)
+                            .opacity(!isCalm && pulse ? 0.45 : 1)
+                            .accessibilityHidden(true)
                     }
+                    Text(verbatim: run.rowTitle)
+                        .font(.system(.subheadline, design: .rounded, weight: .bold))
+                        .foregroundStyle(run.isLive ? Color.ink.opacity(0.86) : Color.inkSoft)
+                        .lineLimit(textSize.isAccessibilitySize ? 3 : 1)
+                    PenMark(.next, side: 13, weight: 2.5)
+                        .foregroundStyle(Color.inkSoft.opacity(0.75))
+                        .rotationEffect(.degrees(isSheetOpen ? 90 : 0))
+                        .animation(Feel.quiet.moving(isCalm) ?? .fade, value: isSheetOpen)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                PenMark(run.isLive || isSheetOpen ? .down : .next, side: 13, weight: 2.4)
-                    .foregroundStyle(Color.inkSoft)
-                    .rotationEffect(.degrees(isSheetOpen && run.isLive ? 180 : 0))
-                    .animation(Feel.quiet.moving(isCalm) ?? .fade, value: isSheetOpen)
+                if run.isLive, let subtitle = run.latestSubtitle {
+                    Text(verbatim: subtitle)
+                        .font(.system(.caption, design: .rounded, weight: .semibold))
+                        .foregroundStyle(Color.inkSoft.opacity(0.8))
+                        .lineLimit(textSize.isAccessibilitySize ? 3 : 1)
+                        .id(subtitle)
+                        .padding(.leading, 14)
+                        .transition(isCalm ? .opacity : .asymmetric(
+                            insertion: .opacity.combined(with: .offset(y: 6)),
+                            removal: .opacity.combined(with: .offset(y: -4))
+                        ))
+                }
             }
-            .padding(.leading, 11)
-            .padding(.trailing, 13)
-            .padding(.vertical, run.isLive ? 9 : 8)
+            .padding(.vertical, 10)
             .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-            .background(run.isLive || isSheetOpen ? Color.card : Color.card.opacity(scheme == .dark ? 0.85 : 0.94),
-                        in: .rect(cornerRadius: 14, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(borderColor, lineWidth: borderWidth)
-            }
-            .background {
-                if run.isLive {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(shadowColor)
-                        .offset(x: 3, y: 3)
-                }
-            }
-            .scaleEffect(bump && !isCalm ? 1.012 : 1)
-            .contentShape(.rect(cornerRadius: 14, style: .continuous))
+            .contentShape(.rect)
         }
         .buttonStyle(.press)
-        .padding(.vertical, 4)
         .accessibilityElement(children: .ignore)
         .accessibilityIdentifier("aere.relay.capsule.\(run.id)")
         .accessibilityLabel(run.spokenSummary)
         .accessibilityValue(isSheetOpen ? "Expanded" : "Collapsed")
         .accessibilityHint("Opens grouped thread handoffs")
         .accessibilityAddTraits(.isButton)
-        .onChange(of: run.handoffCount) { _, _ in
-            guard !isCalm else { return }
-            withAnimation(.spring(duration: 0.28, bounce: 0.35)) { bump = true }
-            Task {
-                try? await Task.sleep(for: .milliseconds(220))
-                withAnimation(Feel.quiet.animation) { bump = false }
-            }
-        }
         .animation(Feel.quiet.moving(isCalm) ?? .fade, value: run.isLive)
         .animation(Feel.quiet.moving(isCalm) ?? .fade, value: run.latest?.id)
+        .onAppear { syncPulse() }
+        .onChange(of: run.isLive) { _, _ in syncPulse() }
+        .onChange(of: isCalm) { _, _ in syncPulse() }
         .sheet(isPresented: $isSheetOpen) {
             RelayDrawerSheet(
                 run: run,
@@ -133,89 +96,12 @@ struct RelayCapsuleView: View {
         }
     }
 
-    @ViewBuilder private var headerLine: some View {
-        if textSize.isAccessibilitySize {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: run.headline)
-                    .font(.system(.subheadline, design: .rounded, weight: run.isLive ? .heavy : .bold))
-                    .foregroundStyle(run.isLive ? Color.ink : Color.ink.opacity(0.84))
-                    .fixedSize(horizontal: false, vertical: true)
-                Text(verbatim: run.countLabel)
-                    .font(.system(.subheadline, design: .rounded, weight: run.isLive ? .heavy : .semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(run.isLive ? Color.ink : Color.inkSoft)
-                    .contentTransition(.numericText())
-            }
-        } else {
-            HStack(spacing: 5) {
-                Text(verbatim: run.headline)
-                    .font(.system(.subheadline, design: .rounded, weight: run.isLive ? .heavy : .bold))
-                    .foregroundStyle(run.isLive ? Color.ink : Color.ink.opacity(0.84))
-                    .lineLimit(1)
-                Text(verbatim: "\u{00B7}")
-                    .foregroundStyle(Color.inkSoft.opacity(0.6))
-                    .fixedSize()
-                Text(verbatim: run.countLabel)
-                    .font(.system(.subheadline, design: .rounded, weight: run.isLive ? .heavy : .semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(run.isLive ? Color.ink : Color.inkSoft)
-                    .contentTransition(.numericText())
-                    .lineLimit(1)
-                    .fixedSize()
-                if showDots {
-                    HStack(spacing: 3) {
-                        ForEach(Array(run.statusDots.enumerated()), id: \.offset) { _, status in
-                            Circle()
-                                .fill(dotColor(for: status))
-                                .frame(width: 6, height: 6)
-                                .opacity(status == .running && !isCalm ? Double(1.0 - 0.58 * pulsePhase) : (status == .done ? 0.8 : 1))
-                                .scaleEffect(status == .running && !isCalm ? (1.0 - 0.16 * pulsePhase) : 1)
-                        }
-                    }
-                    .padding(.leading, 2)
-                    .fixedSize()
-                }
-            }
-        }
-    }
-
-    private var relayGlyph: some View {
-        let tint: Color = run.isLive ? .stampBlue : .ink
-        let bg: Color = run.isLive ? Color.stampBlue.opacity(scheme == .dark ? 0.24 : 0.12) : Color.ink.opacity(scheme == .dark ? 0.08 : 0.05)
-        let stroke: Color = run.isLive ? Color.stampBlue.opacity(0.55) : .line
-        return ZStack {
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(bg)
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .strokeBorder(stroke, lineWidth: 1.3)
-            RelayOpposingArrows(phase: run.isLive && !isCalm ? pulsePhase : 0)
-                .stroke(tint, style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
-                .frame(width: 15, height: 15)
-        }
-        .frame(width: 26, height: 26)
-        .accessibilityHidden(true)
-        .onAppear { syncPulse() }
-        .onChange(of: run.isLive) { _, _ in syncPulse() }
-        .onChange(of: isCalm) { _, _ in syncPulse() }
-    }
-
     private func syncPulse() {
         guard run.isLive, !isCalm else {
-            pulsePhase = 0
+            pulse = false
             return
         }
-        withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: true)) {
-            pulsePhase = 1
-        }
-    }
-
-    private func dotColor(for status: CoordinatorRelay.ThreadStatus) -> Color {
-        switch status {
-        case .running: .stampBlue
-        case .needsYou: Color(.warn)
-        case .failed, .stuck: .signal
-        case .done: .good
-        }
+        withAnimation(.easeInOut(duration: 0.8).repeatForever(autoreverses: true)) { pulse = true }
     }
 
     private func openThread(_ id: UUID) {
@@ -225,36 +111,6 @@ struct RelayCapsuleView: View {
             app.path.append(.project(mac: link.id, owner.id))
         } else {
             app.openThread(id, of: owner?.id ?? project, on: link.id)
-        }
-    }
-}
-
-/// Opposing arrows matching `a19` `relaySVG` with animatable continuous glide phase (`0...1`).
-nonisolated private struct RelayOpposingArrows: Shape {
-    var phase: CGFloat
-
-    var animatableData: CGFloat {
-        get { phase }
-        set { phase = newValue }
-    }
-
-    func path(in rect: CGRect) -> Path {
-        let sx = rect.width / 18.0
-        let sy = rect.height / 18.0
-        let shift: CGFloat = (-1.0 + 2.8 * phase) * sx
-        return Path { p in
-            // Top outgoing arrow (→)
-            p.move(to: CGPoint(x: 2.5 * sx + shift, y: 6 * sy))
-            p.addLine(to: CGPoint(x: 12.5 * sx + shift, y: 6 * sy))
-            p.move(to: CGPoint(x: 9.5 * sx + shift, y: 3.2 * sy))
-            p.addLine(to: CGPoint(x: 12.6 * sx + shift, y: 6 * sy))
-            p.addLine(to: CGPoint(x: 9.5 * sx + shift, y: 8.8 * sy))
-            // Bottom incoming arrow (←)
-            p.move(to: CGPoint(x: 15.5 * sx - shift, y: 12 * sy))
-            p.addLine(to: CGPoint(x: 5.5 * sx - shift, y: 12 * sy))
-            p.move(to: CGPoint(x: 8.5 * sx - shift, y: 9.2 * sy))
-            p.addLine(to: CGPoint(x: 5.4 * sx - shift, y: 12 * sy))
-            p.addLine(to: CGPoint(x: 8.5 * sx - shift, y: 14.8 * sy))
         }
     }
 }
