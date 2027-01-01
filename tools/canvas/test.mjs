@@ -1028,6 +1028,487 @@ test('slides: what moves stands still in the strip', async (lab) => {
   assert.deepEqual([running, isStill], [2, false], 'the one that is shown moves');
 }, { state: { files: { ...slides, 'start.html': lively }, design: deck } });
 
+// MARK: Interactive mode (opaque-origin sandbox="allow-scripts" iframes)
+
+const interactiveDesign = JSON.stringify({
+  frames: [
+    { id: 'board', name: 'Board', file: 'board.html', width: 900, height: 800, x: 0, y: 0 },
+  ],
+});
+const interactiveHTML = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; font: 16px system-ui, sans-serif; }
+  .pad { padding: 40px; }
+  button { padding: 18px 28px; font-size: 20px; }
+  #scroller { margin-top: 24px; height: 180px; overflow-y: auto; border: 1px solid #ccc; }
+  #scroller .tall { height: 700px; padding: 16px; }
+</style></head><body><div class="pad">
+  <button id="btn" type="button">Tap me</button>
+  <span id="count">0</span>
+  <div id="scroller"><div class="tall">Scrollable content</div></div>
+</div><script>
+  let n = 0;
+  document.getElementById('btn').addEventListener('click', () => {
+    n++;
+    document.getElementById('count').textContent = String(n);
+    document.title = 'count:' + n;
+    window.parent.postMessage({ __testCount: n }, '*');
+  });
+  document.getElementById('scroller').addEventListener('scroll', (e) => {
+    window.parent.postMessage({ __testScroll: Math.round(e.target.scrollTop) }, '*');
+  });
+</script></body></html>`;
+
+test('interactive iframe keeps sandbox isolation and forwards wheel zoom and pan', async (lab) => {
+  await lab.js(() => {
+    window.__testMsgs = [];
+    window.addEventListener('message', (e) => { if (e.data?.__testCount !== undefined || e.data?.__testScroll !== undefined) window.__testMsgs.push(e.data); });
+    aereCanvas.setMode('interact');
+  });
+  await lab.page.waitForFunction(() => document.querySelector('.art iframe')?.dataset.aereLoaded === '1');
+  await lab.settle();
+  const sandbox = await lab.js(() => document.querySelector('.art iframe').getAttribute('sandbox'));
+  assert.equal(sandbox, 'allow-scripts', 'interactive iframe must never grant allow-same-origin');
+
+  const rect = await lab.page.locator('.art iframe').boundingBox();
+  // Inside .pad header band above #scroller (so wheel pan hits non-scrollable board area).
+  const padPt = [rect.x + rect.width * 0.75, rect.y + rect.height * 0.08];
+  const worldBefore = await lab.js(([x, y]) => canvas.toWorld(x, y), padPt);
+  const zoomBefore = await lab.js(() => canvas.zoom);
+
+  // Ctrl+wheel pinch over the iframe zooms around cursor point.
+  await lab.page.mouse.move(...padPt);
+  await lab.page.keyboard.down('Control');
+  await lab.page.mouse.wheel(0, -60);
+  await lab.page.keyboard.up('Control');
+  await lab.page.waitForTimeout(80);
+  await lab.settle();
+  const zoomAfter = await lab.js(() => canvas.zoom);
+  assert.ok(zoomAfter > zoomBefore * 1.2, `expected zoom in over iframe, got ${zoomAfter} vs ${zoomBefore}`);
+  const worldAfter = await lab.js(([x, y]) => canvas.toWorld(x, y), padPt);
+  near(worldAfter[0], worldBefore[0], 3, 'zoom anchor x');
+  near(worldAfter[1], worldBefore[1], 3, 'zoom anchor y');
+
+  // Wheel pan over non-scrollable area pans the canvas.
+  const xBefore = await lab.js(() => canvas.x);
+  await lab.page.mouse.wheel(40, 20);
+  await lab.page.waitForTimeout(80);
+  await lab.settle();
+  assert.ok(await lab.js(() => canvas.x) < xBefore - 20, 'wheel pan over non-scrollable board area should pan canvas');
+
+  // Wheel over inner scrollable element scrolls the inner element instead of hijacking it.
+  const scrollerBox = await lab.page.frameLocator('.art iframe').locator('#scroller').boundingBox();
+  const scrollerPt = [scrollerBox.x + scrollerBox.width / 2, scrollerBox.y + 40];
+  await lab.page.mouse.move(...scrollerPt);
+  await lab.page.mouse.wheel(0, 120);
+  await lab.page.waitForTimeout(120);
+  const scrolled = await lab.js(() => window.__testMsgs.some((m) => (m.__testScroll ?? 0) > 0));
+  assert.ok(scrolled, 'inner scrollable region should scroll natively');
+
+  // Parent rejects spoofed bridge messages with invalid token.
+  const viewBefore = await lab.js(() => ({ x: canvas.x, y: canvas.y, zoom: canvas.zoom }));
+  await lab.js(() => {
+    const win = document.querySelector('.art iframe').contentWindow;
+    window.dispatchEvent(new MessageEvent('message', { origin: 'null', source: win, data: { __aereCanvas: 1, token: 'wrong', type: 'wheel', clientX: 10, clientY: 10, deltaX: 500, deltaY: 500, ctrlKey: true } }));
+    const realToken = [...canvas.pages.values()][0].page.bridgeToken;
+    // Valid token from a wrong window (parent itself) must also be rejected.
+    window.dispatchEvent(new MessageEvent('message', { origin: 'null', source: window, data: { __aereCanvas: 1, token: realToken, type: 'wheel', clientX: 10, clientY: 10, deltaX: 500, deltaY: 500, ctrlKey: true } }));
+    // Non-finite payloads with real source & token must be rejected.
+    window.dispatchEvent(new MessageEvent('message', { origin: 'null', source: win, data: { __aereCanvas: 1, token: realToken, type: 'wheel', clientX: NaN, clientY: Infinity, deltaX: 50, deltaY: 50, ctrlKey: true } }));
+    window.dispatchEvent(new MessageEvent('message', { origin: 'null', source: win, data: { __aereCanvas: 1, token: realToken, type: 'gesture', phase: 'change', factor: Infinity, clientX: 10, clientY: 10 } }));
+  });
+  await lab.settle();
+  assert.deepEqual(await lab.js(() => ({ x: canvas.x, y: canvas.y, zoom: canvas.zoom })), viewBefore);
+}, { plain: true, state: { files: { 'board.html': interactiveHTML }, design: interactiveDesign, mode: 'interact' } });
+
+test('interactive iframe on phone supports button taps with wobble, pinch-zoom, cross-boundary pinch, and 1-finger pan', async (lab) => {
+  await lab.js(() => {
+    window.__testCounts = [];
+    window.addEventListener('message', (e) => { if (e.data?.__testCount !== undefined) window.__testCounts.push(e.data.__testCount); });
+    aereCanvas.setMode('interact');
+  });
+  await lab.page.waitForFunction(() => document.querySelector('.art iframe')?.dataset.aereLoaded === '1');
+  await lab.settle();
+
+  const btnBox = await lab.page.frameLocator('.art iframe').locator('#btn').boundingBox();
+  const btnMid = [btnBox.x + btnBox.width / 2, btnBox.y + btnBox.height / 2];
+  const client = await lab.page.context().newCDPSession(lab.page);
+  const touch = (type, ...points) => client.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) });
+
+  // Tap with realistic 4 px finger wobble at zoomed-out scale MUST click the button.
+  await touch('touchStart', btnMid);
+  await touch('touchMove', [btnMid[0] + 4, btnMid[1] + 2]);
+  await touch('touchEnd');
+  await lab.page.waitForFunction(() => window.__testCounts.length === 1);
+  assert.deepEqual(await lab.js(() => window.__testCounts), [1], 'tap with slight wobble must click button');
+
+  // 2-finger pinch starting right on top of the button zooms the canvas and does NOT fire a click.
+  const iframeBox = await lab.page.locator('.art iframe').boundingBox();
+  const zoomBefore = await lab.js(() => canvas.zoom);
+  const f1 = [btnMid[0], btnMid[1]], f2 = [iframeBox.x + iframeBox.width * 0.75, iframeBox.y + iframeBox.height * 0.35];
+  await touch('touchStart', f1);
+  await touch('touchStart', f1, f2);
+  for (let i = 1; i <= 5; i++) {
+    await touch('touchMove', [f1[0] - i * 8, f1[1]], [f2[0] + i * 8, f2[1]]);
+  }
+  await touch('touchEnd');
+  await lab.settle();
+  const zoomAfterPinch = await lab.js(() => canvas.zoom);
+  assert.ok(zoomAfterPinch > zoomBefore * 1.15, `expected pinch over iframe to zoom in, got ${zoomAfterPinch} vs ${zoomBefore}`);
+  assert.deepEqual(await lab.js(() => window.__testCounts), [1], 'pinch starting on button must not trigger a button click');
+
+  // Programmatic click right after pinch MUST NOT be suppressed by touch click guard.
+  await lab.page.frameLocator('.art iframe').locator('#btn').evaluate((el) => el.click());
+  await lab.page.waitForFunction(() => window.__testCounts.length === 2);
+  assert.deepEqual(await lab.js(() => window.__testCounts), [1, 2], 'programmatic click must not be suppressed');
+
+  // Fast follow-up tap after pinch works immediately.
+  const btnBox2 = await lab.page.frameLocator('.art iframe').locator('#btn').boundingBox();
+  await lab.page.touchscreen.tap(btnBox2.x + btnBox2.width / 2, btnBox2.y + btnBox2.height / 2);
+  await lab.page.waitForFunction(() => window.__testCounts.length === 3);
+  assert.deepEqual(await lab.js(() => window.__testCounts), [1, 2, 3], 'follow-up tap after pinch must click button');
+
+  // 2-finger translation with little scale change pans the canvas smoothly.
+  await lab.js(() => aereCanvas.fit());
+  await lab.settle();
+  const ibT = await lab.page.locator('.art iframe').boundingBox();
+  const xBefore2Pan = await lab.js(() => canvas.x), zoomBefore2Pan = await lab.js(() => canvas.zoom);
+  const t1 = [ibT.x + ibT.width * 0.3, ibT.y + ibT.height * 0.4];
+  const t2 = [ibT.x + ibT.width * 0.7, ibT.y + ibT.height * 0.4];
+  await touch('touchStart', t1);
+  await touch('touchStart', t1, t2);
+  for (let i = 1; i <= 5; i++) await touch('touchMove', [t1[0] + i * 10, t1[1]], [t2[0] + i * 10, t2[1]]);
+  await touch('touchEnd');
+  await lab.settle();
+  near(await lab.js(() => canvas.x), xBefore2Pan + 50, 12, '2-finger translation x');
+  near(await lab.js(() => canvas.zoom), zoomBefore2Pan, 0.05, '2-finger translation keeps zoom');
+
+  // Cross-boundary pinch: finger 1 inside iframe moves while outside finger stays STATIONARY.
+  await lab.js(() => aereCanvas.fit());
+  await lab.settle();
+  const iframeBox2 = await lab.page.locator('.art iframe').boundingBox();
+  const zoomBeforeCross = await lab.js(() => canvas.zoom);
+  const insidePt = [iframeBox2.x + iframeBox2.width * 0.5, iframeBox2.y + iframeBox2.height * 0.5];
+  const outsidePt = [200, Math.min(710, iframeBox2.y + iframeBox2.height + 60)];
+  assert.ok(outsidePt[1] > iframeBox2.y + iframeBox2.height + 10, 'outside point must lie on blank canvas below iframe');
+  await touch('touchStart', insidePt);
+  await touch('touchStart', insidePt, outsidePt);
+  for (let i = 1; i <= 5; i++) {
+    await touch('touchMove', [insidePt[0], insidePt[1] - i * 12], outsidePt);
+  }
+  await touch('touchEnd');
+  await lab.settle();
+  assert.ok(await lab.js(() => canvas.zoom) > zoomBeforeCross * 1.15, 'cross-boundary pinch must follow iframe finger movement');
+
+  // Reverse contact order: canvas finger first, then iframe finger moves.
+  await lab.js(() => aereCanvas.fit());
+  await lab.settle();
+  const ibR = await lab.page.locator('.art iframe').boundingBox();
+  const zoomBeforeRev = await lab.js(() => canvas.zoom);
+  const outR = [200, Math.min(710, ibR.y + ibR.height + 60)];
+  const inR = [ibR.x + ibR.width * 0.5, ibR.y + ibR.height * 0.5];
+  await touch('touchStart', outR);
+  await touch('touchStart', outR, inR);
+  for (let i = 1; i <= 5; i++) {
+    await touch('touchMove', outR, [inR[0], inR[1] - i * 12]);
+  }
+  await touch('touchEnd');
+  await lab.settle();
+  assert.ok(await lab.js(() => canvas.zoom) > zoomBeforeRev * 1.15, 'reverse-order cross-boundary pinch must zoom');
+  assert.equal(await lab.js(() => document.querySelector('.cv').classList.contains('panning')), false, 'panning class must clear after pinch');
+
+  // 1-finger pan starting on non-scrollable space inside iframe tracks delta accurately without feedback drift.
+  await lab.js(() => aereCanvas.fit());
+  await lab.settle();
+  const iframeBox3 = await lab.page.locator('.art iframe').boundingBox();
+  const panStart = [iframeBox3.x + iframeBox3.width * 0.8, iframeBox3.y + iframeBox3.height * 0.15];
+  const xBeforePan = await lab.js(() => canvas.x);
+  await touch('touchStart', panStart);
+  for (let i = 1; i <= 6; i++) await touch('touchMove', [panStart[0] + i * 12, panStart[1]]);
+  await touch('touchEnd');
+  await lab.settle();
+  near(await lab.js(() => canvas.x), xBeforePan + 72, 16, '1-finger pan tracks screen delta coherently');
+}, { phone: true, state: { files: { 'board.html': interactiveHTML }, design: interactiveDesign, mode: 'interact' } });
+
+test('interactive iframe protects editable keys, handles RTL/root overflow, and releases state on disappear/away', async (lab) => {
+  const richHTML = `<!doctype html><html><head><meta charset="utf-8"><style>
+    html, body { margin: 0; height: 100%; overflow: hidden; }
+    .tall-wrap { height: 1200px; padding: 20px; }
+    #rtl { direction: rtl; width: 200px; overflow-x: auto; white-space: nowrap; }
+    #rtl span { display: inline-block; width: 600px; height: 30px; }
+  </style></head><body><div class="tall-wrap">
+    <input id="inp" value="hello">
+    <div id="ce" contenteditable="plaintext-only">edit</div>
+    <div id="rtl"><span>RTL content</span></div>
+  </div></body></html>`;
+  await lab.js(([html, design]) => aereCanvas.load({ files: { 'board.html': html }, design, mode: 'interact' }), [richHTML, interactiveDesign]);
+  await lab.page.waitForFunction(() => document.querySelector('.art iframe')?.dataset.aereLoaded === '1');
+  await lab.settle();
+
+  // Root overflow:hidden must NOT swallow wheel pan even with tall child content.
+  const yBefore = await lab.js(() => canvas.y);
+  const box = await lab.page.locator('.art iframe').boundingBox();
+  await lab.page.mouse.move(box.x + box.width * 0.8, box.y + box.height * 0.5);
+  await lab.page.mouse.wheel(0, 60);
+  await lab.settle();
+  assert.ok(await lab.js(() => canvas.y) < yBefore - 20, 'wheel must pan canvas when root overflow is hidden');
+
+  // RTL horizontal container routes negative wheel to inner scroll instead of canvas pan.
+  const rtlBox = await lab.page.frameLocator('.art iframe').locator('#rtl').boundingBox();
+  const xBeforeRtl = await lab.js(() => canvas.x);
+  await lab.page.mouse.move(rtlBox.x + rtlBox.width / 2, rtlBox.y + 15);
+  await lab.page.mouse.wheel(-80, 0);
+  await lab.settle();
+  const rtlScroll = await lab.page.frameLocator('.art iframe').locator('#rtl').evaluate((el) => el.scrollLeft);
+  assert.ok(rtlScroll < 0, `expected RTL container to scroll left (negative offset), got ${rtlScroll}`);
+  near(await lab.js(() => canvas.x), xBeforeRtl, 2, 'canvas must not pan while RTL container scrolls');
+
+  // Focused contenteditable="plaintext-only" keeps Space and Ctrl/Cmd zoom keys.
+  const zoomBeforeKey = await lab.js(() => canvas.zoom);
+  await lab.page.frameLocator('.art iframe').locator('#ce').focus();
+  await lab.page.keyboard.press('Space');
+  await lab.page.keyboard.press('Control+0');
+  await lab.settle();
+  assert.equal(await lab.js(() => document.querySelector('.cv').classList.contains('space')), false);
+  near(await lab.js(() => canvas.zoom), zoomBeforeKey, 0.001);
+
+  // Removing a frame's file releases host Space and contact state immediately.
+  await lab.js(() => {
+    const w = document.querySelector('.art iframe').contentWindow;
+    const t = canvas.pages.get('board').page.bridgeToken;
+    window.dispatchEvent(new MessageEvent('message', { origin: 'null', source: w, data: { __aereCanvas: 1, token: t, type: 'key', action: 'space', down: true } }));
+  });
+  assert.equal(await lab.js(() => document.querySelector('.cv').classList.contains('space')), true);
+  await lab.js((design) => aereCanvas.load({ files: {}, design, mode: 'interact' }), interactiveDesign);
+  await lab.settle();
+  assert.equal(await lab.js(() => document.querySelector('.cv').classList.contains('space')), false, 'missing file must release host space state');
+
+  // Away/hidden frame messages are rejected.
+  const multiDesign = JSON.stringify({
+    pages: ['A', 'B'],
+    frames: [
+      { id: 'a', name: 'A', file: 'a.html', width: 600, height: 500, x: 0, y: 0, page: 'A' },
+      { id: 'b', name: 'B', file: 'b.html', width: 600, height: 500, x: 0, y: 0, page: 'B' },
+    ],
+  });
+  await lab.js(([html, design]) => aereCanvas.load({ files: { 'a.html': html, 'b.html': html }, design, mode: 'interact' }), [interactiveHTML, multiDesign]);
+  await lab.settle();
+  await lab.js(() => aereCanvas.setPage('B'));
+  await lab.settle();
+  await lab.js(() => aereCanvas.setPage('A'));
+  await lab.settle();
+  const viewOnA = await lab.js(() => ({ x: canvas.x, y: canvas.y, zoom: canvas.zoom }));
+  await lab.js(() => {
+    const partB = canvas.pages.get('b');
+    window.dispatchEvent(new MessageEvent('message', { origin: 'null', source: partB.page.view.contentWindow, data: { __aereCanvas: 1, token: partB.page.bridgeToken, type: 'wheel', clientX: 20, clientY: 20, deltaX: 300, deltaY: 300, ctrlKey: true } }));
+  });
+  await lab.settle();
+  assert.deepEqual(await lab.js(() => ({ x: canvas.x, y: canvas.y, zoom: canvas.zoom })), viewOnA, 'away frame messages must be ignored');
+
+  // Scoped gesture owner: frame A's gesture suppresses ctrl-wheel ONLY on frame A (not root or frame B),
+  // ignores unmatched gesturechange from other surfaces, and clears cleanly on releaseFrame.
+  await lab.js(() => {
+    const partA = canvas.pages.get('a');
+    window.dispatchEvent(new MessageEvent('message', { origin: 'null', source: partA.page.view.contentWindow, data: { __aereCanvas: 1, token: partA.page.bridgeToken, type: 'gesture', phase: 'start', factor: 1, clientX: 10, clientY: 10 } }));
+  });
+  const zoomSuppressed = await lab.js(() => canvas.zoom);
+  await lab.js(() => {
+    const partA = canvas.pages.get('a');
+    window.dispatchEvent(new MessageEvent('message', { origin: 'null', source: partA.page.view.contentWindow, data: { __aereCanvas: 1, token: partA.page.bridgeToken, type: 'wheel', clientX: 10, clientY: 10, deltaX: 0, deltaY: -60, ctrlKey: true } }));
+  });
+  assert.equal(await lab.js(() => canvas.zoom), zoomSuppressed, 'ctrl-wheel suppressed on owning frame');
+  // Unmatched root gesturechange must be ignored while frame A owns the gesture.
+  await lab.js(() => {
+    const ev = new Event('gesturechange', { cancelable: true });
+    Object.defineProperties(ev, { scale: { value: 2 }, clientX: { value: 10 }, clientY: { value: 10 } });
+    canvas.root.dispatchEvent(ev);
+  });
+  assert.equal(await lab.js(() => canvas.zoom), zoomSuppressed, 'unmatched root gesturechange must be ignored');
+  // Root ctrl-wheel is NOT blocked by frame A's gesture ownership.
+  await lab.js(() => {
+    const ev = new WheelEvent('wheel', { deltaY: -60, ctrlKey: true, clientX: 10, clientY: 10, cancelable: true });
+    canvas.root.dispatchEvent(ev);
+  });
+  const zoomAfterRootWheel = await lab.js(() => canvas.zoom);
+  assert.ok(zoomAfterRootWheel > zoomSuppressed, 'ctrl-wheel on root is not suppressed by frame A gesture');
+  await lab.js(() => canvas.releaseFrame('a'));
+  await lab.js(() => {
+    const partA = canvas.pages.get('a');
+    window.dispatchEvent(new MessageEvent('message', { origin: 'null', source: partA.page.view.contentWindow, data: { __aereCanvas: 1, token: partA.page.bridgeToken, type: 'wheel', clientX: 10, clientY: 10, deltaX: 0, deltaY: -60, ctrlKey: true } }));
+  });
+  assert.ok(await lab.js(() => canvas.zoom) > zoomAfterRootWheel, 'releasing frame clears its gesture ownership');
+
+  // Mismatched panstart list must not throw or corrupt drag state.
+  await lab.js(() => {
+    const partA = canvas.pages.get('a');
+    window.dispatchEvent(new MessageEvent('message', { origin: 'null', source: partA.page.view.contentWindow, data: { __aereCanvas: 1, token: partA.page.bridgeToken, type: 'touch', phase: 'panstart', id: 7, x: 50, y: 50, sx: 150, sy: 150, touches: [{ id: 8, x: 60, y: 60, sx: 160, sy: 160 }] } }));
+    window.dispatchEvent(new MessageEvent('message', { origin: 'null', source: partA.page.view.contentWindow, data: { __aereCanvas: 1, token: partA.page.bridgeToken, type: 'touch', phase: 'end', changed: [{ id: 8 }], touches: [] } }));
+  });
+
+  // Unrelated touch end must NOT cancel an active middle-drag pan on the same frame (using physical sx/sy).
+  const xBeforeMid = await lab.js(() => canvas.x);
+  await lab.js(() => {
+    const partA = canvas.pages.get('a');
+    const win = partA.page.view.contentWindow, token = partA.page.bridgeToken;
+    window.dispatchEvent(new MessageEvent('message', { origin: 'null', source: win, data: { __aereCanvas: 1, token, type: 'middle', phase: 'down', x: 100, y: 100, sx: 200, sy: 200 } }));
+    window.dispatchEvent(new MessageEvent('message', { origin: 'null', source: win, data: { __aereCanvas: 1, token, type: 'touch', phase: 'end', changed: [{ id: 99 }], touches: [] } }));
+    window.dispatchEvent(new MessageEvent('message', { origin: 'null', source: win, data: { __aereCanvas: 1, token, type: 'middle', phase: 'move', x: 100, y: 100, sx: 250, sy: 200 } }));
+    window.dispatchEvent(new MessageEvent('message', { origin: 'null', source: win, data: { __aereCanvas: 1, token, type: 'middle', phase: 'up' } }));
+  });
+  near(await lab.js(() => canvas.x), xBeforeMid + 50, 2, 'middle drag survives unrelated touch end and follows screen deltas');
+
+  // Local-only samples without physical sx/sy stay unclaimed (zero feedback drift).
+  const xBeforeNoScreen = await lab.js(() => canvas.x);
+  await lab.js(() => {
+    const partA = canvas.pages.get('a');
+    const win = partA.page.view.contentWindow, token = partA.page.bridgeToken;
+    window.dispatchEvent(new MessageEvent('message', { origin: 'null', source: win, data: { __aereCanvas: 1, token, type: 'touch', phase: 'panstart', id: 5, x: 100, y: 100, touches: [{ id: 5, x: 100, y: 100 }] } }));
+    window.dispatchEvent(new MessageEvent('message', { origin: 'null', source: win, data: { __aereCanvas: 1, token, type: 'touch', phase: 'move', touches: [{ id: 5, x: 140, y: 100 }] } }));
+    window.dispatchEvent(new MessageEvent('message', { origin: 'null', source: win, data: { __aereCanvas: 1, token, type: 'touch', phase: 'end', changed: [{ id: 5 }], touches: [] } }));
+  });
+  near(await lab.js(() => canvas.x), xBeforeNoScreen, 0.001, 'touch without sx/sy must remain unclaimed');
+
+  // Screen-space pan stays exact even when iframe-local x oscillates backward as the frame follows the finger.
+  const xBeforeScreen = await lab.js(() => canvas.x);
+  await lab.js(() => {
+    const partA = canvas.pages.get('a');
+    const win = partA.page.view.contentWindow, token = partA.page.bridgeToken;
+    window.dispatchEvent(new MessageEvent('message', { origin: 'null', source: win, data: { __aereCanvas: 1, token, type: 'touch', phase: 'panstart', id: 6, x: 100, y: 100, sx: 300, sy: 200, touches: [{ id: 6, x: 100, y: 100, sx: 300, sy: 200 }] } }));
+    window.dispatchEvent(new MessageEvent('message', { origin: 'null', source: win, data: { __aereCanvas: 1, token, type: 'touch', phase: 'move', touches: [{ id: 6, x: 140, y: 100, sx: 340, sy: 200 }] } }));
+    window.dispatchEvent(new MessageEvent('message', { origin: 'null', source: win, data: { __aereCanvas: 1, token, type: 'touch', phase: 'move', touches: [{ id: 6, x: 100, y: 100, sx: 340, sy: 200 }] } }));
+    window.dispatchEvent(new MessageEvent('message', { origin: 'null', source: win, data: { __aereCanvas: 1, token, type: 'touch', phase: 'end', changed: [{ id: 6 }], touches: [] } }));
+  });
+  near(await lab.js(() => canvas.x), xBeforeScreen + 40, 2, 'screen-space pan ignores reverse local coordinate drift');
+
+  // A frame literally named 'root' must NOT collide with the canvas root's gesture sentinel.
+  const rootNameDesign = JSON.stringify({
+    frames: [{ id: 'root', name: 'Root', file: 'root.html', width: 600, height: 500, x: 0, y: 0 }],
+  });
+  await lab.js(([html, design]) => aereCanvas.load({ files: { 'root.html': html }, design, mode: 'interact' }), [interactiveHTML, rootNameDesign]);
+  await lab.page.waitForFunction(() => document.querySelector('.art iframe')?.dataset.aereLoaded === '1');
+  await lab.settle();
+  await lab.js(() => {
+    const partR = canvas.pages.get('root');
+    window.dispatchEvent(new MessageEvent('message', { origin: 'null', source: partR.page.view.contentWindow, data: { __aereCanvas: 1, token: partR.page.bridgeToken, type: 'gesture', phase: 'start', factor: 1, clientX: 10, clientY: 10 } }));
+  });
+  const zoomRootFrameOwned = await lab.js(() => canvas.zoom);
+  // Frame 'root' owns gesture: frame 'root' ctrl-wheel suppressed, canvas root ctrl-wheel NOT suppressed, root gesturechange ignored.
+  await lab.js(() => {
+    const partR = canvas.pages.get('root');
+    window.dispatchEvent(new MessageEvent('message', { origin: 'null', source: partR.page.view.contentWindow, data: { __aereCanvas: 1, token: partR.page.bridgeToken, type: 'wheel', clientX: 10, clientY: 10, deltaX: 0, deltaY: -60, ctrlKey: true } }));
+  });
+  assert.equal(await lab.js(() => canvas.zoom), zoomRootFrameOwned, "frame 'root' ctrl-wheel suppressed while frame 'root' owns gesture");
+  await lab.js(() => {
+    const ev = new Event('gesturechange', { cancelable: true });
+    Object.defineProperties(ev, { scale: { value: 2 }, clientX: { value: 10 }, clientY: { value: 10 } });
+    canvas.root.dispatchEvent(ev);
+  });
+  assert.equal(await lab.js(() => canvas.zoom), zoomRootFrameOwned, "canvas root gesturechange ignored while frame 'root' owns gesture");
+  // Root gestureend must NOT clear frame 'root' ownership.
+  await lab.js(() => {
+    canvas.root.dispatchEvent(new Event('gestureend', { cancelable: true }));
+    const partR = canvas.pages.get('root');
+    window.dispatchEvent(new MessageEvent('message', { origin: 'null', source: partR.page.view.contentWindow, data: { __aereCanvas: 1, token: partR.page.bridgeToken, type: 'wheel', clientX: 10, clientY: 10, deltaX: 0, deltaY: -60, ctrlKey: true } }));
+  });
+  assert.equal(await lab.js(() => canvas.zoom), zoomRootFrameOwned, "canvas root gestureend must not clear frame 'root' ownership");
+  await lab.js(() => {
+    canvas.root.dispatchEvent(new WheelEvent('wheel', { deltaY: -60, ctrlKey: true, clientX: 10, clientY: 10, cancelable: true }));
+  });
+  assert.ok(await lab.js(() => canvas.zoom) > zoomRootFrameOwned, "canvas root ctrl-wheel must not be suppressed by frame 'root'");
+  await lab.js(() => canvas.releaseFrame('root'));
+
+  // Reverse-order TouchList must NOT rebase an active pinch.
+  await lab.js(() => aereCanvas.fit());
+  await lab.settle();
+  const zoomBeforeReorder = await lab.js(() => canvas.zoom);
+  await lab.js(() => {
+    const mk = (id, x, y) => ({ identifier: id, clientX: x, clientY: y, screenX: x, screenY: y });
+    const fire = (type, list, changed = list) => {
+      const ev = new Event(type, { bubbles: true, cancelable: true });
+      Object.defineProperties(ev, { touches: { value: list }, changedTouches: { value: changed }, targetTouches: { value: list } });
+      canvas.root.dispatchEvent(ev);
+    };
+    fire('touchstart', [mk(21, 150, 300), mk(22, 250, 300)]);
+    fire('touchmove', [mk(21, 125, 300), mk(22, 275, 300)]);
+    // Same two contacts in reversed order while continuing to spread (100 -> 150 -> 200 px => 2x zoom).
+    fire('touchmove', [mk(22, 300, 300), mk(21, 100, 300)]);
+    fire('touchend', [], [mk(21, 100, 300), mk(22, 300, 300)]);
+  });
+  near(await lab.js(() => canvas.zoom), zoomBeforeReorder * 2, zoomBeforeReorder * 0.1, 'reordered TouchList must not rebase pinch');
+
+  // Live mouse pointer survives parent multi-touch, and aggregate cap (16) holds across frames + parent touches.
+  const twoSamePage = JSON.stringify({
+    frames: [
+      { id: 'fa', name: 'A', file: 'a.html', width: 400, height: 300, x: 0, y: 0 },
+      { id: 'fb', name: 'B', file: 'b.html', width: 400, height: 300, x: 460, y: 0 },
+    ],
+  });
+  await lab.js(([html, design]) => aereCanvas.load({ files: { 'a.html': html, 'b.html': html }, design, mode: 'interact' }), [interactiveHTML, twoSamePage]);
+  await lab.page.waitForFunction(() => document.querySelectorAll('.art iframe[data-aere-loaded="1"]').length === 2);
+  await lab.settle();
+  const zoomBeforeHybrid = await lab.js(() => canvas.zoom);
+  await lab.page.mouse.move(50, 500);
+  await lab.page.mouse.down();
+  await lab.js(() => {
+    const mk = (id, x, y) => ({ identifier: id, clientX: x, clientY: y, screenX: x, screenY: y });
+    const list = [mk(101, 250, 500), mk(102, 320, 500)];
+    const ts = new Event('touchstart', { bubbles: true, cancelable: true });
+    Object.defineProperties(ts, { touches: { value: list }, changedTouches: { value: list }, targetTouches: { value: list } });
+    canvas.root.dispatchEvent(ts);
+    // Lift touch 102 only: live mouse pointer + touch 101 remain (2 contacts), proving mouse was not deleted.
+    const te = new Event('touchend', { bubbles: true, cancelable: true });
+    Object.defineProperties(te, { touches: { value: [list[0]] }, changedTouches: { value: [list[1]] }, targetTouches: { value: [list[0]] } });
+    canvas.root.dispatchEvent(te);
+  });
+  await lab.page.mouse.move(10, 500);
+  await lab.page.mouse.move(200, 500);
+  const zoomAfterHybrid = await lab.js(() => canvas.zoom);
+  await lab.js(() => {
+    const mk = (id, x, y) => ({ identifier: id, clientX: x, clientY: y, screenX: x, screenY: y });
+    const te = new Event('touchend', { bubbles: true, cancelable: true });
+    Object.defineProperties(te, { touches: { value: [] }, changedTouches: { value: [mk(101, 250, 500)] }, targetTouches: { value: [] } });
+    canvas.root.dispatchEvent(te);
+  });
+  await lab.page.mouse.up();
+  assert.ok(zoomAfterHybrid > zoomBeforeHybrid * 1.1 || zoomAfterHybrid < zoomBeforeHybrid * 0.9, 'live mouse pointer survives parent multi-touch');
+
+  // Verify the aggregate contact cap literally stops at 16 by observing zoom does not move for a 17th contact.
+  await lab.js(() => aereCanvas.fit());
+  await lab.settle();
+  const zoomAtCap = await lab.js(() => canvas.zoom);
+  await lab.js(() => {
+    const pA = canvas.pages.get('fa').page, pB = canvas.pages.get('fb').page;
+    const mkF = (n) => Array.from({ length: n }, (_, i) => ({ id: i, x: 20 + i * 5, y: 20, sx: 100 + i * 5, sy: 100 }));
+    window.dispatchEvent(new MessageEvent('message', { origin: 'null', source: pA.view.contentWindow, data: { __aereCanvas: 1, token: pA.bridgeToken, type: 'touch', phase: 'track', touches: mkF(8) } }));
+    window.dispatchEvent(new MessageEvent('message', { origin: 'null', source: pB.view.contentWindow, data: { __aereCanvas: 1, token: pB.bridgeToken, type: 'touch', phase: 'track', touches: mkF(8) } }));
+    // Cap is full (16/16). Two parent touches must NOT displace or overflow the frame pair.
+    const mk = (id, x, y) => ({ identifier: id, clientX: x, clientY: y, screenX: x, screenY: y });
+    const ts = new Event('touchstart', { bubbles: true, cancelable: true });
+    Object.defineProperties(ts, { touches: { value: [mk(201, 100, 400), mk(202, 200, 400)] }, changedTouches: { value: [mk(201, 100, 400), mk(202, 200, 400)] }, targetTouches: { value: [mk(201, 100, 400), mk(202, 200, 400)] } });
+    canvas.root.dispatchEvent(ts);
+    const tm = new Event('touchmove', { bubbles: true, cancelable: true });
+    Object.defineProperties(tm, { touches: { value: [mk(201, 50, 400), mk(202, 350, 400)] }, changedTouches: { value: [mk(201, 50, 400), mk(202, 350, 400)] }, targetTouches: { value: [mk(201, 50, 400), mk(202, 350, 400)] } });
+    canvas.root.dispatchEvent(tm);
+    const te = new Event('touchend', { bubbles: true, cancelable: true });
+    Object.defineProperties(te, { touches: { value: [] }, changedTouches: { value: [mk(201, 50, 400), mk(202, 350, 400)] }, targetTouches: { value: [] } });
+    canvas.root.dispatchEvent(te);
+    canvas.releaseFrame('fa');
+    canvas.releaseFrame('fb');
+  });
+  near(await lab.js(() => canvas.zoom), zoomAtCap, 0.001, 'root touches respect 16-contact aggregate cap');
+
+  // Focused input of ANY type (e.g. checkbox) keeps Ctrl/Cmd zoom shortcuts (start non-fitted so Control+0 would differ).
+  await lab.js((design) => aereCanvas.load({ files: { 'board.html': '<!doctype html><body><input id="chk" type="checkbox"></body>' }, design, mode: 'interact' }), interactiveDesign);
+  await lab.page.waitForFunction(() => document.querySelector('.art iframe')?.dataset.aereLoaded === '1');
+  await lab.js(() => aereCanvas.zoom(1.5));
+  await lab.settle();
+  const zoomBeforeChk = await lab.js(() => canvas.zoom);
+  await lab.page.frameLocator('.art iframe').locator('#chk').focus();
+  await lab.page.keyboard.press('Control+0');
+  await lab.settle();
+  near(await lab.js(() => canvas.zoom), zoomBeforeChk, 0.001, 'checkbox focus keeps zoom shortcut');
+}, { plain: true, state: { files: { 'board.html': interactiveHTML }, design: interactiveDesign, mode: 'interact' } });
+
 // MARK: Running them
 
 const browser = await chromium.launch();
