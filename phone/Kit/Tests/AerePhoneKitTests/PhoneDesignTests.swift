@@ -565,8 +565,9 @@ final class PhoneDesignTests: XCTestCase {
         design.setMode("comment")
         XCTAssertEqual(design.mode, "comment")
     }
+
     func testDialsComeFromTheDesignAndTurnThroughTheCanvas() async throws {
-        let dialsDesign = #"{"dials":[{"id":"accent","kind":"color","value":"#112233","options":["#112233","#445566"]},{"id":"round","kind":"range","value":12,"min":0,"max":40,"step":2,"unit":"px"},{"id":"card","kind":"switch","value":true},{"id":"layout","kind":"choice","value":"grid","options":["grid","list"]}]}"#
+        let dialsDesign = ##"{"dials":[{"id":"accent","kind":"color","value":"#112233","options":["#112233","#445566"]},{"id":"round","kind":"range","value":12,"min":0,"max":40,"step":2,"unit":"px"},{"id":"card","kind":"switch","value":true},{"id":"layout","kind":"choice","value":"grid","options":["grid","list"]}]}"##
         stored(1, "dials", design: dialsDesign)
         let (_, design) = await open()
         design.hear(try! JSONSerialization.data(withJSONObject: ["ready": true, "design": dialsDesign]))

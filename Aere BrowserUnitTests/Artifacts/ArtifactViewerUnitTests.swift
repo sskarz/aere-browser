@@ -241,6 +241,7 @@ final class ArtifactViewerUnitTests: AereUnitTestCase {
         XCTAssertEqual(view.dialsButton.accessibilityValue() as? String ?? "Off", "Off")
         view.designDialCount = 0
         view.refreshBar()
+        view.layoutSubtreeIfNeeded()
         XCTAssertTrue(view.dialsButton.isHidden)
 
         view.setCanvasMode(.edit)
