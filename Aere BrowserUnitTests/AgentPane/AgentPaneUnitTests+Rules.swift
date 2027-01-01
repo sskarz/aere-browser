@@ -355,10 +355,11 @@ extension AgentPaneUnitTests {
         // Safe project tools map to aere:project; memory stays aere:memory.
         XCTAssertEqual(ProjectCoordinator.rule(for: mcpRequest("memory", #"{"command":"view","path":"/memories"}"#)), ProjectCoordinator.memoryRule)
         for tool in ["list_threads", "read_thread", "read_reports", "start_thread", "message_thread", "propose_threads",
-                     "resolve_thread", "ask_coordinator", "report", "update_status", "ask_person",
+                     "resolve_thread", "ask_coordinator", "report", "ask_person",
                      "create_artifact", "update_artifact", "edit_artifact", "read_artifact", "list_artifacts", EarlierChatTool.name] {
             XCTAssertEqual(ProjectCoordinator.rule(for: mcpRequest(tool)), ProjectCoordinator.projectToolsRule, tool)
         }
+        XCTAssertNil(ProjectCoordinator.rule(for: mcpRequest("update_status", #"{"text":"Working"}"#)), "removed tool must not be auto-allowed")
 
         // Security refusals: project_setup, cross-project message_thread (in detail OR title), resolve_thread(stop: true),
         // goesFurther, browser tools, spoofed servers, shell spoof.
@@ -449,26 +450,26 @@ extension AgentPaneUnitTests {
         thread.projectSpaceID = project
         thread.startedByCoordinator = true
 
-        let statusReq = mcpRequest("update_status", #"{"text":"Working"}"#)
+        let reportReq = mcpRequest("report", #"{"text":"Working"}"#)
         let memReq = mcpRequest("memory", #"{"command":"view","path":"/memories"}"#)
         let readReq = AgentChatPermissionRequest(id: "r", toolCall: AgentChatToolCall(id: "cr", title: "read", kind: "read", status: .pending, paths: [folder.appendingPathComponent("a.txt").path]),
                                                  options: [.init(id: "allow", name: "Allow", kind: "allow_once"),
                                                            .init(id: "always", name: "Always allow", kind: "allow_always"),
                                                            .init(id: "deny", name: "Deny", kind: "reject_once")])
-        XCTAssertTrue(ProjectCoordinator.wouldHold(statusReq, in: coordinator))
-        XCTAssertTrue(ProjectCoordinator.wouldHold(statusReq, in: thread))
+        XCTAssertTrue(ProjectCoordinator.wouldHold(reportReq, in: coordinator))
+        XCTAssertTrue(ProjectCoordinator.wouldHold(reportReq, in: thread))
         XCTAssertTrue(ProjectCoordinator.wouldHold(memReq, in: coordinator))
         XCTAssertFalse(ProjectCoordinator.wouldHold(readReq, in: coordinator), "no person message yet")
         coordinator.restoredEntries = [(kind: .user(text: "read it", context: nil), from: nil, note: nil, typed: nil, folds: false, replyTo: nil)]
         coordinator.showSavedEntries(drawn: false)
         XCTAssertTrue(ProjectCoordinator.wouldHold(readReq, in: coordinator), "coordinator and thread share file/command rules")
-        XCTAssertNil(ProjectCoordinator.standingAnswer(for: statusReq, in: coordinator))
+        XCTAssertNil(ProjectCoordinator.standingAnswer(for: reportReq, in: coordinator))
 
         ProjectCoordinator.allow(ProjectCoordinator.projectToolsRule, in: project)
         ProjectCoordinator.allow(ProjectCoordinator.memoryRule, in: project)
         ProjectCoordinator.allow("read", in: project)
-        XCTAssertEqual(ProjectCoordinator.standingAnswer(for: statusReq, in: coordinator), "allow")
-        XCTAssertEqual(ProjectCoordinator.standingAnswer(for: statusReq, in: thread), "allow")
+        XCTAssertEqual(ProjectCoordinator.standingAnswer(for: reportReq, in: coordinator), "allow")
+        XCTAssertEqual(ProjectCoordinator.standingAnswer(for: reportReq, in: thread), "allow")
         XCTAssertEqual(ProjectCoordinator.standingAnswer(for: memReq, in: coordinator), "allow")
         XCTAssertEqual(ProjectCoordinator.standingAnswer(for: readReq, in: coordinator), "allow")
         coordinator.restoredEntries = [(kind: .user(text: "note", context: nil), from: "t1", note: nil, typed: nil, folds: false, replyTo: nil)]
@@ -477,8 +478,8 @@ extension AgentPaneUnitTests {
         ProjectCoordinator.revoke("read", in: project)
 
         ProjectCoordinator.revoke(ProjectCoordinator.projectToolsRule, in: project)
-        XCTAssertNil(ProjectCoordinator.standingAnswer(for: statusReq, in: coordinator), "revoking takes effect immediately")
-        XCTAssertNil(ProjectCoordinator.standingAnswer(for: statusReq, in: thread))
+        XCTAssertNil(ProjectCoordinator.standingAnswer(for: reportReq, in: coordinator), "revoking takes effect immediately")
+        XCTAssertNil(ProjectCoordinator.standingAnswer(for: reportReq, in: thread))
 
         // AgentPaneChat.keepWorkingFolder preserves the current working folder on reopen/wake when saved cwd differs.
         let oldDir = FileManager.default.temporaryDirectory.appendingPathComponent("kwf-old-\(UUID().uuidString)", isDirectory: true)
@@ -497,7 +498,7 @@ extension AgentPaneUnitTests {
         let prevDelay = AgentPanePermissionCard.answerGuardDelay
         AgentPanePermissionCard.answerGuardDelay = 10
         defer { AgentPanePermissionCard.answerGuardDelay = prevDelay }
-        let guardedCard = AgentPanePermissionCard(request: statusReq, agentName: "Antigravity", alwaysInProject: "Always allow in this project")
+        let guardedCard = AgentPanePermissionCard(request: reportReq, agentName: "Antigravity", alwaysInProject: "Always allow in this project")
         var earlyFired = false
         guardedCard.onAlwaysInProject = { earlyFired = true }
         let guardedBtn = guardedCard.buttons.first { $0.button.identifier?.rawValue == "aere.agentPane.permission.alwaysInProject" }?.button

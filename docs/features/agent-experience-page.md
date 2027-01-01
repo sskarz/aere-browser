@@ -147,13 +147,11 @@ These items are gone:
   - **Drag**: dragging a row carries its "t3".
 - **Glyphs**: Working is the ink trail (still under Reduce Motion), Needs you is the red ring (played once per question),
   Ready for review is a green ring with a check, Idle is a dotted circle and Resolved is a filled circle with a check.
-- **Status line**: the first of these that exists:
-  1. The question ("Needs you · …").
-  2. `update_status` text (`ProjectThreadsModel.statusText`, a slot for PR C).
-  3. The latest report.
-  4. The running tool.
-  5. The last message's first line.
-  6. "Starting…".
+- **Status line**:
+  - Active/working rows prefer live tool activity (including tools above later reply text and background work), then the active phase fallback (`"Starting…"`, `"Working in the background…"`, `"Working…"`), before any earlier report or reply.
+  - Needs-you rows show the question (`"Needs you · …"`).
+  - Idle rows show the first of: latest report, activity, last message's first line, fallback (`"Starting…"`).
+  - Tool-to-tool changes coalesce via `ProjectSpaces.activityChanged(for:)` so both the Mac Threads panel and remote iPhone/Duo project lists refresh promptly.
 
 ### Threads open in the panel (2026-12-16)
 

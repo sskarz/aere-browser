@@ -21,7 +21,6 @@ final class ArtifactToolsUnitTests: AereUnitTestCase {
         AereArtifacts.storageOverride = folder
         ProjectInbox.resetForTests()
         ProjectInbox.folderOverride = folder.appendingPathComponent("inbox", isDirectory: true)
-        ThreadStatusLines.resetForTests()
         // Synchronous: an async teardown deadlocks when a failure interrupts the test on the main thread.
         addTeardownBlock {
             MainActor.assumeIsolated {
@@ -30,7 +29,6 @@ final class ArtifactToolsUnitTests: AereUnitTestCase {
                 AereArtifacts.storageOverride = nil
                 ProjectInbox.resetForTests()
                 ProjectInbox.folderOverride = nil
-                ThreadStatusLines.resetForTests()
                 try? FileManager.default.removeItem(at: folder)
             }
         }
@@ -81,10 +79,10 @@ final class ArtifactToolsUnitTests: AereUnitTestCase {
     // MARK: Definitions
 
     /// Every Aere chat's agent carries these in its context, so they stay small.
-    func testTheSixDefinitionsStaySmallAndKeepTheirRules() throws {
-        let names = ArtifactMCPTools.artifactTools + [ArtifactMCPTools.statusTool]
+    func testTheFiveDefinitionsStaySmallAndKeepTheirRules() throws {
+        let names = ArtifactMCPTools.artifactTools
         let data = try JSONSerialization.data(withJSONObject: names.map(ArtifactMCPTools.definition), options: [.sortedKeys, .withoutEscapingSlashes])
-        XCTAssertLessThanOrEqual(data.count, 3_850, "the six definitions are \(data.count) bytes of JSON: longer guidance goes in the aere-artifacts skill")
+        XCTAssertLessThanOrEqual(data.count, 3_850, "the five definitions are \(data.count) bytes of JSON: longer guidance goes in the aere-artifacts skill")
         func description(_ name: String) -> String { ArtifactMCPTools.definition(name)["description"] as? String ?? "" }
         for rule in ["`content`", "`path`", "not both", "inside your working folder", "never for code changes"] {
             XCTAssertTrue(description("create_artifact").contains(rule), rule)
@@ -930,22 +928,22 @@ final class ArtifactToolsUnitTests: AereUnitTestCase {
         XCTAssertNil(full.button(for: "open"))
     }
 
-    // MARK: Status lines
+    // MARK: Removed update_status tool
 
-    func testAStatusLineIsTheThreadsAndGoesWithIt() {
-        let key = UUID()
-        XCTAssertEqual(ThreadStatusLines.set("Running tests", for: key), .ok)
-        XCTAssertEqual(ThreadStatusLines.text(for: key), "Running tests")
-        ProjectChatStore.remove(key)
-        XCTAssertNil(ThreadStatusLines.text(for: key))
+    func testUpdateStatusToolIsRemoved() {
+        XCTAssertFalse(ArtifactMCPTools.handles("update_status"))
+        XCTAssertFalse(ArtifactMCPTools.artifactTools.contains("update_status"))
+        XCTAssertFalse(ProjectCoordinator.safeProjectTools.contains("update_status"))
     }
 
     // MARK: Skills
 
     func testSkillsSayWhatTheToolsDoAndInstallOnlyWhereTheyMay() throws {
-        for tool in ArtifactMCPTools.artifactTools + [ArtifactMCPTools.statusTool] { XCTAssertTrue(ArtifactSkill.text.contains(tool), tool) }
+        for tool in ArtifactMCPTools.artifactTools { XCTAssertTrue(ArtifactSkill.text.contains(tool), tool) }
+        XCTAssertFalse(ArtifactSkill.text.contains("update_status"))
+        XCTAssertFalse(ProjectSkill.text.contains("update_status"))
         XCTAssertTrue(ProjectSkill.text.contains("Give each thread a short `title`."))
-        XCTAssertTrue(ProjectSkill.text.contains("Threads: call `update_status` when your focus changes; call `report` when done, naming any artifacts (a4)."))
+        XCTAssertTrue(ProjectSkill.text.contains("Threads: call `report` when done, naming any artifacts (a4)."))
         XCTAssertTrue(ProjectSkill.text.contains("aere-artifacts skill"))
         let start = ProjectMCPTools.definition("start_thread")
         let properties = (start["inputSchema"] as? [String: Any])?["properties"] as? [String: Any]

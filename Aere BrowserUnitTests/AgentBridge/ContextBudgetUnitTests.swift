@@ -76,9 +76,9 @@ final class ContextBudgetUnitTests: AereUnitTestCase {
         ProjectMCPTools.threadTools + [ProjectMemoryTool.name] + (ask ? [ProjectMCPTools.askTool] : [])
     }
 
-    /// The artifact tools every Agent pane chat gets; a thread also has its status line.
-    private func artifactTools(thread: Bool = false) -> [[String: Any]] {
-        (ArtifactMCPTools.artifactTools + (thread ? [ArtifactMCPTools.statusTool] : [])).map(ArtifactMCPTools.definition)
+    /// The artifact tools every Agent pane chat gets.
+    private func artifactTools() -> [[String: Any]] {
+        ArtifactMCPTools.artifactTools.map(ArtifactMCPTools.definition)
     }
 
     /// What a chat outside projects is offered, as Aere is set up at first (memory on, plus `notify_person`).
@@ -96,7 +96,7 @@ final class ContextBudgetUnitTests: AereUnitTestCase {
         let roles: [(String, [[String: Any]])] = [
             ("plain", plainTools),
             ("coordinator", AgentMCPTools.definitions() + projectTools(coordinatorNames, coordinator: true) + artifactTools()),
-            ("thread", AgentMCPTools.definitions() + projectTools(threadNames(ask: true)) + artifactTools(thread: true)),
+            ("thread", AgentMCPTools.definitions() + projectTools(threadNames(ask: true)) + artifactTools()),
         ]
         for (role, tools) in roles {
             let message: [String: Any] = ["jsonrpc": "2.0", "id": 1, "result": ["tools": tools]]
@@ -107,7 +107,7 @@ final class ContextBudgetUnitTests: AereUnitTestCase {
             let again: [String: Any] = ["jsonrpc": "2.0", "id": 1, "result": ["tools": role == "plain" ? plainTools : AgentMCPTools.definitions()
                 + (projectTools(role == "coordinator" ? coordinatorNames : threadNames(ask: true),
                                                      coordinator: role == "coordinator"))
-                + artifactTools(thread: role == "thread")]]
+                + artifactTools()]]
             var second = AgentBridgeWire.line(again)
             if second.last == 0x0A { second.removeLast() }
             XCTAssertEqual(line, second, role)
@@ -136,7 +136,7 @@ final class ContextBudgetUnitTests: AereUnitTestCase {
         print("AGENT-METRIC context.tools memory=\(memory)")
         XCTAssertLessThanOrEqual(memory, Budget.memoryTool)
         let browser = tokens(AgentMCPTools.definitions())
-        print("AGENT-METRIC context.tools artifacts=\(tokens(artifactTools())) threadArtifacts=\(tokens(artifactTools(thread: true)))")
+        print("AGENT-METRIC context.tools artifacts=\(tokens(artifactTools()))")
         let coordinatorRole = tokens(ProjectMCPTools.coordinatorRole)
         let threadRole = tokens(ProjectMCPTools.threadRole)
         print("AGENT-METRIC context.tools browser=\(browser) coordinator=\(coordinator) thread=\(thread) ask=\(ask)")
@@ -216,7 +216,7 @@ final class ContextBudgetUnitTests: AereUnitTestCase {
             ("coordinator", ProjectMCPTools.coordinatorRole + "\n\n" + base + "\n\n" + AgentMCPServer.chatShows,
              AgentMCPTools.definitions() + projectTools(coordinatorNames, coordinator: true) + artifactTools()),
             ("thread", ProjectMCPTools.threadRole + "\n\n" + base + "\n\n" + AgentMCPServer.chatShows,
-             AgentMCPTools.definitions() + projectTools(threadNames(ask: false)) + artifactTools(thread: true)),
+             AgentMCPTools.definitions() + projectTools(threadNames(ask: false)) + artifactTools()),
         ]
         let note = ProjectInbox.noteMessage([
             ProjectInbox.noteLine(thread: "t1 · Check store A", agent: "Claude Code", what: "reported", waits: false,

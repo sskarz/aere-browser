@@ -508,9 +508,9 @@ final class RemoteHostUnitTests: XCTestCase {
         XCTAssertEqual(cmdClient.recorded.first?.1, .selected(optionID: "allow"))
         XCTAssertTrue(ProjectCoordinator.allowedKinds(in: project.id).contains("execute:swift test" + ProjectCoordinator.folderSeparator + tempDir.path))
 
-        // Allowed 3: safe Aere project tool (`update_status`).
+        // Allowed 3: safe Aere project tool (`report`).
         let (toolChat, toolClient) = await makeRunningChat()
-        let toolReq = mcpReq("t-ok", "update_status", #"{"text":"Working"}"#)
+        let toolReq = mcpReq("t-ok", "report", #"{"text":"Working"}"#)
         toolChat.handle(.permissionRequest(toolReq))
         XCTAssertEqual(toolChat.pendingPermission?.id, "t-ok")
         XCTAssertTrue(RemoteHostActions.mayOfferAlwaysInProject(toolReq, in: toolChat))

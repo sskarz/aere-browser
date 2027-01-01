@@ -738,7 +738,7 @@ nonisolated public enum PermissionDetailFormatter {
         "list_threads", "read_thread", "start_thread", "message_thread", "read_reports",
         "propose_threads", "resolve_thread", "ask_coordinator", "report", "ask_person",
         "project_setup", "memory", "list_chats", "search_chats", "earlier_chat",
-        // Artifact & status tools
+        // Artifact tools ("update_status" removed; kept here so older Mac hosts' requests still format cleanly)
         "create_artifact", "update_artifact", "edit_artifact", "list_artifacts", "read_artifact", "update_status",
         // Browser tools
         "browser_act", "browser_script", "navigate", "read", "page", "inspect", "console", "network",

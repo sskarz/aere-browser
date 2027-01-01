@@ -554,11 +554,11 @@ final class ArtifactPhase2UnitTests: AereUnitTestCase {
     // MARK: Context budget verification
 
     func testToolDefinitionsAndSkillStayWithinBudget() throws {
-        let names = ArtifactMCPTools.artifactTools + [ArtifactMCPTools.statusTool]
+        let names = ArtifactMCPTools.artifactTools
         let plainData = try JSONSerialization.data(withJSONObject: names.map { ArtifactMCPTools.definition($0) }, options: [.sortedKeys, .withoutEscapingSlashes])
         XCTAssertLessThanOrEqual(plainData.count, 3_533, "plain/default artifact defs gained unexpected bytes: \(plainData.count)")
         let overrideData = try JSONSerialization.data(withJSONObject: names.map { ArtifactMCPTools.definition($0, includeSpecOverride: true) }, options: [.sortedKeys, .withoutEscapingSlashes])
-        XCTAssertLessThanOrEqual(overrideData.count, 3_850, "the six definitions with override are \(overrideData.count) bytes of JSON")
+        XCTAssertLessThanOrEqual(overrideData.count, 3_850, "the five definitions with override are \(overrideData.count) bytes of JSON")
         XCTAssertLessThanOrEqual(ArtifactSkill.text.count, ProjectSkill.maxCharacters)
     }
 }
