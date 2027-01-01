@@ -231,7 +231,7 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(text.contains("the login is broken"), text)
         XCTAssertTrue(text.contains("Found it in auth.js"), text)
         XCTAssertEqual(AgentPaneLastChat.load()?.sessionID, "s-2")
-        XCTAssertEqual(controller.agentPaneController.chat?.profileID, logins, "not the window's logins")
+        XCTAssertEqual(controller.agentPaneController.chat?.profileID, logins, "reopened chat keeps its profile")
     }
 
     /// (Fix: endless "Asking Antigravity for its chats…") An agent that never answers the list: the menu says so after

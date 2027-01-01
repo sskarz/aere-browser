@@ -82,8 +82,14 @@ extension AgentPaneE2ETests {
 
         // A PR's link opens the PR in a tab.
         let tabs = controller.tabs.count
-        let prAt = (storage.string as NSString).range(of: "PR 157").location
-        XCTAssertNotEqual(prAt, NSNotFound, "PR 157 link text")
+        var prFoundAt: Int?
+        storage.enumerateAttribute(AgentPaneInlineLinks.drawnKey, in: NSRange(location: 0, length: storage.length)) { value, range, stop in
+            if value as? String == "pr:157:merged" {
+                prFoundAt = range.location
+                stop.pointee = true
+            }
+        }
+        let prAt = try XCTUnwrap(prFoundAt, "PR 157 drawn link")
         let prLink = try XCTUnwrap(storage.attribute(.link, at: prAt, effectiveRange: nil))
         XCTAssertTrue(block.textView(block, clickedOnLink: prLink, at: prAt))
         _ = await waitUntil(timeout: 3) { controller.tabs.count == tabs + 1 }
