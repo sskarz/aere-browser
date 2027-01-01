@@ -91,7 +91,8 @@ enum ItemMenuRule {
     private static let keepsTheItem = ["Remove from Pinned", "Remove from Favorites", "Remove from Split"]
 
     static func part(of title: String) -> Part {
-        if title.hasPrefix("Rename") { return .rename }
+        // (a20 Option A) A Space's name is changed in its editor: "Edit Space…" is its Rename.
+        if title.hasPrefix("Rename") || title == "Edit Space…" { return .rename }
         // "Unload Tab" is how a pinned tab closes: its page goes, its row stays.
         if title == "Close" || title.hasPrefix("Close ") || title.hasPrefix("Unload ") { return .close }
         if title == "Open" || title.hasPrefix("Open ") || ["Restore", "Show"].contains(title) { return .open }
