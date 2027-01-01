@@ -121,7 +121,7 @@ public struct PhoneRefs: Equatable, Sendable {
     public func info(for label: String) -> ThreadInfo? { threadInfoByLabel[label.lowercased()] }
     public func info(for id: UUID) -> ThreadInfo? { threadInfoByID[id] }
 
-    private func link(to thread: String) -> URL? { threads[thread.lowercased()].flatMap(Self.address) }
+    private func link(to thread: String) -> URL? { threads[thread.lowercased()].flatMap(Self.address(of:)) }
 
     /// The scheme of an artifact link ("aere-artifact-ref:<uuid>"), distinct from `aere-artifact://` web assets.
     public static let artifactScheme = AereInlineRefs.artifactScheme
