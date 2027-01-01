@@ -199,7 +199,7 @@ struct ChatView: View {
         }
         .environment(\.stampColor, ProjectMark(stored: link.project(project)?.icon).color)
         .onChange(of: entries.last?.id, initial: true) { if opened == nil || entries.isEmpty { opened = entries.last?.id } }
-        .modifier(KnowsRefs(link: link, project: project))
+        .modifier(KnowsRefs(link: link, project: project, chat: chat, profileID: shown?.state.profileID))
         .onAppear {
             heights.changed = keepPlace
             unfolding.starts = { unfolds = Unfolds(row: $0, shows: $1, number: (unfolds?.number ?? 0) + 1) }
