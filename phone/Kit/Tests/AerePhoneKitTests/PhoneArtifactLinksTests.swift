@@ -317,5 +317,44 @@ final class PhoneArtifactLinksTests: XCTestCase {
         XCTAssertEqual(links.map(\.0), ["Homepage mockup", "#a23"])
         XCTAssertEqual(links.map(\.1), [expected, expected])
     }
+
+    func testPhoneRefsUnwrapsAdjacentAndAngleOrTitledCodeArtifactLinks() {
+        let a23 = sampleArtifact(number: 23, title: "Homepage mockup")
+        let refs = PhoneRefs(sampleProject(), artifacts: [a23])
+
+        // Adjacent backticks on left, right, and both sides with multi-backtick spans never merge delimiters.
+        for (source, expectedCode) in [
+            ("`prev`[`a23`](artifact:a23)", ["prev", "a23"]),
+            ("[`a23`](artifact:a23)`next`", ["a23", "next"]),
+            ("`prev`[`a23`](artifact:a23)`next`", ["prev", "a23", "next"]),
+            ("``prev``[``a23``](artifact:a23)``next``", ["prev", "a23", "next"]),
+        ] {
+            let line = refs.linked(parsed(source))
+            XCTAssertTrue(collectedLinks(line).isEmpty, source)
+            let codeSpans = line.runs.filter { $0.inlinePresentationIntent?.contains(.code) == true }
+                .map { String(line[$0.range].characters) }
+            XCTAssertEqual(codeSpans, expectedCode, source)
+        }
+
+        // Standard Markdown angle-bracket and titled artifact destinations unwrap cleanly while web links stay links.
+        for source in [
+            "[`a23`](<artifact:a23>)",
+            "[`a23`](<artifact:a23> \"Title\")",
+            "[`a23`](artifact:a23 \"Title\")",
+            "[`a23`](artifact:a23 'Title')",
+            "[`a23`](artifact:a23 (Title))",
+            "[`a23`](<#a23>)",
+            "[`a23`](<aere-artifact-ref:a23> \"Ref\")",
+        ] {
+            let line = refs.linked(parsed(source))
+            XCTAssertTrue(collectedLinks(line).isEmpty, source)
+            let codeSpans = line.runs.filter { $0.inlinePresentationIntent?.contains(.code) == true }
+                .map { String(line[$0.range].characters) }
+            XCTAssertEqual(codeSpans, ["a23"], source)
+        }
+
+        let web = refs.linked(parsed("[`a23`](<https://example.com>)"))
+        XCTAssertEqual(collectedLinks(web).map(\.1), ["https://example.com"])
+    }
     #endif
 }

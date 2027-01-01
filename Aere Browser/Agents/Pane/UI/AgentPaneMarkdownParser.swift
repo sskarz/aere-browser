@@ -608,6 +608,8 @@ nonisolated enum AgentPaneMarkdownAddress: Equatable {
                 if !open.isPicture, open.start < out.count,
                    let after = unwrappedArtifactCodeLink(all, at: at + 1, label: out[(open.start + 1)...]) {
                     out.remove(at: open.start)
+                    if open.start > 0, out[open.start - 1] == "`" { out.insert(" ", at: open.start) }
+                    if after < all.count, all[after] == "`" { out.append(" ") }
                     opens = []
                     at = after
                     continue
@@ -633,11 +635,48 @@ nonisolated enum AgentPaneMarkdownAddress: Equatable {
     /// Drops the outer `[...](artifact:...)` wrapper when the link label is an inline code span (e.g. ``[`a23`](artifact:a23)``)
     /// because `Foundation.AttributedString(markdown:)` discards `.code` intent on any run that also carries a link.
     private static func unwrappedArtifactCodeLink(_ all: [Character], at openParen: Int, label: ArraySlice<Character>) -> Int? {
-        guard isSingleCodeSpan(label), let close = all[(openParen + 1)...].firstIndex(of: ")") else { return nil }
-        let raw = String(all[(openParen + 1)..<close]).trimmingCharacters(in: .whitespaces)
-        guard !raw.isEmpty, !raw.contains(where: { $0.isWhitespace }),
-              let url = URL(string: raw), AereInlineRefs.artifactID(inLink: url) != nil else { return nil }
-        return close + 1
+        guard isSingleCodeSpan(label),
+              let (raw, end) = destination(in: all, at: openParen),
+              let url = URL(string: raw),
+              AereInlineRefs.artifactID(inLink: url) != nil else { return nil }
+        return end
+    }
+
+    /// Reads a Markdown inline link destination (angle-bracketed or bare, with optional `"..."`, `'...'`, or `(...)` title).
+    private static func destination(in all: [Character], at openParen: Int) -> (address: String, end: Int)? {
+        if case .whole(let address, let end) = read(all, at: openParen) { return (address, end) }
+        guard openParen < all.count, all[openParen] == "(" else { return nil }
+        let stop = min(all.count, openParen + longest)
+        var next = openParen + 1
+        func skipSpaces() { while next < stop, all[next] == " " || all[next] == "\t" { next += 1 } }
+        skipSpaces()
+        guard next < stop else { return nil }
+        let start = next
+        if all[next] == "<" {
+            guard let close = all[(next + 1)..<stop].firstIndex(where: { "<>\n".contains($0) }),
+                  all[close] == ">", close > next + 1 else { return nil }
+            let address = String(all[(next + 1)..<close])
+            next = close + 1
+            skipSpaces()
+            if let after = skipTitle(all, at: next, stop: stop) { next = after; skipSpaces() }
+            return next < stop && all[next] == ")" ? (address, next + 1) : nil
+        }
+        while next < stop, !all[next].isWhitespace, all[next] != ")" { next += 1 }
+        guard next > start else { return nil }
+        let address = String(all[start..<next])
+        skipSpaces()
+        if let after = skipTitle(all, at: next, stop: stop) { next = after; skipSpaces() }
+        return next < stop && all[next] == ")" ? (address, next + 1) : nil
+    }
+
+    private static func skipTitle(_ all: [Character], at index: Int, stop: Int) -> Int? {
+        guard index < stop, "\"'(".contains(all[index]) else { return nil }
+        let closeChar: Character = all[index] == "(" ? ")" : all[index]
+        var next = index + 1
+        while next < stop, all[next] != closeChar {
+            if all[next] == "\\", next + 1 < stop { next += 2 } else { next += 1 }
+        }
+        return next < stop ? next + 1 : nil
     }
 
     private static func isSingleCodeSpan(_ label: ArraySlice<Character>) -> Bool {
