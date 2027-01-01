@@ -177,16 +177,36 @@ public enum PhoneTopBarLayout {
     /// 2. Falls back to tight top-corner status glyph clusters (`minY >= 4 && maxY < 120`, edge-anchored within 36 pt, unioned width >= 60 pt)
     ///    so isolated side camera cutouts (~34×34 pt) are never treated as status corners.
     /// Rejects the centered Dynamic Island and full-width rotation-stale bars.
+    private static func isNullRect(_ r: CGRect) -> Bool {
+        // CoreGraphics defines CGRect.null with +infinity origin sentinel (not -infinity, used by CGRect.infinite).
+        r.origin.x == .infinity || r.origin.y == .infinity
+    }
+
+    private static func isInfiniteRect(_ r: CGRect) -> Bool {
+        r.origin.x == -.infinity && r.origin.y == -.infinity && r.size.width == .infinity && r.size.height == .infinity
+    }
+
+    private static func standardizedRect(_ r: CGRect) -> CGRect {
+        guard !isNullRect(r), !isInfiniteRect(r) else { return r }
+        let x = r.size.width < 0 ? r.origin.x + r.size.width : r.origin.x
+        let y = r.size.height < 0 ? r.origin.y + r.size.height : r.origin.y
+        return CGRect(x: x, y: y, width: abs(r.size.width), height: abs(r.size.height))
+    }
+
     private static func unionRect(_ a: CGRect, _ b: CGRect) -> CGRect {
         #if canImport(CoreGraphics)
         a.union(b)
         #else
-        if a.origin.x.isInfinite || a.origin.y.isInfinite { return b }
-        if b.origin.x.isInfinite || b.origin.y.isInfinite { return a }
-        let minX = min(a.minX, b.minX)
-        let minY = min(a.minY, b.minY)
-        let maxX = max(a.maxX, b.maxX)
-        let maxY = max(a.maxY, b.maxY)
+        if isNullRect(a) { return standardizedRect(b) }
+        if isNullRect(b) { return standardizedRect(a) }
+        if isInfiniteRect(a) || isInfiniteRect(b) {
+            return CGRect(x: -.infinity, y: -.infinity, width: .infinity, height: .infinity)
+        }
+        let sa = standardizedRect(a), sb = standardizedRect(b)
+        let minX = min(sa.origin.x, sb.origin.x)
+        let minY = min(sa.origin.y, sb.origin.y)
+        let maxX = max(sa.origin.x + sa.size.width, sb.origin.x + sb.size.width)
+        let maxY = max(sa.origin.y + sa.size.height, sb.origin.y + sb.size.height)
         return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
         #endif
     }
@@ -195,8 +215,17 @@ public enum PhoneTopBarLayout {
         #if canImport(CoreGraphics)
         a.intersects(b)
         #else
-        guard a.width > 0, a.height > 0, b.width > 0, b.height > 0 else { return false }
-        return a.minX < b.maxX && b.minX < a.maxX && a.minY < b.maxY && b.minY < a.maxY
+        if isNullRect(a) || isNullRect(b) { return false }
+        let aInf = isInfiniteRect(a), bInf = isInfiniteRect(b)
+        let sa = standardizedRect(a), sb = standardizedRect(b)
+        let aEmpty = !aInf && (sa.size.width <= 0 || sa.size.height <= 0)
+        let bEmpty = !bInf && (sb.size.width <= 0 || sb.size.height <= 0)
+        if aEmpty || bEmpty { return false }
+        if aInf || bInf { return true }
+        return sa.origin.x < sb.origin.x + sb.size.width
+            && sb.origin.x < sa.origin.x + sa.size.width
+            && sa.origin.y < sb.origin.y + sb.size.height
+            && sb.origin.y < sa.origin.y + sa.size.height
         #endif
     }
 

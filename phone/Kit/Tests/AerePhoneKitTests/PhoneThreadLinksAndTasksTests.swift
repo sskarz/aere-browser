@@ -15,16 +15,39 @@ final class PhoneThreadLinksAndTasksTests: XCTestCase {
         return RemoteProject(id: projectID, name: "Aere", threads: [t3, t78])
     }
 
+    private func attributed(_ pieces: [(String, link: String?, isCode: Bool)]) -> (AttributedString, [Range<AttributedString.Index>]) {
+        var line = AttributedString()
+        var code: [Range<AttributedString.Index>] = []
+        for (text, link, isCode) in pieces {
+            var part = AttributedString(text)
+            if let link { part.link = URL(string: link) }
+            let start = line.endIndex
+            line.append(part)
+            let range = start..<line.endIndex
+            #if canImport(Darwin)
+            if isCode { line[range].inlinePresentationIntent = .code }
+            #endif
+            if isCode { code.append(range) }
+        }
+        return (line, code)
+    }
+
+    #if canImport(Darwin)
     private func parsed(_ markdown: String) -> (AttributedString, [Range<AttributedString.Index>]) {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace, failurePolicy: .returnPartiallyParsedIfPossible)
         let line = (try? AttributedString(markdown: markdown, options: options)) ?? AttributedString(markdown)
         let code = line.runs.filter { $0.inlinePresentationIntent?.contains(.code) == true }.map(\.range)
         return (line, code)
     }
+    #endif
 
     func testExplicitThreadLinkShowsRealTitle() {
         let refs = PhoneRefs(sampleProject())
-        let (line, code) = parsed("Check [Fix export](thread:t3) now.")
+        let (line, code) = attributed([
+            ("Check ", link: nil, isCode: false),
+            ("Fix export", link: "thread:t3", isCode: false),
+            (" now.", link: nil, isCode: false),
+        ])
         let segments = refs.segments(in: line, code: code)
         XCTAssertEqual(segments.count, 3)
         guard case .thread(let info, let title) = segments[1] else {
@@ -38,7 +61,7 @@ final class PhoneThreadLinksAndTasksTests: XCTestCase {
 
     func testBareThreadMentionUsesRealTitleNeverBareID() {
         let refs = PhoneRefs(sampleProject())
-        let (line, code) = parsed("Paired with t78 and t99.")
+        let (line, code) = attributed([("Paired with t78 and t99.", link: nil, isCode: false)])
         let segments = refs.segments(in: line, code: code)
         let threads = segments.compactMap { segment -> (String, String)? in
             if case .thread(let info, let title) = segment { return (info.label, title) }
@@ -52,7 +75,11 @@ final class PhoneThreadLinksAndTasksTests: XCTestCase {
 
     func testExplicitLinkWithBareIDSubstitutesRealTitle() {
         let refs = PhoneRefs(sampleProject())
-        let (line, code) = parsed("Open [t3](thread:t3) for details.")
+        let (line, code) = attributed([
+            ("Open ", link: nil, isCode: false),
+            ("t3", link: "thread:t3", isCode: false),
+            (" for details.", link: nil, isCode: false),
+        ])
         let segments = refs.segments(in: line, code: code)
         guard case .thread(_, let title) = segments.first(where: { if case .thread = $0 { return true }; return false }) else {
             return XCTFail("Expected thread segment")
@@ -62,16 +89,26 @@ final class PhoneThreadLinksAndTasksTests: XCTestCase {
 
     func testInlineCodeAndLookalikesAreNeverAutoLinked() {
         let refs = PhoneRefs(sampleProject())
-        for markdown in ["Run `t3` directly.", "See t2.micro or path/t3/file or pt3 or t3@example.com."] {
-            let (line, code) = parsed(markdown)
-            let segments = refs.segments(in: line, code: code)
-            XCTAssertFalse(segments.contains { if case .thread = $0 { return true }; return false }, markdown)
-        }
+        let (codeLine, codeRanges) = attributed([
+            ("Run ", link: nil, isCode: false),
+            ("t3", link: nil, isCode: true),
+            (" directly.", link: nil, isCode: false),
+        ])
+        XCTAssertFalse(refs.segments(in: codeLine, code: codeRanges).contains { if case .thread = $0 { return true }; return false })
+
+        let lookalikes = "See t2.micro or path/t3/file or pt3 or t3@example.com."
+        let (lookalikeLine, lookalikeCode) = attributed([(lookalikes, link: nil, isCode: false)])
+        let segments = refs.segments(in: lookalikeLine, code: lookalikeCode)
+        XCTAssertFalse(segments.contains { if case .thread = $0 { return true }; return false }, lookalikes)
     }
 
     func testUnknownThreadLinkIsFlattenedToPlainText() {
         let refs = PhoneRefs(sampleProject())
-        let (line, code) = parsed("See [Missing](thread:t99).")
+        let (line, code) = attributed([
+            ("See ", link: nil, isCode: false),
+            ("Missing", link: "thread:t99", isCode: false),
+            (".", link: nil, isCode: false),
+        ])
         let segments = refs.segments(in: line, code: code)
         XCTAssertFalse(segments.contains { if case .thread = $0 { return true }; return false })
     }
@@ -112,7 +149,7 @@ final class PhoneThreadLinksAndTasksTests: XCTestCase {
     func testPhoneRefsSkipsPlainURLQueryAndPathSuffix() {
         let refs = PhoneRefs(sampleProject())
         for text in ["curl http://example.com/?id=t3", "See https://example.com/t3/details", "Check t3/subpath"] {
-            let (line, code) = parsed(text)
+            let (line, code) = attributed([(text, link: nil, isCode: false)])
             let segments = refs.segments(in: line, code: code)
             XCTAssertFalse(segments.contains { if case .thread = $0 { return true }; return false }, text)
         }
@@ -120,7 +157,11 @@ final class PhoneThreadLinksAndTasksTests: XCTestCase {
 
     func testPhoneRefsPreservesMultiWordLinkWhitespaceAndNewlines() {
         let refs = PhoneRefs(sampleProject())
-        let (line, code) = parsed("See t3 and [open docs](https://example.com)\nnext line")
+        let (line, code) = attributed([
+            ("See t3 and ", link: nil, isCode: false),
+            ("open docs", link: "https://example.com", isCode: false),
+            ("\nnext line", link: nil, isCode: false),
+        ])
         let segments = refs.segments(in: line, code: code)
         XCTAssertTrue(segments.contains { if case .thread = $0 { return true }; return false })
         let reconstructed = segments.compactMap { seg -> String? in
@@ -131,6 +172,7 @@ final class PhoneThreadLinksAndTasksTests: XCTestCase {
         XCTAssertEqual(reconstructed.contains("\n"), true, reconstructed)
     }
 
+    #if canImport(Darwin)
     func testPhoneRefsSegmentsWithoutExplicitCodeArraySkipsInlineCode() {
         let refs = PhoneRefs(sampleProject())
         let (line, _) = parsed("See `t3` and then t3 and `t78` and t78.")
@@ -141,6 +183,18 @@ final class PhoneThreadLinksAndTasksTests: XCTestCase {
         }
         XCTAssertEqual(labels, ["t3", "t78"], "must skip inline code directly without passing redundant code array")
     }
+
+    func testMarkdownParsingHandlesExplicitAndBareThreadRefs() {
+        let refs = PhoneRefs(sampleProject())
+        let (line, code) = parsed("Check [Fix export](thread:t3), `t3`, and t78.")
+        let segments = refs.segments(in: line, code: code)
+        let labels = segments.compactMap { seg -> String? in
+            if case .thread(let info, _) = seg { return info.label }
+            return nil
+        }
+        XCTAssertEqual(labels, ["t3", "t78"])
+    }
+    #endif
 
     @MainActor
     func testPinRejectedWithoutTakesPinsCapability() async throws {

@@ -671,6 +671,30 @@ final class PhonePolishTests: XCTestCase {
 
         // Rotation-stale full-width top bar is rejected.
         XCTAssertNil(PhoneTopBarLayout.cornerRegion(from: [CGRect(x: 0, y: 0, width: 852, height: 59)], in: iphoneLand))
+
+        // Empty frames, null sentinel, zero-size rects, and edge-touching (non-overlapping) status/camera rects.
+        XCTAssertNil(PhoneTopBarLayout.cornerRegion(from: [], in: duoPortrait))
+        XCTAssertNil(PhoneTopBarLayout.sideCamera(from: [], in: duoPortrait))
+        let nullAndCamera = [CGRect.null, CGRect(x: 0, y: 0, width: 0, height: 0), CGRect(x: 899, y: 20, width: 34, height: 34)]
+        XCTAssertEqual(
+            PhoneTopBarLayout.sideCamera(from: nullAndCamera, in: duoOpenLand),
+            PhoneTopBarLayout.CornerRegion(minY: 20, maxY: 54, width: 52, isLeading: false)
+        )
+        // Edge-touching camera placed right against a leading status corner (x=65) must not be treated as intersecting.
+        let edgeTouching = [
+            CGRect(x: 0, y: 0, width: 65, height: 60),
+            CGRect(x: 65, y: 12, width: 28, height: 28),
+        ]
+        XCTAssertEqual(
+            PhoneTopBarLayout.sideCamera(from: edgeTouching, in: duoOpenLand),
+            PhoneTopBarLayout.CornerRegion(minY: 12, maxY: 40, width: 93, isLeading: true)
+        )
+        // Overlapping camera inside the leading status corner MUST be excluded.
+        let overlapping = [
+            CGRect(x: 0, y: 0, width: 65, height: 60),
+            CGRect(x: 64, y: 12, width: 28, height: 28),
+        ]
+        XCTAssertNil(PhoneTopBarLayout.sideCamera(from: overlapping, in: duoOpenLand))
     }
 
     func testTopBarLayoutPosturesMeasuredStripAndBelowCases() {

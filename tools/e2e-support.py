@@ -17,15 +17,16 @@ Run with /usr/bin/python3 -I (no third-party modules). Subcommands:
   premerge [--workers N] [--seconds S] [--base REF]
                                      the tests tools/e2e.sh --premerge runs: the [premerge] list, the tests this branch
                                      changes, then those nearest the change that still fit S seconds on N workers
-  order-lpt [--workers N] [--skip ID ...] [--only ID ...]
-                                     order test classes slowest-first (LPT) using tools/e2e-times.tsv; expands
-                                     whole-target selectors into class selectors and prints a summary line to stderr
+  plan-lpt [--workers N] [--summary] [--only ID ...] [--skip ID ...]
+                                     read-only LPT shard planner / estimated makespan diagnostic using recorded
+                                     timings in tools/e2e-times.tsv (does not alter XCTest selection or dispatch)
 
 Test ids are written as <Class>/<testMethod> (no "()"), the form -only-testing takes after "Aere BrowserE2ETests/".
 """
 import argparse
 import datetime as dt
 import json
+import math
 import os
 import re
 import subprocess
@@ -573,13 +574,27 @@ def cmd_times(args):
 
 
 def read_times():
+    """Read validated finite nonnegative test timings from tools/e2e-times.tsv."""
     times = {}
-    if os.path.exists(TIMES):
-        with open(TIMES, encoding="utf-8") as f:
-            for line in f:
-                ident, _, seconds = line.rstrip("\n").partition("\t")
-                if seconds and not line.startswith("#"):
-                    times[ident] = float(seconds)
+    if not os.path.exists(TIMES):
+        return times
+    with open(TIMES, encoding="utf-8") as f:
+        for line_no, line in enumerate(f, 1):
+            raw = line.rstrip("\n")
+            if not raw or raw.startswith("#"):
+                continue
+            ident, sep, seconds = raw.partition("\t")
+            if not sep or not ident:
+                continue
+            try:
+                value = float(seconds)
+            except ValueError:
+                print("warning: ignoring invalid timing row {}: {}".format(line_no, raw), file=sys.stderr)
+                continue
+            if not math.isfinite(value) or value < 0.0:
+                print("warning: ignoring non-finite or negative timing row {}: {}".format(line_no, raw), file=sys.stderr)
+                continue
+            times[ident] = value
     return times
 
 
@@ -590,94 +605,66 @@ def longest_worker(class_seconds, workers):
     return (sum(class_seconds.values()) - longest) / workers + longest
 
 
-def lpt_makespan(class_seconds, workers):
-    """Estimated wall time when classes are dispatched slowest-first (LPT) to whichever worker is free next."""
-    if workers <= 1 or not class_seconds:
-        return sum(class_seconds.values())
-    loads = [0.0] * workers
-    for seconds in sorted(class_seconds.values(), reverse=True):
-        idx = loads.index(min(loads))
-        loads[idx] += seconds
-    return max(loads)
+def plan_lpt_shards(times, workers=1, only_selectors=(), skip_selectors=()):
+    """Assign recorded classes into deterministic LPT shards across `workers`.
 
-
-def order_lpt(only_selectors, skip_selectors=(), workers=1):
-    """Return (-only-testing values ordered slowest-first by class, {class: seconds}).
-
-    Expands target-level selectors (`Aere BrowserE2ETests`) into explicit class selectors ordered by descending
-    recorded duration from tools/e2e-times.tsv so XCTest receives giant classes first instead of leaving them
-    for the tail. Skipped tests are subtracted only from duration weights; filtering stays with xcodebuild's
-    -skip-testing arguments so nothing can be accidentally omitted.
+    Returns (shards, class_weights, makespan) where shards is a list of (total_seconds, [class_names]).
+    Uses only validated finite nonnegative recorded durations from tools/e2e-times.tsv and sorted reduction
+    so floating-point totals never depend on hash iteration order.
     """
     target = "Aere BrowserE2ETests"
     prefix = target + "/"
-    classes, tests = all_tests()
-    times = read_times()
+    norm_only = [s[len(prefix):] if s.startswith(prefix) else s for s in only_selectors]
+    norm_skip = [s[len(prefix):] if s.startswith(prefix) else s for s in skip_selectors]
+    whole_target = not norm_only or any(s == target for s in norm_only)
 
-    normalized_skip = [s[len(prefix):] if s.startswith(prefix) else s for s in skip_selectors]
-
-    def is_skipped(ident):
+    def is_selected(ident):
         cls = ident.split("/", 1)[0]
-        return any(s == ident or s == cls or s == target for s in normalized_skip)
+        if any(s == ident or s == cls or s == target for s in norm_skip):
+            return False
+        if whole_target:
+            return True
+        return any(s == ident or s == cls for s in norm_only)
 
-    # Precompute class weights across known tests minus explicitly skipped tests.
-    tests_by_class = defaultdict(list)
-    for ident in tests:
-        tests_by_class[ident.split("/", 1)[0]].append(ident)
+    by_class = defaultdict(list)
+    for ident in sorted(times):
+        if is_selected(ident):
+            by_class[ident.split("/", 1)[0]].append(ident)
 
-    def class_weight(cls, method_subset=None):
-        members = method_subset if method_subset is not None else tests_by_class.get(cls, [])
-        if not members:
-            return 0.0
-        # Order purely by recorded timings so opt-in/untimed methods never inflate a class's weight.
-        return sum(times.get(ident, 0.0) for ident in members if not is_skipped(ident))
+    class_weights = {
+        cls: math.fsum(times[ident] for ident in sorted(members))
+        for cls, members in sorted(by_class.items())
+    }
+    if not class_weights:
+        return [], {}, 0.0
 
-    normalized_only = [s[len(prefix):] if s.startswith(prefix) else s for s in only_selectors]
-    expand_all = not normalized_only or any(s == target for s in normalized_only)
-
-    if expand_all:
-        weights = {cls: class_weight(cls) for cls in classes}
-        ordered = [prefix + cls for cls in sorted(classes, key=lambda c: (-weights[c], c))]
-        return ordered, weights
-
-    # Subset: group by class, keeping a class-level selector when present (dropping redundant method selectors).
-    class_full = set()
-    class_methods = defaultdict(list)
-    seen_methods = set()
-    for sel in normalized_only:
-        cls, sep, method = sel.partition("/")
-        if not sep:
-            class_full.add(cls)
-        elif sel not in seen_methods:
-            seen_methods.add(sel)
-            class_methods[cls].append(sel)
-
-    selected_classes = sorted(class_full | set(class_methods))
-    weights = {}
-    for cls in selected_classes:
-        if cls in class_full:
-            weights[cls] = class_weight(cls)
-        else:
-            weights[cls] = class_weight(cls, class_methods[cls])
-
-    ordered = []
-    for cls in sorted(selected_classes, key=lambda c: (-weights[c], c)):
-        if cls in class_full:
-            ordered.append(prefix + cls)
-        else:
-            ordered.extend(prefix + m for m in class_methods[cls])
-    return ordered, weights
+    worker_count = max(1, workers)
+    loads = [0.0] * worker_count
+    buckets = [[] for _ in range(worker_count)]
+    for cls, sec in sorted(class_weights.items(), key=lambda kv: (-kv[1], kv[0])):
+        idx = min(range(worker_count), key=lambda i: (loads[i], i))
+        loads[idx] += sec
+        buckets[idx].append(cls)
+    shards = [(loads[i], buckets[i]) for i in range(worker_count) if buckets[i]]
+    return shards, class_weights, max(loads)
 
 
-def cmd_order_lpt(args):
-    ordered, weights = order_lpt(args.only, args.skip, args.workers)
-    for sel in ordered:
-        print(sel)
+def cmd_plan_lpt(args):
+    times = read_times()
+    if not times:
+        print("    LPT plan: no usable timing data in tools/e2e-times.tsv (native XCTest selection unchanged)")
+        return 0
+    shards, weights, est = plan_lpt_shards(times, args.workers, args.only, args.skip)
+    if not weights:
+        print("    LPT plan: no matching recorded classes in tools/e2e-times.tsv (native XCTest selection unchanged)")
+        return 0
     top = sorted(weights.items(), key=lambda kv: (-kv[1], kv[0]))[:3]
     top_text = ", ".join("{} {:.0f}s".format(c, s) for c, s in top)
-    est = lpt_makespan(weights, args.workers)
-    print("    schedule: LPT slowest-first across {} classes (~{:.0f}s est. on {} worker(s); top: {})".format(
-        len(weights), est, args.workers, top_text or "none"), file=sys.stderr)
+    print("    LPT plan (diagnostic only; native XCTest dispatch): {} recorded classes, ~{:.0f}s est. makespan on {} worker(s); top: {}".format(
+        len(weights), est, max(1, args.workers), top_text))
+    if not args.summary:
+        for idx, (load, classes) in enumerate(shards, 1):
+            print("    shard {}: {:.1f}s ({} classes): {}".format(idx, load, len(classes), ", ".join(classes)))
     return 0
 
 
@@ -851,8 +838,9 @@ def main():
     # the rest of e2e.sh's `premerge_cap` is for a Mac that is busy.
     m.add_argument("--seconds", type=float, default=80)
     m.add_argument("--base", default="origin/main")
-    o = sub.add_parser("order-lpt")
+    o = sub.add_parser("plan-lpt")
     o.add_argument("--workers", type=int, default=1)
+    o.add_argument("--summary", action="store_true")
     o.add_argument("--only", action="append", default=[])
     o.add_argument("--skip", action="append", default=[])
     args = p.parse_args()
@@ -896,8 +884,8 @@ def main():
         return cmd_times(args)
     if args.cmd == "premerge":
         return cmd_premerge(args)
-    if args.cmd == "order-lpt":
-        return cmd_order_lpt(args)
+    if args.cmd == "plan-lpt":
+        return cmd_plan_lpt(args)
     return 64
 
 
