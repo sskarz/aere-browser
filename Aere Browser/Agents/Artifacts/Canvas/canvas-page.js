@@ -293,6 +293,7 @@ const Page = (() => {
         + `const onPtrEnd=(e)=>{if(!dragMode||e.pointerId!==dragId)return;endDrag('up')};`
         + `add('pointerup',onPtrEnd,true);add('pointercancel',onPtrEnd,true);add('lostpointercapture',onPtrEnd,true);`
         + `add('keydown',(e)=>{if(!e.isTrusted||e.isComposing)return;if((e.metaKey||e.ctrlKey)&&!e.altKey&&(e.key==='='||e.key==='+'||e.key==='-'||e.key==='0')){if(isFieldOrSlider(e))return;if(e.cancelable)prevent.call(e);send({type:'key',action:'zoom',key:e.key});return}if(e.key===' '&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!isFieldOrSlider(e)&&!isCtrlEvent(e)){if(e.cancelable)prevent.call(e);if(!spaceHeld){spaceHeld=true;send({type:'key',action:'space',down:true})}}},{capture:true,passive:false});`
+        + `add('keydown',(e)=>{if(!e.isTrusted||e.defaultPrevented||e.isComposing||e.ctrlKey||e.metaKey||e.altKey||isFieldOrSlider(e))return;if(e.key==='1'||e.key==='2'||e.key==='3')send({type:'key',action:'mode',key:e.key})},false);`
         + `add('keyup',(e)=>{if(e.key===' '&&spaceHeld){spaceHeld=false;send({type:'key',action:'space',down:false})}},true);`
         + `add('blur',()=>{if(dragMode)endDrag('up');if(spaceHeld){spaceHeld=false;send({type:'key',action:'space',down:false})}});`
         + `add('pagehide',()=>{if(dragMode)endDrag('up');spaceHeld=false;single=null;pinching=false;hostPinch=false;suppress=null;send({type:'reset'})});`

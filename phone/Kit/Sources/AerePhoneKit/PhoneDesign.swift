@@ -54,6 +54,15 @@ public final class PhoneDesign {
     public let isLatest: Bool
     /// Active canvas mode (`"interact"` default, `"edit"`, or `"comment"`).
     public private(set) var mode: String = "interact"
+    /// Live canvas zoom factor (`1.0` = 100%) and its authoritative rounded display percent.
+    public private(set) var zoom: Double = 1.0
+    public private(set) var zoomPercent: Int = 100
+    /// True when the native host displays the floating Option C mode bar (so the canvas omits its duplicate dock Comment button).
+    public var hostModeBar: Bool = false {
+        didSet { if isReady, hostModeBar != oldValue { load(HostModeBar(hostModeBar: hostModeBar)) } }
+    }
+    /// Open comment count matching what `say()` sends to the canvas (0 on historical versions).
+    public var commentCount: Int { isLatest ? (artifact.about?.comments?.count ?? 0) : 0 }
     /// Optional page tabs from `design.json` (`"pages"` / per-frame `"page"`). Shown when count >= 2.
     public private(set) var pages: [String] = []
     public private(set) var activePage: String?
@@ -114,6 +123,8 @@ public final class PhoneDesign {
         var ready: Bool?
         var design: String?
         var mode: String?
+        var zoom: Double?
+        var zoomPercent: Int?
         var page: String?
         var changed: Changed?
         var ask: Ask?
@@ -146,6 +157,13 @@ public final class PhoneDesign {
         }
         if let rawMode = told.mode, ["interact", "edit", "comment"].contains(rawMode) {
             mode = rawMode
+        }
+        if let rawZoom = told.zoom, rawZoom.isFinite {
+            zoom = min(4.0, max(0.03, rawZoom))
+            if told.zoomPercent == nil { zoomPercent = Int((zoom * 100).rounded()) }
+        }
+        if let rawPct = told.zoomPercent {
+            zoomPercent = min(400, max(3, rawPct))
         }
         if let nextPage = told.page, pages.contains(nextPage) {
             activePage = nextPage
@@ -246,11 +264,13 @@ public final class PhoneDesign {
     }
     private struct First: Encodable {
         let isPhone = true, isStill = false
+        let hostModeBar: Bool
         let mode: String
         let page: String?
         let below: Double
     }
     private struct Below: Encodable { let below: Double }
+    private struct HostModeBar: Encodable { let hostModeBar: Bool }
 
     /// Switches canvas mode (`"interact"`, `"edit"`, `"comment"`).
     public func setMode(_ next: String) {
@@ -258,6 +278,12 @@ public final class PhoneDesign {
         mode = next
         guard isReady, let encoded = try? JSONEncoder().encode(next) else { return }
         call("setMode", String(decoding: encoded, as: UTF8.self)) { _ in }
+    }
+
+    /// Fits all visible frames/notes back into the viewport.
+    public func resetZoom() {
+        guard isReady else { return }
+        call("fit", "null") { _ in }
     }
 
     /// Switches the active page tab when `pages.count >= 2`.
@@ -284,7 +310,7 @@ public final class PhoneDesign {
         guard isReady, let about = artifact.about else { return }
         if isNew {
             told = nil
-            load(First(mode: mode, page: activePage, below: below))
+            load(First(hostModeBar: hostModeBar, mode: mode, page: activePage, below: below))
         }
         let canEdit = isLatest && link?.changesDesigns == true && link?.mayEditArtifacts(of: project) == true
         let now = Around(canEdit: canEdit, isWorking: isLatest && about.isWorking == true, comments: isLatest ? about.comments ?? [] : [])
