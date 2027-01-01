@@ -78,6 +78,7 @@ final class ManagedItemsUnitTests: AereUnitTestCase {
         let cases: [([String], Set<ItemMenuRule.Part>, [String])] = [
             (["Open", "-", "Pin", "Rename…", "-", "Close Tab", "Delete…"], all, []),
             (["Show in Finder", "-", "Remove from List"], [.delete], []),
+            (["Edit Space…", "Share Space…", "-", "Delete Space…"], [.rename, .delete], []),
             // Moving an item is not deleting it: these may come anywhere and don't count as a Delete.
             (["Remove from Favorites", "Pin", "-", "Close"], [.close], []),
             (["Remove from Split View", "Pin"], [.delete], ["has no delete"]),

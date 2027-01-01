@@ -486,7 +486,9 @@
   root.append(dock, zoomPill);
   dock.hidden = true;
   zoomPill.hidden = true;
-  const syncDock = (isSheet, isTyping) => {
+  let dockHolds = [false, false];
+  const syncDock = () => {
+    const [isSheet, isTyping] = dockHolds;
     const hasFrames = it.design.frames.length > 0, hidePhone = it.isPhone && (isSheet || isTyping);
     dock.hidden = it.isStill || it.design.isSlides || !hasFrames || hidePhone;
     zoomPill.hidden = it.isStill || !hasFrames || hidePhone;
@@ -505,6 +507,7 @@
     zoomPill.setAttribute('aria-label', label);
     zoomPill.title = label;
   };
+  it.syncDock = syncDock;
 
   // MARK: Notices
 
@@ -594,7 +597,8 @@
     } else sheet.remove();
     if (holds !== 'pick') inSight = aside = null;
 
-    syncDock(isSheet, isTyping);
+    dockHolds = [isSheet, isTyping];
+    syncDock();
 
     drawComments();
   });

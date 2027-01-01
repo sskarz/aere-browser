@@ -52,7 +52,10 @@ const canvas = (() => {
   it.changed = (listener) => listeners.push(listener);
   let isDue = false;
   /// Everything around the frames is drawn again, once per frame of the screen.
-  it.draw = () => { if (!isDue) { isDue = true; soon(() => { isDue = false; place(); for (const listener of listeners) listener(); stand(); it.catchUp(); }); } };
+  it.draw = () => {
+    it.syncDock?.();
+    if (!isDue) { isDue = true; soon(() => { isDue = false; place(); for (const listener of listeners) listener(); stand(); it.catchUp(); }); }
+  };
 
   /// A slide or a frame on another page tab stays hidden until selected.
   const isAwayFrame = (frame) => (it.design.isSlides && frame.id !== it.slide)
