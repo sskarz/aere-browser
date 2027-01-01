@@ -203,7 +203,7 @@ final class RemoteArtifactStoreUnitTests: AereUnitTestCase {
         XCTAssertEqual(viewer.artifact?.title, "Landing page")
         XCTAssertEqual(viewer.version, 3)
         XCTAssertTrue(viewer.isCanvas)
-        XCTAssertFalse(viewer.modeToggle.isHidden)
+        XCTAssertEqual(viewer.versionButton.title, "3  Landing page")
         XCTAssertEqual(viewer.canvasMode, .interact)
         XCTAssertTrue(viewer.captionLabel.stringValue.contains("Mac mini"), viewer.captionLabel.stringValue)
         viewer.close()

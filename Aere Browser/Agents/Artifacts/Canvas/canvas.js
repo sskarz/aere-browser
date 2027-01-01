@@ -38,7 +38,7 @@ const canvas = (() => {
   const it = {
     root, world, over,
     design: Design.read({}), files: {}, pages: new Map(), notes: new Map(),
-    canEdit: true, isWorking: false, isPhone: false, isStill: false, hostModeBar: false, problems: {},
+    canEdit: true, isWorking: false, isPhone: false, isStill: false, problems: {},
     mode: 'interact', page: null,
     x: 0, y: 0, zoom: 1, loads: 0, tool: 'select', pick: null, hover: null, typing: null, comments: [], draft: null, openComment: null,
     past: [], next: [], step: null, inset: 0, below: 0, isFitted: true,
@@ -107,6 +107,20 @@ const canvas = (() => {
     const zoom = Math.min(zooms[1], Math.max(zooms[0], it.zoom * factor)), by = zoom / it.zoom;
     it.setView(px - (px - it.x) * by, py - (py - it.y) * by, zoom);
   };
+  /// The pill's readout: a whole percent, as `/100` stored in the design.
+  it.zoomText = (zoom = it.zoom) => `${Math.round((Number.isFinite(zoom) ? zoom : 1) * 100)}%`;
+  /// One of the pill's levels, or `null` / `'fit'` for Fit all.
+  it.zoomTo = (level) => {
+    if (level === null || level === 'fit') return it.fit();
+    const next = Number(level);
+    if (!Number.isFinite(next)) return;
+    const zoom = Math.min(zooms[1], Math.max(zooms[0], next));
+    if (Math.abs(zoom - it.zoom) < 0.0005) {
+      if (it.isFitted) { it.isFitted = false; it.draw(); }
+      return;
+    }
+    it.zoomAt(zoom / it.zoom);
+  };
   /// The slide that is shown, as large as there is room beside the strip.
   const fitSlide = () => {
     const frame = it.slideAt() ?? it.design.frames[0], b = box();
@@ -153,6 +167,22 @@ const canvas = (() => {
   const wave = '<svg viewBox="0 0 20 10" aria-hidden="true"><path d="M1 6.5C3 1.500 5 1.500 7 5s4 3.500 6 0 2.500-3 3.500-1.500" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="17.5" cy="4.5" r="1.9" fill="currentColor"/></svg>';
   it.wave = wave;
 
+  /// Per-frame header icons (a26): reload, play, focus, and the frame's dials.
+  const headerGlyph = (name) => {
+    const span = make('span', 'ic');
+    span.innerHTML = {
+      reset: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9A7 7 0 1 1 6.8 15.5M5.5 5V9.5H10"/></svg>',
+      play: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5L18.5 12 8 18.5Z"/></svg>',
+      focus: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 9V5.5A1 1 0 0 1 5.5 4.5H9M15 4.5H18.5A1 1 0 0 1 19.5 5.5V9M19.5 15V18.5A1 1 0 0 1 18.5 19.5H15M9 19.5H5.5A1 1 0 0 1 4.5 18.5V15"/></svg>',
+      dials: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8H10M14 8H20M4 16H14M18 16H20"/><circle cx="12" cy="8" r="2.2"/><circle cx="16" cy="16" r="2.2"/></svg>',
+    }[name];
+    return span;
+  };
+  const frameButton = (name, label, run) => make('button', 'mini-act', {
+    type: 'button', 'aria-label': label, title: label, 'data-frame-act': name,
+    onclick: (event) => { event.stopPropagation(); run(); },
+  }, headerGlyph(name));
+
   /// In every frame a person draws, which is empty until they put something into it.
   const drawn = '<style>body { margin: 0; min-height: 100vh; background: #fff; color: #161512; font: 16px/1.5 system-ui, sans-serif; }</style>';
   const over1 = (part, frame) => {
@@ -190,9 +220,19 @@ const canvas = (() => {
     const height = heightOf(frame), page = part.page;
     const wantInteractive = !it.isStill && !it.design.isSlides && it.mode === 'interact';
     page.name = frame.name;
-    if (part.label !== frame.name + it.design.dials.length) {
-      part.label = frame.name + it.design.dials.length;
-      part.name.replaceChildren(make('b', '', {}, frame.name), ...(it.design.dials.length && it.canEdit ? [make('button', 'dl', { 'aria-label': `Dials for ${frame.name}`, 'data-id': `dials.${frame.id}`, onclick: () => { it.setPick({ kind: 'frame', frame: it.frame(frame.id) }); if (!it.isPhone) it.openPanel('dials'); } }, it.icon?.('dials') ?? '')] : []));
+    const headerKey = [frame.name, it.design.dials.length, it.canEdit ? 1 : 0, it.isPhone ? 1 : 0, it.isStill ? 1 : 0, it.design.isSlides ? 1 : 0].join('|');
+    if (part.label !== headerKey) {
+      part.label = headerKey;
+      const dials = it.design.dials.length && it.canEdit && !it.isPhone
+        ? [make('button', 'dl', { type: 'button', 'aria-label': `Dials for ${frame.name}`, title: `Dials for ${frame.name}`, 'data-id': `dials.${frame.id}`, onclick: (event) => { event.stopPropagation(); it.setPick({ kind: 'frame', frame: it.frame(frame.id) }); it.openPanel('dials'); } }, headerGlyph('dials'))]
+        : [];
+      const acts = !it.isStill && !it.design.isSlides
+        ? make('span', 'acts', {},
+          frameButton('reset', `Reload ${frame.name}`, () => it.reloadFrame(frame.id)),
+          frameButton('play', `Play ${frame.name}`, () => it.playFrame(frame.id)),
+          frameButton('focus', `Focus ${frame.name}`, () => it.focusFrame(frame.id)))
+        : null;
+      part.name.replaceChildren(make('b', '', {}, frame.name), ...dials, ...(acts ? [acts] : []));
     }
     part.el.style.cssText = `left:${frame.x}px;top:${frame.y}px;width:${frame.width}px;height:${height}px`;
     const text = it.files[frame.file];
@@ -267,6 +307,24 @@ const canvas = (() => {
     for (const { page } of it.pages.values()) page.dial(it.design.dials);
     it.draw();
   };
+  /// One dial turned from the app, as one step that is saved.
+  it.changeDial = (id, value) => {
+    const dial = it.design.dials.find((item) => item.id === id);
+    if (dial) it.change([], () => it.setDial(dial, value));
+  };
+
+  /// A frame's own actions in its header: reload its page, play it, or fit it in view.
+  it.reloadFrame = (id) => {
+    const frame = it.frame(id), part = it.pages.get(id);
+    if (!frame || !part) return;
+    if (it.typing?.pick?.frame === frame) it.typing.end();
+    it.releaseFrame?.(id);
+    part.shown = null;
+    part.isReady = false;
+    it.show(false);
+  };
+  it.playFrame = (id) => { if (it.frame(id)) send({ play: { frame: id } }); };
+  it.focusFrame = (id) => { const frame = it.frame(id); if (frame) it.fit(frame); };
   /// "Slide 3".
   const nameOf = (frame) => it.design.isSlides ? `Slide ${it.design.frames.indexOf(frame) + 1}` : frame.name;
   it.nameOf = nameOf;
@@ -598,11 +656,16 @@ const canvas = (() => {
 
   it.setTool = (tool) => {
     if (it.typing) it.typing.end();
+    const was = it.mode;
     it.tool = it.tool === tool ? 'select' : tool;
-    if ((!it.canEdit && it.tool !== 'comment') || (it.design.isSlides && ['frame', 'note', 'pen'].includes(it.tool))) it.tool = 'select';
+    if ((!it.canEdit && !['comment', 'hand'].includes(it.tool)) || (it.design.isSlides && ['frame', 'note', 'pen'].includes(it.tool))) it.tool = 'select';
     root.dataset.tool = it.tool;
-    if (it.tool === 'comment') { it.mode = 'comment'; root.dataset.mode = 'comment'; }
-    else if (it.mode === 'comment') { it.mode = 'interact'; root.dataset.mode = 'interact'; }
+    if (it.tool === 'comment') { it.mode = 'comment'; }
+    else if (['text', 'frame', 'note', 'pen'].includes(it.tool)) { it.mode = 'edit'; }
+    else if (it.mode === 'comment') { it.mode = 'interact'; }
+    root.dataset.mode = it.mode;
+    if (was === 'interact' && it.mode !== 'interact') for (const id of it.pages.keys()) it.releaseFrame?.(id);
+    if (was !== it.mode && (was === 'edit' || it.mode === 'edit')) it.show(false);
     if (it.tool !== 'comment') it.draft = null;
     if (it.tool !== 'select') it.setPick(null);
     send({ tool: it.tool, mode: it.mode });
@@ -624,10 +687,6 @@ const canvas = (() => {
     if (state.isPhone !== undefined) { it.isPhone = !!state.isPhone; document.documentElement.classList.toggle('phone', it.isPhone); }
     // Only to be looked at, without a tool in sight: a small picture, a file that is saved.
     if (state.isStill !== undefined) { it.isStill = !!state.isStill; document.documentElement.classList.toggle('still', it.isStill); if (it.isStill) { it.mode = 'edit'; root.dataset.mode = 'edit'; } }
-    if (state.hostModeBar !== undefined) {
-      it.hostModeBar = !!state.hostModeBar;
-      root.classList.toggle('has-host-mode-bar', it.hostModeBar);
-    }
     if (state.mode && ['interact', 'edit', 'comment'].includes(state.mode) && !it.isStill) {
       it.mode = state.mode;
       root.dataset.mode = it.mode;
@@ -649,6 +708,7 @@ const canvas = (() => {
       it.next = [];
       it.pick = null;
       send({ undo: { canUndo: false, canRedo: false } });
+      send({ dialCount: it.design.dials.length });
     }
     if (state.page && it.design.pages?.includes(state.page) && it.page !== state.page) {
       clearReady();

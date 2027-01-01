@@ -1,4 +1,5 @@
 @testable import Aere_Browser
+import AereAgentKit
 import AppKit
 import XCTest
 
@@ -82,7 +83,7 @@ final class ArtifactViewerUnitTests: AereUnitTestCase {
         try await update(artifact.id, "<h1>Two</h1>", note: "Tighter hero")
         XCTAssertEqual(view.version, 2)
         XCTAssertEqual(view.toast?.message, "Updated to v2 by t1 · “Tighter hero”")
-        XCTAssertEqual(view.versionButton.title, "v2")
+        XCTAssertEqual(view.versionButton.title, "2  Pricing page")
         view.toast?.onUndo?()
         XCTAssertEqual(view.version, 1)
         XCTAssertFalse(view.followsLatest)
@@ -169,7 +170,7 @@ final class ArtifactViewerUnitTests: AereUnitTestCase {
         let artifact = try await make()
         let view = viewer()
         view.show(artifact.id)
-        view.titleLabel.onDoubleClick?()
+        view.versionButton.onDoubleClick?()
         XCTAssertTrue(view.isRenaming)
         view.renameField.stringValue = "Plans"
         XCTAssertTrue(view.control(view.renameField, textView: NSTextView(), doCommandBy: #selector(NSResponder.insertNewline(_:))))
@@ -213,66 +214,43 @@ final class ArtifactViewerUnitTests: AereUnitTestCase {
         view.close()
     }
 
-    func testUnifiedPageCanvasModeToggle() async throws {
+    func testCanvasChromeTitleActionsAndModes() async throws {
         let page = try await make("<meta name=\"viewport\" content=\"width=390\"><h1>Hi</h1>", kind: .page)
         let view = viewer()
         view.show(page.id)
         view.layoutSubtreeIfNeeded()
         XCTAssertTrue(view.isCanvas)
-        XCTAssertFalse(view.modeToggle.isHidden)
-        XCTAssertTrue(view.playButton.isHidden, "slides use playButton; pages and designs use Interact/Edit/Comment toggle")
+        XCTAssertEqual(view.versionButton.title, "1  Pricing page", "quiet version + title dropdown")
+        XCTAssertEqual(ArtifactCanvasChrome.versionTitle(version: 3, title: "Three ways"), "3  Three ways")
+        XCTAssertFalse(view.versionButton.isHidden)
+        XCTAssertFalse(view.playButton.isHidden, "canvas top-right Play is always there")
+        XCTAssertTrue(view.dialsButton.isHidden, "no dials: Dials stays hidden")
         XCTAssertEqual(view.canvasMode, .interact, "boards open interactive by default")
-        XCTAssertEqual(view.modeToggle.mode, .interact)
-        XCTAssertEqual(view.modeToggle.activeLabelText, "Interact")
-        XCTAssertGreaterThan(view.modeToggle.frame.minY, view.topBarHeight, "Option C palette floats at bottom, keeping top bar clear")
-        XCTAssertEqual(view.modeToggle.frame.midY, view.surface.frame.maxY - 16 - ArtifactCanvasModeToggle.capsuleHeight / 2 + ArtifactCanvasModeToggle.shadowOffset / 2, accuracy: 2)
-        XCTAssertEqual(view.modeToggle.accessibilityIdentifier(), "aere.artifact.mode")
-        XCTAssertEqual(view.modeToggle.button(for: .interact)?.accessibilityIdentifier(), "aere.artifact.mode.interact")
-        XCTAssertEqual(view.modeToggle.button(for: .edit)?.accessibilityIdentifier(), "aere.artifact.mode.edit")
-        XCTAssertEqual(view.modeToggle.button(for: .comment)?.accessibilityIdentifier(), "aere.artifact.mode.comment")
-        XCTAssertEqual(view.modeToggle.button(for: .interact)?.accessibilityValue() as? String, "1")
-        XCTAssertEqual(view.modeToggle.button(for: .edit)?.accessibilityValue() as? String, "0")
-        XCTAssertEqual(ArtifactCanvasModeToggle.tooltip(for: .interact), "Interact (1)")
-        XCTAssertEqual(ArtifactCanvasModeToggle.tooltip(for: .edit), "Edit (2)")
-        XCTAssertEqual(ArtifactCanvasModeToggle.tooltip(for: .comment), "Comment (3)")
-        XCTAssertEqual(view.modeToggle.zoomButton.accessibilityIdentifier(), "aere.artifact.zoom")
-        XCTAssertEqual(view.modeToggle.zoomButton.title, "100%")
-        XCTAssertEqual(view.modeToggle.zoomButton.accessibilityLabel(), "Zoom 100%")
+        XCTAssertEqual(view.playButton.accessibilityLabel(), "Play")
 
-        view.modeToggle.zoomPercent = 88
-        XCTAssertEqual(view.modeToggle.zoomButton.title, "88%")
-        XCTAssertEqual(view.modeToggle.zoomButton.accessibilityLabel(), "Zoom 88%")
-        view.modeToggle.zoomPercent = 999
-        XCTAssertEqual(view.modeToggle.zoomPercent, 400)
-        view.modeToggle.zoomPercent = 1
-        XCTAssertEqual(view.modeToggle.zoomPercent, 3)
-
-        var didResetZoom = false
-        view.modeToggle.onResetZoom = { didResetZoom = true }
-        view.modeToggle.zoomButton.performClick(nil)
-        XCTAssertTrue(didResetZoom, "clicking the zoom readout resets/fits the canvas")
-
-        XCTAssertNil(view.modeToggle.badgeText, "badge stays hidden with zero comments")
-        view.modeToggle.commentCount = 3
-        XCTAssertEqual(view.modeToggle.badgeText, "3")
-        XCTAssertTrue(view.modeToggle.button(for: .comment)?.accessibilityHelp()?.contains("3 open comments") == true)
-        view.modeToggle.commentCount = 120
-        XCTAssertEqual(view.modeToggle.badgeText, "99+")
-        view.modeToggle.commentCount = 0
-        XCTAssertNil(view.modeToggle.badgeText)
+        view.designDialCount = 2
+        view.refreshBar()
+        view.layoutSubtreeIfNeeded()
+        XCTAssertFalse(view.dialsButton.isHidden, "designs with dials show the Dials icon")
+        view.canvasPanel = "dials"
+        view.refreshBar()
+        XCTAssertEqual(view.dialsButton.accessibilityIdentifier(), "aere.artifact.dials")
+        XCTAssertEqual(view.dialsButton.accessibilityValue() as? String, "On")
+        view.canvasPanel = nil
+        view.refreshBar()
+        XCTAssertEqual(view.dialsButton.accessibilityValue() as? String ?? "Off", "Off")
+        view.designDialCount = 0
+        view.refreshBar()
+        view.layoutSubtreeIfNeeded()
+        XCTAssertTrue(view.dialsButton.isHidden)
 
         view.setCanvasMode(.edit)
         XCTAssertEqual(view.canvasMode, .edit)
-        XCTAssertEqual(view.modeToggle.mode, .edit)
-        XCTAssertEqual(view.modeToggle.activeLabelText, "Edit")
-        XCTAssertEqual(view.modeToggle.button(for: .edit)?.accessibilityValue() as? String, "1")
-        XCTAssertEqual(view.modeToggle.button(for: .interact)?.accessibilityValue() as? String, "0")
+        XCTAssertEqual(view.playButton.accessibilityLabel(), "Play")
         view.setCanvasMode(.comment)
         XCTAssertEqual(view.canvasMode, .comment)
-        XCTAssertEqual(view.modeToggle.mode, .comment)
-        XCTAssertEqual(view.modeToggle.activeLabelText, "Comment")
-        XCTAssertEqual(view.modeToggle.button(for: .comment)?.accessibilityValue() as? String, "1")
-        XCTAssertTrue(view.pageTabsView.isHidden, "single-page designs hide page tabs")
+        XCTAssertTrue(view.commentButtonIsOn)
+        XCTAssertEqual(view.playButton.accessibilityLabel(), "Play")
 
         if let key1 = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: "1", charactersIgnoringModifiers: "1", isARepeat: false, keyCode: 18) {
             view.keyDown(with: key1)
@@ -291,13 +269,11 @@ final class ArtifactViewerUnitTests: AereUnitTestCase {
             XCTAssertEqual(view.canvasMode, .comment)
         }
 
-        // Open ArtifactComments update the Option C badge count automatically.
         let artifact = try XCTUnwrap(AereArtifacts.artifact(page.id))
         let place = try XCTUnwrap(ArtifactDesignPlace(["frame": "page", "name": "Page", "at": [0.5, 0.5], "on": [0.5, 0.5]]))
         _ = ArtifactDesignComments.add(place, "Tighter spacing", to: artifact, version: 1)
         view.refreshBar()
         XCTAssertEqual(view.openCommentCount, 1)
-        XCTAssertEqual(view.modeToggle.badgeText, "1")
 
         view.designPages = ["Mac", "iPhone", "Rust"]
         view.activeDesignPage = "Mac"
@@ -309,20 +285,16 @@ final class ArtifactViewerUnitTests: AereUnitTestCase {
 
         let slides = try await make("<h1>Slide 1</h1>", kind: .slides, title: "Deck")
         view.show(slides.id)
-        view.layoutSubtreeIfNeeded()
-        XCTAssertTrue(view.modeToggle.isHidden)
+        view.refreshBar()
+        XCTAssertEqual(view.versionButton.title, "1  Deck")
         XCTAssertFalse(view.playButton.isHidden)
+        XCTAssertEqual(view.playButton.accessibilityLabel(), "Present")
 
-        // Compact collapse on narrow viewers and rounded-capsule hit isolation.
+        // Narrow viewers keep the title pill inside the bar and hide non-canvas chrome.
         view.show(page.id)
-        view.setFrameSize(NSSize(width: 210, height: 600))
+        view.setFrameSize(NSSize(width: 240, height: 600))
         view.layoutSubtreeIfNeeded()
-        XCTAssertTrue(view.modeToggle.isCompact, "mode label collapses when viewer pane cannot fit full capsule")
-        XCTAssertLessThanOrEqual(view.modeToggle.frame.width, view.surface.frame.width)
-        let outsideCorner = NSPoint(x: view.modeToggle.frame.minX + 1, y: view.modeToggle.frame.minY + 1)
-        XCTAssertNil(view.modeToggle.hitTest(outsideCorner), "rounded corner outside capsule passes through to canvas")
-        let insideCenter = NSPoint(x: view.modeToggle.frame.midX, y: view.modeToggle.frame.midY - ArtifactCanvasModeToggle.shadowOffset / 2)
-        XCTAssertNotNil(view.modeToggle.hitTest(insideCenter), "capsule interior captures events")
+        XCTAssertLessThanOrEqual(view.versionButton.frame.maxX, view.bounds.width)
         view.close()
     }
 

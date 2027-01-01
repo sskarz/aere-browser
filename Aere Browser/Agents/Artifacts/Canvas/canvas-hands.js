@@ -121,6 +121,7 @@
     if (document.activeElement !== root) root.focus({ preventScroll: true });
     if (it.typing) it.typing.end();
     if (handle && it.pick) return startSize(event, handle.dataset.handle);
+    if (it.tool === 'hand') return pan(event);
 
     const [wx, wy] = it.toWorld(x, y);
     switch (it.tool) {

@@ -47,23 +47,25 @@ struct Shell: View {
     @Environment(\.homeRoom) private var homeRoom
 
     var body: some View {
-        let isWide = app.isWide, hasSide = app.hasSide, panel = app.panel
+        let isWide = app.isWide, hasSide = app.hasSide, panel = app.panel, isArtifact = app.isShowingArtifact()
         // Read here, not in the room of the page below, which is worked out again in the moment that the keyboard goes.
         let lead = app.lead, acts = app.acts, _ = app.turns
-        let out = isWide ? 0 : held ?? (app.isSideOut ? 1 : 0), shift = isCalm ? 0 : out
+        let out = isArtifact ? 0 : isWide ? 0 : held ?? (app.isSideOut ? 1 : 0), shift = isCalm ? 0 : out
         GeometryReader { space in
-            let plan = ShellPlan(width: space.size.width, bend: space.upright, isWide: isWide, hasSide: hasSide, hasPanel: panel != nil, isLarge: textSize.isAccessibilitySize)
+            let showsPanel = panel != nil && !isArtifact
+            let plan = ShellPlan(width: space.size.width, bend: space.upright, isWide: isWide, hasSide: isArtifact ? false : hasSide, hasPanel: showsPanel, isLarge: textSize.isAccessibilitySize)
+            let hidesPageStack = isArtifact && panel != nil
             ZStack(alignment: .topLeading) {
                 Sidebar(isOut: hasSide || app.isSideOut, isSeen: hasSide || app.isSideOut || held != nil)
                     .frame(width: plan.side)
                     .background(Color.card.ignoresSafeArea())
                     .overlay(alignment: .trailing) { if isWide { edge } }
-                    .offset(x: isWide ? (hasSide ? 0 : -plan.side - 90) : (shift - 1) * plan.side * (isCalm ? 0 : 0.3))
+                    .offset(x: isArtifact ? -plan.side - 90 : isWide ? (hasSide ? 0 : -plan.side - 90) : (shift - 1) * plan.side * (isCalm ? 0 : 0.3))
                     // With less motion it only fades in, over the page.
-                    .opacity(isCalm && !isWide ? out : 1)
+                    .opacity(isArtifact ? 0 : isCalm && !isWide ? out : 1)
                     .zIndex(isCalm && !isWide ? 2 : 0)
-                    .allowsHitTesting(hasSide || app.isSideOut)
-                    .accessibilityHidden(!hasSide && !app.isSideOut)
+                    .allowsHitTesting(!isArtifact && (hasSide || app.isSideOut))
+                    .accessibilityHidden(isArtifact || (!hasSide && !app.isSideOut))
 
                 TabPages(tab: app.tab)
                     .environment(\.rowButtons, buttons(ofPanel: false, on: plan.page.width, lead, acts))
@@ -79,16 +81,18 @@ struct Shell: View {
                     }
                     .offset(x: isWide ? plan.page.x : shift * plan.side)
                     .zIndex(1)
-                    .accessibilityHidden(out > 0)
+                    .opacity(hidesPageStack ? 0 : 1)
+                    .allowsHitTesting(!hidesPageStack)
+                    .accessibilityHidden(out > 0 || hidesPageStack)
 
                 if let panel {
                     PanelPages(threads: panel[0])
                         .environment(\.rowButtons, buttons(ofPanel: true, on: plan.panel.width, lead, acts))
-                        .frame(width: plan.panel.width)
+                        .frame(width: isArtifact ? plan.page.width : plan.panel.width)
                         .background((app.isTerminalInPanel ? TerminalPage.paper : Color.paper).ignoresSafeArea(edges: app.isTerminalInPanel ? [.vertical, .trailing] : .all))
                         .animation(.fade, value: app.isTerminalInPanel)
-                        .overlay(alignment: .leading) { edge }
-                        .offset(x: plan.panel.x)
+                        .overlay(alignment: .leading) { if !isArtifact { edge } }
+                        .offset(x: isArtifact ? plan.page.x : plan.panel.x)
                         .transition(isCalm ? .opacity : .offset(x: plan.panel.width + 110))
                         .zIndex(3)
                 }
@@ -124,6 +128,7 @@ struct Shell: View {
             .animation(Feel.page.moving(isCalm) ?? .fade, value: hasSide)
             .animation(Feel.page.moving(isCalm) ?? .fade, value: panel == nil)
             .animation(Feel.page.moving(isCalm) ?? .fade, value: app.fillsPage)
+            .animation(Feel.page.moving(isCalm) ?? .fade, value: isArtifact)
             // Folded or opened.
             .animation(Feel.page.moving(isCalm), value: isWide)
             .onChange(of: width == .regular && space.size.width >= Panes.leastWidth && !app.shown.links.isEmpty, initial: true) { _, isWide in
@@ -450,36 +455,44 @@ private struct ShellMarks: View {
     var body: some View {
         GeometryReader { space in
             let safe = space.safeAreaInsets, shift = app.isWide || isCalm ? 0 : out * plan.side
+            let isArtifact = app.isShowingArtifact()
             ZStack(alignment: .topLeading) {
-                if app.isWide {
-                    // It goes along with the sidebar's edge.
-                    Pill(acts: [ShellAct(id: .side, icon: .sidebar, name: app.hasSide ? "Hide Sidebar" : "Show Sidebar")])
-                        .modifier(InRow())
-                        .offset(x: app.hasSide ? plan.side - 46 - 14 : 14)
-                }
-                if let strip { if let bar { inStrip(strip, bar, space).offset(x: shift).environment(\.colorScheme, app.isDarkPage || (app.isTerminalInPanel && strip == .trailing) ? .dark : scheme) } } else {
-                    HStack(spacing: 0) {
-                        Pill(acts: lead.map { [$0] } ?? [])
-                        // A press beside a card closes it, here too: iOS's own bar would keep it.
-                        Color.clear.frame(height: 52).contentShape(.rect).onTapGesture { app.setup = nil }.allowsHitTesting(app.setup != nil).accessibilityHidden(true)
-                        Pill(acts: acts, isTrailing: true).environment(\.colorScheme, isOverTerminal ? .dark : scheme)
+                if isArtifact {
+                    // The Duo's 84 pt strip carries the full-screen artifact's controls.
+                    if let strip, let bar, let page = app.path.last, let link = app.shown[page.mac] {
+                        ArtifactStrip(link: link, page: page, edge: strip, bar: bar, size: space.size, safe: safe)
                     }
-                    .modifier(InRow())
-                    .padding(.leading, plan.page.x + 14 + (app.isWide && !app.hasSide ? 46 + 9 : 0) + clock(isLeading: true))
-                    .padding(.trailing, 14 + clock(isLeading: false))
-                    .offset(x: shift)
+                } else {
+                    if app.isWide {
+                        // It goes along with the sidebar's edge.
+                        Pill(acts: [ShellAct(id: .side, icon: .sidebar, name: app.hasSide ? "Hide Sidebar" : "Show Sidebar")])
+                            .modifier(InRow())
+                            .offset(x: app.hasSide ? plan.side - 46 - 14 : 14)
+                    }
+                    if let strip { if let bar { inStrip(strip, bar, space).offset(x: shift).environment(\.colorScheme, app.isDarkPage || (app.isTerminalInPanel && strip == .trailing) ? .dark : scheme) } } else {
+                        HStack(spacing: 0) {
+                            Pill(acts: lead.map { [$0] } ?? [])
+                            // A press beside a card closes it, here too: iOS's own bar would keep it.
+                            Color.clear.frame(height: 52).contentShape(.rect).onTapGesture { app.setup = nil }.allowsHitTesting(app.setup != nil).accessibilityHidden(true)
+                            Pill(acts: acts, isTrailing: true).environment(\.colorScheme, isOverTerminal ? .dark : scheme)
+                        }
+                        .modifier(InRow())
+                        .padding(.leading, plan.page.x + 14 + (app.isWide && !app.hasSide ? 46 + 9 : 0) + clock(isLeading: true))
+                        .padding(.trailing, 14 + clock(isLeading: false))
+                        .offset(x: shift)
+                    }
+                    TabMarks(isUpright: false, across: hasNames ? min(Floating.widest, plan.page.width - 28) : nil)
+                        .frame(width: plan.page.width)
+                        .offset(x: plan.page.x + shift, y: space.size.height + safe.bottom - Floating.belowBar(safe.bottom) - TabMarks.height(hasNames) + (hasTabs || isCalm ? 0 : 90))
+                        .opacity(hasTabs ? 1 : 0)
+                        .allowsHitTesting(hasTabs)
+                        .accessibilityHidden(!hasTabs)
                 }
-                TabMarks(isUpright: false, across: hasNames ? min(Floating.widest, plan.page.width - 28) : nil)
-                    .frame(width: plan.page.width)
-                    .offset(x: plan.page.x + shift, y: space.size.height + safe.bottom - Floating.belowBar(safe.bottom) - TabMarks.height(hasNames) + (hasTabs || isCalm ? 0 : 90))
-                    .opacity(hasTabs ? 1 : 0)
-                    .allowsHitTesting(hasTabs)
-                    .accessibilityHidden(!hasTabs)
             }
             // The sidebar lies over them, or takes their place.
-            .opacity(Double(1 - min(1, out * 1.5)))
-            .allowsHitTesting(out == 0)
-            .accessibilityHidden(out > 0)
+            .opacity(isArtifact ? 1 : Double(1 - min(1, out * 1.5)))
+            .allowsHitTesting(isArtifact || out == 0)
+            .accessibilityHidden(!isArtifact && out > 0)
         }
         // What is written is above them.
         .ignoresSafeArea(.keyboard)

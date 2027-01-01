@@ -46,7 +46,7 @@ final class ArtifactViewerE2ETests: AereE2ETestCase {
         XCTAssertNotNil(tab.state.favicon)
         XCTAssertEqual(viewer.version, 1)
         XCTAssertTrue(viewer.window === window, "the card shows the viewer")
-        XCTAssertEqual(viewer.titleLabel.stringValue, "aere://artifact/chats/a1")
+        XCTAssertEqual(viewer.versionButton.title, "1  Pricing page")
         XCTAssertNotNil(driver.findView(identifier: "aere.artifact.versions", in: window))
         XCTAssertTrue(viewer.closeButton.isHidden, "the tab has its own close")
 

@@ -57,15 +57,13 @@ public final class PhoneDesign {
     /// Live canvas zoom factor (`1.0` = 100%) and its authoritative rounded display percent.
     public private(set) var zoom: Double = 1.0
     public private(set) var zoomPercent: Int = 100
-    /// True when the native host displays the floating Option C mode bar (so the canvas omits its duplicate dock Comment button).
-    public var hostModeBar: Bool = false {
-        didSet { if isReady, hostModeBar != oldValue { load(HostModeBar(hostModeBar: hostModeBar)) } }
-    }
     /// Open comment count matching what `say()` sends to the canvas (0 on historical versions).
     public var commentCount: Int { isLatest ? (artifact.about?.comments?.count ?? 0) : 0 }
     /// Optional page tabs from `design.json` (`"pages"` / per-frame `"page"`). Shown when count >= 2.
     public private(set) var pages: [String] = []
     public private(set) var activePage: String?
+    /// The dials of the design, with what each one is set to now (shown in the top-right Dials popover).
+    public private(set) var dials: [ArtifactDesign.Dial] = []
     /// Runs `aereCanvas.<name>` with what the JSON says, and then `then`: false when the canvas said no.
     @ObservationIgnored public var call: (_ name: String, _ json: String, _ then: @escaping @MainActor (Bool) -> Void) -> Void = { $2(true) }
     /// Why something couldn't be done there.
@@ -264,13 +262,11 @@ public final class PhoneDesign {
     }
     private struct First: Encodable {
         let isPhone = true, isStill = false
-        let hostModeBar: Bool
         let mode: String
         let page: String?
         let below: Double
     }
     private struct Below: Encodable { let below: Double }
-    private struct HostModeBar: Encodable { let hostModeBar: Bool }
 
     /// Switches canvas mode (`"interact"`, `"edit"`, `"comment"`).
     public func setMode(_ next: String) {
@@ -294,9 +290,51 @@ public final class PhoneDesign {
         call("setPage", String(decoding: encoded, as: UTF8.self)) { _ in }
     }
 
+    // MARK: Dials
+
+    /// Turns one of the design's dials from the Dials popover. The change is saved like any other canvas step.
+    public func setDial(_ id: String, color: String) {
+        guard isReady, let index = dials.firstIndex(where: { $0.id == id }) else { return }
+        guard case .color(_, let options) = dials[index].kind else { return }
+        dials[index].kind = .color(color, options: options)
+        sendDial(id, jsonValue: quoted(color))
+    }
+
+    public func setDial(_ id: String, number: Double) {
+        guard isReady, number.isFinite, let index = dials.firstIndex(where: { $0.id == id }) else { return }
+        guard case .range(_, let low, let high, let step, let unit) = dials[index].kind else { return }
+        let value = min(high, max(low, number))
+        dials[index].kind = .range(value, min: low, max: high, step: step, unit: unit)
+        sendDial(id, jsonValue: String(value))
+    }
+
+    public func setDial(_ id: String, on: Bool) {
+        guard isReady, let index = dials.firstIndex(where: { $0.id == id }) else { return }
+        guard case .toggle(_) = dials[index].kind else { return }
+        dials[index].kind = .toggle(on)
+        sendDial(id, jsonValue: on ? "true" : "false")
+    }
+
+    public func setDial(_ id: String, choice: String) {
+        guard isReady, let index = dials.firstIndex(where: { $0.id == id }) else { return }
+        guard case .choice(_, let options) = dials[index].kind, options.contains(choice) else { return }
+        dials[index].kind = .choice(choice, options: options)
+        sendDial(id, jsonValue: quoted(choice))
+    }
+
+    private func quoted(_ text: String) -> String {
+        guard let data = try? JSONEncoder().encode(text) else { return "\"\"" }
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    private func sendDial(_ id: String, jsonValue: String) {
+        call("setDial", "{\"id\":\(quoted(id)),\"value\":\(jsonValue)}") { _ in }
+    }
+
     private func updatePages(from designJSON: String) {
         let parsed = ArtifactDesign(reading: Data(designJSON.utf8))
         pages = parsed.showsPageTabs ? parsed.pages : []
+        dials = parsed.dials
         if let current = activePage, pages.contains(current) { return }
         activePage = pages.first
     }
@@ -310,7 +348,7 @@ public final class PhoneDesign {
         guard isReady, let about = artifact.about else { return }
         if isNew {
             told = nil
-            load(First(hostModeBar: hostModeBar, mode: mode, page: activePage, below: below))
+            load(First(mode: mode, page: activePage, below: below))
         }
         let canEdit = isLatest && link?.changesDesigns == true && link?.mayEditArtifacts(of: project) == true
         let now = Around(canEdit: canEdit, isWorking: isLatest && about.isWorking == true, comments: isLatest ? about.comments ?? [] : [])

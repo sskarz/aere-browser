@@ -34,9 +34,6 @@ struct ArtifactScreen: View {
     private let app = AppModel.shared
     @Environment(\.openURL) private var openURL
     @Environment(\.homeRoom) private var room
-    @Environment(\.barLift) private var lift
-    @Environment(\.isOverKeyboard) private var isOverKeyboard
-    @Environment(\.accessibilityReduceMotion) private var isCalm
 
     init(link: PhoneLink, project: UUID, chat: UUID, artifact: UUID, picked: Int?) {
         (self.link, self.project, self.chat, self.artifact) = (link, project, chat, artifact)
@@ -52,19 +49,41 @@ struct ArtifactScreen: View {
     var body: some View {
         let one = link.artifacts.item(artifact, in: chat), title = item?.title ?? one.about?.title ?? "Artifact", canShare = pages.contains(where: \.isThere)
         let isPlaceGone = isPlaceGone, isGone = one.isGone || isPlaceGone
-        let currentCanvas = pages.last(where: \.isThere).flatMap { $0.design != nil && Self.usesCanvas($0.about) && $0.about.kind != ArtifactRules.slides ? $0 : nil }
-        let showsModePalette = !isGone && currentCanvas != nil && !isOverKeyboard
-        let paletteInset = max(8, Floating.belowBar(room) + lift + 8 - room)
-        let dockBelow = max(0, (room + paletteInset + CanvasModeToggle.height + 10) - max(14, room))
+        let active = pages.last(where: \.isThere)
+        let activeDesign = active?.design
+        let shownAbout = about(one)
+        let kind = active?.about.kind ?? one.about?.kind ?? item?.kind
+        let isCanvas = ArtifactRules.usesCanvas(kind)
+        let bar = ArtifactTopBar(
+            link: link,
+            project: project,
+            artifact: artifact,
+            title: title,
+            shownVersion: shownAbout?.version ?? one.about?.version ?? 1,
+            item: item,
+            versions: app.versions[place],
+            shares: app.shares[place] ?? [],
+            pages: activeDesign?.pages ?? [],
+            activePage: activeDesign?.activePage,
+            design: activeDesign,
+            isCanvas: isCanvas,
+            onRename: { app.rename(artifact: artifact, of: project, $0, on: link) },
+            onPlay: { activeDesign?.call("playNearest", "null") { _ in } }
+        )
         ZStack {
             if isGone { GoneView(text: isPlaceGone ? "This \(isFromList ? "project" : "chat") isn\u{2019}t on \(link.name) any more." : "\(title) was deleted on \(link.name).").transition(.opacity) } else {
-                ForEach(pages) { ArtifactView(page: $0, below: showsModePalette ? dockBelow : lift, hostModeBar: showsModePalette, asks: { leads = $0 }, comes: comes).opacity($0.isThere ? 1 : 0).accessibilityHidden(!$0.isThere).ignoresSafeArea(.container, edges: .bottom).transition(.opacity) }
+                ForEach(pages) { ArtifactView(page: $0, below: max(0, room), asks: { leads = $0 }, comes: comes).opacity($0.isThere ? 1 : 0).accessibilityHidden(!$0.isThere).ignoresSafeArea(.container, edges: .bottom).transition(.opacity) }
                 if !canShare { waiting(one).transition(.opacity) }
             }
         }
+        .overlay(alignment: .top) {
+            if !isGone, isCanvas { bar.transition(.opacity) }
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if !isGone, !isCanvas { bar.background(Color.paper) }
+        }
         .overlay(alignment: .topTrailing) {
             if !isGone {
-                let shownAbout = about(one)
                 let shownVersion = shownAbout?.version
                 let shownStamp = shownVersion.flatMap { ver in
                     one.about?.versions?.first(where: { $0.version == ver })?.stamp ?? (ver == one.about?.version ? one.about?.stamp : nil)
@@ -75,7 +94,6 @@ struct ArtifactScreen: View {
                     }
                 }
                 if let coverage {
-                    let canvasPages = currentCanvas?.design?.pages ?? []
                     Button {
                         showsCoverage = true
                     } label: {
@@ -93,39 +111,15 @@ struct ArtifactScreen: View {
                     .popover(isPresented: $showsCoverage) {
                         ArtifactCoverageChecklist(coverage: coverage)
                     }
-                    .padding(.top, canvasPages.count >= 2 ? 44 : 10)
+                    .padding(.top, 54)
                     .padding(.trailing, 14)
                     .transition(.opacity)
                 }
             }
         }
-        .overlay(alignment: .bottom) {
-            if showsModePalette, let design = currentCanvas?.design {
-                CanvasModeToggle(
-                    mode: design.mode,
-                    commentCount: design.commentCount,
-                    zoomPercent: design.zoomPercent,
-                    onSelect: { design.setMode($0) },
-                    onResetZoom: { design.resetZoom() }
-                )
-                .padding(.bottom, paletteInset)
-                .transition(isCalm ? .opacity : .move(edge: .bottom).combined(with: .opacity))
-            }
-        }
-        .animation(isCalm ? .fade : Feel.quiet.animation, value: showsModePalette)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .animation(.fade, value: isGone)
         .animation(.fade, value: canShare)
-        .safeAreaInset(edge: .top, spacing: 0) {
-            VStack(spacing: 0) {
-                TopLine(title: title, rename: app.naming == Naming(chat: artifact, place: .top) ? { app.rename(artifact: artifact, of: project, $0, on: link) } : nil) { item.map { app.acts(for: $0, of: project, on: link, in: .top) } ?? [] }
-                if !isGone, let design = currentCanvas?.design, design.pages.count >= 2 {
-                    CanvasPageTabs(pages: design.pages, active: design.activePage ?? design.pages.first ?? "") { picked in
-                        design.setPage(picked)
-                    }
-                }
-            }
-        }
         .onPaper()
         .navigationTitle(title)
         .toolbar(.hidden, for: .navigationBar)
@@ -147,6 +141,8 @@ struct ArtifactScreen: View {
         // What stands on a design, and whether it can be changed from here now.
         .onChange(of: one.about) { pages.last?.design?.follow() }
         .onChange(of: link.mayEditArtifacts(of: project)) { pages.last?.design?.follow() }
+        .onChange(of: pages.last(where: \.isThere)?.design?.mode, initial: true) { _, _ in syncChrome() }
+        .onChange(of: pages.last(where: \.isThere).map { ObjectIdentifier($0) }, initial: true) { _, _ in syncChrome() }
         .fullScreenCover(item: $played) { PlayScreen(page: $0) }
         .onChange(of: "\(isSharing) \(title) \(pages.last(where: \.isThere)?.version ?? 0)", initial: true) { app.shares[place] = canShare && !isSharing ? shares(one) : nil }
         .onChange(of: "\(one.about?.versions?.map(\.version) ?? []) \(pages.last?.version ?? 0) \(isGone)", initial: true) { app.versions[place] = isGone ? nil : versions(one) }
@@ -155,7 +151,23 @@ struct ArtifactScreen: View {
         .onAppear {
             app.shares[place] = canShare && !isSharing ? shares(one) : nil
             app.versions[place] = isGone ? nil : versions(one)
+            syncChrome()
         }
+        .onDisappear {
+            app.artifactChrome.toggleComment = nil
+            app.artifactChrome.isCommentOn = false
+        }
+    }
+
+    /// Keeps the Duo strip's Comment button in step with the canvas mode, and lets it toggle it.
+    private func syncChrome() {
+        guard let design = pages.last(where: \.isThere)?.design else {
+            app.artifactChrome.toggleComment = nil
+            app.artifactChrome.isCommentOn = false
+            return
+        }
+        app.artifactChrome.toggleComment = { design.setMode(design.mode == "comment" ? "interact" : "comment") }
+        app.artifactChrome.isCommentOn = design.mode == "comment"
     }
 
     /// True when the host serves this artifact on the unified pan/zoom canvas (compatible with both new and older hosts).
@@ -640,17 +652,17 @@ private final class CanvasListener: NSObject, WKScriptMessageHandler {
 
 struct ArtifactView: UIViewRepresentable {
     let page: ArtifactPage
-    var below: CGFloat? = nil
-    var hostModeBar: Bool = false
+    var below: CGFloat = 0
     let asks: (URL) -> Void
     let comes: (ArtifactPage) -> Void
-    @Environment(\.barLift) private var lift
     func makeCoordinator() -> ArtifactPage { page }
-    func makeUIView(context: Context) -> WKWebView { page.makeView() }
+    func makeUIView(context: Context) -> WKWebView {
+        page.design?.below = below
+        return page.makeView()
+    }
     func updateUIView(_ web: WKWebView, context: Context) {
         (page.asks, page.comes) = (asks, comes)
-        page.design?.below = below ?? lift
-        page.design?.hostModeBar = hostModeBar
+        page.design?.below = below
     }
     static func dismantleUIView(_ web: WKWebView, coordinator: ArtifactPage) { coordinator.ends() }
 }
@@ -744,161 +756,8 @@ extension AppModel {
         guard path.last != page else { return }
         stopWriting()
         setup = nil
+        isSideOut = false
+        held = nil
         path.append(page)
-    }
-}
-
-/// Compact floating Scribble bottom tool palette (`a21` Option C) for unified canvas artifacts on Standard iPhone and iPhone Duo.
-private struct CanvasModeToggle: View {
-    static let height: CGFloat = 46
-
-    let mode: String
-    let commentCount: Int
-    let zoomPercent: Int
-    let onSelect: (String) -> Void
-    let onResetZoom: () -> Void
-
-    @Namespace private var sliderSpace
-    @Environment(\.accessibilityReduceMotion) private var isCalm
-
-    private static let modes: [(id: String, title: String, path: String)] = [
-        ("interact", "Interact", "M6.5 4.2L17.5 11.4 11.8 12.6 9.3 18.2Z"),
-        ("edit", "Edit", "M5 19L6.2 14.8 15.8 5.2 18.8 8.2 9.2 17.8ZM13.8 7.2L16.8 10.2"),
-        ("comment", "Comment", "M5 5.5H19V15.5H11.5L7.2 19.5V15.5H5Z"),
-    ]
-
-    private var activeTitle: String {
-        Self.modes.first(where: { $0.id == mode })?.title ?? "Interact"
-    }
-
-    var body: some View {
-        HStack(spacing: 0) {
-            HStack(spacing: 2) {
-                ForEach(Self.modes, id: \.id) { entry in
-                    modeButton(entry)
-                }
-            }
-            Rectangle()
-                .fill(Color.line)
-                .frame(width: 1.5, height: 18)
-                .padding(.leading, 5)
-                .padding(.trailing, 6)
-                .accessibilityHidden(true)
-            HStack(spacing: 6) {
-                Text(verbatim: activeTitle)
-                    .font(.system(size: 12, weight: .bold, design: .rounded))
-                    .foregroundStyle(Color.ink)
-                    .lineLimit(1)
-                    .accessibilityHidden(true)
-                Button(action: onResetZoom) {
-                    Text(verbatim: "\(zoomPercent)%")
-                        .font(.system(size: 11, weight: .bold, design: .monospaced))
-                        .monospacedDigit()
-                        .foregroundStyle(Color.inkSoft)
-                        .lineLimit(1)
-                        .frame(minWidth: 38, minHeight: 34)
-                        .contentShape(.rect)
-                }
-                .buttonStyle(.press)
-                .accessibilityIdentifier("aere.artifact.zoom")
-                .accessibilityLabel("Zoom \(zoomPercent)%")
-                .accessibilityHint("Show everything")
-            }
-            .padding(.leading, 2)
-            .padding(.trailing, 10)
-        }
-        .padding(.horizontal, 5)
-        .padding(.vertical, 4)
-        .frame(height: Self.height)
-        .background {
-            Color.clear
-                .contentShape(Capsule())
-                .onTapGesture {}
-        }
-        .onInk(corner: Self.height / 2, fill: .card, shadow: 3)
-        .contentShape(Capsule())
-        .animation(Feel.quiet.moving(isCalm), value: mode)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("Canvas mode")
-        .accessibilityIdentifier("aere.artifact.mode")
-    }
-
-    private func modeButton(_ entry: (id: String, title: String, path: String)) -> some View {
-        let isActive = mode == entry.id
-        let isComment = entry.id == "comment"
-        return Button {
-            guard mode != entry.id else { return }
-            onSelect(entry.id)
-        } label: {
-            ZStack {
-                if isActive {
-                    Capsule()
-                        .fill(Color.ink)
-                        .matchedGeometryEffect(id: "activeMode", in: sliderSpace)
-                }
-                PenDrawing(data: entry.path, box: CGSize(width: 24, height: 24))
-                    .stroke(style: .init(lineWidth: 2 * 16 / 24, lineCap: .round, lineJoin: .round))
-                    .foregroundStyle(isActive ? Color.card : Color.inkSoft)
-                    .frame(width: 16, height: 16)
-                    .accessibilityHidden(true)
-            }
-            .frame(width: 40, height: 38)
-            .overlay(alignment: .topTrailing) {
-                if isComment && commentCount > 0 {
-                    Text(verbatim: commentCount > 99 ? "99+" : "\(commentCount)")
-                        .font(.system(size: 9.5, weight: .heavy, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(Color.card)
-                        .padding(.horizontal, 3.5)
-                        .frame(minWidth: 15, minHeight: 15)
-                        .background(Color.signal, in: Capsule())
-                        .overlay { Capsule().strokeBorder(Color.card, lineWidth: 1.8) }
-                        .offset(x: 3, y: -3)
-                        .accessibilityHidden(true)
-                }
-            }
-            .contentShape(Capsule())
-        }
-        .buttonStyle(.press)
-        .accessibilityIdentifier("aere.artifact.mode.\(entry.id)")
-        .accessibilityLabel(entry.title)
-        .accessibilityValue(isComment && commentCount > 0 ? (commentCount == 1 ? "1 comment" : "\(commentCount) comments") : "")
-        .accessibilityAddTraits(isActive ? [.isSelected] : [])
-    }
-}
-
-/// Minimal horizontal page tab strip shown below the header when a design defines >= 2 `"pages"`.
-private struct CanvasPageTabs: View {
-    let pages: [String]
-    let active: String
-    let onSelect: (String) -> Void
-
-    var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                ForEach(pages, id: \.self) { page in
-                    let isOn = page == active
-                    Button { onSelect(page) } label: {
-                        Text(verbatim: page)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(isOn ? Color.ink : Color.inkSoft)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .overlay(alignment: .bottom) {
-                                if isOn { Capsule().fill(Color.accentColor).frame(height: 2).padding(.horizontal, 6) }
-                            }
-                    }
-                    .buttonStyle(.press)
-                    .accessibilityIdentifier("aere.artifact.page.\(page)")
-                    .accessibilityAddTraits(isOn ? [.isSelected] : [])
-                }
-            }
-            .padding(.horizontal, 12)
-        }
-        .frame(height: 34)
-        .background(Color.paper)
-        .overlay(alignment: .bottom) { Color.line.frame(height: 1) }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("aere.artifact.pages")
     }
 }

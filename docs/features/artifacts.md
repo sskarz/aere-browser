@@ -75,7 +75,8 @@ Offered to every Agent pane chat: `create_artifact`, `update_artifact`, `edit_ar
 
 `design`, `slides` and legacy `page` artifacts (`ArtifactKind.usesCanvas` / `ArtifactRules.usesCanvas`) all open on the same pan/zoom canvas in `ArtifactViewerView`:
 
-- **Modes (`CanvasMode`, default `.interact`):** **Interact** runs each board's inline HTML/CSS/JS live on the canvas; **Edit** pauses scripts so the person can move, reword, recolour and edit by hand; **Comment** pins comments over the current state.
+- **Modes (`CanvasMode`, default `.interact`):** **Interact** runs each board's inline HTML/CSS/JS live on the canvas; **Edit** pauses scripts so the person can move, reword, recolour and edit by hand; **Comment** pins comments over the current state. The floating bottom-center icon dock switches Interact, Pan, text/frame/note/pen tools and Comment; a standalone bottom-right zoom pill offers Fit all, 50%, 100% and 200%. Each frame's header row has Reset, Play and Focus icons.
+- **Quiet top chrome (`a26`):** the version and title share one dropdown on the left; Play and Dials sit on the right (Dials only when the design has dials).
 - **Page tabs:** `design.json` accepts an optional `"pages": [...]` list and per-frame `"page"` field (for example `["Mac", "iPhone", "Rust"]`). When two or more pages are defined, `ArtifactPageTabsView` shows a 32 pt tab bar directly under the toolbar (`aere.artifact.pages`); without them, all frames appear together with no tab bar.
 
 ## Sandbox

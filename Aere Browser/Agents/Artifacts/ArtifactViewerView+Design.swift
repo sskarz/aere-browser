@@ -23,12 +23,11 @@ extension ArtifactViewerView {
         return isRemote ? remote?.canEditDesigns == true : true
     }
 
-    /// The strip at the bottom where the canvas has its tools (Option C floating palette in Interact; stacked drawing toolbar above it in Edit/Comment).
+    /// The strip at the bottom where the canvas has its floating tool dock and zoom pill.
     var toolsPlace: NSRect? {
         guard surface.canvas != nil, isCanvas else { return nil }  // (A doc has none.)
         let place = surface.frame
-        let height: CGFloat = canvasMode == .interact ? 64 : 118
-        return NSRect(x: place.minX, y: place.maxY - height, width: place.width, height: height)
+        return NSRect(x: place.minX, y: place.maxY - 64, width: place.width, height: 64)
     }
 
     /// What a toast stands at the bottom of: above the canvas's tools.
@@ -51,10 +50,12 @@ extension ArtifactViewerView {
     private func hear(_ canvas: ArtifactCanvas, _ message: [String: Any]) {
         if message["ready"] != nil {
             commentButtonIsOn = false  // (a new canvas has no tool in hand)
+            canvasPanel = nil
             if let text = message["design"] as? String {
                 let parsed = ArtifactDesign(reading: Data(text.utf8))
                 designPages = parsed.showsPageTabs ? parsed.pages : []
                 activeDesignPage = designPages.contains(activeDesignPage ?? "") ? activeDesignPage : designPages.first
+                designDialCount = parsed.dials.count
                 refreshBar()
             }
             return tellCanvas(canvas, isNew: true)
@@ -62,28 +63,15 @@ extension ArtifactViewerView {
         if let rawMode = message["mode"] as? String, let next = CanvasMode(rawValue: rawMode), next != canvasMode {
             canvasMode = next
             commentButtonIsOn = next == .comment
-            refreshModePalette()
+            refreshBar()
         }
-        let rawZoom = (message["zoom"] as? NSNumber)?.doubleValue
-        let rawPct = (message["zoomPercent"] as? NSNumber)?.intValue
-        if rawZoom != nil || rawPct != nil {
-            var changed = false
-            if let rawZoom, rawZoom.isFinite {
-                let clamped = min(4.0, max(0.03, rawZoom))
-                if abs(clamped - canvasZoom) > 0.0005 {
-                    canvasZoom = clamped
-                    if rawPct == nil { canvasZoomPercent = Int((clamped * 100).rounded()) }
-                    changed = true
-                }
-            }
-            if let rawPct {
-                let clampedPct = min(400, max(3, rawPct))
-                if clampedPct != canvasZoomPercent {
-                    canvasZoomPercent = clampedPct
-                    changed = true
-                }
-            }
-            if changed { refreshModePalette() }
+        if let count = (message["dialCount"] as? NSNumber)?.intValue, count != designDialCount {
+            designDialCount = count
+            refreshBar()
+        }
+        if message.keys.contains("panel") {
+            canvasPanel = message["panel"] as? String
+            refreshBar()
         }
         if let nextPage = message["page"] as? String, designPages.contains(nextPage), nextPage != activeDesignPage {
             activeDesignPage = nextPage
@@ -119,7 +107,6 @@ extension ArtifactViewerView {
         if isNew {
             state["canEdit"] = canChange
             state["isStill"] = false
-            state["hostModeBar"] = !isSlides
             state["mode"] = canvasMode.rawValue
             if let activeDesignPage { state["page"] = activeDesignPage }
             state["comments"] = toldComments()
@@ -131,12 +118,10 @@ extension ArtifactViewerView {
     func setCanvasMode(_ mode: CanvasMode) {
         if playing != nil {
             canvasMode = mode
-            modeToggle.mode = mode
             endPlay()
             return
         }
         canvasMode = mode
-        modeToggle.mode = mode
         commentButtonIsOn = mode == .comment
         surface.canvas?.call("aereCanvas.setMode(mode)", ["mode": mode.rawValue])
         refreshBar()
@@ -266,7 +251,6 @@ extension ArtifactViewerView {
 
     /// The canvas shows them as pins.
     func tellComments() {
-        refreshModePalette()
         guard let canvas = surface.canvas, canvas.isReady, artifactID != nil else { return }
         canvas.call("aereCanvas.comments(list)", ["list": toldComments()])
     }

@@ -224,6 +224,12 @@ nonisolated public struct RemoteArtifactItem: Codable, Equatable, Sendable, Iden
     }
 }
 
+/// The quiet top-left chrome shared by the Mac viewer and the iPhone/Duo canvas (`a26`).
+nonisolated public enum ArtifactCanvasChrome {
+    /// "3  Three ways": the version beside the artifact's title, in one dropdown.
+    public static func versionTitle(version: Int, title: String) -> String { "\(version)  \(title)" }
+}
+
 /// What agents make is untrusted. These rules hold for every view of it, on the Mac and on a phone: only its own files and a few libraries, and
 /// nothing of what is in it goes anywhere.
 nonisolated public enum ArtifactRules {
