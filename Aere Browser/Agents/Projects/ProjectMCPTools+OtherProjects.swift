@@ -256,6 +256,7 @@ extension ProjectMCPTools {
         case .ok: return nil
         case .duplicate: return text("Dropped: you just sent \(label) the same message.")
         case .tooMany(let why): return error("Not sent: \(why). Wait a minute, or put it all in one message.")
+        case .tripped(let reason): return error(reason.messageRefusal)
         case .stopped:
             let isPair = ProjectMessageGuard.exchanges(between: side.id, and: other) >= ProjectMessageGuard.maxAcross
             return error(isPair ? "\(ProjectMessageGuard.maxAcross) messages have gone between \(side.name) and \(name) since the person last wrote in "

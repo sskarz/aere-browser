@@ -40,8 +40,8 @@ button { cursor: default; -webkit-tap-highlight-color: transparent; }
 .rn { font-weight: 600; color: var(--ink); background: var(--card); box-shadow: 0 0 0 calc(1.5px * var(--u)) var(--blue); border-radius: .3em; padding: 0 .3em; width: 12em; outline: 0; }
 .art { position: relative; isolation: isolate; width: 100%; height: 100%; overflow: hidden; background: #fff; box-shadow: 0 0 0 calc(1px * var(--u)) color-mix(in srgb, var(--ink) 16%, transparent), 0 14px 30px -18px rgba(20, 18, 12, .35); }
 .art iframe { position: absolute; left: 0; top: 0; border: 0; pointer-events: none; background: #fff; color-scheme: light; }
-/* In Interact mode boards run live inside opaque-origin sandbox="allow-scripts" iframes; panning/zooming works on the background, frame headers, Space-drag, and wheel. */
-.cv[data-mode="interact"] .art iframe { pointer-events: auto; }
+/* In Interact mode boards run live inside opaque-origin sandbox="allow-scripts" iframes; the iframe bridge forwards pinch/pan/wheel gestures so zoom and pan work over boards too. */
+.cv[data-mode="interact"] .art iframe { pointer-events: auto; touch-action: none; }
 .cv[data-mode="interact"] .art::after { pointer-events: none; }
 .cv.space .art iframe, .cv.panning .art iframe { pointer-events: none; }
 .cv[data-mode="comment"] .art iframe, .cv[data-tool="comment"] .art iframe { pointer-events: none; }

@@ -293,12 +293,14 @@ private struct PageView: View {
 // MARK: - The buttons over them
 
 struct ShellAct: Identifiable, Equatable {
-    enum Kind { case side, back, settings, search, new, threads, newThread, newProject, find, pulls, share, versions, terminal, newTerminal, keyboard }
+    enum Kind { case side, back, settings, search, new, threads, newThread, newProject, find, pulls, share, versions, terminal, newTerminal, keyboard, tools }
     let id: Kind
     let icon: PenIcon
     let name: String
     var hasDot = false
     var links: [URL] = []
+    var tools: [PhoneToolsMenuItem] = []
+    var toolOrigin: Page?
 }
 
 extension AppModel {
@@ -313,8 +315,18 @@ extension AppModel {
         let new = ShellAct(id: .new, icon: .write, name: "New Chat"), beside = panel == nil ? [] : [ShellAct(id: .threads, icon: .threads, name: "Close Threads")]
         /// Where that Mac can start one.
         func thread(on mac: UUID) -> [ShellAct] { shown[mac]?.startsThreads == true ? [ShellAct(id: .newThread, icon: .plus, name: "New Thread")] : [] }
-        /// Where that Mac has one to offer.
-        func terminal(on mac: UUID) -> [ShellAct] { shown[mac]?.hasTerminal == true ? [ShellAct(id: .terminal, icon: .terminal, name: "Terminal")] : [] }
+        /// Unified `•••` tools menu (a17 v2 Option A); omits itself when no actions apply. Usage stays separate at the bottom-right ring.
+        /// Project Settings visibility tracks the still-visible project (freshness/write authorization remains inside `ProjectSettingsScreen`).
+        func tools(on mac: UUID, project: UUID?, source: Page, hasFolder: Bool = true) -> [ShellAct] {
+            guard let link = shown[mac] else { return [] }
+            let items = PhoneToolsMenuItems.topBarItems(
+                hasTerminal: link.hasTerminal && hasFolder,
+                hasScreen: link.hasScreen,
+                isOnline: link.isOn,
+                hasProjectSettings: project.map { link.project($0) != nil } ?? false
+            )
+            return items.isEmpty ? [] : [ShellAct(id: .tools, icon: .more, name: "Tools", tools: items, toolOrigin: source)]
+        }
         guard let page = path.last else {
             return switch tab {
             case .chats: [ShellAct(id: .settings, icon: .gear, name: "Settings")]
@@ -326,8 +338,8 @@ extension AppModel {
         case .project(let mac, let id):
             guard let threads = shown[mac]?.project(id)?.threads else { return [] }
             // The first one.
-            if threads.isEmpty, shown[mac]?.artifacts(of: id).isEmpty != false { return terminal(on: mac) + thread(on: mac) }
-            return terminal(on: mac) + [ShellAct(id: .threads, icon: .threads, name: "Threads", hasDot: threads.contains { $0.group == "needsYou" || $0.isUnseen == true })]
+            if threads.isEmpty, shown[mac]?.artifacts(of: id).isEmpty != false { return thread(on: mac) + tools(on: mac, project: id, source: page) }
+            return [ShellAct(id: .threads, icon: .threads, name: "Threads", hasDot: threads.contains { $0.group == "needsYou" || $0.isUnseen == true })] + tools(on: mac, project: id, source: page)
         case .usage, .newThread, .newProject, .projectSettings, .projectKit: return beside
         case .screen: return screens[page].map { $0.isInUse && !$0.fingers.hasMacKeys } == true ? [ShellAct(id: .keyboard, icon: .keyboard, name: "Keyboard")] : []
         case .artifacts: return [ShellAct(id: .find, icon: .search, name: "Search")]
@@ -338,11 +350,11 @@ extension AppModel {
             let more = terminals[page].map { $0.obstacle == nil } == true ? [ShellAct(id: .newTerminal, icon: .plus, name: "New Terminal")] : []
             return (panel?.first == page ? [ShellAct(id: .terminal, icon: .terminal, name: "Close Terminal")] : beside) + more
         case .chat(let mac, RemoteWire.noProject, let chat):
-            // One without a folder has no place for it.
-            return (shown[mac]?.chats[chat]?.state.folder == nil ? [] : terminal(on: mac)) + [new]
+            // A plain chat without a folder has no place for a chat terminal, though Screen remains available when online.
+            return [new] + tools(on: mac, project: nil, source: page, hasFolder: shown[mac]?.chats[chat]?.state.folder != nil)
         case .chat(let mac, _, let chat):
             let pulls = (shown[mac]?.thread(chat)?.requests ?? []).map(\.url)
-            return beside + terminal(on: mac) + (pulls.isEmpty ? [] : [ShellAct(id: .pulls, icon: .twig, name: "Pull Requests", links: pulls)])
+            return beside + (pulls.isEmpty ? [] : [ShellAct(id: .pulls, icon: .twig, name: "Pull Requests", links: pulls)])
         }
     }
 
@@ -357,11 +369,60 @@ extension AppModel {
         case .newThread: newThread()
         case .newProject: newProject()
         case .find: searchesPage.toggle()
-        case .pulls, .versions: break
+        case .pulls, .versions, .tools: break
         case .terminal: toggleTerminal()
         case .newTerminal: path.last.flatMap { terminals[$0] }?.openNew()
         case .keyboard: path.last.flatMap { screens[$0] }?.fingers.isWriting.toggle()
         case .share: path.last.flatMap { shares[$0]?.first }?.run()
+        }
+    }
+
+    private func toolOrigin(of page: Page) -> PhoneToolsMenuOrigin? {
+        switch page {
+        case .project(let mac, let project):
+            PhoneToolsMenuOrigin(mac: mac, project: project, chat: nil, isProjectRoot: true)
+        case .chat(let mac, let project, let chat):
+            PhoneToolsMenuOrigin(mac: mac, project: project, chat: chat, isProjectRoot: false)
+        default:
+            nil
+        }
+    }
+
+    /// Dispatches a contextual `•••` menu item only if the originating page is still active
+    /// and the required live capability still holds. Screen is pushed onto the active stack
+    /// so Back (and wide Duo panels) return directly to the originating conversation.
+    func press(tool item: PhoneToolsMenuItem, from source: Page) {
+        guard let origin = toolOrigin(of: source),
+              let currentPage = path.last,
+              let current = toolOrigin(of: currentPage),
+              let link = shown[origin.mac] else { return }
+        let hasFolder = origin.isProjectRoot || origin.project != RemoteWire.noProject || origin.chat.flatMap { link.chats[$0]?.state.folder } != nil
+        let projectExists = origin.isProjectRoot && link.project(origin.project) != nil
+        guard let decision = PhoneToolsMenuItems.resolveAction(
+            item,
+            origin: origin,
+            current: current,
+            hasTerminal: link.hasTerminal,
+            hasFolder: hasFolder,
+            hasScreen: link.hasScreen,
+            isOnline: link.isOn,
+            projectExists: projectExists
+        ) else { return }
+        switch decision {
+        case .openTerminal(let mac, let project, let chat):
+            let targetChat = origin.isProjectRoot ? link.project(project)?.coordinator?.id : chat
+            stopWriting()
+            setup = nil
+            isSideOut = false
+            path.append(.terminal(mac: mac, project: project, chat: targetChat))
+        case .openScreen(let mac):
+            sheet = nil
+            stopWriting()
+            setup = nil
+            isSideOut = false
+            path.append(.screen(mac: mac))
+        case .openProjectSettings(let mac, let project):
+            showSettings(of: project, on: mac)
         }
     }
 
@@ -502,6 +563,37 @@ private struct PillButton: View {
                 Menu { app.path.last.flatMap { app.versions[$0] } } label: { mark }
             } else if act.id == .share, let ways = app.path.last.flatMap({ app.shares[$0] }), ways.count > 1 {
                 Menu { ForEach(ways) { way in Button(way.name) { way.run() } } } label: { mark }
+            } else if act.id == .tools {
+                Menu {
+                    let macItems = act.tools.filter { $0.group == .machine }
+                    let projectItems = act.tools.filter { $0.group == .project }
+                    if !macItems.isEmpty {
+                        Section {
+                            ForEach(macItems) { item in
+                                Button {
+                                    if let origin = act.toolOrigin { app.press(tool: item, from: origin) }
+                                } label: {
+                                    Label(item.title, systemImage: item.systemImage)
+                                }
+                                .accessibilityIdentifier(item.accessibilityIdentifier)
+                            }
+                        }
+                    }
+                    if !projectItems.isEmpty {
+                        Section {
+                            ForEach(projectItems) { item in
+                                Button {
+                                    if let origin = act.toolOrigin { app.press(tool: item, from: origin) }
+                                } label: {
+                                    Label(item.title, systemImage: item.systemImage)
+                                }
+                                .accessibilityIdentifier(item.accessibilityIdentifier)
+                            }
+                        }
+                    }
+                } label: { mark }
+                .accessibilityIdentifier("aere.tools.menu")
+                .accessibilityHint("Shows available tools")
             } else { Button { app.press(act.id) } label: { mark } }
         }
         .buttonStyle(.press)

@@ -106,7 +106,7 @@ nonisolated enum ProjectSkill {
 
     Anything the person should look at (a report, mockup, page, diagram, image) is an artifact: `create_artifact`, see the aere-artifacts skill.
 
-    Limits: three messages a minute from one agent to another, repeats are dropped, and after six between threads (with more than three writing: two for each; twenty between two projects) with nothing from the person, more are refused until the person writes.
+    Limits: three messages a minute from one agent to another, repeats are dropped, rapid loops or floods pause updates until the person writes, and twenty messages stop two projects until they write.
     """
 
     /// Whether this copy may write the skill into the person's real home folder (`AgentConnectPolicy`).
