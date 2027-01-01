@@ -147,41 +147,50 @@ extension SpaceIcon {
 
     // MARK: - Minimal SVG Path Parser (M, L, H, V, C, A circular, Z — mirrors phone/Shared/Ink.swift)
 
+    private enum SVGCommand: Character {
+        case move = "M", line = "L", horiz = "H", vert = "V", curve = "C", arc = "A"
+    }
+
     private static func parseSVGPath(_ data: String) -> CGPath {
         let path = CGMutablePath()
         var at = CGPoint.zero
         var start = CGPoint.zero
-        var command: Character = "M"
+        var command: SVGCommand? = .move
         var numbers: [CGFloat] = []
 
         func step() {
+            guard let active = command else { return }
             func pt(_ i: Int) -> CGPoint { CGPoint(x: numbers[i], y: numbers[i + 1]) }
-            switch command {
-            case "M" where numbers.count == 2:
+            switch active {
+            case .move:
+                guard numbers.count == 2 else { return }
                 at = pt(0)
                 start = at
                 path.move(to: at)
-                command = "L"
-            case "L" where numbers.count == 2:
+                command = .line
+            case .line:
+                guard numbers.count == 2 else { return }
                 at = pt(0)
                 path.addLine(to: at)
-            case "H" where numbers.count == 1:
+            case .horiz:
+                guard numbers.count == 1 else { return }
                 at.x = numbers[0]
                 path.addLine(to: at)
-            case "V" where numbers.count == 1:
+            case .vert:
+                guard numbers.count == 1 else { return }
                 at.y = numbers[0]
                 path.addLine(to: at)
-            case "C" where numbers.count == 6:
+            case .curve:
+                guard numbers.count == 6 else { return }
                 let end = pt(4)
                 path.addCurve(to: end, control1: pt(0), control2: pt(2))
                 at = end
-            case "A" where numbers.count == 7:
+            case .arc:
+                guard numbers.count == 7 else { return }
                 let end = pt(5)
                 addCircularArc(path, from: at, to: end, radius: numbers[0],
                                isLarge: numbers[3] != 0, isClockwise: numbers[4] != 0)
                 at = end
-            default:
-                return
             }
             numbers.removeAll(keepingCapacity: true)
         }
@@ -196,24 +205,23 @@ extension SpaceIcon {
         }
 
         for ch in data {
-            switch ch {
-            case "0"..."9":
+            if ch >= "0" && ch <= "9" {
                 token.append(ch)
-            case ".":
+            } else if ch == "." {
                 if token.contains(".") { flush() }
                 token.append(ch)
-            case "-":
+            } else if ch == "-" {
                 if !token.isEmpty { flush() }
                 token.append(ch)
-            case " ", ",", "\n", "\t":
+            } else if ch == " " || ch == "," || ch == "\n" || ch == "\t" {
                 flush()
-            case "Z", "z":
+            } else if ch == "Z" || ch == "z" {
                 flush()
                 path.closeSubpath()
                 at = start
-            default:
+            } else {
                 flush()
-                command = ch
+                command = SVGCommand(rawValue: ch)
                 numbers.removeAll(keepingCapacity: true)
             }
         }

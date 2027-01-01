@@ -363,6 +363,7 @@ final class SpaceProfilePillButton: ScribbleDrawnButton {
         } else {
             textColor = AereTheme.Swatch.inkSecondary.resolved(dark: dark)
         }
+        // simplicity:allow any_bag — AppKit NSString drawing requires [NSAttributedString.Key: Any]
         let attrs: [NSAttributedString.Key: Any] = [
             .font: AereTheme.nsBodyFont(size: 12.5, weight: .bold),
             .foregroundColor: textColor,
@@ -538,6 +539,7 @@ final class SpaceQuietDeleteButton: ScribbleDrawnButton {
             ctx.setFillColor(AereTheme.Swatch.accentTint.cgColor(dark: dark))
             ctx.fillPath()
         }
+        // simplicity:allow any_bag — AppKit NSString drawing requires [NSAttributedString.Key: Any]
         let attrs: [NSAttributedString.Key: Any] = [
             .font: AereTheme.nsBodyFont(size: 12.5, weight: .bold),
             .foregroundColor: AereTheme.Swatch.accent.resolved(dark: dark),
