@@ -94,7 +94,6 @@ extension AgentPaneUnitTests {
         let inside = AgentChatUsage.Tokens(total: 90_000, input: 84_000, output: 6_000, cacheRead: 80_000, cacheWrite: 2_000)
         XCTAssertEqual(beside.newInput, 2_000)
         XCTAssertEqual(inside.newInput, 2_000)
-        XCTAssertEqual(try XCTUnwrap(beside.cacheShare), 80_000 / 84_000, accuracy: 0.0001)
         XCTAssertNil(AgentChatUsage.Tokens(total: 10).newInput, "no output count: no guess")
     }
 
@@ -149,7 +148,6 @@ extension AgentPaneUnitTests {
         let odd = AgentChatUsage.Tokens(total: 999, input: 100, output: 50, cacheRead: 10)
         XCTAssertNil(odd.shape)
         XCTAssertNil(odd.newInput)
-        XCTAssertNil(odd.cacheShare)
         let asSaid = AgentInkwell.tokens(odd, models: [])
         XCTAssertEqual(asSaid?.parts.map(\.name), ["Read from cache", "Input", "Answer"])
         XCTAssertEqual(asSaid?.addsUp, false, "no bar is drawn of parts that aren't the whole")

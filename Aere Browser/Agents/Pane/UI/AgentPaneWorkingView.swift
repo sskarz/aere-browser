@@ -131,8 +131,6 @@ final class AgentPaneWorkingView: FlippedView {
 
     /// What the agent does, in short ("reading files", "waiting for you"; tests read this).
     private(set) var phrase = ""
-    /// (Progress phrases) The playful words on show ("Doodling…"); nil while a step is named or it waits.
-    var playfulPhrase: String? { shown.flatMap { $0.isByHand ? $0.verb : nil } }
     /// The sentence as it is drawn (tests).
     var words: String { [verb, rest, more].map(\.field.stringValue).filter { !$0.isEmpty }.joined(separator: " ") }
     /// It waits for the person, or for memory: the pen rests.

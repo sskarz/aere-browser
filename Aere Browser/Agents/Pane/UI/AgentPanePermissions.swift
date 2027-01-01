@@ -67,7 +67,8 @@ enum AgentPanePermissionDefault: String, CaseIterable {
 
     // MARK: Per agent
 
-    static func usualKey(_ kind: AgentPaneAgentKind) -> String { "aere.agents.usualMode.\(kind.rawValue)" }
+    static let usualKeyPrefix = "aere.agents.usualMode."
+    static func usualKey(_ kind: AgentPaneAgentKind) -> String { usualKeyPrefix + kind.rawValue }
 
     /// (2026-12-27) New chats with this agent start in `mode`, one of its own (nil: whatever its own settings say).
     static func setUsual(_ mode: String?, for kind: AgentPaneAgentKind) {

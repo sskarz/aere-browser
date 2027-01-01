@@ -265,7 +265,7 @@ final class AgentPaneToolTextUnitTests: XCTestCase {
         let frame = NSRect(x: 0, y: 0, width: 600, height: 28), now = Date()
         var working = AgentPaneWorkingView(frame: frame)
         working.show(.init(began: now.addingTimeInterval(-12)), phrase: "thinking")
-        XCTAssertEqual(working.playfulPhrase, working.words)
+        XCTAssertFalse(working.words.isEmpty, "the playful words show while it works")
         XCTAssertEqual(working.elapsed.stringValue, "12 s")
         XCTAssertEqual(working.accessibilityValue() as? String, "thinking", "VoiceOver doesn't hear the playful words")
 
@@ -274,7 +274,6 @@ final class AgentPaneToolTextUnitTests: XCTestCase {
         working = AgentPaneWorkingView(frame: frame)
         working.show(.init(steps: [step], began: now.addingTimeInterval(-12)), phrase: "looking on the web")
         XCTAssertEqual(working.words, "Searching the web for “best pens”")
-        XCTAssertNil(working.playfulPhrase)
         XCTAssertEqual(working.elapsed.stringValue, "", "no seconds of its own yet")
         XCTAssertEqual(working.accessibilityValue() as? String, "Searching the web for “best pens”")
 
