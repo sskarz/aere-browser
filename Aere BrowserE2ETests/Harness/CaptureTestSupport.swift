@@ -74,11 +74,15 @@ extension AereE2ETestCase {
             && abs(p.b - (hex & 255)) <= tolerance
     }
 
-    /// Opens a page, waits for it to be laid out in its window, and returns its web view.
+    /// Opens a page, waits for it to be the shown, laid-out page in the window, and returns its web view.
     func openCapturePage(_ path: String) async throws -> (tab: BrowserTabHandle, webView: WKWebView) {
         let tab = try await openTabAndWait(fixtureURL(path))
         let webView = try webView(of: tab)
-        let ready = await waitUntil(timeout: 5) { webView.shownWindow != nil && !webView.bounds.isEmpty }
+        let browser = try browser
+        let ready = await waitUntil(timeout: 5) {
+            browser.selectedTab?.id == tab.id && webView.shownWindow != nil && webView.shownWindow === browser.window
+                && !webView.isHiddenOrHasHiddenAncestor && !webView.bounds.isEmpty
+        }
         XCTAssertTrue(ready, "Expected \(path) web view to be shown with non-empty bounds before capture (window: \(String(describing: webView.shownWindow)), bounds: \(webView.bounds))")
         return (tab, webView)
     }

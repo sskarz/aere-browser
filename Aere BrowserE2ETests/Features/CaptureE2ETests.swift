@@ -184,6 +184,8 @@ final class CaptureE2ETests: AereE2ETestCase {
     /// Opens the picker (⇧⌘2) and waits for it.
     @discardableResult
     func openPicker(in browser: BrowserWindowController, window: NSWindow) async -> Bool {
+        let ready = await waitUntil(timeout: 5) { window.isVisible && !browser.capture.isRunning }
+        XCTAssertTrue(ready, "The window is visible and no capture is still running")
         pressCaptureShortcut(in: window)
         return await waitForPicker(in: browser)
     }

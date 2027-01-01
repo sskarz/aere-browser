@@ -21,7 +21,10 @@ extension AgentPaneE2ETests {
         let coordinator = try await paneCoordinator(controller, space.id, message: "Plan it")
         let started = await projectCall(try projectMCP(coordinator), "start_thread", ["pass_on": "none", "agent": agent.rawValue, "task": "Fix the footer"])
         XCTAssertFalse(started.isError, started.text)
-        _ = await waitUntil(timeout: 8) { ProjectSpaces.threads(in: space.id).first?.phase == .ready && coordinator.phase == .ready }
+        let ready = await waitUntil(timeout: 15) {
+            ProjectSpaces.threads(in: space.id).first?.phase == .ready && coordinator.phase == .ready
+        }
+        XCTAssertTrue(ready, "The thread and its coordinator finished their turns")
         let thread = try XCTUnwrap(ProjectSpaces.threads(in: space.id).first)
         controller.refreshProjectDesk()
         window.layoutIfNeeded()
@@ -73,6 +76,10 @@ extension AgentPaneE2ETests {
 
         let row = try XCTUnwrap(panel.rows.first)
         XCTAssertTrue(row.accessibilityPerformPress())
+        let opened = await waitUntil(timeout: 5) {
+            panes.panelThread === thread && panes.threadPane?.view?.transcript.rows.count == thread.entries.count
+        }
+        XCTAssertTrue(opened, "The thread opens in the panel with its rows")
         window.layoutIfNeeded()
         XCTAssertTrue(panes.panelThread === thread)
         XCTAssertTrue(panes.chat === coordinator)
@@ -95,7 +102,12 @@ extension AgentPaneE2ETests {
         // A reply goes to the thread, never to the coordinator.
         view.composer.string = "Make it blue"
         threadPane.sendFromComposer()
-        _ = await waitUntil(timeout: 5) { thread.phase == .ready && thread.entries.contains { if case .user("Make it blue", _) = $0.kind { true } else { false } } }
+        let answered = await waitUntil(timeout: 15) {
+            thread.phase == .ready
+                && thread.entries.contains { if case .user("Make it blue", _) = $0.kind { true } else { false } }
+                && view.transcript.rows.count == thread.entries.count && view.composer.string.isEmpty
+        }
+        XCTAssertTrue(answered, "The thread answered in place (phase \(thread.phase), rows \(view.transcript.rows.count) of \(thread.entries.count))")
         XCTAssertTrue(thread.entries.contains { if case .user("Make it blue", _) = $0.kind { true } else { false } })
         XCTAssertFalse(coordinator.entries.contains { if case .user("Make it blue", _) = $0.kind { true } else { false } })
         XCTAssertEqual(view.composer.string, "")

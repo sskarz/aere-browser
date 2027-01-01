@@ -98,6 +98,8 @@ final class CaptureOverlayView: ScribbleDrawnView {
     private(set) var isResolvingClick = false
     /// Queries asked of the page (tests).
     private(set) var snapQueryCount = 0
+    /// Whether an answer from the page is still on its way (tests wait on this, not on a fixed time).
+    var hasPendingSnapQuery: Bool { queryTask != nil || pendingQuery != nil }
 
     /// The outlined part, if any (level -1: nothing, over bare page).
     var snapped: CaptureSnap? {

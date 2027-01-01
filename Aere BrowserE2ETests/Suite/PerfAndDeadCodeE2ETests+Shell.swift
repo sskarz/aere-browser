@@ -682,30 +682,43 @@ extension PerfAndDeadCodeE2ETests {
         defer { other.window?.close() }
         other.switchToSpace(a.id)
         browser.switchToSpace(a.id)
-        await shellSpin(0.2)
+        let shownA = await waitUntil(timeout: 5) { Set(sidebar.rows.map { $0.tab.id }) == Set(aItems.map(\.id)) }
+        XCTAssertTrue(shownA, "A's rows show before it is left")
         let weakRow = ShellQAWeak<TabRowView>()
         do { weakRow.value = sidebar.rows.first { $0.tab.id == aItems[1].id } }
         // This window leaves A (its rows are parked); the other window, showing A, closes a tab.
         browser.switchToSpace(b.id)
-        await shellSpin(0.2)
+        let parkedB = await waitUntil(timeout: 5) { Set(sidebar.rows.map { $0.tab.id }) == Set(bItems.map(\.id)) }
+        XCTAssertTrue(parkedB, "B's rows show while A's are parked")
         other.workspace.closeItem(aItems[1].id)
-        await shellSpin(0.3)
+        let closed = await waitUntil(timeout: 5) { other.workspace.items[aItems[1].id] == nil }
+        XCTAssertTrue(closed, "The other window closed the tab")
         browser.switchToSpace(a.id)
-        await shellSpin(0.3)
+        let returned = await waitUntil(timeout: 5) {
+            Set(sidebar.rows.map { $0.tab.id }) == Set(aItems.map(\.id)).subtracting([aItems[1].id]) && weakRow.value == nil
+        }
+        XCTAssertTrue(returned, "A's remaining rows show and the closed tab's parked row is gone")
         XCTAssertEqual(Set(sidebar.rows.map { $0.tab.id }), Set(aItems.map(\.id)).subtracting([aItems[1].id]))
         XCTAssertNil(weakRow.value, "the closed tab's row is gone")
         XCTAssertEqual(shellQATabRows(in: sidebar).count, 3)
         // The Space left is deleted while parked (A deleted from B).
         browser.switchToSpace(b.id)
-        await shellSpin(0.2)
+        let showingB = await waitUntil(timeout: 5) { Set(sidebar.rows.map { $0.tab.id }) == Set(bItems.map(\.id)) }
+        XCTAssertTrue(showingB, "B's rows show again")
         try workspace.deleteSpace(a.id)
-        await shellSpin(0.3)
+        let deletedA = await waitUntil(timeout: 5) {
+            workspace.space(a.id) == nil && Set(sidebar.rows.map { $0.tab.id }) == Set(bItems.map(\.id))
+        }
+        XCTAssertTrue(deletedA, "A is deleted while parked and B stays")
         XCTAssertEqual(Set(sidebar.rows.map { $0.tab.id }), Set(bItems.map(\.id)))
         // Deleting the Space shown (the window moves on): nothing of it is parked.
         let weakB = ShellQAWeak<TabRowView>()
         weakB.value = sidebar.rows.first
         try workspace.deleteSpace(browser.currentSpaceID)
-        await shellSpin(0.4)
+        let moved = await waitUntil(timeout: 5) {
+            browser.currentSpaceID != b.id && weakB.value == nil && shellQATabRows(in: sidebar).count == sidebar.rows.count
+        }
+        XCTAssertTrue(moved, "The window moved on and B's rows are not parked")
         XCTAssertNotEqual(browser.currentSpaceID, b.id)
         XCTAssertNil(weakB.value, "rows of a deleted Space are not parked")
         XCTAssertEqual(shellQATabRows(in: sidebar).count, sidebar.rows.count)

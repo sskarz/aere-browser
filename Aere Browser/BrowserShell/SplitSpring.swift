@@ -359,7 +359,7 @@ final class SplitSpringRun: AereMotion.Choreography {
             under.keyTimes = [0, NSNumber(value: clear / T.settle), 1]
             under.calculationMode = .discrete
             under.duration = T.settle
-            ToastMotion.add(under, to: layer, key: Self.underKey)
+            addHeld(under, to: layer, key: Self.underKey)
         }
         let bowTimes = SplitSpringMath.times(T.line, rate: T.bowRate)
         // A line that isn't there yet doesn't bend before it is drawn.
@@ -458,13 +458,20 @@ final class SplitSpringRun: AereMotion.Choreography {
         animation.values = values
         animation.duration = duration
         animation.calculationMode = .linear
-        ToastMotion.add(animation, to: layer, key: key)
+        addHeld(animation, to: layer, key: key)
+    }
+
+    /// Adds an animation to a layer. While a test holds the clock the animation also stays on the layer when its
+    /// short run (a 0.1 s fade) ends, so a loaded Mac giving the main thread > 0.1 s before the check can't erase it.
+    static func addHeld(_ animation: CAAnimation, to layer: CALayer, key: String, delay: TimeInterval = 0) {
+        if AereMotion.holdsClock { animation.isRemovedOnCompletion = false }
+        ToastMotion.add(animation, to: layer, key: key, delay: delay)
     }
 
     /// `view` fades in (a tab that takes a pane's place; every new pane under Reduce Motion).
     static func fadeIn(_ view: NSView) {
         guard let layer = view.layer else { return }
-        ToastMotion.add(ToastMotion.basic("opacity", from: 0, to: 1, duration: T.fade), to: layer, key: fadeKey)
+        addHeld(ToastMotion.basic("opacity", from: 0, to: 1, duration: T.fade), to: layer, key: fadeKey)
     }
 }
 

@@ -1,5 +1,6 @@
 @testable import Aere_Browser
 import AppKit
+import Darwin
 import Foundation
 import WebKit
 import XCTest
@@ -943,8 +944,8 @@ final class ContentBlockingE2ETests: AereE2ETestCase {
         print("BLOCKLIST-150K: filters \(plan.filters), rules \(plan.ruleCount), shards \(plan.shards.count), "
               + "convert \(String(format: "%.2f", manager.lastConversionSeconds)) s, compile "
               + "\(String(format: "%.2f", services.lastFilterCompileSeconds)) s, total \(String(format: "%.2f", elapsed)) s, "
-              + "max main-thread gap \(String(format: "%.3f", heartbeat.maxGap)) s")
-        XCTAssertLessThan(heartbeat.maxGap, 0.5, "The main thread never stalls for long")
+              + "max main-thread work \(String(format: "%.3f", heartbeat.maxGap)) s")
+        XCTAssertLessThan(heartbeat.maxGap, 0.5, "The main thread never works long while lists convert and compile")
 
         results = try await self.results(of: tab, reload: true)
         XCTAssertEqual(results["huge"], "blocked", "A rule in the last shard applies")
@@ -1270,28 +1271,30 @@ final class ContentBlockingE2ETests: AereE2ETestCase {
 
 }
 
-/// Records the longest gap between main-thread timer ticks (a stalled main thread delays them).
+/// Records the most main-thread CPU work between 10 ms timer ticks (work, not wall time: another busy worker adds none).
 @MainActor
 final class Heartbeat {
     private var timer: Timer?
-    private var last = Date()
+    private var last: UInt64 = 0
     private(set) var maxGap: TimeInterval = 0
 
     func start() {
-        last = Date()
+        last = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
         let timer = Timer(timeInterval: 0.01, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                let now = Date()
-                self.maxGap = max(self.maxGap, now.timeIntervalSince(self.last))
-                self.last = now
-            }
+            MainActor.assumeIsolated { self?.beat() }
         }
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
     }
 
+    private func beat() {
+        let now = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+        maxGap = max(maxGap, Double(now - last) / 1_000_000_000)
+        last = now
+    }
+
     func stop() {
+        if timer != nil { beat() }
         timer?.invalidate()
         timer = nil
     }

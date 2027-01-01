@@ -40,11 +40,14 @@ extension CaptureE2ETests {
         overlay.convert(windowPoint(x, y, in: webView), from: nil)
     }
 
-    /// Hovers at (x, y) web view points and waits until the outlined part is `label`.
+    /// Hovers at (x, y) web view points and waits until the page's answer to that hover is in and the outlined part is `label`.
     @discardableResult
     func hoverPart(_ x: CGFloat, _ y: CGFloat, expecting label: String?, overlay: CaptureOverlayView, webView: WKWebView) async -> Bool {
+        let queries = overlay.snapQueryCount
         overlay.hover(at: overlayPoint(x, y, overlay: overlay, webView: webView))
-        return await waitUntil(timeout: 5) { overlay.snapped?.label == label }
+        return await waitUntil(timeout: 5) {
+            overlay.snapQueryCount > queries && !overlay.hasPendingSnapQuery && overlay.snapped?.label == label
+        }
     }
 
     /// The element's box in web view points (CSS px × page zoom).

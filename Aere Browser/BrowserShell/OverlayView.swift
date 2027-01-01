@@ -327,6 +327,10 @@ final class OverlayView: ScribbleDrawnView {
         }
         let old = card.frame, place = InkSettle.place(of: card)
         card.frame = NSRect(origin: origin, size: NSSize(width: width, height: height))
+        // The card's controls take their final frames now: a click or a test right after the card appears must find
+        // them where they are drawn (the reader's Listen button was once hit over the address pill's lock glyph).
+        card.needsLayout = true
+        card.layoutSubtreeIfNeeded()
         // The card grew or shrank with what is in it (not the window): it glides to where it now belongs.
         defer { laidOutSize = bounds.size }
         guard laidOutSize == bounds.size, old.origin != card.frame.origin, !isOutgoing, !isTyping, let run = InkSettle(in: self) else { return }

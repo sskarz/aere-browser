@@ -2,6 +2,7 @@ import AVFoundation
 import CoreAudioTypes
 import CoreMedia
 import CoreVideo
+import Darwin
 import Foundation
 import Network
 import os
@@ -1000,4 +1001,68 @@ final class LocalHTTPFixtureServer: @unchecked Sendable {
             .replacingOccurrences(of: ">", with: "&gt;")
             .replacingOccurrences(of: "\"", with: "&quot;")
     }
+}
+
+/// A loopback port with nothing listening on it, held by bound sockets on both 127.0.0.1 and ::1 until released.
+/// Another worker's fixture server can't take the port, and a connection to it is refused at once.
+nonisolated final class ReservedClosedPort {
+    private(set) var port = 0
+    private var sockets: [Int32] = []
+
+    init?() {
+        for _ in 0..<8 {
+            let v4 = socket(AF_INET, SOCK_STREAM, 0)
+            guard v4 >= 0 else { continue }
+            var address = sockaddr_in()
+            address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+            address.sin_family = sa_family_t(AF_INET)
+            address.sin_port = 0
+            address.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
+            let bound = withUnsafePointer(to: &address) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    bind(v4, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+                }
+            }
+            guard bound == 0 else { close(v4); continue }
+            var got = sockaddr_in()
+            var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+            let named = withUnsafeMutablePointer(to: &got) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    getsockname(v4, $0, &length)
+                }
+            }
+            let chosen = named == 0 ? Int(UInt16(bigEndian: got.sin_port)) : 0
+            guard chosen > 0 else { close(v4); continue }
+
+            let v6 = socket(AF_INET6, SOCK_STREAM, 0)
+            guard v6 >= 0 else { close(v4); continue }
+            var onlyV6: Int32 = 1
+            _ = setsockopt(v6, IPPROTO_IPV6, IPV6_V6ONLY, &onlyV6, socklen_t(MemoryLayout<Int32>.size))
+            var address6 = sockaddr_in6()
+            address6.sin6_len = UInt8(MemoryLayout<sockaddr_in6>.size)
+            address6.sin6_family = sa_family_t(AF_INET6)
+            address6.sin6_port = UInt16(chosen).bigEndian
+            guard inet_pton(AF_INET6, "::1", &address6.sin6_addr) == 1 else {
+                close(v4)
+                close(v6)
+                continue
+            }
+            let bound6 = withUnsafePointer(to: &address6) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                    bind(v6, $0, socklen_t(MemoryLayout<sockaddr_in6>.size))
+                }
+            }
+            guard bound6 == 0 else {
+                close(v4)
+                close(v6)
+                continue
+            }
+            port = chosen
+            sockets = [v4, v6]
+            return
+        }
+        return nil
+    }
+
+    deinit { for fd in sockets { close(fd) } }
 }
