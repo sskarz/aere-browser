@@ -132,15 +132,29 @@ final class AgentPaneBeta34FixesUnitTests: AereUnitTestCase {
             ProjectMCPTools.setupTool: ["kind", "with"],
             ProjectMCPTools.askTool: ["question", "options", "header", "multi_select"],
             ProjectMemoryTool.name: ["command", "path", "file_text", "old_str", "new_str"],
-            "create_artifact": ["title", "kind", "content", "path", "based_on", "summary", "open"],
-            "update_artifact": ["artifact", "content", "path", "file", "title", "summary", "note"],
-            "edit_artifact": ["artifact", "edits", "file", "note"], "list_artifacts": ["query", "made_by", "last"],
+            "create_artifact": ["title", "kind", "content", "path", "based_on", "summary", "open", "skip_spec_reason"],
+            "update_artifact": ["artifact", "content", "path", "file", "title", "summary", "note", "skip_spec_reason"],
+            "edit_artifact": ["artifact", "edits", "file", "note", "skip_spec_reason"], "list_artifacts": ["query", "made_by", "last"],
             "read_artifact": ["artifact", "version", "file", "offset", "limit", "picture"], ArtifactMCPTools.statusTool: ["text"],
             "list_chats": ["since"], "search_chats": ["query", "chat"],
             EarlierChatTool.name: ["query", "before", "message"],
             AgentMCPTools.scriptTool: ["code", "timeout", "on"], AgentMCPTools.actTool: ["command", "args", "tab", "inline", "on"],
         ]
         XCTAssertEqual(AgentPanePermissionText.aereToolArguments, expected)
+        // (PR 554) Opt-in `skip_spec_reason` is recognized on create/update/edit calls, while staying off default schemas.
+        for (tool, detail) in [
+            ("create_artifact", #"{"title":"Draft","kind":"design","content":"<p>x</p>","skip_spec_reason":"quick draft"}"#),
+            ("update_artifact", #"{"artifact":"a1","note":"polish","content":"<p>y</p>","skip_spec_reason":"still drafting"}"#),
+            ("edit_artifact", #"{"artifact":"a1","note":"tweak","edits":[{"old_text":"a","new_text":"b"}],"skip_spec_reason":"wip"}"#),
+        ] {
+            let call = AgentChatToolCall(id: tool, title: "aere: \(tool)", kind: "other", status: .pending, detail: detail)
+            XCTAssertEqual(AgentPanePermissionText.aereTool(call), tool, tool)
+            let defaultProps = ((ArtifactMCPTools.definition(tool)["inputSchema"] as? [String: Any])?["properties"] as? [String: Any]) ?? [:]
+            XCTAssertNil(defaultProps["skip_spec_reason"], tool)
+        }
+        let wrong = AgentChatToolCall(id: "bad-skip", title: "aere: read_artifact", kind: "other", status: .pending,
+                                      detail: #"{"artifact":"a1","skip_spec_reason":"nope"}"#)
+        XCTAssertNil(AgentPanePermissionText.aereTool(wrong))
     }
 
     // MARK: A chat's name after a relaunch
