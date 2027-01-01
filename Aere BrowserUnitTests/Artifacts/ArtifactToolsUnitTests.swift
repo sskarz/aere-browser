@@ -964,6 +964,7 @@ final class ArtifactToolsUnitTests: AereUnitTestCase {
         // Resolve single comment via edit_artifact while leaving #2 and #3 open.
         let edited = await run("edit_artifact", chat, "chat", [
             "artifact": "a1",
+            "file": "page.html",
             "note": "Bigger hero title",
             "edits": [["old_text": "One", "new_text": "Two"]],
             "resolve_comments": [1],
@@ -981,6 +982,7 @@ final class ArtifactToolsUnitTests: AereUnitTestCase {
         // Failed edit must NOT resolve comments.
         let failed = await run("edit_artifact", chat, "chat", [
             "artifact": "a1",
+            "file": "page.html",
             "note": "Won't match",
             "edits": [["old_text": "NO_SUCH_TEXT", "new_text": "X"]],
             "resolve_comments": [2],
