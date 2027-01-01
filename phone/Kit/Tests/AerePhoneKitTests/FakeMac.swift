@@ -244,8 +244,27 @@ final class FakeMac: @unchecked Sendable {
                     }
                     device = id
                     say(.line(RemoteWire.line(RemoteGreeting.welcome(app: "1"))))
-                    send(.projects(RemoteProjects(mac.kept.projects, agents: mac.kept.agents, chats: mac.kept.plain, takesPicks: mac.kept.options == nil ? nil : true, showsMedia: true, saysUsage: mac.kept.usage == nil ? nil : true,
-                                                   keepsNotes: mac.kept.notes == nil ? nil : true, switchesAgents: mac.kept.switchesAgents, takesEdits: mac.kept.takesEdits, takesPins: mac.kept.takesPins, takesFiles: mac.kept.takesFiles, startsThreads: mac.kept.startsThreads, makesProjects: mac.kept.makesProjects, changesProjects: mac.kept.changesProjects, showsArtifacts: mac.kept.showsArtifacts, listsArtifacts: mac.kept.listsArtifacts, signIns: mac.kept.signIns, switchesProjectAgents: mac.kept.switchesProjectAgents, makesFolders: mac.kept.makesFolders, takesFreeModes: mac.kept.takesFreeModes, takesSettings: mac.kept.agentSettings == nil ? nil : true, takesFolders: mac.kept.takesFolders, changesDesigns: mac.kept.changesDesigns, pluginAgents: mac.kept.plugins == nil ? nil : mac.kept.agents ?? [])))
+                    var caps: RemoteCapabilities = [.showsMedia]
+                    if mac.kept.options != nil { caps.insert(.takesPicks) }
+                    if mac.kept.usage != nil { caps.insert(.saysUsage) }
+                    if mac.kept.notes != nil { caps.insert(.keepsNotes) }
+                    if mac.kept.agentSettings != nil { caps.insert(.takesSettings) }
+                    if mac.kept.switchesAgents == true { caps.insert(.switchesAgents) }
+                    if mac.kept.takesEdits == true { caps.insert(.takesEdits) }
+                    if mac.kept.takesPins == true { caps.insert(.takesPins) }
+                    if mac.kept.takesFiles == true { caps.insert(.takesFiles) }
+                    if mac.kept.startsThreads == true { caps.insert(.startsThreads) }
+                    if mac.kept.makesProjects == true { caps.insert(.makesProjects) }
+                    if mac.kept.changesProjects == true { caps.insert(.changesProjects) }
+                    if mac.kept.showsArtifacts == true { caps.insert(.showsArtifacts) }
+                    if mac.kept.listsArtifacts == true { caps.insert(.listsArtifacts) }
+                    if mac.kept.switchesProjectAgents == true { caps.insert(.switchesProjectAgents) }
+                    if mac.kept.makesFolders == true { caps.insert(.makesFolders) }
+                    if mac.kept.takesFreeModes == true { caps.insert(.takesFreeModes) }
+                    if mac.kept.takesFolders == true { caps.insert(.takesFolders) }
+                    if mac.kept.changesDesigns == true { caps.insert(.changesDesigns) }
+                    send(.projects(RemoteProjects(mac.kept.projects, capabilities: caps, agents: mac.kept.agents, chats: mac.kept.plain,
+                                                   signIns: mac.kept.signIns, pluginAgents: mac.kept.plugins == nil ? nil : mac.kept.agents ?? [])))
                     for (agent, options) in mac.kept.options ?? [:] { send(.options(RemoteOptions(agent: agent, options: options))) }
                     mac.kept.offer.map { send(.alerts($0)) }
                     mac.kept.update.map { send(.update($0)) }

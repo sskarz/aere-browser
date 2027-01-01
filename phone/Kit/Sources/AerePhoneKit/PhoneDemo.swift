@@ -303,11 +303,11 @@ public final class PhoneDemo: @unchecked Sendable {
             project(Self.server, "Home server", "stamp:bolt:blue", "home-server", thread(Self.serverLead, "Home server", minutes: 0)),
             project(Self.recipes, "Recipe cards", "stamp:book:red", "Documents/Letters", nil),
         ]).filter { !deleted.contains($0.id) }
-        return RemoteProjects(all.filter { !archived.contains($0.id) }, agents: Self.agents.map { RemoteAgent(kind: $0.0, name: $0.1) }, chats: plain.compactMap { one in
+        return RemoteProjects(all.filter { !archived.contains($0.id) }, capabilities: [.takesPicks, .showsMedia, .saysUsage, .keepsNotes, .switchesAgents, .takesEdits, .takesPins, .takesFiles, .startsThreads, .makesProjects, .changesProjects, .showsArtifacts, .listsArtifacts, .setsUpProjects, .switchesProjectAgents, .makesFolders, .takesFreeModes, .takesSettings, .takesFolders], agents: Self.agents.map { RemoteAgent(kind: $0.0, name: $0.1) }, chats: plain.compactMap { one in
             guard let state = streams[one.id]?.chat.state, var row = thread(one.id, state.title, minutes: 0) else { return nil }
             (row.agent, row.agentName, row.since) = (state.agent, state.agentName, one.since)
             return row
-        }, takesPicks: true, showsMedia: true, saysUsage: true, keepsNotes: true, switchesAgents: true, takesEdits: true, takesPins: true, takesFiles: true, startsThreads: true, makesProjects: true, changesProjects: true, showsArtifacts: true, listsArtifacts: true, setsUpProjects: true, archived: all.filter { archived.contains($0.id) }.map { RemoteProject(id: $0.id, name: $0.name, icon: $0.icon) }, signIns: signedOut, switchesProjectAgents: true, makesFolders: true, takesFreeModes: true, takesSettings: true, takesFolders: true, pluginAgents: PhoneDemoPlugins.agents)
+        }, archived: all.filter { archived.contains($0.id) }.map { RemoteProject(id: $0.id, name: $0.name, icon: $0.icon) }, signIns: signedOut, pluginAgents: PhoneDemoPlugins.agents)
     }
 
     // MARK: Another agent

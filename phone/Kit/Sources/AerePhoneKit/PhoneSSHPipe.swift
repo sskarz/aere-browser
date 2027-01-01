@@ -319,8 +319,7 @@ private final class OneHost: NIOSSHClientServerAuthenticationDelegate {
 private final class Lines: ChannelInboundHandler {
     typealias InboundIn = SSHChannelData
     private let pipe: PhoneSSHPipe, command: String
-    private var rest = Data()
-    private var isTooLong = false
+    private var buffer = RemoteLineBuffer()
 
     init(pipe: PhoneSSHPipe, command: String) {
         self.pipe = pipe
@@ -339,19 +338,7 @@ private final class Lines: ChannelInboundHandler {
             if pipe.said.utf8.count < 4_000 { pipe.said += String(buffer: buffer) }
             return
         }
-        var bytes = buffer.readableBytesView[...]
-        while let end = bytes.firstIndex(of: UInt8(ascii: "\n")) {
-            rest.append(contentsOf: bytes[..<end])
-            if !isTooLong, !rest.isEmpty, rest.count <= RemoteWire.maxLineBytes { pipe.take(rest) }
-            rest = Data()
-            isTooLong = false
-            bytes = bytes[bytes.index(after: end)...]
-        }
-        guard !isTooLong else { return }
-        rest.append(contentsOf: bytes)
-        if !bytes.isEmpty { pipe.tookPart() }
-        // A line that never ends isn't kept: only that it was too long.
-        if rest.count > RemoteWire.maxLineBytes { rest = Data(); isTooLong = true }
+        if self.buffer.feed(buffer.readableBytesView, onLine: pipe.take) { pipe.tookPart() }
     }
 
     func userInboundEventTriggered(context: ChannelHandlerContext, event: Any) {

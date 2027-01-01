@@ -97,9 +97,9 @@ final class HostSafetyTests: XCTestCase {
         try "sleep 120\n".write(toFile: machine.home.path + "/.bash_profile", atomically: true, encoding: .utf8)
         let mac = try connect(agents: false)
         mac.until { mac.projects != nil }
-        XCTAssertEqual(mac.projects?.looksForAgents, true, "it says that it doesn't know yet")
+        XCTAssertEqual(mac.projects?.capabilities.contains(.looksForAgents), true, "it says that it doesn't know yet")
         XCTAssertTrue(mac.until(30) { mac.projects?.agents?.isEmpty == false }, "the program's own PATH is used then")
-        XCTAssertNil(mac.projects?.looksForAgents)
+        XCTAssertEqual(mac.projects?.capabilities.contains(.looksForAgents), false)
     }
 
     func testAnAgentStartsWithNoSignalBlockedAndNoFileOfAeres() throws {
@@ -445,7 +445,7 @@ final class HostSafetyTests: XCTestCase {
         try FileManager.default.removeItem(at: agent)
         try FileManager.default.removeItem(at: other)
         let mac = try connect(agents: false)
-        mac.until { mac.projects != nil && mac.projects?.looksForAgents == nil }
+        mac.until { mac.projects != nil && mac.projects?.capabilities.contains(.looksForAgents) == false }
         // (This computer may have agents of its own.)
         XCTAssertEqual(mac.projects?.agents?.contains { $0.kind == "opencode" }, false)
         try FileManager.default.createSymbolicLink(atPath: agent.path, withDestinationPath: script)

@@ -529,6 +529,8 @@ final class AgentPaneChat {
     private var ticket: AgentRunSlots.Ticket?
     /// A message sent while the chat rested: it goes once the agent is back.
     private var contentAfterWake: [AgentChatContent]?
+    /// (2026-12-31) The coordinator inbox note that hasn't started yet: stopped before it runs, it goes back to its inbox.
+    private var pendingNoteID: Int?
     /// (Agent experience PR D) `send`'s `onSettled` for the message on its way.
     private var onSettled: ((Bool) -> Void)?
 
@@ -3465,6 +3467,7 @@ final class AgentPaneChat {
         appendEntry(.user(text: shownText, context: contextNames))
         entries[entries.count - 1].attachments = files
         entries[entries.count - 1].from = from
+        if from == Self.aereNoteSource { pendingNoteID = entries[entries.count - 1].id }
         entries[entries.count - 1].typed = typedWords
         entries[entries.count - 1].replyTo = replyTo
         if isTakingOver, setsTitle {
@@ -3580,9 +3583,14 @@ final class AgentPaneChat {
     private func runTurn(_ content: [AgentChatContent]) {
         guard phase == .waiting, let client else {
             // The chat closed, failed or was stopped while it waited: the slot goes back.
+            _ = takeBackWaitingNote()
             if let ticket { AgentRunSlots.shared.finish(ticket) }
             ticket = nil
             return
+        }
+        if let id = pendingNoteID {
+            pendingNoteID = nil
+            if let project = projectSpaceID { ProjectInbox.noteStarted(id, in: project) }
         }
         reportedThisTurn = false
         reportedStuckThisTurn = false
@@ -3840,11 +3848,13 @@ final class AgentPaneChat {
     func cancel() {
         let stoppedBrowser = stopBrowserSessions()
         if phase == .waiting {
-            // Not started yet: it leaves the line.
+            // Not started yet: it leaves the line. A coordinator's note goes back to its inbox.
             cancelCount += 1
             takeBackAllowed()
             releaseSlot()
-            appendEntry(.notice(text: Self.stoppedBeforeItStarted, isProblem: false))
+            if !takeBackWaitingNote() {
+                appendEntry(.notice(text: Self.stoppedBeforeItStarted, isProblem: false))
+            }
             settleQueueAfterTurn(.stopped)
             setPhase(.ready)
             // The thread still waits for what it left in the background.
@@ -7601,8 +7611,25 @@ final class AgentPaneChat {
         shutDownAgent(keepsFiles: true)
     }
 
+    /// A coordinator note that never started goes back to its project's inbox, and its row leaves the transcript.
+    @discardableResult
+    private func takeBackWaitingNote() -> Bool {
+        guard let id = pendingNoteID else { return false }
+        pendingNoteID = nil
+        if let index = entries.firstIndex(where: { $0.id == id }) {
+            entries.remove(at: index)
+            dirty = []
+            needsReload = true
+            scheduleFlush()
+            if projectSpaceID != nil { ProjectCoordinator.persist(self) }
+        }
+        if let project = projectSpaceID { ProjectInbox.noteStopped(id, in: project) }
+        return true
+    }
+
     private func fail(_ reason: String) {
         guard phase != .closed else { return }
+        _ = takeBackWaitingNote()
         // (2026-12-29) What its coordinator sent goes with it. It was told that it's on its way, and would wait for this thread.
         let lost = queuedMessages.map(\.from) + (contentAfterWake == nil ? [] : [newestMessage?.from])
         let isAwaited = phase == .starting && !isTakingOver && !isSetAside && !isBehind
@@ -7633,9 +7660,9 @@ final class AgentPaneChat {
         }
         endOpenForms()
         startsWhenWoken = false
+        setPhase(.failed(reason))
         dropQueuedMessages()
         returnQueueToBox(saying: "this chat stopped")
-        setPhase(.failed(reason))
         settleMessage(arrived: false)
         let isTold = whenItCantStart
         whenItCantStart = []
@@ -7701,6 +7728,7 @@ final class AgentPaneChat {
     /// Ends the chat: the agent's process, its MCP key, its session. Idempotent; the transcript stays readable.
     func close() {
         guard phase != .closed else { return }
+        _ = takeBackWaitingNote()
         closeCount += 1
         before?.close()
         before = nil
