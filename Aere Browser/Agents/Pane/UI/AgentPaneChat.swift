@@ -6805,6 +6805,12 @@ final class AgentPaneChat {
         autoRestTimerFired()
     }
 
+    /// Inserts a non-local permission request without cancelling the armed timer, so unit tests can exercise the
+    /// `onlyLocalQuestionsWait` gate in `idleRestWait`, `autoRestTimerFired()`, and `rest()` while a timer is live.
+    func addNonLocalPermissionForTests(_ request: AgentChatPermissionRequest) {
+        permissionQueue.append(request)
+    }
+
     /// Re-evaluates automatic resting right now (used when a report arrives while idle or by unit tests).
     func refreshRestTimer() {
         if phase == .ready { scheduleRest() }

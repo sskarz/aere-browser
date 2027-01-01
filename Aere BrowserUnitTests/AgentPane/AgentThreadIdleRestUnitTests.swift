@@ -372,6 +372,26 @@ final class AgentThreadIdleRestUnitTests: AereUnitTestCase {
 
     func testFinishedThreadNeverRestsWhileNonLocalPermissionWaits() async {
         let projectID = UUID()
+        // 1. Live armed timer hits the `onlyLocalQuestionsWait` gate directly in autoRestTimerFired(), idleRestWait,
+        // scheduleRest(), and rest().
+        let readyThread = makeChat(projectID: projectID)
+        readyThread.becomeReadyForTests(FakeClient(), info: makeRestableInfo(), session: "s-perm-gate",
+                                        sessionOnDisk: true, openSessionID: .make())
+        readyThread.markTurnFinishedForTests(wentWell: true, reported: true, cwd: tempFolder.path)
+        readyThread.rescheduleRestForTests()
+        XCTAssertEqual(readyThread.scheduledRestWait, 45)
+        readyThread.addNonLocalPermissionForTests(permissionRequest(id: "p-gate"))
+        XCTAssertEqual(readyThread.pendingPermission?.id, "p-gate")
+        XCTAssertNil(readyThread.idleRestWait)
+        readyThread.fireRestTimerForTests()
+        XCTAssertEqual(readyThread.phase, .ready, "expiry must stop at onlyLocalQuestionsWait gate")
+        XCTAssertEqual(readyThread.restCount, 0)
+        XCTAssertNil(readyThread.scheduledRestWait)
+        readyThread.rescheduleRestForTests()
+        XCTAssertNil(readyThread.scheduledRestWait)
+        XCTAssertFalse(readyThread.rest())
+
+        // 2. Real mid-turn permission request via handle(.permissionRequest) is accepted and cancels resting.
         let thread = makeChat(projectID: projectID)
         let client = FakeClient()
         client.holdTurns = true
@@ -380,7 +400,6 @@ final class AgentThreadIdleRestUnitTests: AereUnitTestCase {
         thread.rescheduleRestForTests()
         XCTAssertEqual(thread.scheduledRestWait, 45)
 
-        // Start a turn so the non-local permission request is accepted (permission requests only arrive mid-turn).
         XCTAssertTrue(thread.deliver("Run command", from: "the coordinator"))
         let running = await waitUntil(timeout: 5, pollIntervalMilliseconds: 10) {
             thread.phase == .running && client.prompts.count == 1
@@ -389,7 +408,7 @@ final class AgentThreadIdleRestUnitTests: AereUnitTestCase {
         thread.handle(.permissionRequest(permissionRequest(id: "p1")))
         XCTAssertEqual(thread.pendingPermission?.id, "p1")
         XCTAssertNil(thread.idleRestWait)
-        thread.fireRestTimerForTests()
+        XCTAssertNil(thread.scheduledRestWait)
         XCTAssertEqual(thread.phase, .running)
         XCTAssertEqual(thread.restCount, 0)
         client.endTurn()
@@ -751,10 +770,13 @@ final class AgentThreadIdleRestUnitTests: AereUnitTestCase {
             thread.phase == .running && client.prompts.count == 1
         }
         XCTAssertTrue(running)
-        // Drain any coalesced ProjectSpaces.changed() queued by deliver/start before counting tool notifications.
-        await Task.yield()
-        await Task.yield()
-        await MainActor.run { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        // FIFO main-queue barrier to drain any coalesced ProjectSpaces.changed() queued by deliver/start.
+        func flushMainQueue() async {
+            await withCheckedContinuation { continuation in
+                DispatchQueue.main.async { continuation.resume() }
+            }
+        }
+        await flushMainQueue()
 
         var notifications = 0
         let token = NotificationCenter.default.addObserver(forName: ProjectSpaces.didChangeNotification, object: nil, queue: .main) { _ in
@@ -776,7 +798,7 @@ final class AgentThreadIdleRestUnitTests: AereUnitTestCase {
 
         // Calling again with the exact same activity emits no extra project notification.
         ProjectSpaces.activityChanged(for: thread)
-        await MainActor.run { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        await flushMainQueue()
         XCTAssertEqual(notifications, afterA)
 
         // Switching to Tool B without any phase/permission change triggers a fresh notification.
