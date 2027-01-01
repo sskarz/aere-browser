@@ -766,8 +766,9 @@ enum AgentPanePermissionText {
             + ProjectMemoryTidy.chatTools {
             all[name] = keys(ProjectMCPTools.definition(name, forCoordinator: true))
         }
+        // (PR 554) Include opt-in `skip_spec_reason` so permission recognition accepts override calls.
         for name in ArtifactMCPTools.artifactTools + [ArtifactMCPTools.statusTool] {
-            all[name] = keys(ArtifactMCPTools.definition(name))
+            all[name] = keys(ArtifactMCPTools.definition(name, includeSpecOverride: true))
         }
         all[EarlierChatTool.name] = keys(EarlierChatTool.definition())
         // (2026-12-17) The two listed browser tools.
