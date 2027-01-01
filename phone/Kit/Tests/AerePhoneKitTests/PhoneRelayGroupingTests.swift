@@ -188,6 +188,45 @@ final class PhoneRelayGroupingTests: XCTestCase {
                       "open activity row stays reachable")
     }
 
+    func testDirectMessagesFromProjectSnapshotKeepNavigationAndLiveStatus() {
+        let entries = [
+            said(1, "Question from t1", from: "thread t1"),
+            said(2, "Question from t2", from: "thread t2"),
+        ]
+        let resolveThread: (String) -> (id: UUID, title: String)? = { label in
+            switch label {
+            case "t1": (Self.ids[1], "Header polish")
+            case "t2": (Self.ids[2], "Keyboard fix")
+            default: nil
+            }
+        }
+        let rows = PhoneChatRow.rows(
+            PhoneText.shown(entries),
+            inCoordinator: true,
+            isWhole: false,
+            thread: resolveThread
+        )
+        let display = PhoneChatRow.displayItems(
+            from: rows,
+            inCoordinator: true,
+            rawEntries: entries,
+            projectScope: "projA",
+            thread: resolveThread,
+            threadStatus: { $0 == Self.ids[1] ? .running : .done }
+        )
+        guard case .relay(_, let run, _, _, _, _) = display.first else {
+            return XCTFail("Expected capsule for two direct thread messages")
+        }
+        XCTAssertTrue(run.isLive)
+        XCTAssertEqual(run.activeThreadCount, 1)
+        XCTAssertEqual(run.handoffs.map(\.threadID), [Self.ids[1], Self.ids[2]])
+        XCTAssertEqual(run.handoffs.map(\.title), ["Header polish", "Keyboard fix"])
+        XCTAssertEqual(run.groups.first?.threadID, Self.ids[1])
+        XCTAssertEqual(run.groups.first?.status, .running)
+        XCTAssertEqual(run.groups.last?.threadID, Self.ids[2])
+        XCTAssertEqual(run.groups.last?.status, .done)
+    }
+
     func testAmbiguousLabelAcrossDistinctUUIDsDoesNotMisrouteUnresolvedReference() {
         let entries = [
             card(1, #""asked":{"thread":"\#(Self.ids[1])","name":"t1 \#u{00B7} First","text":"One"}"#),

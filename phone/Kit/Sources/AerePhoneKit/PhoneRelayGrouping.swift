@@ -42,6 +42,7 @@ public extension PhoneChatRow {
         rawEntries: [RemoteEntry] = [],
         projectScope: String? = nil,
         minimumRun: Int = CoordinatorRelay.defaultMinimumRun,
+        thread: (String) -> (id: UUID, title: String)? = { _ in nil },
         threadStatus: (UUID) -> CoordinatorRelay.ThreadStatus = { _ in .done },
         isCoordinatorActive: Bool = false
     ) -> [PhoneRelayDisplayItem] {
@@ -56,6 +57,17 @@ public extension PhoneChatRow {
             uniquingKeysWith: { first, _ in first }
         )
         let foldedAnswerIDs = rawEntries.isEmpty ? [] : PhoneNoteLine.foldedAnswers(rawEntries)
+
+        // Track any label whose raw card events carry conflicting UUIDs so we never hide ambiguity
+        // by substituting the project snapshot's UUID for an unresolved reference.
+        var cardUUIDsByLabel: [String: Set<UUID>] = [:]
+        for entry in rawEntries where entry.kind == "card" {
+            guard let rawLine = PhoneNoteLine.of(entry, inCoordinator: true) else { continue }
+            for item in rawLine.threads where !item.label.isEmpty {
+                if let id = item.id { cardUUIDsByLabel[item.label, default: []].insert(id) }
+            }
+        }
+        let conflictingLabels = Set(cardUUIDsByLabel.compactMap { label, ids in ids.count > 1 ? label : nil })
 
         // Stop candidates are every rendered note's start index plus every non-step rendered break row,
         // strictly sorted. Each note row claims raw indices in `startIdx..<firstStopStrictlyAfterStart`,
@@ -126,12 +138,17 @@ public extension PhoneChatRow {
                 )]
             }
 
-            // Preserve each thread's true `id` (nil if unresolved) so `CoordinatorRelay.Run.resolveIdentities`
-            // detects conflicting UUIDs for the same label instead of silently misrouting.
-            return line.threads.enumerated().map { offset, thread in
+            // Preserve each thread's true `id` (nil if unresolved). Only consult the project snapshot
+            // resolver when the label has no conflicting card UUIDs in the transcript, so trimmed-card
+            // direct messages keep navigation and live status without misrouting ambiguous labels.
+            return line.threads.enumerated().map { offset, item in
                 let id = CoordinatorRelay.stableHandoffID(entryID: entryID, offset: offset)
-                let title = thread.title.isEmpty ? thread.label : thread.title
-                let rawWords = line.words(of: thread)
+                let snapshot = (item.id == nil && !item.label.isEmpty && !conflictingLabels.contains(item.label))
+                    ? thread(item.label)
+                    : nil
+                let resolvedID = item.id ?? snapshot?.id
+                let rawTitle = item.title.isEmpty ? (snapshot?.title ?? item.label) : item.title
+                let rawWords = line.words(of: item)
                 let detail: String
                 if !rawWords.isEmpty {
                     detail = PhoneText.visible(rawWords)
@@ -144,10 +161,10 @@ public extension PhoneChatRow {
                     id: id,
                     entryID: entryID,
                     direction: direction,
-                    threadID: thread.id,
+                    threadID: resolvedID,
                     projectScope: projectScope,
-                    label: thread.label,
-                    title: RemoteNames.oneLine(PhoneText.visible(title), limit: 120),
+                    label: item.label,
+                    title: RemoteNames.oneLine(PhoneText.visible(rawTitle), limit: 120),
                     verb: verb,
                     detail: detail,
                     meta: offset == 0 ? meta : "",

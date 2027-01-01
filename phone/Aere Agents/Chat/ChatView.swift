@@ -56,11 +56,15 @@ struct ChatView: View {
 
     /// `rows`: as the page has them.
     private func rows(_ rows: [PhoneChatRow], isBefore: Bool, _ chat: UUID, in there: RemoteChat) -> [Row] {
+        let projectThreads = link.project(there.project)?.threads ?? []
         let display = PhoneChatRow.displayItems(
             from: rows,
             inCoordinator: there.state.isCoordinator,
             rawEntries: entries,
             projectScope: project.uuidString,
+            thread: { label in
+                projectThreads.first { $0.label == label }.map { ($0.id, $0.title) }
+            },
             threadStatus: { id in
                 CoordinatorRelay.threadStatus(for: id, in: link.projects)
             },
