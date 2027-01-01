@@ -7,9 +7,10 @@
 //  Working, Idle, Resolved), the time of its last change, its status line, and the chips under it (PR numbers and the branch found in
 //  its reports and messages).
 //
-//  The status line is the first of these that exists: its latest report, its current activity while working
-//  ("Running npm test"), the first line of its last message, "Starting…". A thread that needs the person shows the
-//  question instead ("Needs you · Run `ls` in the project").
+//  The status line for an active/working thread prefers live tool activity, then its active phase fallback
+//  ("Starting…", "Working in the background…", "Working…"), before any earlier report or reply. Idle rows prefer the
+//  latest report, then activity, the first line of the last message, or fallback ("Starting…"). A thread that needs
+//  the person shows the question instead ("Needs you · Run `ls` in the project").
 //
 //  Search: every word of the query must appear (case- and accent-insensitive) in the thread's title or id, its status
 //  line and latest report, its first task, its agent's name, or a PR number / branch in its reports. The index is one
@@ -177,9 +178,10 @@ struct ProjectThreadsModel: Equatable {
 
     // MARK: Status lines
 
-    /// The status line of a thread from its parts (the first that exists; see the file's header).
+    /// The status line of a thread from its parts. Active/working threads prefer live tool activity and phase
+    /// fallback over any earlier report or reply so stale text never hides new work; idle threads prefer the report.
     nonisolated static func statusLine(question: String?, report: String?, activity: String?,
-                                       lastMessage: String?, fallback: String?) -> String {
+                                       lastMessage: String?, fallback: String?, isWorking: Bool = false) -> String {
         func clean(_ text: String?, plain: Bool = true) -> String? {
             guard let text else { return nil }
             // (Perf) The first non-empty line, without cutting the rest of a long message into lines.
@@ -188,6 +190,9 @@ struct ProjectThreadsModel: Equatable {
             return line.isEmpty ? nil : line
         }
         if let question = clean(question, plain: false) { return question.hasPrefix("Needs you") ? question : "Needs you · " + question }
+        if isWorking {
+            return clean(activity) ?? clean(fallback) ?? clean(report) ?? clean(lastMessage) ?? "Working…"
+        }
         return clean(report) ?? clean(activity) ?? clean(lastMessage) ?? clean(fallback) ?? "Starting…"
     }
 
@@ -209,13 +214,35 @@ struct ProjectThreadsModel: Equatable {
     private nonisolated static let linkPattern = try? NSRegularExpression(pattern: #"!?\[([^\]]*)\]\([^)]*\)"#)
     private nonisolated static let markPattern = try? NSRegularExpression(pattern: #"^\s*(#{1,6}\s+|[-*+]\s+|>\s*)"#)
 
-    /// What a working thread does now: its running tool ("Running npm test"), from the last activity of its chat.
+    /// What a working thread does now: its running/open tool ("Running npm test") from the current turn (including
+    /// tools placed above later reply text and background work). Nil during `.starting` / `.waiting` or when thinking
+    /// between tools so the active phase fallback shows cleanly.
     @MainActor
     static func currentActivity(of chat: AgentPaneChat) -> String? {
-        guard chat.phase == .running, let last = chat.entries.last, case .activity(let activity) = last.kind, activity.isRunning,
-              let tool = activity.currentStep ?? activity.tools.last,
-              !tool.title.isEmpty else { return nil }
-        return AgentAttentionCaption.singleLine(AgentPanePermissionText.stepLine(tool).map { "Aere: " + $0 } ?? AgentPaneToolText.line(for: tool), limit: 90)
+        let isBackground = chat.isWorkingInBackground || chat.agentInTurn || chat.backgroundTasks > 0
+        guard chat.phase == .running || isBackground else { return nil }
+        let lastIndex = chat.entries.indices.last
+        for index in chat.entries.indices.reversed() {
+            let entry = chat.entries[index]
+            if case .user = entry.kind, AgentPaneChat.startsTurn(entry) {
+                if !isBackground { return nil }
+                continue
+            }
+            guard case .activity(let activity) = entry.kind else { continue }
+            let tool: AgentChatToolCall?
+            if let open = activity.currentStep, open.isOpen {
+                tool = open
+            } else if let open = activity.tools.last(where: \.isOpen) {
+                tool = open
+            } else if index == lastIndex, activity.isRunning {
+                tool = activity.tools.last
+            } else {
+                tool = nil
+            }
+            guard let tool, !tool.title.isEmpty else { continue }
+            return AgentAttentionCaption.singleLine(AgentPanePermissionText.stepLine(tool).map { "Aere: " + $0 } ?? AgentPaneToolText.line(for: tool), limit: 90)
+        }
+        return nil
     }
 
     @MainActor
@@ -352,16 +379,17 @@ struct ProjectThreadsModel: Equatable {
             let last = lastAgentMessage(of: chat)
             let fallback: String? = switch status.kind {
             case .waiting, .failed, .resting: status.line
-            case .starting: chat.entries.isEmpty ? status.line : nil
-            // (Play-test) A thread that is thinking between tools said "Starting…".
-            case .working: chat.isWorkingInBackground ? "Working in the background…" : "Working…"
+            case .starting: status.line.isEmpty ? "Starting…" : status.line
+            // (Play-test) A thread that is thinking between tools or running background work shows its live phase.
+            case .working: (chat.isWorkingInBackground || chat.backgroundTasks > 0) ? "Working in the background…" : "Working…"
             default: nil
             }
             // (Review) A stopped thread's line is its own ("The agent stopped (exit 3)."), not a question. (Play-test) Always: under Needs
             // you, its last report ("Done: …") said nothing of why it's there.
             var line = status.kind == .failed ? status.line
                 : statusLine(question: status.kind == .needsYou ? status.line : nil,
-                             report: own.last, activity: currentActivity(of: chat), lastMessage: last, fallback: fallback)
+                             report: own.last, activity: currentActivity(of: chat), lastMessage: last, fallback: fallback,
+                             isWorking: group == .working)
             if group == .resolved { line = resolvedLine(resolvedRecord?.resolvedNote) }
             // (2026-12-18, thread safety) Its copy holds work nobody committed.
             if ProjectThreadSafety.heldWork(of: chat.projectKey) != nil {

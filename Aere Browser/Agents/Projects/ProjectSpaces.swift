@@ -40,6 +40,9 @@ enum ProjectSpaces {
 
     private static var scheduled = false
     private static var observers: [NSObjectProtocol] = []
+    /// Last derived live activity line published per project thread key so tool-to-tool changes coalesce and notify
+    /// both the Mac Threads panel and remote phone project lists without spamming on unchanged token chunks.
+    private static var lastPublishedActivity: [UUID: String] = [:]
 
     static func install() {
         guard observers.isEmpty else { return }
@@ -78,6 +81,26 @@ enum ProjectSpaces {
             scheduled = false
             NotificationCenter.default.post(name: didChangeNotification, object: nil)
         }
+    }
+
+    /// Publishes a coalesced project refresh whenever a project thread's derived live activity line changes
+    /// (for example switching from one tool to another in the same turn, even while unselected or viewed only from
+    /// a phone's project list).
+    static func activityChanged(for chat: AgentPaneChat, force: Bool = false) {
+        guard chat.projectSpaceID != nil, !chat.isCoordinator else { return }
+        let line = ProjectThreadsModel.currentActivity(of: chat) ?? ""
+        if force {
+            lastPublishedActivity[chat.projectKey] = line
+            changed()
+            return
+        }
+        guard lastPublishedActivity[chat.projectKey] != line else { return }
+        lastPublishedActivity[chat.projectKey] = line
+        changed()
+    }
+
+    static func forgetActivity(of key: UUID) {
+        lastPublishedActivity[key] = nil
     }
 
     // MARK: Chats
@@ -418,6 +441,9 @@ enum ProjectSpaces {
         list.append(report)
         reports[space] = shortened(list)
         chat.reportedThisTurn = true
+        chat.reportedStuckThisTurn = isStuck
+        if !isStuck { chat.awaitingAgentReply = false }
+        chat.refreshRestTimer()
         ProjectCoordinator.reported(chat, text: clean, isStuck: isStuck, reportID: report.id)
         ProjectInbox.saveSoon(space)
         changed()
@@ -667,6 +693,7 @@ enum ProjectSpaces {
         ProjectThreadEdits.resetForTests()
         ProjectThreadMerge.resetForTests()
         reports = [:]
+        lastPublishedActivity = [:]
         kinds = [:]
         availableKinds = nil
         availableKindsCheckedAt = nil

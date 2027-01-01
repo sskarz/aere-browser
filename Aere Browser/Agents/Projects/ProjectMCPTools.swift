@@ -1128,6 +1128,7 @@ enum ProjectMCPTools {
             return error("Thread \(label) already has \(AgentPaneChat.maxQueuedMessages) messages waiting. Try again when it's done.")
         }
         // (Review) Open again now, not when the message reaches the agent: it counts as running from here.
+        if !sender.isCoordinator { sender.awaitingAgentReply = true }
         ProjectCoordinator.reopenIfResolved(thread)
         // (2026-12-16) The person sees it in the coordinator's chat too ("Asked t3: …"). (2026-12-17) A forward says only
         // where their message went ("Forwarded your message to t3 · …"): the note stays between the agents.
@@ -1168,6 +1169,7 @@ enum ProjectMCPTools {
             return error("The coordinator has too many messages waiting. Try again later, or use report.")
         }
         ProjectMessageGuard.record(from: thread, to: coordinator.projectKey, text: question, project: space)
+        thread.awaitingAgentReply = true
         ProjectSpaces.changed()
         return text("Asked. The coordinator answers with message_thread when it can.")
     }

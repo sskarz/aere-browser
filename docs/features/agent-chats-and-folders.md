@@ -164,15 +164,18 @@ names in code; plain-language settings; anything missing is set up for the perso
   opens or writes to loads at once; under pressure their message then waits for its turn like any other, where Stop takes it back.
 - **What many at once need:** 512 connections to the bridge (`AgentBridgeLimits.maxConnections`) and room for as many open files
   (`AgentOpenFiles.makeRoom`: macOS gives an app 256). Past eight idle agents in a window the ones used longest ago rest.
-- **Resting** (`AgentPaneChat.rest()` / `wake()`): a finished or reported project thread idle for 45 seconds
-  (`threadRestAfter`) closes its agent's program and MCP key so it frees memory promptly; standalone chats and idle
-  coordinators wait 10 minutes (`restAfter`), and a coordinator defers resting while any open thread in its project is
-  still working. Chats with background tasks running keep `restWithBackgroundAfter` (2 hours). The transcript, browser
-  session and agent tabs stay. Only agents that reopen sessions (`canLoadSessions`), and only once the session is on the
-  agent's disk (Claude Code and Codex write it with the first prompt; until then the chat stays running). A message, or
-  picking the chat in the sidebar, starts the program again and reopens the session with ACP `session/load` / codex
-  `thread/resume`; the replayed transcript is dropped (the chat shows it already) and the chat's own picks (model, mode…)
-  are set again. Events of a closed client are never handled (a client generation number).
+- **Resting** (`AgentPaneChat.rest()` / `wake()`): a finished or non-stuck reported project thread idle for 45 seconds
+  (`threadRestAfter`) closes its agent's program and MCP key so it frees memory promptly; threads waiting on an
+  unanswered local question (`ask_person` / open form), a stuck report, or an open agent handoff (`ask_coordinator` /
+  `message_thread`), as well as standalone chats and idle coordinators, wait 10 minutes (`restAfter`), and a coordinator
+  defers resting while any open thread in its project is still working. Chats with background tasks running keep
+  `restWithBackgroundAfter` (2 hours). Auto-rest expiry revalidates against the current policy and rearms if the wait
+  grew longer. The transcript, browser session and agent tabs stay. Only agents that reopen sessions (`canLoadSessions`),
+  and only once the session is on the agent's disk (Claude Code and Codex write it with the first prompt; until then the
+  chat stays running). A message, or picking the chat in the sidebar, starts the program again and reopens the session
+  with ACP `session/load` / codex `thread/resume`; the replayed transcript is dropped (the chat shows it already) and
+  the chat's own picks (model, mode…) are set again. Events of a closed client are never handled (a client generation
+  number).
 - **A new version of its agent** (2026-12-27, `AgentNewVersions`, `AgentPaneChat.takeNewVersionSoon`): the agents say "please restart",
   and nobody can do that in Aere. Each open chat goes on with the new version by itself, by resting and waking.
   - Who updated it doesn't matter: Update here or on an iPhone, the agent itself, or Terminal. A chat keeps which files its agent was

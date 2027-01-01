@@ -825,6 +825,11 @@ final class AgentPaneChat {
     var leavesSessionToDelete = false
     /// (Coordinator inbox) The thread called `report` during the turn that runs (or ran last): its end needs no card.
     var reportedThisTurn = false
+    /// Set when this turn called `report(stuck: true)`: the thread waits at `restAfter` (600 s) instead of 45 s.
+    var reportedStuckThisTurn = false
+    /// Set when a project thread called `ask_coordinator` or `message_thread` and hasn't received a reply or sent a
+    /// non-stuck report yet: keeps `restAfter` (600 s) instead of resting in 45 s mid-handoff.
+    var awaitingAgentReply = false
     /// The last turn ended with a question to the person: how it ended is told once they answered or skipped it.
     var endWaitsForAnswer = false
     /// The person said no to the plan the agent asked about in this turn: the transcript's last row then, and how many steps it had.
@@ -1091,13 +1096,16 @@ final class AgentPaneChat {
         case .ready, .resting:
             // (Review) The message that woke the chat goes first: anything else waits behind it.
             if queuedMessages.isEmpty, contentAfterWake == nil {
-                return send(text, context: [], contextNames: nil, from: from, forward: copied(forward), raw: raw)
+                let sent = send(text, context: [], contextNames: nil, from: from, forward: copied(forward), raw: raw)
+                if sent { awaitingAgentReply = false }
+                return sent
             }
         case .idle, .starting, .waiting, .running: break
         }
         // (Codex's questions, `ask_person`) The person's answer isn't turned away for others' messages (few can be open at once).
         guard from == Self.codexAnswerSource || from == Self.aereAnswerSource || queuedMessages.count(where: { $0.from == from }) < Self.maxQueuedMessages else { return false }
         queuedMessages.append((text, from, copied(forward), raw))
+        awaitingAgentReply = false
         return true
     }
 
@@ -3571,6 +3579,8 @@ final class AgentPaneChat {
             return
         }
         reportedThisTurn = false
+        reportedStuckThisTurn = false
+        awaitingAgentReply = false
         endWaitsForAnswer = false
         planDeclinedAt = nil
         // (Queueing) Antigravity's "Queued Messages" setting may have changed since the last turn.
@@ -4113,6 +4123,7 @@ final class AgentPaneChat {
         if local {
             localQuestions.remove(request.id)
             ProjectCoordinator.persist(self)
+            if phase == .ready { scheduleRest() }
             if let held = heldBack.removeValue(forKey: request.id) {
                 if kind == "allow_once" { allow(held) }
                 return
@@ -4227,6 +4238,7 @@ final class AgentPaneChat {
         if persists { ProjectCoordinator.persist(self) }
         ProjectCoordinator.permissionsChanged(self)
         ProjectSpaces.changed()
+        if phase == .ready { scheduleRest() }
         return true
     }
 
@@ -4953,10 +4965,10 @@ final class AgentPaneChat {
         guard backgroundHold != .none else { return }
         let stopped = backgroundStopPending
         endBackgroundHold()
-        if phase == .ready { scheduleRest() }
         lastTurnEndedAt = Date()
         tellAboutBackground(stopped ? .stopped : .none)
         ProjectCoordinator.persist(self)
+        if phase == .ready { scheduleRest() }
     }
 
     private func startBackgroundTimer(_ wait: Duration? = nil) {
@@ -6781,17 +6793,25 @@ final class AgentPaneChat {
         autoRestTimerFired()
     }
 
+    /// Re-evaluates automatic resting right now (used when a report arrives while idle or by unit tests).
+    func refreshRestTimer() {
+        if phase == .ready { scheduleRest() }
+    }
+
     /// Re-evaluates automatic resting right now (used by unit tests after changing mock state without a phase change).
     func rescheduleRestForTests() {
         scheduleRest()
     }
 
     /// Marks the last turn ended cleanly for deterministic resting tests without driving a full turn loop.
-    func markTurnFinishedForTests(wentWell: Bool = true, reported: Bool = false, cwd: String? = nil) {
+    func markTurnFinishedForTests(wentWell: Bool = true, reported: Bool = false, stuck: Bool = false,
+                                  awaitingReply: Bool = false, cwd: String? = nil) {
         lastTurnEndedAt = Date()
         lastTurnWentWell = wentWell
         lastTurnFailed = !wentWell
         reportedThisTurn = reported
+        reportedStuckThisTurn = stuck
+        awaitingAgentReply = awaitingReply
         if let cwd { sessionCwd = cwd }
     }
 
@@ -6844,9 +6864,11 @@ final class AgentPaneChat {
     ///   `!hasMessageWaiting`, and `restAfter > 0`.
     /// - Background tasks running (`backgroundTasks > 0 || isWorkingInBackground`): keep
     ///   `max(restAfter, restWithBackgroundAfter)` (2 hours by default) so servers/commands are not ended early.
-    /// - Finished or reported project thread (`projectSpaceID != nil && !isCoordinator &&
-    ///   (reportedThisTurn || lastTurnWentWell)`): `min(restAfter, threadRestAfter)` (45 s by default) so idle
-    ///   threads promptly free ~300 MB and resume transparently from disk on the next message.
+    /// - Finished or non-stuck reported project thread (`projectSpaceID != nil && !isCoordinator &&
+    ///   !isWaitingOnReply && (reportedThisTurn || lastTurnWentWell)`): `min(restAfter, threadRestAfter)` (45 s by
+    ///   default) so idle threads promptly free ~300 MB and resume transparently from disk on the next message.
+    /// - A thread waiting on an unanswered local question (`ask_person` / open form), a stuck report
+    ///   (`reportedStuckThisTurn`), or an open agent handoff (`awaitingAgentReply`) stays at `restAfter` (600 s).
     /// - Coordinator while any project thread is actively working (`hasActiveProjectThreads`): deferred (`nil`;
     ///   `scheduleRest()` re-checks after `restAfter` without resting prematurely).
     /// - Coordinator with no active threads, standalone chats, or threads without a clean finish: `restAfter` (600 s).
@@ -6858,7 +6880,10 @@ final class AgentPaneChat {
         if hasActiveProjectThreads {
             return nil
         }
-        let isFinishedProjectThread = projectSpaceID != nil && !isCoordinator && (reportedThisTurn || lastTurnWentWell)
+        let isWaitingOnReply = !permissionQueue.isEmpty || reportedStuckThisTurn || awaitingAgentReply
+        let isFinishedProjectThread = projectSpaceID != nil && !isCoordinator
+            && !isWaitingOnReply
+            && (reportedThisTurn || lastTurnWentWell)
         if isFinishedProjectThread && Self.threadRestAfter > 0 {
             return min(Self.restAfter, Self.threadRestAfter)
         }
@@ -6889,11 +6914,19 @@ final class AgentPaneChat {
     }
 
     private func autoRestTimerFired() {
+        let expiredWait = scheduledRestWait
         restTimer = nil
         scheduledRestWait = nil
         guard phase == .ready, canRest, onlyLocalQuestionsWait, !agentInTurn, !hasMessageWaiting else { return }
         if hasActiveProjectThreads {
             if Self.restAfter > 0 { scheduleRestTimer(after: Self.restAfter) }
+            return
+        }
+        guard let requiredWait = idleRestWait else { return }
+        // Revalidate against current policy so a background task, local question, stuck report, or handoff that
+        // appeared without rearming extends the wait instead of resting early.
+        if let expiredWait, requiredWait > expiredWait {
+            scheduleRestTimer(after: requiredWait)
             return
         }
         _ = rest()
@@ -7592,6 +7625,8 @@ final class AgentPaneChat {
         if !isTakingOver, !isSetAside, !isBehind { isTold.forEach { $0() } }
         if isAwaited {
             reportedThisTurn = false
+            reportedStuckThisTurn = false
+            awaitingAgentReply = false
             ProjectInbox.turnEnded(self, outcome: .failed(reason))
         }
         // (PR 97 review) A thread woken only to take a message, whose agent then couldn't start, goes back to sleep

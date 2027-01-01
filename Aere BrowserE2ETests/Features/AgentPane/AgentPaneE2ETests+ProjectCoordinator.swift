@@ -1122,4 +1122,93 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 5) { !next.isBusy }
         _ = window
     }
+
+    /// Verifies live tool status updates both Mac and remote iPhone/Duo project snapshots for an unselected thread
+    /// even after an earlier report, and exercises real MCP `ask_coordinator`, `report(stuck:)`, `report`, and
+    /// `message_thread` waking a rested thread.
+    func testToolActivityUpdatesMacAndPhoneSnapshotsAndMCPMessageWakesRestedThread() async throws {
+        let rig = paneRig()
+        rig.launcher.claudeKeepsSessions()
+        let (controller, _, space, _) = try coordinatorProject("live-status-rest")
+        let coordinator = try await paneCoordinator(controller, space.id, message: "Coordinate")
+        let coordMCP = try projectMCP(coordinator)
+        let started = await projectCall(coordMCP, "start_thread", ["pass_on": "none", "agent": "claude", "title": "Worker", "task": "[slow] Do step 1"])
+        XCTAssertFalse(started.isError, started.text)
+        let thread = try XCTUnwrap(ProjectSpaces.threads(in: space.id).first)
+        let ready1 = await waitUntil(timeout: 10) { thread.phase == .running && thread.openSessionID != nil }
+        XCTAssertTrue(ready1)
+        let threadMCP = try projectMCP(thread)
+        let workerClient = try XCTUnwrap(rig.launcher.clients.last)
+
+        // End turn 1 with a report: idle line shows the report, timer is 45 s.
+        let r1 = await projectCall(threadMCP, "report", ["text": "Finished first pass"])
+        XCTAssertFalse(r1.isError, r1.text)
+        workerClient.endSlowTurn()
+        let idle1 = await waitUntil(timeout: 8) { thread.phase == .ready }
+        XCTAssertTrue(idle1)
+        XCTAssertEqual(thread.idleRestWait, 45)
+        XCTAssertEqual(ProjectThreadsModel.build(for: space.id, shown: coordinator).rows.first { $0.id.key == thread.projectKey }?.line,
+                       "Finished first pass")
+
+        // Real MCP ask_coordinator puts thread in waiting-for-reply state (600 s).
+        let asked = await projectCall(threadMCP, "ask_coordinator", ["question": "Which branch?"])
+        XCTAssertFalse(asked.isError, asked.text)
+        XCTAssertTrue(thread.awaitingAgentReply)
+        thread.rescheduleRestForTests()
+        XCTAssertEqual(thread.idleRestWait, 600)
+
+        // Coordinator answers via real MCP message_thread, starting turn 2 while thread is unselected.
+        let reply = await projectCall(coordMCP, "message_thread", ["thread": "t1", "text": "[slow] Use main"])
+        XCTAssertFalse(reply.isError, reply.text)
+        let running2 = await waitUntil(timeout: 8) { thread.phase == .running }
+        XCTAssertTrue(running2)
+        XCTAssertFalse(thread.awaitingAgentReply)
+
+        var projectChanges = 0
+        let token = NotificationCenter.default.addObserver(forName: ProjectSpaces.didChangeNotification, object: nil, queue: .main) { _ in
+            projectChanges += 1
+        }
+        defer { NotificationCenter.default.removeObserver(token) }
+
+        // Tool A -> Tool B in the same turn with no phase/permission change updates Mac & iPhone/Duo snapshots.
+        let toolA = AgentChatToolCall(id: "s1", title: "npm test", kind: "execute", status: .inProgress)
+        let expectedA = AgentPaneToolText.line(for: toolA)
+        workerClient.emitForTests(.toolCall(toolA))
+        let sawMacA = await waitUntil(timeout: 5) {
+            ProjectThreadsModel.build(for: space.id, shown: coordinator).rows.first { $0.id.key == thread.projectKey }?.line == expectedA
+        }
+        XCTAssertTrue(sawMacA)
+        let phoneA = RemoteHostChats.projects().projects.first { $0.id == space.id }?.threads.first { $0.id == thread.projectKey }?.line
+        XCTAssertEqual(phoneA, expectedA)
+        let notifiedA = await waitUntil(timeout: 2) { projectChanges >= 1 }
+        XCTAssertTrue(notifiedA)
+        let countAfterA = projectChanges
+
+        let toolB = AgentChatToolCall(id: "s2", title: "swiftlint", kind: "execute", status: .inProgress)
+        let expectedB = AgentPaneToolText.line(for: toolB)
+        workerClient.emitForTests(.toolCallUpdate(AgentChatToolCall(id: "s1", title: "npm test", kind: "execute", status: .completed)))
+        workerClient.emitForTests(.toolCall(toolB))
+        let sawMacB = await waitUntil(timeout: 5) {
+            ProjectThreadsModel.build(for: space.id, shown: coordinator).rows.first { $0.id.key == thread.projectKey }?.line == expectedB
+        }
+        XCTAssertTrue(sawMacB)
+        let phoneB = RemoteHostChats.projects().projects.first { $0.id == space.id }?.threads.first { $0.id == thread.projectKey }?.line
+        XCTAssertEqual(phoneB, expectedB)
+        let notifiedB = await waitUntil(timeout: 2) { projectChanges > countAfterA }
+        XCTAssertTrue(notifiedB)
+
+        // Stuck report keeps 600 s; resting and calling real MCP message_thread wakes cleanly.
+        let stuck = await projectCall(threadMCP, "report", ["text": "Blocked on credentials", "stuck": true])
+        XCTAssertFalse(stuck.isError, stuck.text)
+        workerClient.endSlowTurn()
+        let idle2 = await waitUntil(timeout: 8) { thread.phase == .ready }
+        XCTAssertTrue(idle2)
+        XCTAssertEqual(thread.idleRestWait, 600)
+
+        XCTAssertTrue(thread.rest())
+        let wakeCall = await projectCall(coordMCP, "message_thread", ["thread": "t1", "text": "Here are the credentials"])
+        XCTAssertFalse(wakeCall.isError, wakeCall.text)
+        let woke = await waitUntil(timeout: 10) { thread.wakeCount == 1 && thread.phase == .ready }
+        XCTAssertTrue(woke)
+    }
 }

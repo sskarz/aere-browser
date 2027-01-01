@@ -143,18 +143,30 @@ extension AgentPaneUnitTests {
 
     func testTheStatusLineFallsBackInOrder() {
         func line(question: String? = nil, report: String? = nil, activity: String? = nil,
-                  last: String? = nil, fallback: String? = nil) -> String {
+                  last: String? = nil, fallback: String? = nil, isWorking: Bool = false) -> String {
             ProjectThreadsModel.statusLine(question: question, report: report, activity: activity, lastMessage: last,
-                                           fallback: fallback)
+                                           fallback: fallback, isWorking: isWorking)
         }
         XCTAssertEqual(line(question: "Run `ls` in the project", report: "Report sent"), "Needs you · Run `ls` in the project",
                        "a question wins, said once")
+        XCTAssertEqual(line(question: "Run `ls` in the project", activity: "Running tests", isWorking: true),
+                       "Needs you · Run `ls` in the project", "a question still wins while working")
         XCTAssertEqual(line(question: "Needs you · Run ls"), "Needs you · Run ls")
+        // Idle rows prefer the latest report, then activity, last message, and fallback.
         XCTAssertEqual(line(report: "Performance 92\nand more", activity: "Running npm test"), "Performance 92", "then the report's first line")
         XCTAssertEqual(line(activity: "Running npm test", last: "Done"), "Running npm test", "then what it runs")
         XCTAssertEqual(line(last: "\n  All done here.  \nMore"), "All done here.", "then its last message's first line")
         XCTAssertEqual(line(report: "   ", fallback: "Asleep · opens where it left off"), "Asleep · opens where it left off")
         XCTAssertEqual(line(), "Starting…")
+        // Active/working rows prefer live tool activity, then phase fallback, never stale report or earlier reply.
+        XCTAssertEqual(line(report: "Finished first pass", activity: "Running swift test", last: "Old reply",
+                            fallback: "Working…", isWorking: true), "Running swift test",
+                       "live tool beats stale report and old reply")
+        XCTAssertEqual(line(report: "Finished first pass", activity: nil, last: "Old reply",
+                            fallback: "Working…", isWorking: true), "Working…",
+                       "active phase fallback beats stale report and old reply")
+        XCTAssertEqual(line(report: "Finished first pass", activity: nil, last: "Old reply",
+                            fallback: "Starting…", isWorking: true), "Starting…")
         // (Play-test) An agent's Markdown reads as plain words.
         XCTAssertEqual(line(last: "Created [README.md](file:///Users/me/.aere-dev/scratch/p/README.md):"), "Created README.md:")
         XCTAssertEqual(line(last: "## **Done**: ran `npm test`"), "Done: ran npm test")

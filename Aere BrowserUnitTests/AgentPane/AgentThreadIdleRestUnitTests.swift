@@ -16,10 +16,16 @@ final class AgentThreadIdleRestUnitTests: AereUnitTestCase {
         private let canLoadSessions: Bool
         private var turn: CheckedContinuation<AgentChatStopReason, any Error>?
         private var recordedPrompts: [String] = []
+        private var recordedContents: [[AgentChatContent]] = []
         private var recordedLoads: [(id: String, cwd: String?, additionalDirs: [String])] = []
+        private var recordedConfigSets: [(id: String, value: String)] = []
         private var closedFlag = false
         var holdTurns = false
+        var holdClose = false
+        private var closeContinuation: CheckedContinuation<Void, Never>?
         var replayEvents: [AgentChatEvent] = []
+        var loadOptions: [AgentChatConfigOption] = []
+        var loadError: Error?
 
         init(canLoadSessions: Bool = true) {
             self.canLoadSessions = canLoadSessions
@@ -36,9 +42,24 @@ final class AgentThreadIdleRestUnitTests: AereUnitTestCase {
         func loadSession(_ id: String, cwd: String?, options: AgentChatSessionOptions) async throws -> String {
             let dirs = options.additionalDirectories.map(\.path)
             lock.withLock { recordedLoads.append((id: id, cwd: cwd, additionalDirs: dirs)) }
+            if let loadError { throw loadError }
+            if !loadOptions.isEmpty { feed.yield(.configOptions(loadOptions)) }
             for event in replayEvents { feed.yield(event) }
             feed.yield(.historyLoaded)
             return id
+        }
+
+        func setConfigOption(_ id: String, value: String) async throws -> [AgentChatConfigOption] {
+            lock.withLock {
+                recordedConfigSets.append((id: id, value: value))
+                loadOptions = loadOptions.map { option in
+                    guard option.id == id else { return option }
+                    var updated = option
+                    updated.currentValue = value
+                    return updated
+                }
+                return loadOptions
+            }
         }
 
         func prompt(_ content: [AgentChatContent]) async throws -> AgentChatStopReason {
@@ -47,20 +68,34 @@ final class AgentThreadIdleRestUnitTests: AereUnitTestCase {
                 return try await withCheckedThrowingContinuation { next in
                     lock.withLock {
                         recordedPrompts.append(text)
+                        recordedContents.append(content)
                         turn = next
                     }
                 }
             }
-            lock.withLock { recordedPrompts.append(text) }
+            lock.withLock {
+                recordedPrompts.append(text)
+                recordedContents.append(content)
+            }
             return .endTurn
         }
 
         func respond(to requestID: String, with answer: AgentChatPermissionAnswer) async {}
         func cancel() async { endTurn(.success(.cancelled)) }
         func close() async {
+            if holdClose {
+                await withCheckedContinuation { next in
+                    lock.withLock { closeContinuation = next }
+                }
+            }
             lock.withLock { closedFlag = true }
             endTurn(.failure(AgentChatError.closed))
             feed.finish()
+        }
+
+        func releaseClose() {
+            let cont = lock.withLock { defer { closeContinuation = nil }; return closeContinuation }
+            cont?.resume()
         }
 
         func say(_ event: AgentChatEvent) { feed.yield(event) }
@@ -70,13 +105,18 @@ final class AgentThreadIdleRestUnitTests: AereUnitTestCase {
         }
 
         var prompts: [String] { lock.withLock { recordedPrompts } }
+        var contents: [[AgentChatContent]] { lock.withLock { recordedContents } }
         var loads: [(id: String, cwd: String?, additionalDirs: [String])] { lock.withLock { recordedLoads } }
+        var configSets: [(id: String, value: String)] { lock.withLock { recordedConfigSets } }
         var closed: Bool { lock.withLock { closedFlag } }
+        var isWaitingInClose: Bool { lock.withLock { closeContinuation != nil } }
     }
 
     private final class FakeLauncher: AgentPaneLaunching {
         private(set) var clients: [FakeClient] = []
         var replayEvents: [AgentChatEvent] = []
+        var loadOptions: [AgentChatConfigOption] = []
+        var loadError: Error?
 
         func choices() async -> [AgentPaneAgentChoice] { [] }
         func setUp(_ kind: AgentPaneAgentKind) async throws {}
@@ -84,6 +124,8 @@ final class AgentThreadIdleRestUnitTests: AereUnitTestCase {
         func makeClient(for kind: AgentPaneAgentKind, model: String?, projectFolder: URL?, profileID: UUID?) throws -> any AgentChatClient {
             let client = FakeClient(canLoadSessions: true)
             client.replayEvents = replayEvents
+            client.loadOptions = loadOptions
+            client.loadError = loadError
             clients.append(client)
             return client
         }
@@ -490,5 +532,269 @@ final class AgentThreadIdleRestUnitTests: AereUnitTestCase {
         coordinator.fireRestTimerForTests()
         XCTAssertEqual(coordinator.phase, .ready)
         XCTAssertEqual(coordinator.restCount, 0)
+    }
+
+    // MARK: Waiting states, stuck reports, and agent handoffs (Finding 4)
+
+    func testWaitingStatesKeep600SecondTimeout() {
+        let projectID = UUID()
+        let thread = makeChat(projectID: projectID)
+        thread.becomeReadyForTests(FakeClient(), info: makeRestableInfo(), session: "s-wait", sessionOnDisk: true, openSessionID: .make())
+        thread.markTurnFinishedForTests(wentWell: true, reported: true, cwd: tempFolder.path)
+        thread.rescheduleRestForTests()
+        XCTAssertEqual(thread.scheduledRestWait, 45)
+
+        // Local ask_person card immediately widens an armed 45 s timer to 600 s.
+        let question = AgentChatQuestion(header: "Choice", text: "Keep going?", options: [.init(label: "Yes"), .init(label: "No")])
+        XCTAssertTrue(thread.askPerson(question, persists: false))
+        XCTAssertEqual(thread.idleRestWait, 600)
+        XCTAssertEqual(thread.scheduledRestWait, 600)
+        thread.answerPermission(requestID: thread.pendingPermission?.id, optionID: "choice.0")
+        XCTAssertEqual(thread.phase, .ready)
+
+        // Stuck report keeps 600 s.
+        let stuckThread = makeChat(projectID: projectID)
+        stuckThread.becomeReadyForTests(FakeClient(), info: makeRestableInfo(), session: "s-stuck", sessionOnDisk: true, openSessionID: .make())
+        stuckThread.markTurnFinishedForTests(wentWell: true, reported: true, stuck: true, cwd: tempFolder.path)
+        stuckThread.rescheduleRestForTests()
+        XCTAssertEqual(stuckThread.idleRestWait, 600)
+        XCTAssertEqual(stuckThread.scheduledRestWait, 600)
+
+        // Open agent handoff (ask_coordinator / message_thread) keeps 600 s until reply or non-stuck report arrives.
+        let handoffThread = makeChat(projectID: projectID)
+        handoffThread.becomeReadyForTests(FakeClient(), info: makeRestableInfo(), session: "s-handoff", sessionOnDisk: true, openSessionID: .make())
+        handoffThread.markTurnFinishedForTests(wentWell: true, reported: false, awaitingReply: true, cwd: tempFolder.path)
+        handoffThread.rescheduleRestForTests()
+        XCTAssertEqual(handoffThread.idleRestWait, 600)
+        XCTAssertEqual(handoffThread.scheduledRestWait, 600)
+
+        // Non-stuck report clears the open handoff and returns to 45 s.
+        ProjectSpaces.addReport(from: handoffThread, text: "Got what I needed, finished.", isStuck: false)
+        XCTAssertFalse(handoffThread.awaitingAgentReply)
+        XCTAssertEqual(handoffThread.idleRestWait, 45)
+        XCTAssertEqual(handoffThread.scheduledRestWait, 45)
+    }
+
+    // MARK: Expiry policy revalidation (Finding 5)
+
+    func testExpiryRevalidatesTimeoutAndRearmsWhenPolicyGrewStricter() async {
+        let projectID = UUID()
+        let thread = makeChat(projectID: projectID)
+        let client = FakeClient()
+        thread.becomeReadyForTests(client, info: makeRestableInfo(), session: "s-exp", sessionOnDisk: true, openSessionID: .make())
+        thread.markTurnFinishedForTests(wentWell: true, reported: true, cwd: tempFolder.path)
+        thread.rescheduleRestForTests()
+        XCTAssertEqual(thread.scheduledRestWait, 45)
+
+        // Simulate policy lengthening without a rearm (e.g., stuck/handoff flag flipped after timer was armed).
+        thread.awaitingAgentReply = true
+        thread.fireRestTimerForTests()
+        XCTAssertEqual(thread.phase, .ready, "must not rest early when required timeout grew to 600 s")
+        XCTAssertEqual(thread.restCount, 0)
+        XCTAssertEqual(thread.scheduledRestWait, 600)
+
+        // Even with a background task active, an older 45 s timer cannot kill it; a matching 2 h timer can.
+        thread.awaitingAgentReply = false
+        thread.rescheduleRestForTests()
+        XCTAssertEqual(thread.scheduledRestWait, 45)
+        client.say(.background(tasks: 1, inTurn: false))
+        let bg = await waitUntil(timeout: 5, pollIntervalMilliseconds: 10) { thread.backgroundTasks == 1 }
+        XCTAssertTrue(bg)
+        XCTAssertEqual(thread.scheduledRestWait, 2 * 60 * 60)
+        thread.fireRestTimerForTests()
+        XCTAssertEqual(thread.phase, .resting, "intentional 2 h forced rest still fires at 2 h")
+        XCTAssertEqual(thread.restCount, 1)
+    }
+
+    // MARK: Live status precedence & coalesced invalidation (Findings 2 & 3)
+
+    func testCurrentActivityFindsToolAboveLaterReplyAndInBackground() async {
+        let projectID = UUID()
+        let thread = makeChat(projectID: projectID)
+        let client = FakeClient()
+        client.holdTurns = true
+        thread.becomeReadyForTests(client, info: makeRestableInfo(), session: "s-act", sessionOnDisk: true, openSessionID: .make())
+        XCTAssertTrue(thread.deliver("Run checks", from: "the coordinator"))
+        let running = await waitUntil(timeout: 5, pollIntervalMilliseconds: 10) { thread.phase == .running }
+        XCTAssertTrue(running)
+
+        let tool1 = AgentChatToolCall(id: "t1", title: "npm test", kind: "execute", status: .inProgress)
+        let expected1 = AgentPaneToolText.line(for: tool1)
+        client.say(.toolCall(tool1))
+        let sawTool1 = await waitUntil(timeout: 5, pollIntervalMilliseconds: 10) {
+            ProjectThreadsModel.currentActivity(of: thread) == expected1
+        }
+        XCTAssertTrue(sawTool1)
+
+        // A reply chunk arrives while the tool is still open above it: currentActivity still finds the open tool.
+        client.say(.messageChunk("Checking output…"))
+        let sawAbove = await waitUntil(timeout: 5, pollIntervalMilliseconds: 10) {
+            thread.entries.last.map { if case .agent = $0.kind { true } else { false } } ?? false
+        }
+        XCTAssertTrue(sawAbove)
+        XCTAssertEqual(ProjectThreadsModel.currentActivity(of: thread), expected1)
+
+        // Tool finishes and a second tool starts: currentActivity switches to the new tool.
+        let tool2 = AgentChatToolCall(id: "t2", title: "swiftlint", kind: "execute", status: .inProgress)
+        let expected2 = AgentPaneToolText.line(for: tool2)
+        client.say(.toolCallUpdate(AgentChatToolCall(id: "t1", title: "npm test", kind: "execute", status: .completed)))
+        client.say(.toolCall(tool2))
+        let sawTool2 = await waitUntil(timeout: 5, pollIntervalMilliseconds: 10) {
+            ProjectThreadsModel.currentActivity(of: thread) == expected2
+        }
+        XCTAssertTrue(sawTool2)
+
+        client.endTurn()
+    }
+
+    func testActivityChangedCoalescesAndNotifiesProjectList() async {
+        ProjectSpaces.resetForTests()
+        let projectID = UUID()
+        let thread = makeChat(projectID: projectID)
+        let client = FakeClient()
+        client.holdTurns = true
+        thread.becomeReadyForTests(client, info: makeRestableInfo(), session: "s-inv", sessionOnDisk: true, openSessionID: .make())
+        XCTAssertTrue(thread.deliver("Run tools", from: "the coordinator"))
+        let running = await waitUntil(timeout: 5, pollIntervalMilliseconds: 10) { thread.phase == .running }
+        XCTAssertTrue(running)
+
+        var notifications = 0
+        let token = NotificationCenter.default.addObserver(forName: ProjectSpaces.didChangeNotification, object: nil, queue: .main) { _ in
+            notifications += 1
+        }
+        defer { NotificationCenter.default.removeObserver(token) }
+
+        let toolA = AgentChatToolCall(id: "a1", title: "tool-a", kind: "execute", status: .inProgress)
+        let expectedA = AgentPaneToolText.line(for: toolA)
+        client.say(.toolCall(toolA))
+        let sawA = await waitUntil(timeout: 5, pollIntervalMilliseconds: 10) {
+            ProjectThreadsModel.currentActivity(of: thread) == expectedA
+        }
+        XCTAssertTrue(sawA)
+        ProjectSpaces.activityChanged(for: thread)
+        let notifiedA = await waitUntil(timeout: 2, pollIntervalMilliseconds: 10) { notifications >= 1 }
+        XCTAssertTrue(notifiedA)
+        let afterA = notifications
+
+        // Calling again with the exact same activity emits no extra project notification.
+        ProjectSpaces.activityChanged(for: thread)
+        await Task.yield()
+        await Task.yield()
+        XCTAssertEqual(notifications, afterA)
+
+        // Switching to Tool B without any phase/permission change triggers a fresh notification.
+        let toolB = AgentChatToolCall(id: "a2", title: "tool-b", kind: "execute", status: .inProgress)
+        let expectedB = AgentPaneToolText.line(for: toolB)
+        client.say(.toolCallUpdate(AgentChatToolCall(id: "a1", title: "tool-a", kind: "execute", status: .completed)))
+        client.say(.toolCall(toolB))
+        let sawB = await waitUntil(timeout: 5, pollIntervalMilliseconds: 10) {
+            ProjectThreadsModel.currentActivity(of: thread) == expectedB
+        }
+        XCTAssertTrue(sawB)
+        ProjectSpaces.activityChanged(for: thread)
+        let notifiedB = await waitUntil(timeout: 2, pollIntervalMilliseconds: 10) { notifications > afterA }
+        XCTAssertTrue(notifiedB)
+        client.endTurn()
+    }
+
+    // MARK: Wake parity: config options, attachments, answer during close, failed reopen (Finding 6)
+
+    func testWakeRestoresModelEffortModeAndDeliversAttachmentAndHandlesCloseRace() async throws {
+        let modelOption = AgentChatConfigOption(
+            id: "model", name: "Model", category: "model", currentValue: "claude-opus",
+            choices: [.init(value: "claude-default", name: "Default"), .init(value: "claude-opus", name: "Opus")]
+        )
+        let effortOption = AgentChatConfigOption(
+            id: "effort", name: "Effort", category: "thought_level", currentValue: "high",
+            choices: [.init(value: "low", name: "Low"), .init(value: "high", name: "High")]
+        )
+        let modeOption = AgentChatConfigOption(
+            id: "mode", name: "Mode", category: "mode", currentValue: "plan",
+            choices: [.init(value: "default", name: "Default"), .init(value: "plan", name: "Plan")]
+        )
+
+        let defaultOptions = [
+            AgentChatConfigOption(id: "model", name: "Model", category: "model", currentValue: "claude-default", choices: modelOption.choices),
+            AgentChatConfigOption(id: "effort", name: "Effort", category: "thought_level", currentValue: "low", choices: effortOption.choices),
+            AgentChatConfigOption(id: "mode", name: "Mode", category: "mode", currentValue: "default", choices: modeOption.choices),
+        ]
+
+        let launcher = FakeLauncher()
+        launcher.loadOptions = defaultOptions
+        AgentPaneServices.launcher = launcher
+
+        let projectID = UUID()
+        let thread = makeChat(projectID: projectID)
+        let firstClient = FakeClient()
+        firstClient.holdClose = true
+        thread.becomeReadyForTests(firstClient, info: makeRestableInfo(), session: "sess-parity", sessionOnDisk: true, openSessionID: .make())
+        firstClient.say(.configOptions([modelOption, effortOption, modeOption]))
+        let gotOptions = await waitUntil(timeout: 5, pollIntervalMilliseconds: 10) { thread.configOptions.count == 3 }
+        XCTAssertTrue(gotOptions)
+
+        // Add a local question, then rest while close() is still suspended.
+        let q = AgentChatQuestion(header: "Deploy", text: "Ship now?", options: [.init(label: "Yes"), .init(label: "Later")])
+        XCTAssertTrue(thread.askPerson(q, persists: false))
+        thread.markTurnFinishedForTests(wentWell: true, reported: false, cwd: tempFolder.path)
+        XCTAssertTrue(thread.rest())
+        XCTAssertEqual(thread.phase, .resting)
+        let waitingClose = await waitUntil(timeout: 5, pollIntervalMilliseconds: 10) { firstClient.isWaitingInClose }
+        XCTAssertTrue(waitingClose)
+
+        // Answer the local ask_person card WHILE client.close() is still suspended.
+        thread.answerPermission(requestID: thread.pendingPermission?.id, optionID: "choice.0")
+        XCTAssertEqual(thread.phase, .starting)
+        XCTAssertEqual(launcher.clients.count, 0, "wake must wait for previous client.close() to finish")
+
+        // Release close(): wake loads session, restores model/effort/mode, and delivers the answer.
+        firstClient.releaseClose()
+        let woke = await waitUntil(timeout: 5, pollIntervalMilliseconds: 10) {
+            thread.phase == .ready && launcher.clients.count == 1 && launcher.clients[0].prompts.count == 1
+        }
+        XCTAssertTrue(woke)
+        let sets = launcher.clients[0].configSets
+        XCTAssertTrue(sets.contains { $0.id == "model" && $0.value == "claude-opus" }, "model restored: \(sets)")
+        XCTAssertTrue(sets.contains { $0.id == "effort" && $0.value == "high" }, "effort restored: \(sets)")
+        XCTAssertTrue(sets.contains { $0.id == "mode" && $0.value == "plan" }, "mode restored: \(sets)")
+        XCTAssertTrue(launcher.clients[0].prompts[0].contains("Yes"), "local answer delivered: \(launcher.clients[0].prompts)")
+
+        // Forwarded attachment survives rest -> wake delivery.
+        let fileURL = tempFolder.appendingPathComponent("note.txt")
+        try Data("attached payload".utf8).write(to: fileURL)
+        let attachment = try thread.attachments.add(fileURL: fileURL)
+        let forward = AgentPaneForward(note: "Check attached file", files: [attachment], key: "coord-1")
+        thread.markTurnFinishedForTests(wentWell: true, reported: true, cwd: tempFolder.path)
+        XCTAssertTrue(thread.rest())
+        XCTAssertTrue(thread.deliver("See attached", from: AgentPaneChat.forwardedSource, forward: forward))
+        let wokeWithFile = await waitUntil(timeout: 5, pollIntervalMilliseconds: 10) {
+            thread.phase == .ready && launcher.clients.count == 2 && launcher.clients[1].contents.count == 1
+        }
+        XCTAssertTrue(wokeWithFile)
+        XCTAssertTrue(launcher.clients[1].contents[0].contains { content in
+            if case .attachment(let item) = content { return item.name == "note.txt" }
+            return false
+        }, "attachment delivered on wake: \(launcher.clients[1].contents)")
+    }
+
+    func testFailedReopenTransitionsCleanlyToFailed() async {
+        let launcher = FakeLauncher()
+        launcher.loadError = AgentChatError.launchFailed("session missing")
+        AgentPaneServices.launcher = launcher
+
+        let projectID = UUID()
+        let thread = makeChat(projectID: projectID)
+        thread.becomeReadyForTests(FakeClient(), info: makeRestableInfo(), session: "sess-gone", sessionOnDisk: true, openSessionID: .make())
+        thread.markTurnFinishedForTests(wentWell: true, reported: true, cwd: tempFolder.path)
+        thread.rescheduleRestForTests()
+        thread.fireRestTimerForTests()
+        XCTAssertEqual(thread.phase, .resting)
+
+        XCTAssertTrue(thread.send("Hello?", context: [], contextNames: nil))
+        let failed = await waitUntil(timeout: 5, pollIntervalMilliseconds: 10) {
+            if case .failed = thread.phase { return true }
+            return false
+        }
+        XCTAssertTrue(failed)
+        XCTAssertEqual(launcher.clients.count, 1, "does not retry-loop on failed reopen")
     }
 }

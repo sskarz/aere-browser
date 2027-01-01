@@ -1818,7 +1818,20 @@ final class AgentPaneController {
             RemoteHost.shared.chatChanged(chat)
             KeepWorking.shared.chatChanged()
             if case .phase = change { self.makeRoom() }
-            if case .phase = change { ProjectSpaces.changed() } else if case .permission = change { ProjectSpaces.changed() }
+            switch change {
+            case .phase:
+                if chat.projectSpaceID != nil && !chat.isCoordinator {
+                    ProjectSpaces.activityChanged(for: chat, force: true)
+                } else {
+                    ProjectSpaces.changed()
+                }
+            case .permission:
+                ProjectSpaces.changed()
+            case .entries, .reloaded:
+                ProjectSpaces.activityChanged(for: chat)
+            default:
+                break
+            }
         }
         // (PR 2) Codex `/fork`: the copy opens as a chat of its own (the earlier one goes on in the strip).
         chat.onForked = { [weak self, weak chat] session in
@@ -1904,6 +1917,7 @@ final class AgentPaneController {
         if ask, chat.projectSpaceID != nil, !chat.isCoordinator { ProjectCoordinator.resolve(chat) } else { ProjectCoordinator.saveNow(chat) }
         chats.remove(at: index)
         chat.onChange = nil
+        ProjectSpaces.forgetActivity(of: chat.projectKey)
         if !setsAside {
             chat.close()
             finishWorkplace(of: chat, ask: ask)

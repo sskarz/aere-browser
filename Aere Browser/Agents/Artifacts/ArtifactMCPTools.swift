@@ -123,8 +123,10 @@ enum ArtifactMCPTools {
               ] as [String: Any],
               "required": ["artifact"]], true)
         default:
-            assertionFailure("Unknown artifact tool \(name)")
-            return ("", ["type": "object", "properties": [:] as [String: Any]], true)
+            {
+                assertionFailure("Unknown artifact tool \(name)")
+                return ("", ["type": "object", "properties": [:] as [String: Any]], true)
+            }()
         }
         return ["name": name, "description": description, "inputSchema": input,
                 "annotations": ["readOnlyHint": readOnly, "destructiveHint": false, "openWorldHint": false]]
