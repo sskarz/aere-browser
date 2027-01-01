@@ -157,7 +157,10 @@ final class ProjectRelayCapsuleUnitTests: AereUnitTestCase {
         XCTAssertFalse(capsule.run.isLive, "thread-only state change settles capsule without changing entries")
         let afterButtons = capsule.rowButtons
         XCTAssertEqual(afterButtons.count, 2)
-        XCTAssertTrue(zip(beforeButtons, afterButtons).allSatisfy { $0 === $1 }, "controls reused to preserve focus")
+        // Once settled, t2 (more recent handoff) sorts ahead of t1 while reusing the exact same NSButton instances.
+        XCTAssertEqual(Set(beforeButtons.map(ObjectIdentifier.init)), Set(afterButtons.map(ObjectIdentifier.init)), "controls reused to preserve focus")
+        XCTAssertTrue(afterButtons[0] === beforeButtons[1])
+        XCTAssertTrue(afterButtons[1] === beforeButtons[0])
     }
 
     func testQuestionCardSplitsRunsAndDeskHostsDockedRelayDrawer() throws {

@@ -30,7 +30,9 @@ final class PhoneRelayGroupingTests: XCTestCase {
     }
 
     private func questionCard(_ id: Int, _ thread: Int) -> RemoteEntry {
-        card(id, #""question":{"thread":"\#(Self.ids[thread])","threadTitle":"t\#(thread) \#u{00B7} UI","question":{"header":"Color","text":"Pick one","options":[{"label":"Light"},{"label":"Dark"}],"allowsOther":false}}"#)
+        let q = AgentChatQuestion(header: "Color", text: "Pick one", options: [.init(label: "Light"), .init(label: "Dark")], allowsOther: false)
+        let qJSON = String(decoding: (try? JSONEncoder().encode(q)) ?? Data(), as: UTF8.self)
+        return card(id, #""question":{"thread":"\#(Self.ids[thread])","threadTitle":"t\#(thread) \#u{00B7} UI","question":\#(qJSON)}"#)
     }
 
     private func said(_ id: Int, _ text: String, from: String? = nil) -> RemoteEntry {
