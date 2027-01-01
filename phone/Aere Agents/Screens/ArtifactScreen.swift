@@ -33,6 +33,7 @@ struct ArtifactScreen: View {
     @State private var picked: Int?
     private let app = AppModel.shared
     @Environment(\.openURL) private var openURL
+    @Environment(\.homeRoom) private var room
 
     init(link: PhoneLink, project: UUID, chat: UUID, artifact: UUID, picked: Int?) {
         (self.link, self.project, self.chat, self.artifact) = (link, project, chat, artifact)
@@ -52,32 +53,34 @@ struct ArtifactScreen: View {
         let activeDesign = active?.design
         let shownAbout = about(one)
         let kind = active?.about.kind ?? one.about?.kind ?? item?.kind
+        let isCanvas = ArtifactRules.usesCanvas(kind)
+        let bar = ArtifactTopBar(
+            link: link,
+            project: project,
+            artifact: artifact,
+            title: title,
+            shownVersion: shownAbout?.version ?? one.about?.version ?? 1,
+            item: item,
+            versions: app.versions[place],
+            shares: app.shares[place] ?? [],
+            pages: activeDesign?.pages ?? [],
+            activePage: activeDesign?.activePage,
+            design: activeDesign,
+            isCanvas: isCanvas,
+            onRename: { app.rename(artifact: artifact, of: project, $0, on: link) },
+            onPlay: { activeDesign?.call("playNearest", "null") { _ in } }
+        )
         ZStack {
             if isGone { GoneView(text: isPlaceGone ? "This \(isFromList ? "project" : "chat") isn\u{2019}t on \(link.name) any more." : "\(title) was deleted on \(link.name).").transition(.opacity) } else {
-                ForEach(pages) { ArtifactView(page: $0, asks: { leads = $0 }, comes: comes).opacity($0.isThere ? 1 : 0).accessibilityHidden(!$0.isThere).ignoresSafeArea(.container, edges: .bottom).transition(.opacity) }
+                ForEach(pages) { ArtifactView(page: $0, below: max(0, room), asks: { leads = $0 }, comes: comes).opacity($0.isThere ? 1 : 0).accessibilityHidden(!$0.isThere).ignoresSafeArea(.container, edges: .bottom).transition(.opacity) }
                 if !canShare { waiting(one).transition(.opacity) }
             }
         }
         .overlay(alignment: .top) {
-            if !isGone {
-                ArtifactTopBar(
-                    link: link,
-                    project: project,
-                    artifact: artifact,
-                    title: title,
-                    shownVersion: shownAbout?.version ?? one.about?.version ?? 1,
-                    item: item,
-                    versions: app.versions[place],
-                    shares: app.shares[place] ?? [],
-                    pages: activeDesign?.pages ?? [],
-                    activePage: activeDesign?.activePage,
-                    design: activeDesign,
-                    isCanvas: ArtifactRules.usesCanvas(kind),
-                    onRename: { app.rename(artifact: artifact, of: project, $0, on: link) },
-                    onPlay: { activeDesign?.call("playNearest", "null") { _ in } }
-                )
-                .transition(.opacity)
-            }
+            if !isGone, isCanvas { bar.transition(.opacity) }
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if !isGone, !isCanvas { bar.background(Color.paper) }
         }
         .overlay(alignment: .topTrailing) {
             if !isGone {
@@ -649,11 +652,18 @@ private final class CanvasListener: NSObject, WKScriptMessageHandler {
 
 struct ArtifactView: UIViewRepresentable {
     let page: ArtifactPage
+    var below: CGFloat = 0
     let asks: (URL) -> Void
     let comes: (ArtifactPage) -> Void
     func makeCoordinator() -> ArtifactPage { page }
-    func makeUIView(context: Context) -> WKWebView { page.makeView() }
-    func updateUIView(_ web: WKWebView, context: Context) { (page.asks, page.comes) = (asks, comes) }
+    func makeUIView(context: Context) -> WKWebView {
+        page.design?.below = below
+        return page.makeView()
+    }
+    func updateUIView(_ web: WKWebView, context: Context) {
+        (page.asks, page.comes) = (asks, comes)
+        page.design?.below = below
+    }
     static func dismantleUIView(_ web: WKWebView, coordinator: ArtifactPage) { coordinator.ends() }
 }
 

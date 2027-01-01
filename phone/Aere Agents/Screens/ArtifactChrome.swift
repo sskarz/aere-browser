@@ -41,6 +41,7 @@ struct ArtifactTopBar: View {
     @State private var pendingAct: HoldAct?
     @Environment(\.clockStrip) private var strip
     @Environment(\.isDuo) private var isDuo
+    @Environment(\.horizontalSizeClass) private var width
     @Environment(\.clockCorner) private var corner
     @Environment(\.accessibilityReduceMotion) private var isCalm
     private let app = AppModel.shared
@@ -61,7 +62,7 @@ struct ArtifactTopBar: View {
         .dynamicTypeSize(.large)
         .animation(isCalm ? .fade : Feel.quiet.animation, value: isNaming)
         .confirmationDialog(pendingAct?.question ?? "", isPresented: Binding { pendingAct != nil } set: { if !$0 { pendingAct = nil } }, titleVisibility: .visible) {
-            Button("Delete", role: .destructive) { pendingAct?.run(); pendingAct = nil }
+            Button(pendingAct?.name ?? "Delete", role: .destructive) { if let act = pendingAct { runAct(act) }; pendingAct = nil }
             Button("Cancel", role: .cancel) { pendingAct = nil }
         }
     }
@@ -70,11 +71,11 @@ struct ArtifactTopBar: View {
 
     @ViewBuilder private var titleChrome: some View {
         if isNaming {
-            titleLabel.onInk(corner: 19, fill: .card, shadow: 2)
+            titleLabel.onInk(corner: 21, fill: .card, shadow: 2)
         } else {
             Menu { menuContent } label: { titleLabel }
                 .buttonStyle(.press)
-                .onInk(corner: 19, fill: .card, shadow: 2)
+                .onInk(corner: 21, fill: .card, shadow: 2)
                 .accessibilityLabel("\(title), version \(shownVersion)")
                 .accessibilityHint("Versions, pages and actions")
         }
@@ -102,7 +103,7 @@ struct ArtifactTopBar: View {
         }
         .padding(.leading, 6)
         .padding(.trailing, 10)
-        .frame(height: 38)
+        .frame(minHeight: 44)
         .contentShape(.capsule)
     }
 
@@ -148,7 +149,7 @@ struct ArtifactTopBar: View {
                     .popover(isPresented: $showsDials) { ArtifactDialsPanel(design: design) }
             }
             if strip == nil {
-                if isDuo {
+                if isDuo && width == .regular {
                     if let design {
                         Button { design.setMode(design.mode == "comment" ? "interact" : "comment") } label: {
                             iconMark(.comment, active: design.mode == "comment")
@@ -173,7 +174,7 @@ struct ArtifactTopBar: View {
 
     @ViewBuilder private func actRow(_ act: HoldAct) -> some View {
         if act.question == nil {
-            Button { act.run() } label: { Text(verbatim: act.name) }
+            Button { runAct(act) } label: { Text(verbatim: act.name) }
         } else {
             Button(role: .destructive) { pendingAct = act } label: { Text(verbatim: act.name) }
         }
@@ -182,7 +183,7 @@ struct ArtifactTopBar: View {
     private func iconMark(_ icon: PenIcon, active: Bool = false) -> some View {
         PenMark(icon, side: 20, weight: 2.1)
             .foregroundStyle(active ? Color.accentColor : Color.ink)
-            .frame(width: 40, height: 40)
+            .frame(width: 44, height: 44)
             .contentShape(.rect)
     }
 
@@ -228,6 +229,8 @@ private struct ArtifactDialRow: View {
                             Circle().fill(cssColour(option)).frame(width: 28, height: 28)
                                 .overlay { Circle().strokeBorder(Color.line, lineWidth: 1.5) }
                                 .overlay { if option == value { Circle().strokeBorder(Color.ink, lineWidth: 2).padding(-3) } }
+                                .frame(width: 44, height: 44)
+                                .contentShape(.rect)
                         }
                         .buttonStyle(.press)
                         .accessibilityLabel(option)
@@ -255,6 +258,8 @@ private struct ArtifactDialRow: View {
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 6)
                                     .background(option == value ? Color.ink : Color.ink.opacity(0.07), in: Capsule())
+                                    .frame(minWidth: 44, minHeight: 44)
+                                    .contentShape(.rect)
                             }
                             .buttonStyle(.press)
                             .accessibilityAddTraits(option == value ? [.isSelected] : [])
@@ -360,16 +365,20 @@ struct ArtifactStrip: View {
                 .accessibilityLabel("Close Artifact")
                 .onInk(corner: 23, fill: .card, shadow: 3)
             VStack(spacing: 0) {
-                Button { app.artifactChrome.toggleComment?() } label: {
-                    PenMark(.comment, side: 21, weight: 2.1)
-                        .foregroundStyle(app.artifactChrome.isCommentOn ? Color.accentColor : Color.ink)
-                        .frame(width: StripBar.width, height: 46)
-                        .contentShape(.rect)
+                if app.artifactChrome.toggleComment == nil {
+                    Button {} label: { stripMark(.comment).opacity(0.35) }
+                        .buttonStyle(.press)
+                        .disabled(true)
+                        .accessibilityLabel("Comment")
+                } else {
+                    Button { app.artifactChrome.toggleComment?() } label: {
+                        stripMark(.comment, color: app.artifactChrome.isCommentOn ? Color.accentColor : Color.ink)
+                    }
+                    .buttonStyle(.press)
+                    .accessibilityLabel("Comment")
+                    .accessibilityValue(app.artifactChrome.isCommentOn ? "On" : "Off")
+                    .accessibilityAddTraits(app.artifactChrome.isCommentOn ? [.isSelected] : [])
                 }
-                .buttonStyle(.press)
-                .accessibilityLabel("Comment")
-                .accessibilityValue(app.artifactChrome.isCommentOn ? "On" : "Off")
-                .accessibilityAddTraits(app.artifactChrome.isCommentOn ? [.isSelected] : [])
                 if shares.isEmpty {
                     Button {} label: { mark(.share).opacity(0.35) }
                         .buttonStyle(.press)
@@ -388,7 +397,7 @@ struct ArtifactStrip: View {
                     Menu {
                         ForEach(artifactActs) { act in
                             if act.question == nil {
-                                Button { act.run() } label: { Text(verbatim: act.name) }
+                                Button { runAct(act) } label: { Text(verbatim: act.name) }
                             } else {
                                 Button(role: .destructive) { pendingAct = act } label: { Text(verbatim: act.name) }
                             }
@@ -408,15 +417,28 @@ struct ArtifactStrip: View {
         .offset(x: -safe.leading, y: -safe.top)
         .dynamicTypeSize(.large)
         .confirmationDialog(pendingAct?.question ?? "", isPresented: Binding { pendingAct != nil } set: { if !$0 { pendingAct = nil } }, titleVisibility: .visible) {
-            Button("Delete", role: .destructive) { pendingAct?.run(); pendingAct = nil }
+            Button(pendingAct?.name ?? "Delete", role: .destructive) { if let act = pendingAct { runAct(act) }; pendingAct = nil }
             Button("Cancel", role: .cancel) { pendingAct = nil }
         }
     }
 
     private func mark(_ icon: PenIcon) -> some View {
+        stripMark(icon)
+    }
+
+    private func stripMark(_ icon: PenIcon, color: Color = .ink) -> some View {
         PenMark(icon, side: 21, weight: 2.1)
-            .foregroundStyle(Color.ink)
+            .foregroundStyle(color)
             .frame(width: StripBar.width, height: 46)
             .contentShape(.rect)
+    }
+}
+
+/// Runs a hold action, including async work such as Copy Image (`act.works`).
+@MainActor private func runAct(_ act: HoldAct) {
+    if let works = act.works {
+        Task { _ = await works() }
+    } else {
+        act.run()
     }
 }

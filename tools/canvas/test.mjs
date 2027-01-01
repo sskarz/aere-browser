@@ -696,13 +696,14 @@ test('on a phone: the bars stand above the app\'s own, and what is changed stays
   const stands = () => lab.js(() => Promise.all(document.getAnimations().map((one) => one.finished.catch(() => 0))).then(() => 1));
   await stands();
   const before = await bottom('.bottom-dock');
+  assert.ok(before >= 14);
   await lab.js(() => aereCanvas.load({ below: 52 }));
   await lab.settle();
-  near(await bottom('.bottom-dock'), before + 52);
+  near(await bottom('.bottom-dock'), 56, 1.5, 'dock clears the bottom inset');
   await lab.js(() => { const frame = canvas.frame('phone'); canvas.fit(frame); canvas.setPick({ kind: 'thing', frame, el: canvas.pageOf(frame).doc.querySelector('.cta, a, button') }); });
   await lab.settle();
   await stands();
-  assert.ok(await bottom('.sheet') >= before + 50);
+  assert.ok(await bottom('.sheet') >= 60);
   // (No keyboard here: the part of the page that is seen is said to be smaller, as iOS says it.)
   const was = await lab.js(() => canvas.y);
   await lab.page.locator('.sheet textarea').first().focus();
@@ -1600,6 +1601,15 @@ test('a26 dock switches Interact default, Pan, tools and Comment', async (lab) =
   await lab.settle();
   assert.equal(await lab.js(() => canvas.mode), 'comment');
   assert.equal(await pressed('comment'), 'true');
+  // Comment → an edit tool goes straight into Edit mode (never stays interact with a crosshair).
+  await lab.page.locator('[data-id="tool.text"]').click();
+  await lab.settle();
+  assert.equal(await lab.js(() => canvas.tool), 'text');
+  assert.equal(await lab.js(() => canvas.mode), 'edit');
+  assert.equal(await pressed('text'), 'true');
+  await lab.page.locator('[data-id="tool.comment"]').click();
+  await lab.settle();
+  assert.equal(await lab.js(() => canvas.mode), 'comment');
   await lab.page.locator('[data-id="tool.select"]').click();
   await lab.settle();
   assert.equal(await lab.js(() => canvas.mode), 'interact');
@@ -1631,6 +1641,12 @@ test('a26 zoom pill formats percent and offers Fit all / 50% / 100% / 200%', asy
   await lab.js(() => aereCanvas.zoomTo(0.03));
   await lab.settle();
   assert.equal(await lab.page.locator('[data-id="zoom.pill"] .zp').innerText(), '3%');
+  await lab.js(() => aereCanvas.fit());
+  await lab.settle();
+  const fittedZoom = await lab.js(() => canvas.zoom);
+  await lab.js((zoom) => aereCanvas.zoomTo(zoom), fittedZoom);
+  await lab.settle();
+  assert.equal(await lab.js(() => canvas.isFitted), false, 'picking a level leaves Fit all');
 });
 
 test('a26 per-frame Reset, Play and Focus header buttons are real actions', async (lab) => {

@@ -251,19 +251,19 @@ final class ArtifactViewerUnitTests: AereUnitTestCase {
         XCTAssertTrue(view.commentButtonIsOn)
         XCTAssertEqual(view.playButton.accessibilityLabel(), "Play")
 
-        if let key1 = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: "1", charactersIgnoringModifiers: "1", isRepeat: false, keyCode: 18) {
+        if let key1 = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: "1", charactersIgnoringModifiers: "1", isARepeat: false, keyCode: 18) {
             view.keyDown(with: key1)
             XCTAssertEqual(view.canvasMode, .interact)
         }
-        if let cmd2 = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command], timestamp: 0, windowNumber: 0, context: nil, characters: "2", charactersIgnoringModifiers: "2", isRepeat: false, keyCode: 19) {
+        if let cmd2 = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command], timestamp: 0, windowNumber: 0, context: nil, characters: "2", charactersIgnoringModifiers: "2", isARepeat: false, keyCode: 19) {
             view.keyDown(with: cmd2)
             XCTAssertEqual(view.canvasMode, .interact, "modified number keys must not switch canvas mode")
         }
-        if let key2 = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: "2", charactersIgnoringModifiers: "2", isRepeat: false, keyCode: 19) {
+        if let key2 = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: "2", charactersIgnoringModifiers: "2", isARepeat: false, keyCode: 19) {
             view.keyDown(with: key2)
             XCTAssertEqual(view.canvasMode, .edit)
         }
-        if let key3 = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: "3", charactersIgnoringModifiers: "3", isRepeat: false, keyCode: 20) {
+        if let key3 = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: "3", charactersIgnoringModifiers: "3", isARepeat: false, keyCode: 20) {
             view.keyDown(with: key3)
             XCTAssertEqual(view.canvasMode, .comment)
         }

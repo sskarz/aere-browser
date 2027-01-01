@@ -532,11 +532,10 @@ final class PhoneDesignTests: XCTestCase {
         XCTAssertEqual(design.pages, ["Mac", "iPhone", "Rust"])
         XCTAssertEqual(design.activePage, "Mac")
 
-        // hostModeBar defaults to false so slides/keyboard-up views keep the web dock Comment button.
+        // The first load tells the canvas it is on a phone and what it is set to.
         let firstLoad = said.first(where: { $0.name == "load" })?.state
-        XCTAssertEqual(firstLoad?["hostModeBar"] as? Bool, false)
-        design.hostModeBar = true
-        XCTAssertEqual(said.last?.state["hostModeBar"] as? Bool, true)
+        XCTAssertEqual(firstLoad?["isPhone"] as? Bool, true)
+        XCTAssertEqual(firstLoad?["mode"] as? String, "interact")
 
         // Authoritative zoomPercent prevents 1% rounding drift (0.885 would otherwise round to 89%).
         design.hear(Data(#"{"zoom":0.885,"zoomPercent":88}"#.utf8))

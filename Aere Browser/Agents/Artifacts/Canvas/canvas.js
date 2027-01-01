@@ -38,7 +38,7 @@ const canvas = (() => {
   const it = {
     root, world, over,
     design: Design.read({}), files: {}, pages: new Map(), notes: new Map(),
-    canEdit: true, isWorking: false, isPhone: false, isStill: false, hostModeBar: false, problems: {},
+    canEdit: true, isWorking: false, isPhone: false, isStill: false, problems: {},
     mode: 'interact', page: null,
     x: 0, y: 0, zoom: 1, loads: 0, tool: 'select', pick: null, hover: null, typing: null, comments: [], draft: null, openComment: null,
     past: [], next: [], step: null, inset: 0, below: 0, isFitted: true,
@@ -115,7 +115,10 @@ const canvas = (() => {
     const next = Number(level);
     if (!Number.isFinite(next)) return;
     const zoom = Math.min(zooms[1], Math.max(zooms[0], next));
-    if (Math.abs(zoom - it.zoom) < 0.0005) return;
+    if (Math.abs(zoom - it.zoom) < 0.0005) {
+      if (it.isFitted) { it.isFitted = false; it.draw(); }
+      return;
+    }
     it.zoomAt(zoom / it.zoom);
   };
   /// The slide that is shown, as large as there is room beside the strip.
@@ -657,9 +660,10 @@ const canvas = (() => {
     it.tool = it.tool === tool ? 'select' : tool;
     if ((!it.canEdit && !['comment', 'hand'].includes(it.tool)) || (it.design.isSlides && ['frame', 'note', 'pen'].includes(it.tool))) it.tool = 'select';
     root.dataset.tool = it.tool;
-    if (it.tool === 'comment') { it.mode = 'comment'; root.dataset.mode = 'comment'; }
-    else if (it.mode === 'comment') { it.mode = 'interact'; root.dataset.mode = 'interact'; }
-    else if (it.mode === 'interact' && ['text', 'frame', 'note', 'pen'].includes(it.tool)) { it.mode = 'edit'; root.dataset.mode = 'edit'; }
+    if (it.tool === 'comment') { it.mode = 'comment'; }
+    else if (['text', 'frame', 'note', 'pen'].includes(it.tool)) { it.mode = 'edit'; }
+    else if (it.mode === 'comment') { it.mode = 'interact'; }
+    root.dataset.mode = it.mode;
     if (was === 'interact' && it.mode !== 'interact') for (const id of it.pages.keys()) it.releaseFrame?.(id);
     if (was !== it.mode && (was === 'edit' || it.mode === 'edit')) it.show(false);
     if (it.tool !== 'comment') it.draft = null;
@@ -683,10 +687,6 @@ const canvas = (() => {
     if (state.isPhone !== undefined) { it.isPhone = !!state.isPhone; document.documentElement.classList.toggle('phone', it.isPhone); }
     // Only to be looked at, without a tool in sight: a small picture, a file that is saved.
     if (state.isStill !== undefined) { it.isStill = !!state.isStill; document.documentElement.classList.toggle('still', it.isStill); if (it.isStill) { it.mode = 'edit'; root.dataset.mode = 'edit'; } }
-    if (state.hostModeBar !== undefined) {
-      it.hostModeBar = !!state.hostModeBar;
-      root.classList.toggle('has-host-mode-bar', it.hostModeBar);
-    }
     if (state.mode && ['interact', 'edit', 'comment'].includes(state.mode) && !it.isStill) {
       it.mode = state.mode;
       root.dataset.mode = it.mode;
