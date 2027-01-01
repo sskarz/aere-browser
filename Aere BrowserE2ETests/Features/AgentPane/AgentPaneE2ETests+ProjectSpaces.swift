@@ -351,8 +351,8 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(chat.entries.contains { if case .user(let text, _) = $0.kind { text == "add a --version flag" } else { false } })
     }
 
-    /// (Beta 26 review) A thread started in a git folder with no commits works right in it, and a plain notice (not a
-    /// "saved" tick) says so in its window.
+    /// (PR 550) A git folder set to its own copy with no commits refuses to fall back silently to the folder itself and
+    /// shows a problem notice; once switched to "In this folder" explicitly, a thread works right in it.
     func testAThreadInAFolderWithNoCommitsSaysItWorksRightThere() async throws {
         let rig = paneRig()
         addTeardownBlock { MainActor.assumeIsolated { ProjectSpaces.resetForTests() } }
@@ -364,13 +364,23 @@ extension AgentPaneE2ETests {
         ProjectSides.set(.agents, for: space.id)
         addTeardownBlock { MainActor.assumeIsolated { paneRemoveProject(controller, space.id) } }
         controller.startAgentThread(.claude, task: "add a readme")
+        let refused = await waitUntil(timeout: 5) {
+            let notice = controller.rootView.pageNotice
+            return notice.kind == .problem && notice.message?.contains("has no commits yet") == true
+        }
+        let message = controller.rootView.pageNotice.message ?? ""
+        XCTAssertTrue(refused, message)
+        XCTAssertTrue(message.contains("In this folder"), message)
+        XCTAssertTrue(ProjectSpaces.threads(in: space.id).isEmpty, "locked own-copy never starts a thread")
+        XCTAssertFalse(rig.launcher.clients.contains { !$0.prompts.isEmpty }, "locked own-copy never sends the task in the real folder")
+
+        // Switching the folder to "In this folder" explicitly allows the thread to work right there.
+        AereProjects.edit(space.id) { $0.folders[0].mode = .inPlace }
+        controller.startAgentThread(.claude, task: "add a readme")
         let started = await waitUntil(timeout: 8) { rig.launcher.clients.last?.prompts.count == 1 }
         XCTAssertTrue(started)
         let chat = try XCTUnwrap(controller.agentPaneController.chats.last)
-        XCTAssertEqual(chat.workplace.mode, .sameFolder, "nothing to copy: it works right in the folder")
-        let notice = controller.rootView.pageNotice
-        XCTAssertEqual(notice.message, ProjectSpaces.worksInPlaceNotice)
-        XCTAssertEqual(notice.kind, .info)
+        XCTAssertEqual(chat.workplace.mode, .sameFolder)
     }
 
     // MARK: Step 1 follow-ups

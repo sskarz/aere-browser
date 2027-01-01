@@ -174,7 +174,7 @@ final class ArtifactViewerE2ETests: AereE2ETestCase {
         let viewer = try XCTUnwrap(tab.viewer)
 
         let more = try XCTUnwrap(viewer.moreMenu())
-        XCTAssertEqual(more.items.map(\.title).filter { !$0.isEmpty }, ["Duplicate", "Rename…", "Delete Artifact"])
+        XCTAssertEqual(more.items.map(\.title).filter { !$0.isEmpty }, ["Pin", "Duplicate", "Rename…", "Delete Artifact"])
         XCTAssertEqual(ItemMenuRule.problems(in: more, needs: [.rename, .delete]), [])
         try press("aere.menu.artifact.delete", in: more)
         XCTAssertNil(AereArtifacts.artifact(artifact.id))

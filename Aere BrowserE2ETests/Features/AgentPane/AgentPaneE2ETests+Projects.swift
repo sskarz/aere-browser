@@ -369,7 +369,17 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 10) { !FileManager.default.fileExists(atPath: bench.path) }
         XCTAssertFalse(FileManager.default.fileExists(atPath: bench.path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: plain.path))
-        XCTAssertEqual(AgentPaneController.workplace(ofThread: read).realFolders, [], "it is gone")
+        // (PR 551) A saved workbench layout lets a reopened thread remake its removed workbench at the original path;
+        // legacy records without workbenchLayout return .none with no realFolders.
+        let rebuilt = AgentPaneController.workplace(ofThread: read)
+        XCTAssertEqual(rebuilt.mode, .workbench)
+        XCTAssertEqual(rebuilt.remakeWorkbenchAt?.standardizedFileURL, bench.standardizedFileURL)
+        XCTAssertTrue(rebuilt.needsWorkbench)
+        XCTAssertEqual(rebuilt.parts?.map(\.ownCopy), [true, false])
+        XCTAssertNil(rebuilt.parts?.first?.entry, "the git copy is gone until remade")
+        var legacy = read
+        legacy.workbenchLayout = nil
+        XCTAssertEqual(AgentPaneController.workplace(ofThread: legacy).realFolders, [], "it is gone")
     }
 
     func testTheSweepRemovesWorkbenchesLeftBehind() async throws {
@@ -529,8 +539,11 @@ extension AgentPaneE2ETests {
         let own = await ProjectSpaces.workplaceSaying(for: onePresent)
         XCTAssertEqual(own.place.mode, .ownCopy)
         XCTAssertNotNil(own.notice, "it says a folder is missing")
-        let inFolder = await ProjectSpaces.workplaceSaying(for: onePresent, ownCopy: false)
-        XCTAssertEqual(inFolder.place.mode, .sameFolder, "project_folder works right in the folder")
+        // (PR 550) Non-UI callers cannot downgrade a locked .ownCopy folder to .sameFolder; explicit UI override can.
+        let blocked = await ProjectSpaces.workplaceSaying(for: onePresent, ownCopy: false)
+        XCTAssertEqual(blocked.place.mode, .ownCopy, "non-UI callers cannot downgrade ownCopy")
+        let inFolder = await ProjectSpaces.workplaceSaying(for: onePresent, ownCopy: false, allowFolderOverride: true)
+        XCTAssertEqual(inFolder.place.mode, .sameFolder, "explicit UI override works right in the folder")
         XCTAssertEqual(inFolder.place.folder?.standardizedFileURL, git.standardizedFileURL)
     }
 

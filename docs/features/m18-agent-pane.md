@@ -328,4 +328,6 @@ flooding the pane, VoiceOver on queued cards, trackpad drags of the divider.
 - **With the real Codex,** opt-in with `TEST_RUNNER_AERE_REAL_AGENTS=1`: `+ProtocolRealCodex`, and `+RealPane` with `--real-sites`.
 - **Traps:** a send isn't done at Return, so `paneSend` waits for `sentMessages` to grow (#1731). Wait for a page field's value before the
   next click, or its keys land in the composer (#1732). Helpers live in `Features/AgentPane/`, not `Harness/` (#1736). An agent started in
-  ~/Documents waits on macOS's privacy question: keep test projects in /tmp.
+  ~/Documents waits on macOS's privacy question: keep test projects in /tmp. `projectContextChanged()` fires on every `ProjectSpaces.didChangeNotification`,
+  not only Space switches: profile-replacement branches (`shouldRestartEmptyBox`, `switchedSpaceReplacement`) must stay gated on `isOtherProfile`
+  so forks and agent switches preserving an originating `profileID` (`#2415`) are not swapped out during same-profile refreshes (#2650).

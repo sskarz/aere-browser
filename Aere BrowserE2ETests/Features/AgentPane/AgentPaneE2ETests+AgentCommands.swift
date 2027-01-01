@@ -346,18 +346,33 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(first.shownPicks["mode"], "plan")
         let work = try workspace.createProfileWithSpace(name: "Work").space
         controller.switchToSpace(work.id)  // the window goes to another profile's Space meanwhile
+        XCTAssertNil(panes.chat, "switching to another profile's Space swaps the earlier profile's chat out")
+        panes.select(first)  // retry the failed chat while the window shows Work
+        XCTAssertTrue(panes.chat === first, "reselected the failed chat before retry")
         XCTAssertNotEqual(first.profileID, work.profileID)
         XCTAssertTrue(first.rest())
         rig.launcher.startErrorsByKind[.claude] = .timedOut("session/load")
         XCTAssertTrue(first.send("Ship the fix", context: [], contextNames: nil))
-        _ = await waitUntil(timeout: 5) { first.hasFailed }
+        let failed = await waitUntil(timeout: 5) { first.hasFailed }
+        XCTAssertTrue(failed, "first chat entered failed state before retry")
+        XCTAssertTrue(panes.chat === first, "failed chat is still selected at retry")
 
         rig.launcher.startErrorsByKind = [:]
+        let clientsBeforeRetry = rig.launcher.clients.count
         panes.retryFailedChat()
-        _ = await waitUntil(timeout: 8) { rig.launcher.clients.last.map { self.sentTexts($0).contains("Ship the fix") } == true }
+        let retried = await waitUntil(timeout: 8) {
+            guard let next = panes.chat, next !== first,
+                  rig.launcher.clients.count > clientsBeforeRetry,
+                  let launched = rig.launcher.clients.last else { return false }
+            return self.sentTexts(launched).contains("Ship the fix")
+        }
+        XCTAssertTrue(retried, "retry launched a replacement chat and resent the message")
         let client = try XCTUnwrap(rig.launcher.clients.last)
         let again = try XCTUnwrap(panes.chat)
-        _ = await waitUntil(timeout: 5) { again.configOptions.first { $0.id == "mode" }?.currentValue == "plan" }
+        XCTAssertFalse(again === first, "retry replaced the failed chat")
+        XCTAssertGreaterThan(rig.launcher.clients.count, clientsBeforeRetry, "retry launched a new client")
+        let inPlan = await waitUntil(timeout: 5) { again.configOptions.first { $0.id == "mode" }?.currentValue == "plan" }
+        XCTAssertTrue(inPlan, "retried chat restored Plan mode")
         XCTAssertEqual(again.configOptions.first { $0.id == "mode" }?.currentValue, "plan", "still in Plan mode")
         XCTAssertEqual(again.configOptions.first { $0.id == "model" }?.currentValue, "opus", "on its model")
         XCTAssertEqual(again.profileID, first.profileID, "(#2415) not the window's logins")
