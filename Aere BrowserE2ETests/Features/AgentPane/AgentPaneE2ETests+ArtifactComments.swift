@@ -157,12 +157,8 @@ extension AgentPaneE2ETests {
         // Edit mode pauses scripts cleanly (allow-same-origin ONLY, no allow-scripts).
         viewer.setCanvasMode(.edit)
         XCTAssertEqual(viewer.canvasMode, .edit)
-        var editReady = false
-        for _ in 0..<80 {
-            if (try? await self.page("document.querySelector('iframe')?.getAttribute('sandbox')", rig) as? String) == "allow-same-origin" {
-                editReady = true; break
-            }
-            try? await Task.sleep(for: .milliseconds(100))
+        let editReady = await waitUntilAsync(timeout: 8) {
+            (try? await self.page("document.querySelector('iframe')?.getAttribute('sandbox')", rig) as? String) == "allow-same-origin"
         }
         XCTAssertTrue(editReady, "Edit mode must disable scripts")
 
@@ -170,12 +166,10 @@ extension AgentPaneE2ETests {
         viewer.setCanvasMode(.comment)
         XCTAssertEqual(viewer.canvasMode, .comment)
         XCTAssertTrue(viewer.commentButtonIsOn)
-        var commentModeReady = false
-        for _ in 0..<80 {
+        let commentModeReady = await waitUntilAsync(timeout: 8) {
             let mode = try? await self.page("document.querySelector('.cv')?.dataset.mode", rig) as? String
             let pe = try? await self.page("(() => { const f = document.querySelector('iframe'); return f ? getComputedStyle(f).pointerEvents : ''; })()", rig) as? String
-            if mode == "comment" && pe == "none" { commentModeReady = true; break }
-            try? await Task.sleep(for: .milliseconds(100))
+            return mode == "comment" && pe == "none"
         }
         XCTAssertTrue(commentModeReady, "Comment mode must block pointer events to the iframe")
         // Verify a click over the frame in Comment mode does not navigate or open tabs.

@@ -167,7 +167,7 @@ extension ExtensionsE2ETests {
         let cardText = rp_permissionCardText(in: window)
         XCTAssertTrue(cardText.contains("com.aere.argv_host"), cardText)
         XCTAssertTrue(cardText.contains(host.path), "The card names the program it would run: \(cardText)")
-        try await Task.sleep(for: .milliseconds(650))  // the card ignores presses in its first 0.5 s
+        await waitUntilTakesAnswers("aere.extensionPermissionAllow", in: window)
         XCTAssertTrue(driver.pressElement(identifier: "aere.extensionPermissionAllow", in: window))
         let firstValue = try await first.value
         let firstResult = try XCTUnwrap(firstValue as? [String: Any])
@@ -205,7 +205,7 @@ extension ExtensionsE2ETests {
         }
         let askedAgain = await waitUntil(timeout: 5) { self.rp_cardIsShown(in: window) }
         XCTAssertTrue(askedAgain, "A different host asks again")
-        try await Task.sleep(for: .milliseconds(650))
+        await waitUntilTakesAnswers("aere.extensionPermissionDeny", in: window)
         XCTAssertTrue(driver.pressElement(identifier: "aere.extensionPermissionDeny", in: window))
         let portResult = try await port.value as? String
         XCTAssertTrue(portResult?.hasPrefix("disconnected") == true, "Denied host never answers: \(portResult ?? "nil")")

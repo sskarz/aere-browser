@@ -137,11 +137,12 @@ extension ExtensionsE2ETests {
         return QAHosts(dir: dir, log: log, script: try qa_writeLoggingHost(in: scratch, name: "qa_host", log: log))
     }
 
-    /// Waits for the card, then waits out its 0.5 s press guard.
+    /// Waits for the card, then waits out its press guard.
     private func qa_awaitCard(in window: NSWindow) async -> Bool {
         let shown = await waitUntil(timeout: 6) { self.qa_cardShown(in: window) }
-        try? await Task.sleep(for: .milliseconds(650))
-        return shown
+        guard shown else { return false }
+        await waitUntilTakesAnswers("aere.extensionPermissionAllow", in: window)
+        return true
     }
 
     private func qa_expectCard(in window: NSWindow, _ message: String = "A card is shown") async {
@@ -182,7 +183,7 @@ extension ExtensionsE2ETests {
         if Date().timeIntervalSince(shownAt) < 0.4 {
             XCTAssertTrue(qa_cardShown(in: window), "A press in the card's first 0.5 s is ignored")
         }
-        try await Task.sleep(for: .milliseconds(700))
+        await waitUntilTakesAnswers("aere.extensionPermissionAllow", in: window)
         // Return is not Allow.
         driver.pressReturn(in: window)
         try await Task.sleep(for: .milliseconds(300))
@@ -277,7 +278,7 @@ extension ExtensionsE2ETests {
             let text = qa_cardText(in: window)
             answered.append(text.contains("com.aere.qa_one") ? "one" : text.contains("com.aere.qa_two") ? "two" : "?")
             XCTAssertTrue(driver.pressElement(identifier: "aere.extensionPermissionAllow", in: window))
-            try await Task.sleep(for: .milliseconds(150))
+            _ = await waitUntil(timeout: 5) { !self.qa_cardShown(in: window) || self.qa_cardText(in: window) != text }
         }
         XCTAssertEqual(Set(answered), ["one", "two"], "Each host was asked about: \(answered)")
         try await qa_expectOK(one, true, "The first host wasn't refused")

@@ -243,7 +243,9 @@ extension PasswordsE2ETests {
         let gone = await waitUntil(timeout: 3) { self.suggestionsCard(in: window) == nil }
         XCTAssertTrue(gone, "The card goes when its field scrolls away")
         _ = try await js("window.scrollTo(0, 0); 0", in: tall)
-        try await Task.sleep(for: .seconds(0.3))
+        let tallWeb = try webView(of: tall)
+        let atTop = await waitUntilAsync(timeout: 3) { (await self.scrollPosition(in: tallWeb))?.y == 0 }
+        XCTAssertTrue(atTop, "The page scrolled back to the top")
         try await focus("#user", in: tall, window: window)
         let back = await waitForCard(in: window)
         XCTAssertNotNil(back, "A click on the field shows it again")

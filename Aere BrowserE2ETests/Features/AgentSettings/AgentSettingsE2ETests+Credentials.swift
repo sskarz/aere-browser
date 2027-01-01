@@ -119,13 +119,10 @@ extension AgentSettingsE2ETests {
             let shared = AgentCredentials.shared.store
             _ = await shared.save(AgentCredential(secret: "sk-test-1234567890abcd"), provider: .openai, account: "default", profileID: profile)
             AgentCredentials.shared.profileWasDeleted(profile)
-            var remaining = -1
-            for _ in 0..<100 {
-                remaining = await shared.accounts(profileID: profile).count
-                if remaining == 0 { break }
-                try await Task.sleep(nanoseconds: 50_000_000)
+            let cleared = await waitUntilAsync(timeout: 5) {
+                await shared.accounts(profileID: profile).isEmpty
             }
-            XCTAssertEqual(remaining, 0)
+            XCTAssertTrue(cleared)
         }
 
         await scenario("the Keychain store refuses to run under the test host") {

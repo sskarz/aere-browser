@@ -130,7 +130,7 @@ extension SpaceSuggestE2ETests {
         try await scenario("two Moves in a row: one move, one lesson") {
             let tabID = try receiveLink("Fixing a Swift compiler bug", id: "rapid1")
             _ = try await expectBanner(in: window)
-            try await Task.sleep(for: .seconds(TabNoticeView.answerDelay + 0.1))
+            await waitUntilTakesAnswers("aere.spaceSuggestMove", in: window)
             suggest.move(tabID)
             suggest.move(tabID)
             XCTAssertEqual(suggest.movedCount, 1)

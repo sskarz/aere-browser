@@ -180,7 +180,10 @@ final class AgentBridgeE2ETests: AereE2ETestCase {
     /// Presses a card button the way a click does: the window must hit-test it at its centre first.
     func pressConsent(_ identifier: String, waitPastGuard: Bool = true) async throws {
         let card = try await waitForConsentCard()
-        if waitPastGuard { try await Task.sleep(for: .milliseconds(120)) }
+        if waitPastGuard {
+            let ready = await waitUntil(timeout: 3) { card.isGuardOver }
+            XCTAssertTrue(ready, "the consent card guard elapsed")
+        }
         let window = try XCTUnwrap(card.window)
         let button = try XCTUnwrap(driver.findViews(identifier: identifier, in: window).first as? NSControl, "no \(identifier)")
         window.layoutIfNeeded()

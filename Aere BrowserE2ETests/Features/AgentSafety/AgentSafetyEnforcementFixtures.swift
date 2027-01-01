@@ -147,12 +147,18 @@ extension AgentSafetyE2ETests {
         button.performClick(nil)
     }
 
+    func waitForCardReady(_ card: AgentGrantCardView, timeout: TimeInterval = 3,
+                          file: StaticString = #filePath, line: UInt = #line) async {
+        let ready = await waitUntil(timeout: timeout) { card.isGuardOver }
+        XCTAssertTrue(ready, "the grant card guard elapsed", file: file, line: line)
+    }
+
     /// Answers the next card. The card itself only offers Deny / Always allow / Allow; the gate's finer answers (read
     /// only; once, this task, this session, always) are given through `answer(_:)`, so the gate's rules stay tested.
     /// `identifier` read / act picks the level, `scope` once | task | session | always (default task).
     func answerCard(_ identifier: String, scope: String? = nil) async throws {
         let card = try await waitForCard()
-        try await Task.sleep(nanoseconds: 120_000_000)  // past the (short) guard delay
+        await waitForCardReady(card)
         let level: AgentGrantLevel? = identifier == "aere.agentGrant.read" ? .read : identifier == "aere.agentGrant.act" ? .act : nil
         if let level {
             let chosen: AgentGrantScope = switch scope {

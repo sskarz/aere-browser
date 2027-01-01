@@ -29,7 +29,6 @@ extension AgentBridgeE2ETests {
         try await pressConsent("aere.agentConsent.once", waitPastGuard: false)
         XCTAssertEqual(card.ignoredPresses, 1, "a press in the first moment is ignored")
         XCTAssertNotNil(consent.shownCard, "still asking")
-        try await Task.sleep(for: .milliseconds(650))
         try await pressConsent("aere.agentConsent.once")
         let answered = await first.response(pending)
         let result = try XCTUnwrap(answered?["result"] as? [String: Any])

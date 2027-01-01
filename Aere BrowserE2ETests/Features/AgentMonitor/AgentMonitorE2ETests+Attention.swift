@@ -91,10 +91,11 @@ extension AgentMonitorE2ETests {
     }
 
     /// A real press on a card button: the window must hit-test the button at its centre (after the card's guard).
-    func pressGrantCard(_ identifier: String, afterGuard: TimeInterval = 0.15) async throws {
+    func pressGrantCard(_ identifier: String) async throws {
         let identifier = ["aere.agentGrant.read", "aere.agentGrant.act"].contains(identifier) ? "aere.agentGrant.allow" : identifier
         let card = try await waitForGrantCard()
-        try await Task.sleep(for: .seconds(afterGuard))
+        let ready = await waitUntil(timeout: 3) { card.isGuardOver }
+        XCTAssertTrue(ready, "the grant card guard elapsed")
         let window = try XCTUnwrap(card.window)
         let button = try XCTUnwrap(driver.findViews(identifier: identifier, in: window).first as? NSControl, "no \(identifier)")
         window.layoutIfNeeded()
@@ -265,7 +266,7 @@ extension AgentMonitorE2ETests {
         let button = try XCTUnwrap(driver.findViews(identifier: "aere.agentGrant.allow", in: try XCTUnwrap(card.window)).first as? NSControl)
         button.performClick(nil)  // inside the guard
         XCTAssertNotNil(needsYou(entry(session)), "still waiting after an early press")
-        try await pressGrantCard("aere.agentGrant.read", afterGuard: 0.6)
+        try await pressGrantCard("aere.agentGrant.read")
         _ = try await task.value
         XCTAssertEqual(entry(session)?.state, .working)
     }

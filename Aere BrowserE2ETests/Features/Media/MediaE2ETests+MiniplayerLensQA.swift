@@ -620,9 +620,12 @@ extension MediaE2ETests {
             for zoom in [CGFloat(1.5), 0.67] {
                 let (tab, wv) = try await self.qaOpenPlayingVideo(path: "/media/lens/qa?case=plain")
                 wv.pageZoom = zoom
-                try await Task.sleep(for: .milliseconds(300))
+                await self.nextFrame(in: wv)
                 _ = try await self.evaluateJavaScript("window.__fx.arm()", in: wv)
-                try await Task.sleep(for: .milliseconds(200))
+                let armed = await self.waitUntilAsync(timeout: 5) {
+                    ((try? await self.evaluateJavaScript("window.__fx.armed", in: wv)) as? Bool) == true
+                }
+                XCTAssertTrue(armed)
                 let paneSize = wv.frame.size
                 browser.selectTab(id: other.id)
                 let up = await self.qaWaitPresented(auto)
@@ -762,7 +765,10 @@ extension MediaE2ETests {
             let playing = await self.waitUntilAsync(timeout: 8) { await self.qaVideoPaused("mp-video", in: wv) == false }
             XCTAssertTrue(playing, "The muted video autoplays")
             _ = try await self.evaluateJavaScript("window.__fx.arm()", in: wv)
-            try await Task.sleep(for: .milliseconds(300))
+            let armed = await self.waitUntilAsync(timeout: 5) {
+                ((try? await self.evaluateJavaScript("window.__fx.armed", in: wv)) as? Bool) == true
+            }
+            XCTAssertTrue(armed)
             browser.selectTab(id: other.id)
             let entered = expectation(description: "manual enter")
             auto.enterManual(itemID: tab.id, workspace: browser.workspace) { _ in entered.fulfill() }

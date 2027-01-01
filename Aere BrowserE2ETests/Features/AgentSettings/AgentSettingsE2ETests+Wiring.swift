@@ -197,13 +197,10 @@ extension AgentSettingsE2ETests {
         try workspace.deleteProfile(doomed.id) { _ in finished = true }
         let done = await waitUntil(timeout: 10) { finished }
         XCTAssertTrue(done)
-        var left = -1
-        for _ in 0..<100 {
-            left = await store.accounts(profileID: doomed.id).count
-            if left == 0 { break }
-            try await Task.sleep(nanoseconds: 50_000_000)
+        let cleared = await waitUntilAsync(timeout: 5) {
+            await store.accounts(profileID: doomed.id).isEmpty
         }
-        XCTAssertEqual(left, 0, "The deleted profile's agent accounts are gone")
+        XCTAssertTrue(cleared, "The deleted profile's agent accounts are gone")
         let remaining = await store.accounts(profileID: kept.id)
         XCTAssertEqual(remaining.count, 1, "Another profile's accounts stay")
         AgentCredentials.shared.resetForTests()

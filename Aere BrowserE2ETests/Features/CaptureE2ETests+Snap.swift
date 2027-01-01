@@ -255,7 +255,7 @@ extension CaptureE2ETests {
         // Page zoom 150 %: parts are measured in zoomed points.
         try await evaluateJavaScript("window.scrollTo(0, 0); 0", in: webView)
         webView.pageZoom = 1.5
-        try await Task.sleep(nanoseconds: 300_000_000)
+        await nextFrame(in: webView)
         _ = await openPicker(in: browser, window: window)
         let zoomed = try XCTUnwrap(browser.capture.overlay)
         found = await hoverPart(100 * 1.5, 180 * 1.5, expecting: "svg", overlay: zoomed, webView: webView)

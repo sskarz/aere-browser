@@ -54,9 +54,9 @@ extension AgentSafetyE2ETests {
         XCTAssertEqual(auth, AgentAuthorization(origin: originB, level: .read, scope: .once))
         XCTAssertEqual(safety.presenter.shownCount, 1)
         task = navigationTask(target, rig, session: session)
-        _ = try await waitForCard()
+        let onceCard = try await waitForCard()
         XCTAssertEqual(safety.presenter.shownCount, 2, "the once grant was spent: the card comes again")
-        try await Task.sleep(nanoseconds: 120_000_000)
+        await waitForCardReady(onceCard)
         try await clickCard("aere.agentGrant.deny")
         await expectAgentError(.notGranted) { _ = try await task.value }
 
@@ -72,9 +72,9 @@ extension AgentSafetyE2ETests {
         // A new task id ends it without anyone saying so.
         session.taskID = UUID()
         task = navigationTask(target, rig, session: session)
-        _ = try await waitForCard()
+        let taskCard = try await waitForCard()
         XCTAssertEqual(safety.presenter.shownCount, 4)
-        try await Task.sleep(nanoseconds: 120_000_000)
+        await waitForCardReady(taskCard)
         try await clickCard("aere.agentGrant.deny")
         await expectAgentError(.notGranted) { _ = try await task.value }
 
@@ -88,9 +88,9 @@ extension AgentSafetyE2ETests {
         XCTAssertEqual(safety.presenter.shownCount, 5, "a session grant outlives the task")
         safety.sessionDidEnd(session.id)
         task = navigationTask(target, rig, session: session)
-        _ = try await waitForCard()
+        let sessionCard = try await waitForCard()
         XCTAssertEqual(safety.presenter.shownCount, 6)
-        try await Task.sleep(nanoseconds: 120_000_000)
+        await waitForCardReady(sessionCard)
         try await clickCard("aere.agentGrant.deny")
         await expectAgentError(.notGranted) { _ = try await task.value }
 
@@ -144,7 +144,7 @@ extension AgentSafetyE2ETests {
         XCTAssertEqual(driver.findViews(identifier: "aere.agentGrant.allow", in: window).count, 1)
         XCTAssertEqual(driver.findViews(identifier: "aere.agentGrant.always", in: window).count, 1)
         XCTAssertEqual(driver.findViews(identifier: "aere.agentGrant.deny", in: window).count, 1)
-        try await Task.sleep(nanoseconds: 120_000_000)
+        await waitForCardReady(card)
         try await clickCard("aere.agentGrant.deny")
         await expectAgentError(.notGranted) { _ = try await task.value }
         XCTAssertNotNil(safety.grants.coverage(origin: originA, needed: .read, session: session), "the read answer stands")
@@ -187,7 +187,8 @@ extension AgentSafetyE2ETests {
         XCTAssertFalse(window.firstResponder is NSButton)
         // A second question queued behind: after the first is answered, its card is new and guarded again.
         let second = navigationTask(urlC("/safety/other"), nil, session: session)
-        try await Task.sleep(nanoseconds: 600_000_000)
+        let queued = await waitUntil(timeout: 3) { self.safety.presenter.pendingCount >= 2 && first.isGuardOver }
+        XCTAssertTrue(queued, "the second question queued behind the first and the guard elapsed")
         try await clickCard("aere.agentGrant.deny")
         await expectAgentError(.notGranted) { _ = try await task.value }
         let next = try await waitForCardChange(from: first)
@@ -195,7 +196,7 @@ extension AgentSafetyE2ETests {
         try await clickCard("aere.agentGrant.deny")  // the same pointer position, right after the swap
         XCTAssertEqual(next.ignoredEarlyPresses, 1, "a card swapped under the pointer ignores the press")
         XCTAssertTrue(safety.presenter.shownCard === next)
-        try await Task.sleep(nanoseconds: 600_000_000)
+        await waitForCardReady(next)
         try await clickCard("aere.agentGrant.deny")
         await expectAgentError(.notGranted) { _ = try await second.value }
         let awaited1 = await cardIsGone()
@@ -203,7 +204,7 @@ extension AgentSafetyE2ETests {
         // Return and Esc do nothing to a card.
         let third = navigationTask(urlB("/safety/other"), nil, session: session)
         let card = try await waitForCard()
-        try await Task.sleep(nanoseconds: 600_000_000)
+        await waitForCardReady(card)
         for (chars, code) in [("\r", UInt16(36)), ("\u{1b}", UInt16(53))] {
             if let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                             windowNumber: window.windowNumber, context: nil, characters: chars,
@@ -448,7 +449,7 @@ extension AgentSafetyE2ETests {
         var task = authorizeTask(step(.type, ref: "f1", text: "x"), rig)
         var card = try await waitForCard()
         XCTAssertEqual(card.question, .open(origin: originB))
-        try await Task.sleep(nanoseconds: 120_000_000)
+        await waitForCardReady(card)
         try await clickCard("aere.agentGrant.deny")
         await expectAgentError(.notGranted) { _ = try await task.value }
         preGrant(originB, .read, session: session)

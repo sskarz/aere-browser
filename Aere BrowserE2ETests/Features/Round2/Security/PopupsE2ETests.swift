@@ -61,7 +61,7 @@ final class PopupsE2ETests: AereE2ETestCase {
 
     /// A real click (mouse down / up through the window) on the button `identifier` once the banner's guard is over.
     private func press(_ identifier: String, in window: NSWindow) async throws {
-        try await Task.sleep(for: .milliseconds(650))
+        await waitUntilTakesAnswers(identifier, in: window)
         window.layoutIfNeeded()
         let button = try XCTUnwrap(driver.findView(identifier: identifier, in: window), "Missing \(identifier)")
         let point = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)

@@ -28,6 +28,8 @@ extension AereE2ETestCase {
             while let shown = view {
                 if let notice = shown as? TabNoticeView { return notice.takesAnswers }
                 if let card = shown as? ExtensionSiteAccessCard { return card.takesAnswers }
+                if let card = shown as? ExtensionPermissionCard { return card.acceptsPresses }
+                if let card = shown as? AgentAskingCardView { return card.isGuardOver }
                 view = shown.superview
             }
             return false
