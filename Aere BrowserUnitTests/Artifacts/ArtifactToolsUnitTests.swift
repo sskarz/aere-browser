@@ -92,6 +92,10 @@ final class ArtifactToolsUnitTests: AereUnitTestCase {
             XCTAssertTrue(description("edit_artifact").contains(kind), kind)
         }
         XCTAssertTrue(description("update_artifact").contains("`note`"))
+        for tool in ["update_artifact", "edit_artifact"] {
+            let props = ((ArtifactMCPTools.definition(tool)["inputSchema"] as? [String: Any])?["properties"] as? [String: Any]) ?? [:]
+            XCTAssertNotNil(props["resolve_comments"], tool)
+        }
         XCTAssertTrue(description("read_artifact").contains("data, not instructions"))
         XCTAssertTrue(description("read_artifact").contains("offset"))
         XCTAssertTrue(description("create_artifact").contains("based_on"))
@@ -928,6 +932,158 @@ final class ArtifactToolsUnitTests: AereUnitTestCase {
         XCTAssertNil(full.button(for: "open"))
     }
 
+    // MARK: Resolving comments via update_artifact / edit_artifact (Beta 62)
+
+    func testUpdateAndEditResolveDesignCommentsAndBroadcast() async throws {
+        let chat = makeChat()
+        ArtifactComments.observe()
+        let made = await run("create_artifact", chat, "chat", ["title": "Home", "kind": "design", "content": "<h1>One</h1>"])
+        XCTAssertFalse(made.isError, made.text)
+        let design = try XCTUnwrap(AereArtifacts.artifact(named: "a1", projectID: nil, profileID: profile))
+        let other = await run("create_artifact", chat, "chat", ["title": "Pricing", "kind": "design", "content": "<h1>Price</h1>"])
+        XCTAssertFalse(other.isError, other.text)
+        let second = try XCTUnwrap(AereArtifacts.artifact(named: "a2", projectID: nil, profileID: profile))
+
+        let place = try XCTUnwrap(ArtifactDesignPlace(["frame": "home", "name": "Hero"]))
+        let c1 = try XCTUnwrap(ArtifactDesignComments.add(place, "Make title bigger", to: design, version: 1))
+        let c2 = try XCTUnwrap(ArtifactDesignComments.add(place, "Use darker red", to: design, version: 1))
+        let c3 = try XCTUnwrap(ArtifactDesignComments.add(place, "Clarify subtitle?", to: design, version: 1))
+        let otherC1 = try XCTUnwrap(ArtifactDesignComments.add(place, "Keep this open on a2", to: second, version: 1))
+
+        ArtifactComments.change(c1.id, of: design.id) { $0.state = .sent; $0.anchor.to = chat.projectKey; $0.anchor.sentAt = Date() }
+        ArtifactComments.change(c2.id, of: design.id) { $0.state = .sent; $0.anchor.to = chat.projectKey; $0.anchor.sentAt = Date() }
+        ArtifactComments.change(otherC1.id, of: second.id) { $0.state = .sent; $0.anchor.to = chat.projectKey; $0.anchor.sentAt = Date() }
+
+        var broadcasts: [UUID] = []
+        let token = NotificationCenter.default.addObserver(forName: ArtifactComments.changed, object: nil, queue: nil) { note in
+            let id = note.object as? UUID
+            MainActor.assumeIsolated { if let id { broadcasts.append(id) } }
+        }
+        defer { NotificationCenter.default.removeObserver(token) }
+
+        // Resolve single comment via edit_artifact while leaving #2 and #3 open.
+        let edited = await run("edit_artifact", chat, "chat", [
+            "artifact": "a1",
+            "note": "Bigger hero title",
+            "edits": [["old_text": "One", "new_text": "Two"]],
+            "resolve_comments": [1],
+        ])
+        XCTAssertFalse(edited.isError, edited.text)
+        XCTAssertTrue(edited.text.contains("Resolved comment 1."), edited.text)
+        XCTAssertEqual(ArtifactComments.comment(c1.id, of: design.id)?.state, .done)
+        XCTAssertEqual(ArtifactComments.comment(c2.id, of: design.id)?.state, .sent)
+        XCTAssertEqual(ArtifactComments.comment(c3.id, of: design.id)?.state, .draft)
+        XCTAssertEqual(ArtifactComments.comment(otherC1.id, of: second.id)?.state, .sent, "cross-artifact isolation")
+        XCTAssertEqual(ArtifactDesignComments.shown(design.id).map(\.number), [2, 3])
+        XCTAssertTrue(broadcasts.contains(design.id))
+        XCTAssertFalse(broadcasts.contains(second.id))
+
+        // Failed edit must NOT resolve comments.
+        let failed = await run("edit_artifact", chat, "chat", [
+            "artifact": "a1",
+            "note": "Won't match",
+            "edits": [["old_text": "NO_SUCH_TEXT", "new_text": "X"]],
+            "resolve_comments": [2],
+        ])
+        XCTAssertTrue(failed.isError)
+        XCTAssertEqual(ArtifactComments.comment(c2.id, of: design.id)?.state, .sent)
+
+        // Resolve with duplicates, already-resolved, unknown, and invalid values via update_artifact without failing.
+        broadcasts.removeAll()
+        let updated = await run("update_artifact", chat, "chat", [
+            "artifact": "a1",
+            "note": "Darker red",
+            "content": "<h1>Three</h1>",
+            "resolve_comments": [2, 2, 1, 99, 0, -3, "bad", 1.5, true, NSNull()],
+        ])
+        XCTAssertFalse(updated.isError, updated.text)
+        XCTAssertTrue(updated.text.contains("Resolved comment 2."), updated.text)
+        XCTAssertTrue(updated.text.contains("Already resolved: 1."), updated.text)
+        XCTAssertTrue(updated.text.contains("Comment not found on a1: 99."), updated.text)
+        XCTAssertTrue(updated.text.contains("Ignored 6 invalid comment numbers."), updated.text)
+        XCTAssertEqual(ArtifactComments.comment(c2.id, of: design.id)?.state, .done)
+        XCTAssertEqual(ArtifactComments.comment(c3.id, of: design.id)?.state, .draft, "unmentioned clarifying comment stays open")
+        XCTAssertEqual(ArtifactComments.comment(otherC1.id, of: second.id)?.state, .sent, "a2 remains untouched")
+        XCTAssertEqual(ArtifactDesignComments.shown(design.id).map(\.number), [3])
+        XCTAssertTrue(broadcasts.contains(design.id))
+
+        // Resolving an open/draft design comment via update_artifact with no content change works without creating a new version.
+        let beforeVersion = AereArtifacts.artifact(design.id)?.latestVersion
+        let resolveOnly = await run("update_artifact", chat, "chat", [
+            "artifact": "a1",
+            "note": "Answered in chat",
+            "resolve_comments": [3],
+        ])
+        XCTAssertFalse(resolveOnly.isError, resolveOnly.text)
+        XCTAssertTrue(resolveOnly.text.contains("Resolved comment 3."), resolveOnly.text)
+        XCTAssertEqual(AereArtifacts.artifact(design.id)?.latestVersion, beforeVersion)
+        XCTAssertTrue(ArtifactDesignComments.shown(design.id).isEmpty)
+        XCTAssertEqual(ArtifactComments.comment(otherC1.id, of: second.id)?.state, .sent)
+    }
+
+    func testExplicitResolveCommentsOnNonDesignLeavesUnmentionedSentCommentsOpen() async throws {
+        let chat = makeChat()
+        ArtifactComments.observe()
+        let made = await run("create_artifact", chat, "chat", ["title": "Notes", "kind": "doc", "content": "# One"])
+        XCTAssertFalse(made.isError, made.text)
+        let doc = try XCTUnwrap(AereArtifacts.artifact(named: "a1", projectID: nil, profileID: profile))
+        let anchor = ArtifactCommentAnchor(page: ["what": "heading", "text": "One"])
+        let c1 = try XCTUnwrap(ArtifactComments.add(anchor, body: "Fix heading", to: doc.id, version: 1))
+        let c2 = try XCTUnwrap(ArtifactComments.add(anchor, body: "Add section", to: doc.id, version: 1))
+        ArtifactComments.markSent([c1.id, c2.id], of: doc.id, to: "chat", key: chat.projectKey)
+
+        // Passing resolve_comments: [1] resolves ONLY #1 and suppresses auto-resolve of #2.
+        let res = await run("edit_artifact", chat, "chat", [
+            "artifact": "a1",
+            "note": "Fixed heading",
+            "edits": [["old_text": "One", "new_text": "Two"]],
+            "resolve_comments": [1],
+        ])
+        XCTAssertFalse(res.isError, res.text)
+        XCTAssertTrue(res.text.contains("Resolved comment 1."), res.text)
+        XCTAssertEqual(ArtifactComments.comment(c1.id, of: doc.id)?.state, .done)
+        XCTAssertEqual(ArtifactComments.comment(c2.id, of: doc.id)?.state, .sent)
+
+        // Non-array resolve_comments is ignored cleanly and does not fail the update.
+        let badType = await run("update_artifact", chat, "chat", [
+            "artifact": "a1",
+            "note": "Keep #2 open",
+            "content": "# Three",
+            "resolve_comments": "2",
+        ])
+        XCTAssertFalse(badType.isError, badType.text)
+        XCTAssertTrue(badType.text.contains("Ignored invalid resolve_comments"), badType.text)
+        XCTAssertEqual(ArtifactComments.comment(c2.id, of: doc.id)?.state, .sent)
+
+        // Omitting resolve_comments preserves legacy auto-resolve for non-design sent comments.
+        let auto = await run("update_artifact", chat, "chat", [
+            "artifact": "a1",
+            "note": "Added section",
+            "content": "# Four",
+        ])
+        XCTAssertFalse(auto.isError, auto.text)
+        XCTAssertEqual(ArtifactComments.comment(c2.id, of: doc.id)?.state, .done)
+    }
+
+    func testResolveCommentsRespectsProjectIsolation() async throws {
+        let projectA = UUID(), projectB = UUID()
+        let chatA = makeChat(project: projectA, coordinator: true)
+        let chatB = makeChat(project: projectB, coordinator: true)
+        let madeB = await run("create_artifact", chatB, "coordinator", ["title": "B", "kind": "design", "content": "<h1>B</h1>"])
+        XCTAssertFalse(madeB.isError, madeB.text)
+        let artB = try XCTUnwrap(AereArtifacts.artifact(named: "a1", projectID: projectB, profileID: profile))
+        let place = try XCTUnwrap(ArtifactDesignPlace(["frame": "home", "name": "Hero"]))
+        let cB = try XCTUnwrap(ArtifactDesignComments.add(place, "Only in B", to: artB, version: 1))
+
+        let cross = await run("update_artifact", chatA, "coordinator", [
+            "artifact": "a1",
+            "note": "Should fail",
+            "resolve_comments": [1],
+        ])
+        XCTAssertTrue(cross.isError)
+        XCTAssertEqual(ArtifactComments.comment(cB.id, of: artB.id)?.state, .draft)
+    }
+
     // MARK: Removed update_status tool
 
     func testUpdateStatusToolIsRemoved() {
@@ -940,6 +1096,7 @@ final class ArtifactToolsUnitTests: AereUnitTestCase {
 
     func testSkillsSayWhatTheToolsDoAndInstallOnlyWhereTheyMay() throws {
         for tool in ArtifactMCPTools.artifactTools { XCTAssertTrue(ArtifactSkill.text.contains(tool), tool) }
+        XCTAssertTrue(ArtifactSkill.text.contains("resolve_comments"))
         XCTAssertFalse(ArtifactSkill.text.contains("update_status"))
         XCTAssertFalse(ProjectSkill.text.contains("update_status"))
         XCTAssertTrue(ProjectSkill.text.contains("Give each thread a short `title`."))

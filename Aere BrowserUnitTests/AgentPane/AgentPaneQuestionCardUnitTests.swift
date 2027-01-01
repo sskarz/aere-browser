@@ -223,4 +223,154 @@ final class AgentPaneQuestionCardUnitTests: AereUnitTestCase {
         // Refused card after a new prompt must not fall back across the turn boundary.
         XCTAssertNil(RemoteChatView.sameTurnArtifactID(in: [oldUser, oldArtifact, prompt, refusedArtifact]))
     }
+
+    // MARK: Word wrapping and line clamping (Beta 62)
+
+    private func textWithLineCount(_ target: Int, font: NSFont, width: CGFloat) -> String {
+        func height(_ text: String) -> CGFloat {
+            ceil((text as NSString).boundingRect(
+                with: NSSize(width: width, height: 100_000),
+                options: [.usesLineFragmentOrigin, .usesFontLeading],
+                attributes: [.font: font]
+            ).height)
+        }
+        let oneLine = height("A")
+        let twoLines = height("A\nA")
+        var text = "Short?"
+        if target == 1 { return text }
+        for _ in 0..<120 {
+            let current = height(text)
+            if target == 2, current > oneLine + 1, current <= twoLines + 1 { return text }
+            if target >= 3, current > twoLines + 1 { return text }
+            text = String(text.dropLast()) + " word?"
+        }
+        return text
+    }
+
+    func testQuestionCardWrapsAndClampsAcrossOneTwoAndThreeLines() {
+        let width: CGFloat = 380
+        // Probe the rendered label font and width inside AgentPaneQuestionCard.
+        let probe = AgentPaneQuestionCard(request: makeRequest(for: AgentChatQuestion(text: "Probe?", options: [.init(label: "Yes")])),
+                                          question: AgentChatQuestion(text: "Probe?", options: [.init(label: "Yes")]),
+                                          agentName: "Codex", logo: nil)
+        probe.frame = NSRect(x: 0, y: 0, width: width, height: probe.height(forWidth: width))
+        probe.layoutSubtreeIfNeeded()
+        let font = probe.questionLabel.font ?? AereTheme.nsTitleFont(size: 17, weight: .bold)
+        let textWidth = probe.questionLabel.frame.width - 2
+
+        let oneLineText = textWithLineCount(1, font: font, width: textWidth)
+        let twoLineText = textWithLineCount(2, font: font, width: textWidth)
+        let threeLineText = textWithLineCount(3, font: font, width: textWidth)
+
+        XCTAssertFalse(AgentQuestionTextMeasure.measure(oneLineText, font: font, width: textWidth, isExpanded: false).isTruncated)
+        XCTAssertFalse(AgentQuestionTextMeasure.measure(twoLineText, font: font, width: textWidth, isExpanded: false).isTruncated)
+        XCTAssertTrue(AgentQuestionTextMeasure.measure(threeLineText, font: font, width: textWidth, isExpanded: false).isTruncated)
+
+        for text in [oneLineText, twoLineText] {
+            let question = AgentChatQuestion(text: text, options: [.init(label: "Yes"), .init(label: "No")])
+            let card = AgentPaneQuestionCard(request: makeRequest(for: question), question: question, agentName: "Codex", logo: nil)
+            card.frame = NSRect(x: 0, y: 0, width: width, height: card.height(forWidth: width))
+            card.layoutSubtreeIfNeeded()
+
+            XCTAssertEqual(card.questionLabel.lineBreakMode, .byWordWrapping)
+            XCTAssertEqual(card.questionLabel.maximumNumberOfLines, 0)
+            XCTAssertEqual(card.questionLabel.cell?.truncatesLastVisibleLine, false)
+            XCTAssertFalse(card.isQuestionTruncated)
+            XCTAssertTrue(card.moreButton.isHidden)
+        }
+
+        let longQuestion = AgentChatQuestion(text: threeLineText, options: [.init(label: "Yes"), .init(label: "No")])
+        let card = AgentPaneQuestionCard(request: makeRequest(for: longQuestion), question: longQuestion, agentName: "Codex", logo: nil)
+        let collapsedHeight = card.height(forWidth: width)
+        card.frame = NSRect(x: 0, y: 0, width: width, height: collapsedHeight)
+        card.layoutSubtreeIfNeeded()
+
+        XCTAssertEqual(card.questionLabel.lineBreakMode, .byWordWrapping)
+        XCTAssertEqual(card.questionLabel.maximumNumberOfLines, AgentQuestionText.clampedLines)
+        XCTAssertEqual(card.questionLabel.cell?.truncatesLastVisibleLine, true)
+        XCTAssertTrue(card.isQuestionTruncated)
+        XCTAssertFalse(card.moreButton.isHidden)
+        XCTAssertEqual(card.moreButton.title, "More…")
+
+        card.toggleQuestionExpanded()
+        let expandedHeight = card.height(forWidth: width)
+        card.frame = NSRect(x: 0, y: 0, width: width, height: expandedHeight)
+        card.layoutSubtreeIfNeeded()
+
+        XCTAssertEqual(card.questionLabel.lineBreakMode, .byWordWrapping)
+        XCTAssertEqual(card.questionLabel.maximumNumberOfLines, 0)
+        XCTAssertEqual(card.questionLabel.cell?.truncatesLastVisibleLine, false)
+        XCTAssertTrue(card.isQuestionExpanded)
+        XCTAssertEqual(card.moreButton.title, "Less")
+        XCTAssertGreaterThan(expandedHeight, collapsedHeight)
+
+        card.toggleQuestionExpanded()
+        card.frame = NSRect(x: 0, y: 0, width: width, height: card.height(forWidth: width))
+        card.layoutSubtreeIfNeeded()
+
+        XCTAssertEqual(card.questionLabel.lineBreakMode, .byWordWrapping)
+        XCTAssertEqual(card.questionLabel.maximumNumberOfLines, AgentQuestionText.clampedLines)
+        XCTAssertEqual(card.questionLabel.cell?.truncatesLastVisibleLine, true)
+    }
+
+    func testCoordinatorCardWrapsAndClampsAcrossOneTwoAndThreeLines() {
+        let width: CGFloat = 380
+        let threadID = UUID()
+        func makeRow(_ text: String, id: Int) -> AgentPaneCardRow {
+            let question = AgentChatQuestion(text: text, options: [.init(label: "Yes"), .init(label: "No")])
+            let cardModel = AgentPaneCard(kind: .question(thread: threadID, threadTitle: "t12 · Review", requestID: "req-\(id)", question: question, answer: nil))
+            let row = AgentPaneCardRow(entry: AgentPaneEntry(id: id, kind: .card(cardModel)))
+            row.frame = NSRect(x: 0, y: 0, width: width, height: row.height(forWidth: width))
+            row.layoutSubtreeIfNeeded()
+            return row
+        }
+
+        let probe = makeRow("Probe?", id: 1)
+        let font = probe.bodyLabel.font ?? AereTheme.nsTitleFont(size: 15, weight: .bold)
+        let textWidth = probe.bodyLabel.frame.width
+
+        let oneLineText = textWithLineCount(1, font: font, width: textWidth)
+        let twoLineText = textWithLineCount(2, font: font, width: textWidth)
+        let threeLineText = textWithLineCount(3, font: font, width: textWidth)
+
+        XCTAssertFalse(AgentQuestionTextMeasure.measure(oneLineText, font: font, width: textWidth, isExpanded: false).isTruncated)
+        XCTAssertFalse(AgentQuestionTextMeasure.measure(twoLineText, font: font, width: textWidth, isExpanded: false).isTruncated)
+        XCTAssertTrue(AgentQuestionTextMeasure.measure(threeLineText, font: font, width: textWidth, isExpanded: false).isTruncated)
+
+        for (index, text) in [oneLineText, twoLineText].enumerated() {
+            let row = makeRow(text, id: 10 + index)
+            XCTAssertEqual(row.bodyLabel.lineBreakMode, .byWordWrapping)
+            XCTAssertEqual(row.bodyLabel.maximumNumberOfLines, 0)
+            XCTAssertEqual(row.bodyLabel.cell?.truncatesLastVisibleLine, false)
+            XCTAssertEqual(row.button(for: "more")?.isHidden, true)
+        }
+
+        let row = makeRow(threeLineText, id: 30)
+        let collapsedHeight = row.height(forWidth: width)
+        guard let more = row.button(for: "more") else { return XCTFail("Missing more button") }
+        XCTAssertEqual(row.bodyLabel.lineBreakMode, .byWordWrapping)
+        XCTAssertEqual(row.bodyLabel.maximumNumberOfLines, AgentQuestionText.clampedLines)
+        XCTAssertEqual(row.bodyLabel.cell?.truncatesLastVisibleLine, true)
+        XCTAssertFalse(more.isHidden)
+        XCTAssertEqual(more.title, "More…")
+
+        more.performClick(nil)
+        let expandedHeight = row.height(forWidth: width)
+        row.frame = NSRect(x: 0, y: 0, width: width, height: expandedHeight)
+        row.layoutSubtreeIfNeeded()
+
+        XCTAssertEqual(row.bodyLabel.lineBreakMode, .byWordWrapping)
+        XCTAssertEqual(row.bodyLabel.maximumNumberOfLines, 0)
+        XCTAssertEqual(row.bodyLabel.cell?.truncatesLastVisibleLine, false)
+        XCTAssertEqual(more.title, "Less")
+        XCTAssertGreaterThan(expandedHeight, collapsedHeight)
+
+        more.performClick(nil)
+        row.frame = NSRect(x: 0, y: 0, width: width, height: row.height(forWidth: width))
+        row.layoutSubtreeIfNeeded()
+
+        XCTAssertEqual(row.bodyLabel.lineBreakMode, .byWordWrapping)
+        XCTAssertEqual(row.bodyLabel.maximumNumberOfLines, AgentQuestionText.clampedLines)
+        XCTAssertEqual(row.bodyLabel.cell?.truncatesLastVisibleLine, true)
+    }
 }

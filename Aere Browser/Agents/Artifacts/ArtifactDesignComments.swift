@@ -137,7 +137,7 @@ enum ArtifactDesignComments {
         }
     }
 
-    private static func forget(_ id: UUID) {
+    static func forget(_ id: UUID) {
         for key in waiting.keys { waiting[key]?[id] = nil }
         waiting = waiting.filter { !$0.value.isEmpty }
     }

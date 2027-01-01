@@ -376,6 +376,56 @@ enum ArtifactComments {
         }
     }
 
+    struct ResolveResult: Equatable, Sendable {
+        var resolved: [Int] = []
+        var alreadyResolved: [Int] = []
+        var notFound: [Int] = []
+        var resolvedIDs: [UUID] = []
+    }
+
+    /// Marks open/sent comments on `artifact` matching `numbers` (1-based `anchor.number`) as `.done`,
+    /// persisting each change and broadcasting `changed` to open Mac viewers and connected devices.
+    @discardableResult
+    static func resolve(_ numbers: [Int], of artifact: UUID) -> ResolveResult {
+        var seen = Set<Int>()
+        var result = ResolveResult()
+        let list = all[artifact] ?? []
+        var changed = false
+        for number in numbers where number > 0 && seen.insert(number).inserted {
+            let matching = list.filter { $0.anchor.number == number }
+            guard !matching.isEmpty else {
+                result.notFound.append(number)
+                continue
+            }
+            var resolvedAny = false
+            for kept in matching where kept.state != .done {
+                var updated = kept
+                updated.state = .done
+                put(updated)
+                result.resolvedIDs.append(updated.id)
+                resolvedAny = true
+                changed = true
+            }
+            for (id, kept) in removed where kept.artifactID == artifact && kept.anchor.number == number && kept.state != .done {
+                var updated = kept
+                updated.state = .done
+                removed[id] = updated
+                result.resolvedIDs.append(updated.id)
+                resolvedAny = true
+            }
+            if resolvedAny {
+                result.resolved.append(number)
+            } else {
+                result.alreadyResolved.append(number)
+            }
+        }
+        if !result.resolvedIDs.isEmpty {
+            for id in result.resolvedIDs { ArtifactDesignComments.forget(id) }
+        }
+        if changed { post(artifact) }
+        return result
+    }
+
     /// An agent saved a new version: the comments it answers are done.
     static func agentUpdated(_ artifact: UUID, _ update: Update) {
         if !loaded.contains(artifact) {
@@ -445,9 +495,12 @@ enum ArtifactComments {
         observers = [
             center.addObserver(forName: ArtifactMCPTools.saved, object: nil, queue: nil) { note in
                 let (id, isUpdate) = (note.userInfo?["artifact"] as? UUID, note.userInfo?["isUpdate"] as? Bool ?? false)
+                let resolvesExplicitly = note.userInfo?["resolvesExplicitly"] as? Bool ?? false
                 let (chat, began) = (note.object as? AgentPaneChat, note.userInfo?["began"] as? Date ?? Date())
                 MainActor.assumeIsolated {
-                    if let id, isUpdate { agentUpdated(id, Update(chat: chat?.projectKey, began: began, turnBegan: chat?.turnStartedAt)) }
+                    if let id, isUpdate, !resolvesExplicitly {
+                        agentUpdated(id, Update(chat: chat?.projectKey, began: began, turnBegan: chat?.turnStartedAt))
+                    }
                 }
             },
             // Deleted for good (not while its Undo runs): the store took its rows with it.
