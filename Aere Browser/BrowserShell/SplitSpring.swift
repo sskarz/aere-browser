@@ -359,7 +359,7 @@ final class SplitSpringRun: AereMotion.Choreography {
             under.keyTimes = [0, NSNumber(value: clear / T.settle), 1]
             under.calculationMode = .discrete
             under.duration = T.settle
-            addHeld(under, to: layer, key: Self.underKey)
+            Self.addHeld(under, to: layer, key: Self.underKey)
         }
         let bowTimes = SplitSpringMath.times(T.line, rate: T.bowRate)
         // A line that isn't there yet doesn't bend before it is drawn.
