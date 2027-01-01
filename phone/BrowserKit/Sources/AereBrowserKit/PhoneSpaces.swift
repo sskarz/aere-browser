@@ -29,6 +29,94 @@ public nonisolated enum PhoneSpaceColor: String, CaseIterable, Identifiable, Sen
     }
 }
 
+/// Isolated in-memory draft for the phone/Duo unified Space editor so editing never triggers premature
+/// disk writes, sync uploads, or WebKit profile rebuilds, and Cancel never clobbers concurrent synced changes.
+public nonisolated struct PhoneSpaceEditorDraft: Equatable, Sendable {
+    public nonisolated struct PendingProfile: Identifiable, Equatable, Sendable {
+        public let id: UUID
+        public let name: String
+        public init(id: UUID = UUID(), name: String) {
+            self.id = id
+            self.name = name
+        }
+    }
+
+    public let spaceID: UUID
+    public let isNew: Bool
+    public var name: String
+    public var nameEdited: Bool
+    public var colorSpec: PhoneSpaceColorSpec
+    public var colorEdited: Bool
+    public var icon: String?
+    public var iconEdited: Bool
+    public var profileID: UUID
+    public var profileEdited: Bool
+    public var pendingProfiles: [PendingProfile]
+
+    public init(space: PhoneSpace, isNew: Bool) {
+        self.spaceID = space.id
+        self.isNew = isNew
+        self.name = isNew ? "" : space.name
+        self.nameEdited = isNew
+        self.colorSpec = space.look.colorSpec ?? PhoneSpaceColorSpec(stops: [], intensity: 0.55, grain: 0.25, mode: .auto)
+        self.colorEdited = false
+        self.icon = space.icon
+        self.iconEdited = false
+        self.profileID = space.profile
+        self.profileEdited = false
+        self.pendingProfiles = []
+    }
+
+    /// Creates a preview `PhoneLook` reflecting the draft without mutating the persistent `PhoneSidebar`.
+    public var previewLook: PhoneLook {
+        PhoneLook(theme: "paper", color: colorSpec.rawColor?.encoded, icon: icon)
+    }
+
+    public mutating func setName(_ value: String) {
+        name = value
+        nameEdited = true
+    }
+
+    public mutating func setColorSpec(_ spec: PhoneSpaceColorSpec) {
+        colorSpec = spec
+        colorEdited = true
+    }
+
+    public mutating func setIcon(_ raw: String?) {
+        let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if trimmed.isEmpty {
+            icon = nil
+            iconEdited = true
+            return
+        }
+        let candidate = trimmed.hasPrefix(SpaceIcon.symbolPrefix) ? trimmed
+            : (SpaceIcon.inkID(for: trimmed) != nil ? SpaceIcon.symbolValue(trimmed) : trimmed)
+        if let cleaned = SpaceIcon.clean(candidate) {
+            icon = cleaned
+            iconEdited = true
+        }
+    }
+
+    public mutating func selectProfile(_ id: UUID) {
+        profileID = id
+        profileEdited = true
+    }
+
+    /// Stages a new profile inside the draft (validated against existing + pending names). Returns `nil` if blank or duplicate.
+    @discardableResult
+    public mutating func stageNewProfile(named raw: String, existingNames: [String]) -> UUID? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let taken = existingNames + pendingProfiles.map(\.name)
+        guard !taken.contains(where: { $0.caseInsensitiveCompare(trimmed) == .orderedSame }) else { return nil }
+        let created = PendingProfile(name: trimmed)
+        pendingProfiles.append(created)
+        profileID = created.id
+        profileEdited = true
+        return created.id
+    }
+}
+
 extension PhoneSpace {
     /// All 47 hand-drawn ink icons shared with the Mac (`SpaceIcon.symbols`).
     public nonisolated static let icons = SpaceIcon.symbols
@@ -118,6 +206,35 @@ extension PhoneSidebar {
         profiles.append(PhoneProfile(id: id, name: name, website: UUID()))
         if let spaceID { setProfile(id, ofSpace: spaceID) }
         return id
+    }
+
+    /// Commits only the fields the person actually changed in `draft`, leaving any concurrent synced changes
+    /// on untouched fields completely intact. Returns `false` if the Space no longer exists or is private.
+    @discardableResult
+    public mutating func applySpaceDraft(_ draft: PhoneSpaceEditorDraft) -> Bool {
+        guard !isPrivate(space: draft.spaceID), spaces.contains(where: { $0.id == draft.spaceID }) else { return false }
+        if draft.nameEdited {
+            let trimmed = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { renameSpace(draft.spaceID, to: trimmed) }
+        }
+        if draft.colorEdited {
+            setColorSpec(draft.colorSpec.stops.isEmpty ? nil : draft.colorSpec, ofSpace: draft.spaceID)
+        }
+        if draft.iconEdited {
+            _ = setRawIcon(draft.icon, ofSpace: draft.spaceID)
+        }
+        if draft.profileEdited {
+            if let pending = draft.pendingProfiles.first(where: { $0.id == draft.profileID }) {
+                if let createdID = makeProfile(named: pending.name, assigningToSpace: draft.spaceID) {
+                    _ = createdID
+                } else if let existing = keptProfiles.first(where: { $0.name.caseInsensitiveCompare(pending.name) == .orderedSame }) {
+                    setProfile(existing.id, ofSpace: draft.spaceID)
+                }
+            } else {
+                setProfile(draft.profileID, ofSpace: draft.spaceID)
+            }
+        }
+        return true
     }
 
     /// With what is pinned in it. What is open there goes on in another one, and the last one stays.

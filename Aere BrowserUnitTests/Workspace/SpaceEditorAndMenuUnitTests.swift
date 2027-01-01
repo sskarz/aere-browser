@@ -3,12 +3,12 @@ import AppKit
 import XCTest
 
 /// Unit tests for the `a20` v3 Option A Spaces overhaul:
-/// - 48 cohesive hand-drawn ink icons across 3 paged rows + backwards compatibility for legacy SF Symbol names
-/// - Consolidated 3-item Space right-click menu (`Edit Space…`, `Share Space…`, `Delete Space…`)
-/// - Unified `SpaceEditorCard` (Live Tinted Studio Card, embedded Scribble colour picker with no static theme pills,
-///   paged 48-icon grid, inline `+ New` profile creation, live preview callback)
-final class SpaceEditorAndMenuUnitTests: XCTestCase {
-    // MARK: - 48-Icon Catalog & Backwards Compatibility
+/// - 48 cohesive hand-drawn ink icons across 3 paged rows + strict SVG path/arc validation + legacy SF Symbol aliases
+/// - Real `BrowserWindowController.buildSpaceItemMenu` (3 items, final-Space delete guard, incognito nil)
+/// - Unified `SpaceEditorCard` (Live Tinted Studio Card, embedded Scribble colour picker, no static theme pills,
+///   paged 48-icon grid, inline `+ New` profile creation wired to real `Workspace.createProfile`)
+final class SpaceEditorAndMenuUnitTests: WindowTabsTestCase {
+    // MARK: - 48-Icon Catalog, Strict SVG Arc Validation & Backwards Compatibility
 
     @MainActor
     func testFortyEightIconCatalogPagingAndLegacyAliases() {
@@ -19,9 +19,11 @@ final class SpaceEditorAndMenuUnitTests: XCTestCase {
         XCTAssertTrue(SpaceIcon.pages.allSatisfy { $0.count == 16 })
         XCTAssertEqual(Set(SpaceIcon.gridItems).count, 48, "No duplicate icon IDs")
 
-        // Every symbol has SVG path data, a non-empty display name, a valid CGPath, and clean round-trip.
+        // Every symbol has valid SVG path data (no zero-length arcs, no clamped arcs), a label, and a non-empty CGPath.
         for name in SpaceIcon.symbols {
-            XCTAssertNotNil(SpaceIcon.inkPath(for: name), "Missing SVG path for \(name)")
+            let data = SpaceIcon.inkPath(for: name)
+            XCTAssertNotNil(data, "Missing SVG path for \(name)")
+            if let data { assertValidSVGPath(data, name: name) }
             let cg = SpaceIcon.cgPath(for: name)
             XCTAssertNotNil(cg, "Missing CGPath for \(name)")
             XCTAssertFalse(cg?.isEmpty ?? true, "Empty CGPath for \(name)")
@@ -58,37 +60,80 @@ final class SpaceEditorAndMenuUnitTests: XCTestCase {
         XCTAssertNil(SpaceIcon.clean("😀😀"))
     }
 
-    // MARK: - Unified SpaceEditorCard (Option A)
+    // MARK: - Consolidated 3-Item Space Menu (Real Menu Factory)
 
     @MainActor
-    func testSpaceEditorCardUsesOptionAControlsWithoutStaticThemePills() throws {
-        let personalID = UUID()
-        let workID = UUID()
-        var createdName: String?
+    func testConsolidatedSpaceMenuIsStrictlyThreeItemsAndGuardsFinalSpaceAndIncognito() throws {
+        var didEdit = false, didShare = false, didDelete = false
+        let multi = BrowserWindowController.buildSpaceItemMenu(
+            visibleSpaceCount: 2,
+            isIncognito: false,
+            onEdit: { didEdit = true },
+            onShare: { didShare = true },
+            onDelete: { didDelete = true }
+        )
+        let menu = try XCTUnwrap(multi)
+        XCTAssertNil(menu.rename, "Rename Space is consolidated into Edit Space…")
+        XCTAssertNil(menu.close)
+        XCTAssertEqual(menu.own.count, 2)
+        XCTAssertEqual(menu.delete.count, 1)
+        let built = menu.build()
+        let ids = built.items.filter { !$0.isSeparatorItem }.compactMap { $0.identifier?.rawValue }
+        XCTAssertEqual(ids, ["aere.menu.editSpace", "aere.menu.shareSpace", "aere.menu.deleteSpace"])
+        XCTAssertTrue(built.items.contains { $0.isSeparatorItem }, "Delete Space is separated")
+        if case .action(let edit) = menu.own[0] { edit.handler() }
+        if case .action(let share) = menu.own[1] { share.handler() }
+        menu.delete[0].handler()
+        XCTAssertTrue(didEdit && didShare && didDelete)
+
+        // Final Space guard: Delete Space is omitted.
+        let single = try XCTUnwrap(BrowserWindowController.buildSpaceItemMenu(
+            visibleSpaceCount: 1,
+            isIncognito: false,
+            onEdit: {},
+            onShare: {},
+            onDelete: {}
+        ))
+        let singleIDs = single.build().items.filter { !$0.isSeparatorItem }.compactMap { $0.identifier?.rawValue }
+        XCTAssertEqual(singleIDs, ["aere.menu.editSpace", "aere.menu.shareSpace"])
+        XCTAssertTrue(single.delete.isEmpty)
+
+        // Private window: no Space menu.
+        XCTAssertNil(BrowserWindowController.buildSpaceItemMenu(
+            visibleSpaceCount: 2,
+            isIncognito: true,
+            onEdit: {},
+            onShare: {},
+            onDelete: {}
+        ))
+    }
+
+    // MARK: - Unified SpaceEditorCard (Option A) with Real Workspace Profile Creation
+
+    @MainActor
+    func testSpaceEditorCardUsesOptionAControlsAndRealWorkspaceProfileCreation() throws {
+        let initialSpace = workspace.spaces[0]
+        let initialProfiles = workspace.visibleProfiles.map { (id: $0.id, name: $0.name) }
         var previewedColors: [SpaceColor?] = []
 
         let card = SpaceEditorCard(
             title: "Edit Space",
             name: "Design Lab",
-            theme: .paper,
+            theme: initialSpace.theme,
             color: SpaceColor.presetPages[0][7].color,
-            icon: SpaceIcon.symbolValue("music.note"), // legacy name should select canonical `music` on page 2!
-            profileID: personalID,
-            profiles: [(personalID, "Personal"), (workID, "Work")],
+            icon: SpaceIcon.symbolValue("music.note"),
+            profileID: initialSpace.profileID,
+            profiles: initialProfiles,
             canDelete: true
         )
         card.onPreviewColor = { _, color, _ in previewedColors.append(color) }
-        card.onCreateProfile = { raw in
-            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else { throw WorkspaceError.emptyName }
-            guard trimmed.caseInsensitiveCompare("Personal") != .orderedSame else {
-                throw WorkspaceError.duplicateName(trimmed)
-            }
-            createdName = trimmed
-            return (id: UUID(), name: trimmed)
+        card.onCreateProfile = { [weak workspace] raw in
+            guard let workspace else { throw WorkspaceError.notFound }
+            let profile = try workspace.createProfile(name: raw)
+            return (id: profile.id, name: profile.name)
         }
 
-        // No static theme text pills (Paper / Ink / Red / Blue / Moss).
+        // No static theme text pills (Paper / Ink / Red / Blue / Moss / Custom).
         for legacyTheme in ["paper", "ink", "red", "blue", "green", "custom"] {
             XCTAssertNil(findView(identifier: "aere.spaceThemeOption.\(legacyTheme)", in: card),
                          "Option A must not show static theme pill \(legacyTheme)")
@@ -99,6 +144,8 @@ final class SpaceEditorAndMenuUnitTests: XCTestCase {
         XCTAssertNotNil(findView(identifier: "aere.spaceHeroIconButton", in: card))
         XCTAssertEqual(card.nameField.stringValue, "Design Lab")
         XCTAssertNotNil(findView(identifier: "aere.spaceColorPad", in: card))
+        XCTAssertNotNil(findView(identifier: "aere.spaceColorEyedropper", in: card))
+        XCTAssertNotNil(findView(identifier: "aere.spaceColorHex", in: card))
         XCTAssertNotNil(findView(identifier: "aere.spaceColorIntensity", in: card))
         XCTAssertNotNil(findView(identifier: "aere.spaceColorGrain", in: card))
         XCTAssertNotNil(findView(identifier: "aere.spaceIconEmojiField", in: card))
@@ -117,19 +164,22 @@ final class SpaceEditorAndMenuUnitTests: XCTestCase {
         XCTAssertEqual(card.iconGrid.buttons.count, 16)
         XCTAssertNotNil(findView(identifier: "aere.spaceIcon.sf.paperplane", in: card))
 
-        // Inline `+ New` profile creation flow.
-        XCTAssertFalse(card.profileBar.isCreating)
+        // Inline `+ New` profile creation wired to real Workspace persistence and validation.
         card.profileBar.setCreating(true)
         XCTAssertTrue(card.profileBar.isCreating)
-        card.profileBar.onAddProfile?("Personal")
-        XCTAssertFalse(card.errorLabel.isHidden, "Duplicate profile shows inline error")
+        card.profileBar.onAddProfile?(initialProfiles[0].name)
+        XCTAssertFalse(card.errorLabel.isHidden, "Duplicate profile refused by Workspace")
         XCTAssertTrue(card.profileBar.isCreating)
 
         card.profileBar.onAddProfile?("Studio")
-        XCTAssertEqual(createdName, "Studio")
+        let studio = try XCTUnwrap(workspace.profile(named: "Studio"))
+        XCTAssertEqual(card.profileID, studio.id)
         XCTAssertFalse(card.profileBar.isCreating, "Successful creation closes inline bar")
         XCTAssertTrue(card.errorLabel.isHidden)
         XCTAssertEqual(findView(identifier: "aere.spaceProfileOption.Studio", in: card)?.accessibilityValue() as? String, "selected")
+
+        try workspace.updateSpace(initialSpace.id, name: "Design Lab", theme: initialSpace.theme, profileID: studio.id)
+        XCTAssertEqual(workspace.space(initialSpace.id)?.profileID, studio.id)
 
         // Colour preset updates live preview callback.
         card.colorControls.applyColor(SpaceRGB(hex: 0x3A7BD5))
@@ -137,7 +187,7 @@ final class SpaceEditorAndMenuUnitTests: XCTestCase {
         XCTAssertNotNil(previewedColors.first ?? nil)
     }
 
-    // MARK: - Consolidated 3-Item Menu & Command Bar Routing
+    // MARK: - Command Bar Aliases
 
     func testCommandBarKeepsEditSpaceAndColourAliases() {
         XCTAssertEqual(AppCommand.editSpace.title, "Edit Space")
@@ -147,6 +197,54 @@ final class SpaceEditorAndMenuUnitTests: XCTestCase {
         XCTAssertEqual(AppCommand.spaceColor.title, "Edit Space Colour")
         XCTAssertTrue(AppCommand.spaceColor.keywords.contains("space colour"))
         XCTAssertTrue(AppCommand.spaceColor.keywords.contains("space color"))
+    }
+
+    // MARK: - Helpers
+
+    private func assertValidSVGPath(_ data: String, name: String) {
+        var at = CGPoint.zero, start = CGPoint.zero, command: Character = "M", numbers: [Double] = []
+        var token = ""
+        func step() {
+            switch command {
+            case "M" where numbers.count == 2:
+                at = CGPoint(x: numbers[0], y: numbers[1]); start = at; command = "L"
+            case "L" where numbers.count == 2:
+                at = CGPoint(x: numbers[0], y: numbers[1])
+            case "H" where numbers.count == 1:
+                at.x = numbers[0]
+            case "V" where numbers.count == 1:
+                at.y = numbers[0]
+            case "C" where numbers.count == 6:
+                at = CGPoint(x: numbers[4], y: numbers[5])
+            case "A" where numbers.count == 7:
+                let rx = numbers[0], ry = numbers[1]
+                let end = CGPoint(x: numbers[5], y: numbers[6])
+                let half = hypot(Double(end.x - at.x), Double(end.y - at.y)) / 2
+                XCTAssertEqual(rx, ry, accuracy: 0.001, "Icon \(name) uses elliptical arc")
+                XCTAssertGreaterThan(half, 0.001, "Icon \(name) has zero-length arc")
+                XCTAssertGreaterThanOrEqual(rx, half - 0.001, "Icon \(name) has clamped arc r=\(rx) < half=\(half)")
+                at = end
+            default:
+                return
+            }
+            numbers.removeAll(keepingCapacity: true)
+        }
+        func flush() {
+            if let value = Double(token) { numbers.append(value); step() }
+            token.removeAll(keepingCapacity: true)
+        }
+        for ch in data {
+            switch ch {
+            case "0"..."9": token.append(ch)
+            case ".": if token.contains(".") { flush() }; token.append(ch)
+            case "-": if !token.isEmpty { flush() }; token.append(ch)
+            case " ", ",", "\n", "\t": flush()
+            case "Z", "z": flush(); at = start
+            default: flush(); command = ch; numbers.removeAll(keepingCapacity: true)
+            }
+        }
+        flush()
+        XCTAssertTrue(numbers.isEmpty, "Icon \(name) has trailing unparsed numbers: \(numbers)")
     }
 
     private func findView(identifier: String, in root: NSView) -> NSView? {

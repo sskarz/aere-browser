@@ -554,6 +554,7 @@ final class BrowserModel {
 
     /// Back to what the search, or the menu, was over.
     func leaveSearch() {
+        if screen == .space { spaceDraft = nil }
         let isBack = isNewTab
         screen = page == nil ? .tabs : under
         returns = isBack && isLifted
@@ -567,33 +568,41 @@ final class BrowserModel {
     }
 
     /// The Space is as it should be. In a new one the address comes next: there is nothing else in it.
+    /// In-memory draft backing the unified Space editor (`a20` v3 Option A).
+    /// Nothing is written to disk, synced, or rebuilt in WebKit until `finishSpace()` commits it.
+    var spaceDraft: PhoneSpaceEditorDraft?
+
     func finishSpace() {
-        keepSpaceName()
-        editingSnapshot = nil
+        guard let draft = spaceDraft else {
+            keepSpaceName()
+            if isNewSpace, page == nil { newTab() } else { leaveSearch() }
+            return
+        }
+        spaceDraft = nil
+        if draft.nameEdited {
+            let trimmed = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                editingName = trimmed
+                keptName = trimmed
+            }
+        }
+        browser.change {
+            _ = $0.applySpaceDraft(draft)
+            if namesProfile == draft.spaceID { $0.nameProfile(asSpace: draft.spaceID) }
+        }
         if isNewSpace, page == nil { newTab() } else { leaveSearch() }
     }
 
     func cancelSpaceEdit() {
-        let snapshot = editingSnapshot
-        editingSnapshot = nil
-        if let editing {
-            if isNewSpace, sidebar.keptSpaces.count > 1 {
-                deleteSpace(editing)
-            } else if let snapshot {
-                editingName = snapshot.name
-                keptName = snapshot.name
-                browser.change {
-                    $0.renameSpace(editing, to: snapshot.name)
-                    $0.setColorSpec(snapshot.color, ofSpace: editing)
-                    _ = $0.setRawIcon(snapshot.icon, ofSpace: editing)
-                    $0.setProfile(snapshot.profile, ofSpace: editing)
-                }
-            }
+        let wasNew = isNewSpace
+        let spaceID = spaceDraft?.spaceID ?? editing
+        spaceDraft = nil
+        // Only a brand-new Space created on entry is discarded; existing Spaces are never overwritten on Cancel.
+        if wasNew, let spaceID, sidebar.keptSpaces.count > 1 {
+            deleteSpace(spaceID)
         }
         leaveSearch()
     }
-
-    @ObservationIgnored private var editingSnapshot: (name: String, color: PhoneSpaceColorSpec?, icon: String?, profile: UUID)?
 
     /// Reads the page aloud, or ends that.
     func listen() {
@@ -641,7 +650,7 @@ final class BrowserModel {
         if id != sidebar.current { go(to: id) }
         guard let space = sidebar.space(id) else { return }
         namesProfile = nil
-        editingSnapshot = (name: space.name, color: space.look.colorSpec, icon: space.icon, profile: space.profile)
+        spaceDraft = PhoneSpaceEditorDraft(space: space, isNew: isNew)
         (editing, editingName, isNewSpace) = (id, isNew ? "" : space.name, isNew)
         keptName = editingName
         screen = .space

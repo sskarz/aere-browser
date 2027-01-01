@@ -718,6 +718,8 @@ final class SpaceEditorCard: OverlayCardView, ErrorLabelCard {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
+    override var acceptsFirstResponder: Bool { true }
+
     override func overlayDidDismiss() { onClosed?() }
 
     override func leaveForm() -> Bool {

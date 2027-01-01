@@ -3,12 +3,14 @@
 //  Aere Browser (iPhone & iPhone Duo)
 //
 //  (2026-12-31, a20 v3 Option A · Live Tinted Studio Card) Unified Space editor matching Mac:
+//  - Backed strictly by an isolated `PhoneSpaceEditorDraft` so previews never trigger disk writes, sync uploads,
+//    or WebKit profile rebuilds, and Cancel never overwrites concurrent synced edits from another device.
 //  - Live tinted & grained hero preview card with clickable icon badge and inline italic serif Space name
-//  - Aere's original Scribble colour picker (dot-grid pad, Light/Auto/Dark, +/−/Harmony, paged 9-swatch row,
-//    hex box, 13-wave Intensity slider, 16-notch rotary Grain dial — no static theme text pills)
+//  - Aere's original Scribble colour picker (dot-grid pad with VoiceOver actions, Light/Auto/Dark, +/−/Harmony,
+//    paged 9-swatch row, eyedropper + #RRGGBB hex box, 13-wave Intensity slider, 16-notch rotary Grain dial)
 //  - 48 cohesive hand-drawn ink icons across 3 paged rows (< 1/3 >) + quiet optional Emoji input
-//  - Profile pills with inline "+ New" profile creation
-//  - Quiet Delete Space / Cancel / Save footer
+//  - Profile pills with inline "+ New" profile creation (staged in draft until Save)
+//  - Quiet Delete Space / Cancel / Save footer; Save & Return validate and commit all pending inputs together
 //
 
 import AereBrowserKit
@@ -61,6 +63,44 @@ struct SpaceGrainOverlay: View {
     }
 }
 
+// MARK: - Native UIKit Color Sampler Sheet (Eyedropper)
+
+private struct PhoneColorSamplerSheet: UIViewControllerRepresentable {
+    let initialColor: UIColor
+    let onPick: (UIColor) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    func makeUIViewController(context: Context) -> UIColorPickerViewController {
+        let controller = UIColorPickerViewController()
+        controller.supportsAlpha = false
+        controller.selectedColor = initialColor
+        controller.delegate = context.coordinator
+        return controller
+    }
+
+    func updateUIViewController(_ uiViewController: UIColorPickerViewController, context: Context) {}
+
+    func makeCoordinator() -> Coordinator { Coordinator(onPick: onPick, dismiss: { dismiss() }) }
+
+    final class Coordinator: NSObject, UIColorPickerViewControllerDelegate {
+        let onPick: (UIColor) -> Void
+        let dismiss: () -> Void
+        init(onPick: @escaping (UIColor) -> Void, dismiss: @escaping () -> Void) {
+            self.onPick = onPick
+            self.dismiss = dismiss
+        }
+
+        func colorPickerViewControllerDidSelectColor(_ viewController: UIColorPickerViewController) {
+            onPick(viewController.selectedColor)
+        }
+
+        func colorPickerViewControllerDidFinish(_ viewController: UIColorPickerViewController) {
+            onPick(viewController.selectedColor)
+            dismiss()
+        }
+    }
+}
+
 // MARK: - Unified Space Editor (a20 v3 Option A)
 
 struct SpaceEditorView: View {
@@ -79,21 +119,29 @@ struct SpaceEditorView: View {
     @State private var hexError: String?
     @State private var emojiDraft = ""
     @State private var iconError: String?
+    @State private var nameError: String?
     @State private var isCreatingProfile = false
     @State private var newProfileDraft = ""
     @State private var profileError: String?
+    @State private var isShowingSampler = false
     @State private var initializedForSpace: UUID?
 
     var body: some View {
-        if let space = model.editing.flatMap(model.sidebar.space) {
-            let spec = space.look.colorSpec ?? PhoneSpaceColorSpec(stops: [], intensity: 0.55, grain: 0.25, mode: .auto)
+        if let draft = model.spaceDraft, let space = model.sidebar.space(draft.spaceID) {
+            let look = draft.previewLook
             VStack(spacing: 0) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
-                        heroCard(space, spec: spec)
-                        scribbleColorSection(space, spec: spec)
-                        iconSection(space)
-                        profileSection(space)
+                        heroCard(draft: draft, look: look)
+                        if let nameError {
+                            Text(nameError)
+                                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                .foregroundStyle(Color.signal)
+                                .accessibilityIdentifier("aere.spaceEditorError")
+                        }
+                        scribbleColorSection(draft: draft)
+                        iconSection(draft: draft, look: look)
+                        profileSection(draft: draft)
                     }
                     .padding(14)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height + 54 } action: { stage.editHeight = $0 }
@@ -102,21 +150,38 @@ struct SpaceEditorView: View {
                 .scrollIndicators(.hidden)
 
                 Divider().overlay(Color.line)
-                footer(space)
+                footer(space: space, draft: draft)
             }
             .frame(maxHeight: max(0, most))
-            .onAppear { syncInitialState(for: space, spec: spec) }
-            .onChange(of: space.id) { syncInitialState(for: space, spec: spec) }
+            .sheet(isPresented: $isShowingSampler) {
+                PhoneColorSamplerSheet(initialColor: currentSamplerColor(draft.colorSpec)) { picked in
+                    if let hex = Self.hexString(from: picked), let updated = draft.colorSpec.applying(hex: hex) {
+                        hexDraft = hex
+                        hexError = nil
+                        updateDraft { $0.setColorSpec(updated) }
+                    }
+                }
+                .presentationDetents([.medium, .large])
+            }
+            .onAppear { syncInitialState(for: draft) }
+            .onChange(of: draft.spaceID) { syncInitialState(for: draft) }
         }
     }
 
-    private func syncInitialState(for space: PhoneSpace, spec: PhoneSpaceColorSpec) {
-        guard initializedForSpace != space.id else { return }
-        initializedForSpace = space.id
-        presetPage = PhoneSpaceColorSpec.presetPage(matching: space.look.colorSpec)
-        hexDraft = spec.hexString
+    private func updateDraft(_ body: (inout PhoneSpaceEditorDraft) -> Void) {
+        guard var current = model.spaceDraft else { return }
+        body(&current)
+        model.spaceDraft = current
+    }
+
+    private func syncInitialState(for draft: PhoneSpaceEditorDraft) {
+        guard initializedForSpace != draft.spaceID else { return }
+        initializedForSpace = draft.spaceID
+        presetPage = PhoneSpaceColorSpec.presetPage(matching: draft.colorSpec.stops.isEmpty ? nil : draft.colorSpec)
+        hexDraft = draft.colorSpec.hexString
         hexError = nil
-        switch space.look.icon {
+        nameError = nil
+        switch draft.previewLook.icon {
         case .symbol(let name):
             iconPage = PhoneSpace.iconPage(containing: name)
             emojiDraft = ""
@@ -131,22 +196,84 @@ struct SpaceEditorView: View {
         isCreatingProfile = false
         newProfileDraft = ""
         profileError = nil
-        if model.isNewSpace { focusedField = .name }
+        if draft.isNew { focusedField = .name }
+    }
+
+    private func profileDisplayName(for id: UUID, in draft: PhoneSpaceEditorDraft) -> String {
+        if let pending = draft.pendingProfiles.first(where: { $0.id == id }) { return pending.name }
+        return model.sidebar.profile(id)?.name ?? "Personal"
+    }
+
+    // MARK: Unified Save & Validation (shared by Return and Save/Done)
+
+    private func saveDraft() {
+        guard var draft = model.spaceDraft else { return }
+
+        // 1. Validate pending hex draft if typed or modified.
+        let trimmedHex = hexDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedHex.isEmpty && trimmedHex.uppercased() != draft.colorSpec.hexString.uppercased() {
+            guard let applied = draft.colorSpec.applying(hex: trimmedHex) else {
+                hexError = "Use #RRGGBB or #RGB"
+                focusedField = .hex
+                return
+            }
+            draft.setColorSpec(applied)
+            hexDraft = applied.hexString
+            hexError = nil
+        } else {
+            hexError = nil
+        }
+
+        // 2. Validate pending emoji draft if non-empty.
+        let trimmedEmoji = emojiDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedEmoji.isEmpty {
+            guard let cleaned = PhoneSpace.cleanIcon(trimmedEmoji) else {
+                iconError = "Single emoji only"
+                focusedField = .emoji
+                return
+            }
+            draft.setIcon(cleaned)
+            iconError = nil
+        } else if case .emoji = draft.previewLook.icon {
+            draft.setIcon(nil)
+            iconError = nil
+        }
+
+        // 3. Validate Space name if new or edited.
+        let trimmedName = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if draft.isNew || draft.nameEdited {
+            guard !trimmedName.isEmpty else {
+                nameError = "Give it a name."
+                focusedField = .name
+                return
+            }
+            draft.name = trimmedName
+            nameError = nil
+        }
+
+        model.spaceDraft = draft
+        model.finishSpace()
     }
 
     // MARK: Hero Preview Card
 
-    private func heroCard(_ space: PhoneSpace, spec: PhoneSpaceColorSpec) -> some View {
-        @Bindable var model = model
+    private func heroCard(draft: PhoneSpaceEditorDraft, look: PhoneLook) -> some View {
         let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
-        let profileName = model.sidebar.profile(space.profile)?.name ?? "Personal"
-        let modeText = space.look.colorSpec.map { "\($0.mode.displayName) · \($0.stops.count == 1 ? "1 colour" : "\($0.stops.count) colours")" } ?? "Paper"
+        let profileName = profileDisplayName(for: draft.profileID, in: draft)
+        let spec = draft.colorSpec
+        let modeText = spec.stops.isEmpty ? "Paper" : "\(spec.mode.displayName) · \(spec.stops.count == 1 ? "1 colour" : "\(spec.stops.count) colours")"
+        let nameBinding = Binding<String> {
+            model.spaceDraft?.name ?? ""
+        } set: { next in
+            nameError = nil
+            updateDraft { $0.setName(next) }
+        }
         return HStack(spacing: 11) {
             Button {
                 focusedField = .emoji
             } label: {
                 Group {
-                    switch space.look.icon {
+                    switch look.icon {
                     case .symbol(let name):
                         if let path = PhoneSpace.iconPath(name) {
                             PenDrawing(data: path, box: CGSize(width: 24, height: 24))
@@ -162,7 +289,7 @@ struct SpaceEditorView: View {
                     }
                 }
                 .frame(width: 40, height: 40)
-                .background(Color.white.opacity(space.look.isDark(phoneScheme == .dark) ? 0.14 : 0.34), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                .background(Color.white.opacity(look.isDark(phoneScheme == .dark) ? 0.14 : 0.34), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
                 .overlay { RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(Color.ink, lineWidth: 1.6) }
             }
             .buttonStyle(.press)
@@ -170,14 +297,14 @@ struct SpaceEditorView: View {
             .accessibilityLabel("Space icon")
 
             VStack(alignment: .leading, spacing: 1) {
-                TextField("Space name", text: $model.editingName, prompt: Text("Space name").foregroundStyle(Color.ink.opacity(0.5)))
+                TextField("Space name", text: nameBinding, prompt: Text("Space name").foregroundStyle(Color.ink.opacity(0.5)))
                     .font(.system(size: 20, weight: .bold, design: .serif).italic())
                     .foregroundStyle(Color.ink)
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.words)
                     .submitLabel(.done)
                     .focused($focusedField, equals: .name)
-                    .onSubmit { model.finishSpace() }
+                    .onSubmit { saveDraft() }
                     .accessibilityIdentifier("aere.spaceNameInput")
                 Text("\(profileName) · \(modeText)")
                     .font(.system(size: 11, weight: .semibold, design: .rounded))
@@ -189,9 +316,9 @@ struct SpaceEditorView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
-        .modifier(SpaceInk(look: space.look))
+        .modifier(SpaceInk(look: look))
         .background {
-            SpacePaper(look: space.look).environment(\.colorScheme, phoneScheme)
+            SpacePaper(look: look).environment(\.colorScheme, phoneScheme)
                 .clipShape(shape)
         }
         .overlay { shape.strokeBorder(Color.ink, lineWidth: 1.7) }
@@ -202,10 +329,11 @@ struct SpaceEditorView: View {
 
     // MARK: Scribble Colour Picker
 
-    private func scribbleColorSection(_ space: PhoneSpace, spec: PhoneSpaceColorSpec) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+    private func scribbleColorSection(draft: PhoneSpaceEditorDraft) -> some View {
+        let spec = draft.colorSpec
+        return VStack(alignment: .leading, spacing: 10) {
             PhoneScribbleColorPad(spec: spec) { updated in
-                applyColor(updated, to: space.id)
+                applyDraftColor(updated)
             }
 
             // Paged 9-swatch visual preset row (< 9 discs >)
@@ -226,9 +354,9 @@ struct SpaceEditorView: View {
                 let pageItems = PhoneSpaceColorSpec.presetPages[min(max(0, presetPage), PhoneSpaceColorSpec.presetPages.count - 1)]
                 HStack(spacing: 0) {
                     ForEach(pageItems) { preset in
-                        let isChosen = space.look.colorSpec == preset.spec
+                        let isChosen = !spec.stops.isEmpty && spec == preset.spec
                         Button {
-                            applyColor(preset.spec, to: space.id)
+                            applyDraftColor(preset.spec)
                         } label: {
                             presetDisc(preset.discTones)
                                 .frame(width: 24, height: 24)
@@ -261,8 +389,23 @@ struct SpaceEditorView: View {
                 .accessibilityLabel("Next presets")
             }
 
-            // Hex input row
+            // Eyedropper + Hex input row
             HStack(spacing: 8) {
+                Button {
+                    isShowingSampler = true
+                } label: {
+                    PenDrawing(data: "M19.5 4.5C18.7 3.7 17.4 3.7 16.6 4.5L13.5 7.6L12.1 6.2L10.7 7.6L12.1 9L5 16.1V19H7.9L15 11.9L16.4 13.3L17.8 11.9L16.4 10.5L19.5 7.4C20.3 6.6 20.3 5.3 19.5 4.5Z",
+                               box: CGSize(width: 24, height: 24))
+                        .stroke(Color.ink, style: .init(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
+                        .frame(width: 16, height: 16)
+                        .frame(width: 30, height: 30)
+                        .background(Color.paper, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .overlay { RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color.ink, lineWidth: 1.3) }
+                }
+                .buttonStyle(.press)
+                .accessibilityIdentifier("aere.spaceColorEyedropper")
+                .accessibilityLabel("Pick a colour")
+
                 TextField("#RRGGBB", text: $hexDraft)
                     .font(.system(size: 12.5, weight: .semibold, design: .monospaced))
                     .foregroundStyle(Color.ink)
@@ -275,9 +418,12 @@ struct SpaceEditorView: View {
                     .background(Color.paper, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                     .overlay { RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(Color.ink, lineWidth: 1.4) }
                     .onSubmit {
-                        if let next = spec.applying(hex: hexDraft) {
+                        let trimmed = hexDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !trimmed.isEmpty else { hexError = nil; return }
+                        if let next = spec.applying(hex: trimmed) {
                             hexError = nil
-                            applyColor(next, to: space.id)
+                            hexDraft = next.hexString
+                            applyDraftColor(next)
                         } else {
                             hexError = "Use #RRGGBB or #RGB"
                         }
@@ -301,11 +447,13 @@ struct SpaceEditorView: View {
                         .font(.system(size: 12, weight: .semibold, design: .rounded))
                         .foregroundStyle(Color.ink)
                     PhoneWaveSlider(value: Binding {
-                        spec.intensity
+                        model.spaceDraft?.colorSpec.intensity ?? 0.55
                     } set: { next in
-                        var copy = spec
-                        copy.intensity = next
-                        applyColor(copy, to: space.id)
+                        updateDraft {
+                            var copy = $0.colorSpec
+                            copy.intensity = next
+                            $0.setColorSpec(copy)
+                        }
                     })
                     .frame(height: 44)
                     .padding(.top, 10)
@@ -317,11 +465,13 @@ struct SpaceEditorView: View {
                         .font(.system(size: 12, weight: .semibold, design: .rounded))
                         .foregroundStyle(Color.ink)
                     PhoneGrainDial(value: Binding {
-                        spec.grain
+                        model.spaceDraft?.colorSpec.grain ?? 0.25
                     } set: { next in
-                        var copy = spec
-                        copy.grain = next
-                        applyColor(copy, to: space.id)
+                        updateDraft {
+                            var copy = $0.colorSpec
+                            copy.grain = next
+                            $0.setColorSpec(copy)
+                        }
                     })
                     .frame(width: 72, height: 72)
                 }
@@ -339,18 +489,32 @@ struct SpaceEditorView: View {
         }
     }
 
-    private func applyColor(_ next: PhoneSpaceColorSpec, to spaceID: UUID) {
-        let stored: PhoneSpaceColorSpec? = next.stops.isEmpty ? nil : next
-        model.browser.change { $0.setColorSpec(stored, ofSpace: spaceID) }
+    private func applyDraftColor(_ next: PhoneSpaceColorSpec) {
+        updateDraft { $0.setColorSpec(next) }
         if focusedField != .hex {
-            hexDraft = stored?.hexString ?? ""
+            hexDraft = next.hexString
             hexError = nil
         }
     }
 
+    private func currentSamplerColor(_ spec: PhoneSpaceColorSpec) -> UIColor {
+        guard let first = spec.stops.first else { return UIColor(Color.paper) }
+        let tone = spec.dotTone(for: first, dark: false)
+        return UIColor(red: tone.red, green: tone.green, blue: tone.blue, alpha: 1)
+    }
+
+    private static func hexString(from color: UIColor) -> String? {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        guard color.getRed(&r, green: &g, blue: &b, alpha: &a) else { return nil }
+        let ri = Int((max(0, min(1, r)) * 255).rounded())
+        let gi = Int((max(0, min(1, g)) * 255).rounded())
+        let bi = Int((max(0, min(1, b)) * 255).rounded())
+        return String(format: "#%02X%02X%02X", ri, gi, bi)
+    }
+
     // MARK: 48 Cohesive Hand-Drawn Ink Icons across 3 Paged Rows (< 1/3 >)
 
-    private func iconSection(_ space: PhoneSpace) -> some View {
+    private func iconSection(draft: PhoneSpaceEditorDraft, look: PhoneLook) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 sectionHeading("Icon")
@@ -391,19 +555,22 @@ struct SpaceEditorView: View {
                     .font(.system(size: 12, weight: .semibold))
                     .multilineTextAlignment(.center)
                     .autocorrectionDisabled()
+                    .submitLabel(.done)
                     .focused($focusedField, equals: .emoji)
                     .frame(width: 56, height: 24)
                     .background(Color.paper, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                     .overlay { RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Color.line, lineWidth: 1.2) }
+                    .onSubmit { saveDraft() }
                     .onChange(of: emojiDraft) { _, next in
                         let trimmed = next.trimmingCharacters(in: .whitespacesAndNewlines)
                         if trimmed.isEmpty {
                             iconError = nil
-                            if case .emoji = space.look.icon {
-                                model.browser.change { _ = $0.setRawIcon(nil, ofSpace: space.id) }
+                            if case .emoji = draft.previewLook.icon {
+                                updateDraft { $0.setIcon(nil) }
                             }
-                        } else if model.browser.change({ $0.setRawIcon(trimmed, ofSpace: space.id) }) {
+                        } else if let cleaned = PhoneSpace.cleanIcon(trimmed) {
                             iconError = nil
+                            updateDraft { $0.setIcon(cleaned) }
                         } else {
                             iconError = "Single emoji only"
                         }
@@ -424,18 +591,16 @@ struct SpaceEditorView: View {
                 ForEach(items, id: \.self) { token in
                     let isDot = token == PhoneSpace.iconDotToken
                     let isChosen: Bool = {
-                        if isDot { return space.look.icon == nil }
-                        if case .symbol(let name) = space.look.icon {
-                            return PhoneSpace.canonicalIconID(name) == token
+                        if isDot { return look.icon == nil && emojiDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+                        if case .symbol(let name) = look.icon {
+                            return PhoneSpace.canonicalIconID(name) == token && emojiDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                         }
                         return false
                     }()
                     Button {
                         emojiDraft = ""
                         iconError = nil
-                        model.browser.change {
-                            _ = $0.setRawIcon(isDot ? nil : token, ofSpace: space.id)
-                        }
+                        updateDraft { $0.setIcon(isDot ? nil : token) }
                     } label: {
                         Group {
                             if isDot {
@@ -463,16 +628,19 @@ struct SpaceEditorView: View {
         }
     }
 
-    // MARK: Profile Row with Inline "+ New" Creation
+    // MARK: Profile Row with Inline "+ New" Creation (staged in draft until Save)
 
-    private func profileSection(_ space: PhoneSpace) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+    private func profileSection(draft: PhoneSpaceEditorDraft) -> some View {
+        let allProfiles: [(id: UUID, name: String)] =
+            model.sidebar.keptProfiles.map { ($0.id, $0.name) } + draft.pendingProfiles.map { ($0.id, $0.name) }
+
+        return VStack(alignment: .leading, spacing: 6) {
             sectionHeading("Profile")
             FlowLayout(spacing: 6) {
-                ForEach(model.sidebar.keptProfiles) { profile in
-                    let isChosen = profile.id == space.profile
+                ForEach(allProfiles, id: \.id) { profile in
+                    let isChosen = profile.id == draft.profileID
                     Button {
-                        model.browser.change { $0.setProfile(profile.id, ofSpace: space.id) }
+                        updateDraft { $0.selectProfile(profile.id) }
                     } label: {
                         Text(profile.name)
                             .font(.system(size: 12.5, weight: .bold, design: .rounded))
@@ -525,10 +693,10 @@ struct SpaceEditorView: View {
                         .focused($focusedField, equals: .newProfile)
                         .padding(.horizontal, 8)
                         .frame(height: 30)
-                        .onSubmit { addInlineProfile(assigningTo: space.id) }
+                        .onSubmit { addInlineProfile(draft: draft) }
                         .accessibilityIdentifier("aere.spaceProfileNewNameInput")
                     Button("Add") {
-                        addInlineProfile(assigningTo: space.id)
+                        addInlineProfile(draft: draft)
                     }
                     .font(.system(size: 12, weight: .bold, design: .rounded))
                     .foregroundStyle(Color.card)
@@ -568,14 +736,16 @@ struct SpaceEditorView: View {
         }
     }
 
-    private func addInlineProfile(assigningTo spaceID: UUID) {
+    private func addInlineProfile(draft: PhoneSpaceEditorDraft) {
         let trimmed = newProfileDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else {
             profileError = "Give it a name."
             return
         }
-        let created = model.browser.change { $0.makeProfile(named: trimmed, assigningToSpace: spaceID) }
-        if created != nil {
+        var copy = draft
+        let existingNames = model.sidebar.keptProfiles.map(\.name)
+        if copy.stageNewProfile(named: trimmed, existingNames: existingNames) != nil {
+            model.spaceDraft = copy
             withAnimation(Feel.quiet.moving(isCalm)) {
                 isCreatingProfile = false
                 newProfileDraft = ""
@@ -588,9 +758,9 @@ struct SpaceEditorView: View {
 
     // MARK: Footer
 
-    private func footer(_ space: PhoneSpace) -> some View {
+    private func footer(space: PhoneSpace, draft: PhoneSpaceEditorDraft) -> some View {
         HStack(spacing: 8) {
-            if !model.isNewSpace && model.sidebar.keptSpaces.count > 1 {
+            if !draft.isNew && model.sidebar.keptSpaces.count > 1 {
                 Button("Delete Space") {
                     model.deletingSpace = space
                 }
@@ -612,8 +782,8 @@ struct SpaceEditorView: View {
             .overlay { RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Color.line, lineWidth: 1.4) }
             .accessibilityIdentifier("aere.spaceCancelButton")
 
-            Button(model.isNewSpace ? "Save" : "Done") {
-                model.finishSpace()
+            Button(draft.isNew ? "Save" : "Done") {
+                saveDraft()
             }
             .font(.system(size: 12.5, weight: .bold, design: .rounded))
             .foregroundStyle(Color.card)
@@ -732,7 +902,6 @@ private struct PhoneScribbleColorPad: View {
                     .onChanged { value in
                         let loc = value.location
                         if !isDragging && loc.y > 38 && loc.y < h - 38 {
-                            // Promote a secondary dot if tapped closely without moving much.
                             if let hit = spec.stops.indices.dropFirst().first(where: {
                                 let p = point(for: spec.stops[$0], center: center, radius: radius)
                                 return hypot(p.x - loc.x, p.y - loc.y) <= 18
@@ -755,6 +924,31 @@ private struct PhoneScribbleColorPad: View {
         .accessibilityIdentifier("aere.spaceColorPad")
         .accessibilityLabel("Colour pad")
         .accessibilityValue(spec.summary)
+        .accessibilityAction(named: spec.stops.isEmpty ? "Add colour" : "Next hue") {
+            if spec.stops.isEmpty {
+                onChange(spec.movingPrimary(to: PhoneSpaceColorSpec.Stop(hue: 0.54, saturation: 0.56)))
+            } else {
+                let first = spec.stops[0]
+                onChange(spec.movingPrimary(to: PhoneSpaceColorSpec.Stop(hue: first.hue + 1.0 / 12.0, saturation: first.saturation)))
+            }
+        }
+        .accessibilityAction(named: "Previous hue") {
+            let first = spec.stops.first ?? PhoneSpaceColorSpec.Stop(hue: 0.54, saturation: 0.56)
+            onChange(spec.movingPrimary(to: PhoneSpaceColorSpec.Stop(hue: first.hue - 1.0 / 12.0, saturation: first.saturation)))
+        }
+        .accessibilityAction(named: "More vivid") {
+            let first = spec.stops.first ?? PhoneSpaceColorSpec.Stop(hue: 0.54, saturation: 0.56)
+            onChange(spec.movingPrimary(to: PhoneSpaceColorSpec.Stop(hue: first.hue, saturation: min(1, first.saturation + 0.15))))
+        }
+        .accessibilityAction(named: "Softer") {
+            let first = spec.stops.first ?? PhoneSpaceColorSpec.Stop(hue: 0.54, saturation: 0.56)
+            onChange(spec.movingPrimary(to: PhoneSpaceColorSpec.Stop(hue: first.hue, saturation: max(0, first.saturation - 0.15))))
+        }
+        .accessibilityAdjustableAction { direction in
+            let first = spec.stops.first ?? PhoneSpaceColorSpec.Stop(hue: 0.54, saturation: 0.56)
+            let delta = direction == .increment ? 1.0 / 12.0 : -1.0 / 12.0
+            onChange(spec.movingPrimary(to: PhoneSpaceColorSpec.Stop(hue: first.hue + delta, saturation: first.saturation)))
+        }
     }
 
     private func modeButton(_ mode: PhoneSpaceColorSpec.Mode, icon: String) -> some View {

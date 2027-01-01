@@ -105,6 +105,54 @@ import Testing
         #expect(sidebar.profile(studioID!)?.name == "Studio")
     }
 
+    @Test func draftPreventsCancelOverwriteAndPreservesEmptyPadSettings() {
+        var sidebar = PhoneSidebar()
+        let spaceID = sidebar.current
+        let originalProfile = sidebar.space(spaceID)!.profile
+        let otherProfile = sidebar.makeProfile(named: "Work")!
+
+        // 1. Open draft on an existing Space; another Mac renames & recolours it before Cancel.
+        var draft = PhoneSpaceEditorDraft(space: sidebar.space(spaceID)!, isNew: false)
+        draft.selectProfile(otherProfile)
+        let stagedProfileID = draft.stageNewProfile(named: "Temp", existingNames: sidebar.keptProfiles.map(\.name))
+        #expect(stagedProfileID != nil)
+        #expect(sidebar.space(spaceID)?.profile == originalProfile, "Draft profile edit does not mutate sidebar before Save")
+        #expect(sidebar.profile(stagedProfileID!) == nil, "Staged profile does not pollute sidebar before Save")
+
+        // Concurrent synced update from another device.
+        sidebar.renameSpace(spaceID, to: "Mac Renamed")
+        let macColor = PhoneSpaceColorSpec.presetPages[0][5].spec
+        sidebar.setColorSpec(macColor, ofSpace: spaceID)
+
+        // Discarding the draft leaves the Mac's concurrent changes and profiles untouched.
+        #expect(sidebar.space(spaceID)?.name == "Mac Renamed")
+        #expect(sidebar.space(spaceID)?.look.colorSpec == macColor)
+        #expect(sidebar.space(spaceID)?.profile == originalProfile)
+        #expect(!sidebar.keptProfiles.contains { $0.name == "Temp" })
+
+        // 2. Partial edit: edit only colour (including Dark/Intensity/Grain on empty pad), leave name untouched.
+        var emptyDraft = PhoneSpaceEditorDraft(space: sidebar.space(spaceID)!, isNew: false)
+        emptyDraft.colorSpec = PhoneSpaceColorSpec(stops: [], intensity: 0.8, grain: 0.5, mode: .dark)
+        emptyDraft.setColorSpec(emptyDraft.colorSpec.movingPrimary(to: PhoneSpaceColorSpec.Stop(hue: 0.55, saturation: 0.6)))
+        #expect(emptyDraft.colorSpec.mode == .dark, "Mode survives placing first dot")
+        #expect(emptyDraft.colorSpec.intensity == 0.8, "Intensity survives placing first dot")
+        #expect(emptyDraft.colorSpec.grain == 0.5, "Grain survives placing first dot")
+        #expect(!emptyDraft.nameEdited)
+        sidebar.applySpaceDraft(emptyDraft)
+        #expect(sidebar.space(spaceID)?.name == "Mac Renamed", "Untouched name survives Save")
+        #expect(sidebar.space(spaceID)?.look.colorSpec?.mode == .dark)
+
+        // 3. Inline profile staged in draft is created & assigned on Save.
+        var profileDraft = PhoneSpaceEditorDraft(space: sidebar.space(spaceID)!, isNew: false)
+        let pendingID = profileDraft.stageNewProfile(named: "Research", existingNames: sidebar.keptProfiles.map(\.name))
+        #expect(pendingID != nil)
+        #expect(!sidebar.keptProfiles.contains { $0.name == "Research" })
+        sidebar.applySpaceDraft(profileDraft)
+        let created = sidebar.keptProfiles.first { $0.name == "Research" }
+        #expect(created != nil)
+        #expect(sidebar.space(spaceID)?.profile == created?.id)
+    }
+
     @Test func aDeletedSpaceLeavesWhatIsOpen() {
         var sidebar = PhoneSidebar()
         let home = sidebar.current, id = sidebar.makeSpace(), open = sidebar.open(url("open"))

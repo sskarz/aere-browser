@@ -192,11 +192,55 @@ extension SpaceColorE2ETests {
         XCTAssertEqual(editor.colorControls.harmony, .analogous)
         XCTAssertEqual(bezel.accessibilityValue() as? String, "custom")
         saveSnapshot(of: editor, "space-colour-picker-preset")
-        XCTAssertTrue(driver.pressElement(identifier: "aere.spaceCancelButton", in: window))
+        // Verify first responder is inside the unified editor and real Escape reverts preview & closes the card.
+        let focusedInside = await waitUntil(timeout: 2) {
+            guard let responder = window.firstResponder as? NSView else { return false }
+            return responder === editor || responder.isDescendant(of: editor)
+        }
+        XCTAssertTrue(focusedInside, "Focus lives inside the unified Space Editor so Escape reaches it")
+        driver.pressKey("\u{1b}", keyCode: 53, in: window)
         XCTAssertNil(driver.findView(identifier: "aere.spaceEditorPopover", in: window))
         XCTAssertNil(try workspace.space(home.id)?.color)
         XCTAssertNil(browser.spaceColorPreview)
-        XCTAssertEqual(bezel.accessibilityValue() as? String, SpaceTheme.paper.rawValue, "Cancel restores the old colour")
+        XCTAssertEqual(bezel.accessibilityValue() as? String, SpaceTheme.paper.rawValue, "Esc restores the old colour")
+
+        // Unified Edit Space flow: hex validation & apply, Escape reverts; reopening & Save persists.
+        try chooseMenuItem("aere.menu.editSpace", for: .space(home.id), in: browser)
+        let unified = try XCTUnwrap(driver.findView(identifier: "aere.spaceEditorPopover", in: window) as? SpaceEditorCard)
+        let hexField = unified.colorControls.hexBox.field
+        let hexError = unified.colorControls.hexError
+        driver.typeText("nothex", into: hexField)
+        XCTAssertTrue(driver.performTextCommand(#selector(NSResponder.insertNewline(_:)), in: hexField))
+        XCTAssertFalse(hexError.isHidden, "Invalid hex is rejected inline inside the unified editor")
+        driver.typeText("#3A7BD5", into: hexField)
+        XCTAssertTrue(driver.performTextCommand(#selector(NSResponder.insertNewline(_:)), in: hexField))
+        XCTAssertTrue(hexError.isHidden)
+        XCTAssertNotNil(browser.spaceColorPreview, "Applied hex previews live in the unified editor")
+        XCTAssertTrue(driver.performTextCommand(#selector(NSResponder.cancelOperation(_:)), in: hexField))
+        XCTAssertNil(driver.findView(identifier: "aere.spaceEditorPopover", in: window))
+        XCTAssertNil(browser.spaceColorPreview)
+        XCTAssertNil(try workspace.space(home.id)?.color, "Esc in unified hex field discards preview")
+
+        // Inline `+ New` profile creation & Escape closes only the inline bar on first press.
+        try chooseMenuItem("aere.menu.editSpace", for: .space(home.id), in: browser)
+        let withProfile = try XCTUnwrap(driver.findView(identifier: "aere.spaceEditorPopover", in: window) as? SpaceEditorCard)
+        XCTAssertTrue(driver.pressElement(identifier: "aere.spaceProfileNewButton", in: window))
+        XCTAssertTrue(withProfile.profileBar.isCreating)
+        driver.pressKey("\u{1b}", keyCode: 53, in: window)
+        XCTAssertFalse(withProfile.profileBar.isCreating, "First Esc closes the inline profile bar")
+        XCTAssertNotNil(driver.findView(identifier: "aere.spaceEditorPopover", in: window), "Editor stays open")
+        XCTAssertTrue(driver.pressElement(identifier: "aere.spaceProfileNewButton", in: window))
+        driver.typeText("Focus", into: withProfile.profileBar.newNameField.field)
+        XCTAssertTrue(driver.pressElement(identifier: "aere.spaceProfileNewAddButton", in: window))
+        XCTAssertEqual(driver.findView(identifier: "aere.spaceProfileOption.Focus", in: window)?.accessibilityValue() as? String, "selected")
+        XCTAssertTrue(driver.pressElement(identifier: "aere.spaceColorPreset.soft-3", in: window))
+        XCTAssertTrue(driver.pressElement(identifier: "aere.spaceSaveButton", in: window))
+        XCTAssertEqual(try workspace.space(home.id)?.profileID, try workspace.profile(named: "Focus")?.id)
+        XCTAssertEqual(try workspace.space(home.id)?.color, SpaceColor.presetPages[0][3].color)
+        // Reset back to Personal & paper for the standalone picker assertions below.
+        if let personal = try workspace.profile(named: "Personal") {
+            try workspace.updateSpace(home.id, name: home.name, theme: .paper, profileID: personal.id, clearsColor: true)
+        }
 
         // A deep preset + a click outside keeps it; the picker reopens on that preset's page.
         browser.showSpaceColorPicker(for: home.id)
