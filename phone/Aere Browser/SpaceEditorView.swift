@@ -248,7 +248,8 @@ struct SpaceEditorView: View {
         }
 
         // 2. Validate & apply pending emoji draft ONLY when the user actually changed it
-        //    (so a name-only Save never overwrites a concurrent icon change from another device).
+        //    (so a name-only Save or a reverted emoji edit never overwrites a concurrent icon change
+        //    and never persists an intermediate value).
         let trimmedEmoji = emojiDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmedEmoji != initialEmojiDraft {
             if !trimmedEmoji.isEmpty {
@@ -263,6 +264,9 @@ struct SpaceEditorView: View {
                 draft.setIcon(nil)
                 iconError = nil
             }
+        } else if !initialEmojiDraft.isEmpty && draft.iconEdited {
+            draft.restoreInitialIcon()
+            iconError = nil
         }
 
         // 3. Validate Space name if new or edited.
@@ -595,8 +599,14 @@ struct SpaceEditorView: View {
                     .onSubmit { saveDraft() }
                     .onChange(of: emojiDraft) { _, next in
                         let trimmed = next.trimmingCharacters(in: .whitespacesAndNewlines)
-                        guard trimmed != initialEmojiDraft else {
+                        if trimmed == initialEmojiDraft {
                             iconError = nil
+                            if !initialEmojiDraft.isEmpty {
+                                updateDraft { $0.restoreInitialIcon() }
+                            } else if case .emoji = draft.previewLook.icon {
+                                let openedWithEmoji = draft.initialIcon.map { !$0.hasPrefix("sf:") } ?? false
+                                updateDraft { if openedWithEmoji { $0.setIcon(nil) } else { $0.restoreInitialIcon() } }
+                            }
                             return
                         }
                         if trimmed.isEmpty {

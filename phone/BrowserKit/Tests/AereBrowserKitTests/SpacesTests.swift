@@ -178,6 +178,39 @@ import Testing
         #expect(sidebar.space(spaceID)?.name == beforeName)
     }
 
+    @Test func editThenRestoreEmojiClearsDirtyFlagAndPreservesConcurrentIcon() {
+        var sidebar = PhoneSidebar()
+        let spaceID = sidebar.current
+
+        // Open with emoji 🌱, edit to intermediate 🚀, then restore 🌱.
+        #expect(sidebar.setRawIcon("🌱", ofSpace: spaceID))
+        var draft = PhoneSpaceEditorDraft(space: sidebar.space(spaceID)!, isNew: false)
+        draft.setIcon("🚀")
+        #expect(draft.icon == "🚀" && draft.iconEdited)
+        draft.restoreInitialIcon()
+        #expect(draft.icon == "🌱" && !draft.iconEdited)
+
+        // Also verify clear -> restore path leaves iconEdited false (never saves cleared icon).
+        draft.setIcon(nil)
+        #expect(draft.icon == nil && draft.iconEdited)
+        draft.restoreInitialIcon()
+        #expect(draft.icon == "🌱" && !draft.iconEdited)
+
+        // Concurrent Mac icon change while editor is open survives Save after revert.
+        draft.setName("Reverted Emoji")
+        #expect(sidebar.setRawIcon("star", ofSpace: spaceID))
+        #expect(sidebar.applySpaceDraftCheckingConflicts(draft) == .applied)
+        #expect(sidebar.space(spaceID)?.name == "Reverted Emoji")
+        #expect(sidebar.space(spaceID)?.look.icon == .symbol("star"))
+
+        // Opening with a symbol, typing an emoji, then clearing restores the opening symbol cleanly.
+        var symbolDraft = PhoneSpaceEditorDraft(space: sidebar.space(spaceID)!, isNew: false)
+        symbolDraft.setIcon("🔥")
+        #expect(symbolDraft.icon == "🔥" && symbolDraft.iconEdited)
+        symbolDraft.restoreInitialIcon()
+        #expect(symbolDraft.icon == "sf:star" && !symbolDraft.iconEdited)
+    }
+
     @Test func aDeletedSpaceLeavesWhatIsOpen() {
         var sidebar = PhoneSidebar()
         let home = sidebar.current, id = sidebar.makeSpace(), open = sidebar.open(url("open"))

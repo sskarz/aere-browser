@@ -43,6 +43,7 @@ public nonisolated struct PhoneSpaceEditorDraft: Equatable, Sendable {
 
     public let spaceID: UUID
     public let isNew: Bool
+    public let initialIcon: String?
     public var name: String
     public var nameEdited: Bool
     public var colorSpec: PhoneSpaceColorSpec
@@ -56,6 +57,7 @@ public nonisolated struct PhoneSpaceEditorDraft: Equatable, Sendable {
     public init(space: PhoneSpace, isNew: Bool) {
         self.spaceID = space.id
         self.isNew = isNew
+        self.initialIcon = space.icon
         self.name = isNew ? "" : space.name
         self.nameEdited = isNew
         self.colorSpec = space.look.colorSpec ?? PhoneSpaceColorSpec(stops: [], intensity: 0.55, grain: 0.25, mode: .auto)
@@ -95,6 +97,13 @@ public nonisolated struct PhoneSpaceEditorDraft: Equatable, Sendable {
             icon = cleaned
             iconEdited = true
         }
+    }
+
+    /// Reverts the icon draft to its opening value and clears `iconEdited` so a reverted edit neither
+    /// persists an intermediate icon nor overwrites a concurrent synced change.
+    public mutating func restoreInitialIcon() {
+        icon = initialIcon
+        iconEdited = false
     }
 
     public mutating func selectProfile(_ id: UUID) {
