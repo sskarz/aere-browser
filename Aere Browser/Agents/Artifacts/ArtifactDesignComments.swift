@@ -68,10 +68,7 @@ enum ArtifactDesignComments {
     private static var waiting: [UUID: [UUID: (artifact: UUID, text: String, before: Int)]] = [:]
     static let answerCharacters = 600
 
-    /// The highest number given on an artifact while Aere runs, also to comments that are resolved: the chat still has those.
-    private static var highest: [UUID: Int] = [:]
-
-    static func resetForTests() { (waiting, highest) = ([:], [:]) }
+    static func resetForTests() { waiting = [:] }
 
     /// Nil: there are too many, or it says nothing.
     static func add(_ place: ArtifactDesignPlace, _ text: String, to artifact: AereArtifact, version: Int) -> ArtifactComment? {
@@ -79,10 +76,10 @@ enum ArtifactDesignComments {
         guard open.count < ArtifactComments.most else { return nil }
         var anchor = ArtifactCommentAnchor()
         anchor.design = place
-        let number = max(highest[artifact.id] ?? 0, open.compactMap(\.anchor.number).max() ?? 0) + 1
+        let number = ArtifactComments.nextNumber(artifact.id)
         anchor.number = number
         let comment = ArtifactComments.add(anchor, body: text, to: artifact.id, version: version)
-        if comment != nil { highest[artifact.id] = number }
+        if comment != nil { ArtifactComments.recordNumber(number, of: artifact.id) }
         return comment
     }
 

@@ -1044,11 +1044,32 @@ final class ArtifactToolsUnitTests: AereUnitTestCase {
         XCTAssertEqual(ArtifactComments.comment(c1.id, of: doc.id)?.state, .done)
         XCTAssertEqual(ArtifactComments.comment(c2.id, of: doc.id)?.state, .sent)
 
-        // Non-array resolve_comments is ignored cleanly and does not fail the update.
+        // Non-array resolve_comments (including explicit JSON null) is ignored cleanly,
+        // saves the update, and suppresses implicit auto-resolution.
+        let nullRes = await run("update_artifact", chat, "chat", [
+            "artifact": "a1",
+            "note": "Explicit null",
+            "content": "# Three",
+            "resolve_comments": NSNull(),
+        ])
+        XCTAssertFalse(nullRes.isError, nullRes.text)
+        XCTAssertTrue(nullRes.text.contains("Ignored invalid resolve_comments"), nullRes.text)
+        XCTAssertEqual(ArtifactComments.comment(c2.id, of: doc.id)?.state, .sent)
+
+        let nullEdit = await run("edit_artifact", chat, "chat", [
+            "artifact": "a1",
+            "note": "Explicit null edit",
+            "edits": [["old_text": "Three", "new_text": "Four"]],
+            "resolve_comments": NSNull(),
+        ])
+        XCTAssertFalse(nullEdit.isError, nullEdit.text)
+        XCTAssertTrue(nullEdit.text.contains("Ignored invalid resolve_comments"), nullEdit.text)
+        XCTAssertEqual(ArtifactComments.comment(c2.id, of: doc.id)?.state, .sent)
+
         let badType = await run("update_artifact", chat, "chat", [
             "artifact": "a1",
             "note": "Keep #2 open",
-            "content": "# Three",
+            "content": "# Five",
             "resolve_comments": "2",
         ])
         XCTAssertFalse(badType.isError, badType.text)
@@ -1059,10 +1080,124 @@ final class ArtifactToolsUnitTests: AereUnitTestCase {
         let auto = await run("update_artifact", chat, "chat", [
             "artifact": "a1",
             "note": "Added section",
-            "content": "# Four",
+            "content": "# Six",
         ])
         XCTAssertFalse(auto.isError, auto.text)
         XCTAssertEqual(ArtifactComments.comment(c2.id, of: doc.id)?.state, .done)
+    }
+
+    func testMultiSendBatchesUseUniqueNumbersAndLegacyCollisionsStaySafe() async throws {
+        let project = UUID()
+        let chatA = makeChat(project: project, coordinator: true)
+        let chatB = makeChat(project: project, coordinator: false)
+        ArtifactComments.observe()
+        let made = await run("create_artifact", chatA, "coordinator", ["title": "Spec", "kind": "doc", "content": "# Spec\nLine one"])
+        XCTAssertFalse(made.isError, made.text)
+        let doc = try XCTUnwrap(AereArtifacts.artifact(named: "a1", projectID: project, profileID: profile))
+        let anchor = ArtifactCommentAnchor(page: ["what": "heading", "text": "Spec"])
+
+        // Batch 1 to chatA gets #1 and #2.
+        let c1 = try XCTUnwrap(ArtifactComments.add(anchor, body: "First batch one", to: doc.id, version: 1))
+        let c2 = try XCTUnwrap(ArtifactComments.add(anchor, body: "First batch two", to: doc.id, version: 1))
+        ArtifactComments.markSent([c1.id, c2.id], of: doc.id, to: "coordinator", key: chatA.projectKey)
+        let batch1Sent = [c1.id, c2.id].compactMap { ArtifactComments.comment($0, of: doc.id) }
+        XCTAssertEqual(batch1Sent.map(\.anchor.number), [1, 2])
+        let msg1 = ArtifactComment.message(doc, batch1Sent)
+        XCTAssertTrue(msg1.contains("\n1. ") && msg1.contains("\n2. "), msg1)
+
+        // Batch 2 to chatB (while Batch 1 is still open) gets #3, never colliding with #1.
+        let c3 = try XCTUnwrap(ArtifactComments.add(anchor, body: "Second batch three", to: doc.id, version: 1))
+        ArtifactComments.markSent([c3.id], of: doc.id, to: "t1", key: chatB.projectKey)
+        let batch2Sent = try XCTUnwrap(ArtifactComments.comment(c3.id, of: doc.id))
+        XCTAssertEqual(batch2Sent.anchor.number, 3)
+        XCTAssertTrue(ArtifactComment.message(doc, [batch2Sent]).contains("\n3. "))
+
+        let resA = await run("update_artifact", chatA, "coordinator", [
+            "artifact": "a1",
+            "note": "Addressed #1",
+            "content": "# Spec\nLine two",
+            "resolve_comments": [1],
+        ])
+        XCTAssertFalse(resA.isError, resA.text)
+        XCTAssertTrue(resA.text.contains("Resolved comment 1."), resA.text)
+        XCTAssertEqual(ArtifactComments.comment(c1.id, of: doc.id)?.state, .done)
+        XCTAssertEqual(ArtifactComments.comment(c2.id, of: doc.id)?.state, .sent)
+        XCTAssertEqual(ArtifactComments.comment(c3.id, of: doc.id)?.state, .sent)
+
+        // Legacy colliding numbers: narrow by recipient chat when unique, leave ambiguous rows open otherwise.
+        let legA = try XCTUnwrap(ArtifactComments.add(anchor, body: "Legacy A", to: doc.id, version: 1))
+        let legB = try XCTUnwrap(ArtifactComments.add(anchor, body: "Legacy B", to: doc.id, version: 1))
+        ArtifactComments.change(legA.id, of: doc.id) { $0.state = .sent; $0.anchor.number = 10; $0.anchor.to = chatA.projectKey }
+        ArtifactComments.change(legB.id, of: doc.id) { $0.state = .sent; $0.anchor.number = 10; $0.anchor.to = chatB.projectKey }
+        let narrowed = ArtifactComments.resolve([10], of: doc.id, by: chatA.projectKey)
+        XCTAssertEqual(narrowed.resolved, [10])
+        XCTAssertEqual(ArtifactComments.comment(legA.id, of: doc.id)?.state, .done)
+        XCTAssertEqual(ArtifactComments.comment(legB.id, of: doc.id)?.state, .sent)
+
+        let dup1 = try XCTUnwrap(ArtifactComments.add(anchor, body: "Dup 1", to: doc.id, version: 1))
+        let dup2 = try XCTUnwrap(ArtifactComments.add(anchor, body: "Dup 2", to: doc.id, version: 1))
+        ArtifactComments.change(dup1.id, of: doc.id) { $0.state = .sent; $0.anchor.number = 11; $0.anchor.to = chatA.projectKey }
+        ArtifactComments.change(dup2.id, of: doc.id) { $0.state = .sent; $0.anchor.number = 11; $0.anchor.to = chatA.projectKey }
+        let ambig = await run("update_artifact", chatA, "coordinator", [
+            "artifact": "a1",
+            "note": "Check #11",
+            "resolve_comments": [11],
+        ])
+        XCTAssertFalse(ambig.isError, ambig.text)
+        XCTAssertTrue(ambig.text.contains("Ambiguous comment number on a1 (left open): 11."), ambig.text)
+        XCTAssertEqual(ArtifactComments.comment(dup1.id, of: doc.id)?.state, .sent)
+        XCTAssertEqual(ArtifactComments.comment(dup2.id, of: doc.id)?.state, .sent)
+
+        // Removed undo record sharing a number with an active row is never closed by resolve_comments.
+        let removedRow = try XCTUnwrap(ArtifactComments.add(anchor, body: "Removed row", to: doc.id, version: 1))
+        ArtifactComments.change(removedRow.id, of: doc.id) { $0.state = .sent; $0.anchor.number = 12; $0.anchor.to = chatA.projectKey }
+        let removed = ArtifactComments.remove([removedRow.id], of: doc.id)
+        let activeRow = try XCTUnwrap(ArtifactComments.add(anchor, body: "Active row", to: doc.id, version: 1))
+        ArtifactComments.change(activeRow.id, of: doc.id) { $0.state = .sent; $0.anchor.number = 12; $0.anchor.to = chatA.projectKey }
+        _ = ArtifactComments.resolve([12], of: doc.id, by: chatA.projectKey)
+        XCTAssertEqual(ArtifactComments.comment(activeRow.id, of: doc.id)?.state, .done)
+        ArtifactComments.restore(removed)
+        XCTAssertEqual(ArtifactComments.comment(removedRow.id, of: doc.id)?.state, .sent)
+    }
+
+    func testDesignNumberingPersistsAboveDoneCommentsAfterRelaunch() async throws {
+        let file = scratch.appendingPathComponent("design-comments.sqlite")
+        let (store, snapshot) = try await AereStore.open(at: file)
+        profile = try XCTUnwrap(snapshot.profiles.first?.id)
+        AereArtifacts.load(from: store)
+        await AereArtifacts.waitUntilLoaded()
+
+        let chat = makeChat()
+        let made = await run("create_artifact", chat, "chat", ["title": "Board", "kind": "design", "content": "<h1>One</h1>"])
+        XCTAssertFalse(made.isError, made.text)
+        let design = try XCTUnwrap(AereArtifacts.artifact(named: "a1", projectID: nil, profileID: profile))
+        let place = try XCTUnwrap(ArtifactDesignPlace(["frame": "home", "name": "Hero"]))
+        let first = try XCTUnwrap(ArtifactDesignComments.add(place, "One", to: design, version: 1))
+        let second = try XCTUnwrap(ArtifactDesignComments.add(place, "Two", to: design, version: 1))
+        XCTAssertEqual([first.anchor.number, second.anchor.number], [1, 2])
+        _ = ArtifactComments.resolve([1, 2], of: design.id, by: chat.projectKey)
+        store.close()
+
+        // Simulate relaunch: clear memory and reload from SQLite.
+        AereArtifacts.resetForTests()
+        let fresh = try await AereStore.open(at: file).0
+        defer { fresh.close() }
+        AereArtifacts.load(from: fresh)
+        await AereArtifacts.waitUntilLoaded()
+        let reloaded = try XCTUnwrap(AereArtifacts.artifact(named: "a1", projectID: nil, profileID: profile))
+        await ArtifactComments.load(reloaded.id)?.value
+
+        let third = try XCTUnwrap(ArtifactDesignComments.add(place, "Three", to: reloaded, version: 1))
+        XCTAssertEqual(third.anchor.number, 3, "must not reuse persisted done numbers #1 or #2 after relaunch")
+
+        let stale = await run("update_artifact", chat, "chat", [
+            "artifact": "a1",
+            "note": "Stale #1",
+            "resolve_comments": [1],
+        ])
+        XCTAssertFalse(stale.isError, stale.text)
+        XCTAssertTrue(stale.text.contains("Already resolved: 1."), stale.text)
+        XCTAssertEqual(ArtifactComments.comment(third.id, of: reloaded.id)?.state, .draft)
     }
 
     func testResolveCommentsRespectsProjectIsolation() async throws {

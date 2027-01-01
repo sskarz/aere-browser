@@ -267,7 +267,8 @@ enum ArtifactCommentSending {
         cameBack[id] = nil
         // Marked first: the chat may say at once that it can't.
         ArtifactComments.markSent(ids, of: id, to: target.label, key: chat.projectKey, at: sentAt, onWay: true)
-        let went = chat.send(ArtifactComment.message(artifact, drafts), context: [], contextNames: nil, takesFiles: false) { arrived in
+        let sent = ids.compactMap { ArtifactComments.comment($0, of: id) }
+        let went = chat.send(ArtifactComment.message(artifact, sent), context: [], contextNames: nil, takesFiles: false) { arrived in
             if !arrived { cameBack[id] = "\(target.title) stopped before it read your comments. They’re here to send again." }
             let count = ArtifactComments.settle(ids, of: id, arrived: arrived)
             if count == 0 { cameBack[id] = nil }

@@ -483,7 +483,7 @@ enum ArtifactMCPTools {
     }
 
     nonisolated static func parseResolveComments(_ arguments: [String: Any]) -> ParsedResolveComments {
-        guard let raw = arguments["resolve_comments"], !(raw is NSNull) else { return ParsedResolveComments() }
+        guard let raw = arguments["resolve_comments"] else { return ParsedResolveComments() }
         guard let list = raw as? [Any] else {
             return ParsedResolveComments(isPresent: true, notAnArray: true)
         }
@@ -499,10 +499,10 @@ enum ArtifactMCPTools {
         return parsed
     }
 
-    private static func resolveComments(_ request: ParsedResolveComments, on artifact: AereArtifact) async -> String {
+    private static func resolveComments(_ request: ParsedResolveComments, on artifact: AereArtifact, by chatKey: UUID) async -> String {
         guard request.isPresent else { return "" }
         await ArtifactComments.load(artifact.id)?.value
-        let outcome = request.numbers.isEmpty ? ArtifactComments.ResolveResult() : ArtifactComments.resolve(request.numbers, of: artifact.id)
+        let outcome = request.numbers.isEmpty ? ArtifactComments.ResolveResult() : ArtifactComments.resolve(request.numbers, of: artifact.id, by: chatKey)
         var parts: [String] = []
         if !outcome.resolved.isEmpty {
             let list = outcome.resolved.map(String.init).joined(separator: ", ")
@@ -511,6 +511,10 @@ enum ArtifactMCPTools {
         if !outcome.alreadyResolved.isEmpty {
             let list = outcome.alreadyResolved.map(String.init).joined(separator: ", ")
             parts.append("Already resolved: \(list).")
+        }
+        if !outcome.ambiguous.isEmpty {
+            let list = outcome.ambiguous.map(String.init).joined(separator: ", ")
+            parts.append("Ambiguous comment number\(outcome.ambiguous.count == 1 ? "" : "s") on \(artifact.handle) (left open): \(list).")
         }
         if !outcome.notFound.isEmpty {
             let list = outcome.notFound.map(String.init).joined(separator: ", ")
@@ -617,7 +621,7 @@ enum ArtifactMCPTools {
             case .unchanged(let current):
                 let specLine = hasContent ? specFeedback(activeCoverage, skipReason: nil, projectID: maker.projectID,
                                                          profileID: maker.profileID, excluding: artifact.id, isNew: false, basedOnHandle: nil) : ""
-                let resolved = await resolveComments(resolveRequest, on: current)
+                let resolved = await resolveComments(resolveRequest, on: current, by: maker.chatKey)
                 if current.title != artifact.title { return text("Renamed \(current.handle) to \"\(current.title)\" (still v\(current.latestVersion))." + (hasContent ? diag + specLine : "") + resolved) }
                 if current.summary != artifact.summary { return text("Saved \(current.handle)'s new summary (still v\(current.latestVersion))." + (hasContent ? diag + specLine : "") + resolved) }
                 return text("No change: \(current.handle) is already this (v\(current.latestVersion))." + diag + specLine + resolved)
@@ -627,7 +631,7 @@ enum ArtifactMCPTools {
                                                          profileID: maker.profileID, excluding: artifact.id, isNew: false, basedOnHandle: nil) : ""
                 ticket.saved(current, version: version, isUpdate: true, note: finalNote, joins: into == version)
                 announce(chat, current, version: version, isUpdate: true, note: note, open: false, began: began, resolvesExplicitly: resolveRequest.isPresent)
-                let resolved = await resolveComments(resolveRequest, on: current)
+                let resolved = await resolveComments(resolveRequest, on: current, by: maker.chatKey)
                 return text("Saved \(current.handle) · \"\(current.title)\" v\(version) (\(note)). The person's open views show it now." + diag + specLine + resolved)
             }
         } catch let slip as EditSlip {
@@ -784,7 +788,7 @@ enum ArtifactMCPTools {
             case .unchanged(let current):
                 let specLine = specFeedback(activeCoverage, skipReason: nil, projectID: maker.projectID,
                                             profileID: maker.profileID, excluding: artifact.id, isNew: false, basedOnHandle: nil)
-                let resolved = await resolveComments(resolveRequest, on: current)
+                let resolved = await resolveComments(resolveRequest, on: current, by: maker.chatKey)
                 return text("No change: \(current.handle) is already this (v\(current.latestVersion))." + diag + specLine + resolved)
             case .saved(let current, let version):
                 let overrideRecorded = spec?.mode == .requireOverride && activeCoverage?.isComplete == false && skipReason != nil
@@ -793,7 +797,7 @@ enum ArtifactMCPTools {
                 ArtifactDesignEdits.saved(current, version: version, by: maker.chatKey, turn: turn)
                 ticket.saved(current, version: version, isUpdate: true, note: finalNote, joins: into == version)
                 announce(chat, current, version: version, isUpdate: true, note: note, open: false, began: began, resolvesExplicitly: resolveRequest.isPresent)
-                let resolved = await resolveComments(resolveRequest, on: current)
+                let resolved = await resolveComments(resolveRequest, on: current, by: maker.chatKey)
                 return text("Saved \(current.handle) v\(version) (\(edits.count) edit\(edits.count == 1 ? "" : "s"): \(note))." + diag + specLine + resolved)
             }
         } catch let slip as EditSlip {
