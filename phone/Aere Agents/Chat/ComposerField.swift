@@ -112,6 +112,7 @@ struct ComposerField: UIViewRepresentable {
         case .accessibility3: .accessibilityExtraLarge
         case .accessibility4: .accessibilityExtraExtraLarge
         case .accessibility5: .accessibilityExtraExtraExtraLarge
+        @unknown default: .large
         }
     }
 
@@ -319,8 +320,8 @@ final class ComposerTextView: UITextView {
         var commands = super.keyCommands ?? []
         commands.append(Self.keyCommand("\r", [], #selector(plainReturn(_:))))
         commands.append(Self.keyCommand("\r", .shift, #selector(lineReturn(_:))))
-        commands.append(Self.keyCommand("\r", .option, #selector(lineReturn(_:))))
-        commands.append(Self.keyCommand("\r", [.shift, .option], #selector(lineReturn(_:))))
+        commands.append(Self.keyCommand("\r", .alternate, #selector(lineReturn(_:))))
+        commands.append(Self.keyCommand("\r", [.shift, .alternate], #selector(lineReturn(_:))))
         if showsCommands {
             commands += [
                 Self.keyCommand(UIKeyCommand.inputDownArrow, [], #selector(commandDown(_:))),
