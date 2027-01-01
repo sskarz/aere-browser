@@ -572,12 +572,19 @@ final class BrowserModel {
     /// Nothing is written to disk, synced, or rebuilt in WebKit until `finishSpace()` commits it.
     var spaceDraft: PhoneSpaceEditorDraft?
 
-    func finishSpace() {
+    @discardableResult
+    func finishSpace() -> PhoneSidebar.SpaceDraftCommitResult {
         guard let draft = spaceDraft else {
             keepSpaceName()
             if isNewSpace, page == nil { newTab() } else { leaveSearch() }
-            return
+            return .applied
         }
+        let result = browser.change { sidebar in
+            let status = sidebar.applySpaceDraftCheckingConflicts(draft)
+            if status == .applied, namesProfile == draft.spaceID { sidebar.nameProfile(asSpace: draft.spaceID) }
+            return status
+        }
+        guard result == .applied else { return result }
         spaceDraft = nil
         if draft.nameEdited {
             let trimmed = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -586,11 +593,8 @@ final class BrowserModel {
                 keptName = trimmed
             }
         }
-        browser.change {
-            _ = $0.applySpaceDraft(draft)
-            if namesProfile == draft.spaceID { $0.nameProfile(asSpace: draft.spaceID) }
-        }
         if isNewSpace, page == nil { newTab() } else { leaveSearch() }
+        return .applied
     }
 
     func cancelSpaceEdit() {

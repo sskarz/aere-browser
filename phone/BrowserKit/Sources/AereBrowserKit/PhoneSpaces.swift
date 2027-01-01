@@ -208,11 +208,26 @@ extension PhoneSidebar {
         return id
     }
 
+    /// Result of committing a `PhoneSpaceEditorDraft` against the latest `PhoneSidebar`.
+    public nonisolated enum SpaceDraftCommitResult: Equatable, Sendable {
+        case applied
+        case missingSpace
+        case duplicateProfileName(String)
+    }
+
     /// Commits only the fields the person actually changed in `draft`, leaving any concurrent synced changes
-    /// on untouched fields completely intact. Returns `false` if the Space no longer exists or is private.
+    /// on untouched fields completely intact. Refuses the commit (with zero mutations) if a staged inline profile
+    /// now collides with a profile created on another device.
     @discardableResult
-    public mutating func applySpaceDraft(_ draft: PhoneSpaceEditorDraft) -> Bool {
-        guard !isPrivate(space: draft.spaceID), spaces.contains(where: { $0.id == draft.spaceID }) else { return false }
+    public mutating func applySpaceDraftCheckingConflicts(_ draft: PhoneSpaceEditorDraft) -> SpaceDraftCommitResult {
+        guard !isPrivate(space: draft.spaceID), spaces.contains(where: { $0.id == draft.spaceID }) else { return .missingSpace }
+        if draft.profileEdited, let pending = draft.pendingProfiles.first(where: { $0.id == draft.profileID }) {
+            let trimmed = pending.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty,
+                  !keptProfiles.contains(where: { $0.name.caseInsensitiveCompare(trimmed) == .orderedSame }) else {
+                return .duplicateProfileName(trimmed)
+            }
+        }
         if draft.nameEdited {
             let trimmed = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty { renameSpace(draft.spaceID, to: trimmed) }
@@ -225,16 +240,17 @@ extension PhoneSidebar {
         }
         if draft.profileEdited {
             if let pending = draft.pendingProfiles.first(where: { $0.id == draft.profileID }) {
-                if let createdID = makeProfile(named: pending.name, assigningToSpace: draft.spaceID) {
-                    _ = createdID
-                } else if let existing = keptProfiles.first(where: { $0.name.caseInsensitiveCompare(pending.name) == .orderedSame }) {
-                    setProfile(existing.id, ofSpace: draft.spaceID)
-                }
+                _ = makeProfile(named: pending.name, assigningToSpace: draft.spaceID)
             } else {
                 setProfile(draft.profileID, ofSpace: draft.spaceID)
             }
         }
-        return true
+        return .applied
+    }
+
+    @discardableResult
+    public mutating func applySpaceDraft(_ draft: PhoneSpaceEditorDraft) -> Bool {
+        applySpaceDraftCheckingConflicts(draft) == .applied
     }
 
     /// With what is pinned in it. What is open there goes on in another one, and the last one stays.

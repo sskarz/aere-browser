@@ -67,6 +67,7 @@ struct SpaceGrainOverlay: View {
 
 private struct PhoneColorSamplerSheet: UIViewControllerRepresentable {
     let initialColor: UIColor
+    let initialHex: String?
     let onPick: (UIColor) -> Void
     @Environment(\.dismiss) private var dismiss
 
@@ -80,22 +81,37 @@ private struct PhoneColorSamplerSheet: UIViewControllerRepresentable {
 
     func updateUIViewController(_ uiViewController: UIColorPickerViewController, context: Context) {}
 
-    func makeCoordinator() -> Coordinator { Coordinator(onPick: onPick, dismiss: { dismiss() }) }
+    func makeCoordinator() -> Coordinator {
+        Coordinator(initialHex: initialHex, onPick: onPick, dismiss: { dismiss() })
+    }
 
     final class Coordinator: NSObject, UIColorPickerViewControllerDelegate {
+        private var lastAppliedHex: String?
         let onPick: (UIColor) -> Void
         let dismiss: () -> Void
-        init(onPick: @escaping (UIColor) -> Void, dismiss: @escaping () -> Void) {
+        init(initialHex: String?, onPick: @escaping (UIColor) -> Void, dismiss: @escaping () -> Void) {
+            self.lastAppliedHex = initialHex?.uppercased()
             self.onPick = onPick
             self.dismiss = dismiss
         }
 
-        func colorPickerViewControllerDidSelectColor(_ viewController: UIColorPickerViewController) {
-            onPick(viewController.selectedColor)
+        private func emitIfChanged(_ color: UIColor) {
+            guard let hex = SpaceEditorView.hexString(from: color)?.uppercased(),
+                  hex != lastAppliedHex else { return }
+            lastAppliedHex = hex
+            onPick(color)
         }
 
+        func colorPickerViewController(_ viewController: UIColorPickerViewController, didSelect color: UIColor, continuously: Bool) {
+            emitIfChanged(color)
+        }
+
+        func colorPickerViewControllerDidSelectColor(_ viewController: UIColorPickerViewController) {
+            emitIfChanged(viewController.selectedColor)
+        }
+
+        // Only actual selection changes apply; simply opening and closing the sheet never creates a colour stop.
         func colorPickerViewControllerDidFinish(_ viewController: UIColorPickerViewController) {
-            onPick(viewController.selectedColor)
             dismiss()
         }
     }
@@ -118,6 +134,7 @@ struct SpaceEditorView: View {
     @State private var hexDraft = ""
     @State private var hexError: String?
     @State private var emojiDraft = ""
+    @State private var initialEmojiDraft = ""
     @State private var iconError: String?
     @State private var nameError: String?
     @State private var isCreatingProfile = false
@@ -154,7 +171,10 @@ struct SpaceEditorView: View {
             }
             .frame(maxHeight: max(0, most))
             .sheet(isPresented: $isShowingSampler) {
-                PhoneColorSamplerSheet(initialColor: currentSamplerColor(draft.colorSpec)) { picked in
+                PhoneColorSamplerSheet(
+                    initialColor: currentSamplerColor(draft.colorSpec),
+                    initialHex: Self.hexString(from: currentSamplerColor(draft.colorSpec))
+                ) { picked in
                     if let hex = Self.hexString(from: picked), let updated = draft.colorSpec.applying(hex: hex) {
                         hexDraft = hex
                         hexError = nil
@@ -185,12 +205,15 @@ struct SpaceEditorView: View {
         case .symbol(let name):
             iconPage = PhoneSpace.iconPage(containing: name)
             emojiDraft = ""
+            initialEmojiDraft = ""
         case .emoji(let value):
             iconPage = 0
             emojiDraft = value
+            initialEmojiDraft = value
         case nil:
             iconPage = 0
             emojiDraft = ""
+            initialEmojiDraft = ""
         }
         iconError = nil
         isCreatingProfile = false
@@ -224,19 +247,22 @@ struct SpaceEditorView: View {
             hexError = nil
         }
 
-        // 2. Validate pending emoji draft if non-empty.
+        // 2. Validate & apply pending emoji draft ONLY when the user actually changed it
+        //    (so a name-only Save never overwrites a concurrent icon change from another device).
         let trimmedEmoji = emojiDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trimmedEmoji.isEmpty {
-            guard let cleaned = PhoneSpace.cleanIcon(trimmedEmoji) else {
-                iconError = "Single emoji only"
-                focusedField = .emoji
-                return
+        if trimmedEmoji != initialEmojiDraft {
+            if !trimmedEmoji.isEmpty {
+                guard let cleaned = PhoneSpace.cleanIcon(trimmedEmoji) else {
+                    iconError = "Single emoji only"
+                    focusedField = .emoji
+                    return
+                }
+                draft.setIcon(cleaned)
+                iconError = nil
+            } else {
+                draft.setIcon(nil)
+                iconError = nil
             }
-            draft.setIcon(cleaned)
-            iconError = nil
-        } else if case .emoji = draft.previewLook.icon {
-            draft.setIcon(nil)
-            iconError = nil
         }
 
         // 3. Validate Space name if new or edited.
@@ -252,7 +278,13 @@ struct SpaceEditorView: View {
         }
 
         model.spaceDraft = draft
-        model.finishSpace()
+        let result = model.finishSpace()
+        if case .duplicateProfileName(let taken) = result {
+            profileError = "“\(taken)” is already taken."
+            isCreatingProfile = true
+            newProfileDraft = taken
+            focusedField = .newProfile
+        }
     }
 
     // MARK: Hero Preview Card
@@ -503,7 +535,7 @@ struct SpaceEditorView: View {
         return UIColor(red: tone.red, green: tone.green, blue: tone.blue, alpha: 1)
     }
 
-    private static func hexString(from color: UIColor) -> String? {
+    fileprivate static func hexString(from color: UIColor) -> String? {
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
         guard color.getRed(&r, green: &g, blue: &b, alpha: &a) else { return nil }
         let ri = Int((max(0, min(1, r)) * 255).rounded())
@@ -563,6 +595,10 @@ struct SpaceEditorView: View {
                     .onSubmit { saveDraft() }
                     .onChange(of: emojiDraft) { _, next in
                         let trimmed = next.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard trimmed != initialEmojiDraft else {
+                            iconError = nil
+                            return
+                        }
                         if trimmed.isEmpty {
                             iconError = nil
                             if case .emoji = draft.previewLook.icon {
@@ -599,6 +635,7 @@ struct SpaceEditorView: View {
                     }()
                     Button {
                         emojiDraft = ""
+                        initialEmojiDraft = ""
                         iconError = nil
                         updateDraft { $0.setIcon(isDot ? nil : token) }
                     } label: {

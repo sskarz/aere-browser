@@ -147,10 +147,35 @@ import Testing
         let pendingID = profileDraft.stageNewProfile(named: "Research", existingNames: sidebar.keptProfiles.map(\.name))
         #expect(pendingID != nil)
         #expect(!sidebar.keptProfiles.contains { $0.name == "Research" })
-        sidebar.applySpaceDraft(profileDraft)
+        #expect(sidebar.applySpaceDraftCheckingConflicts(profileDraft) == .applied)
         let created = sidebar.keptProfiles.first { $0.name == "Research" }
         #expect(created != nil)
         #expect(sidebar.space(spaceID)?.profile == created?.id)
+
+        // 4. Name-only Save on a Space opened with an emoji preserves a concurrent icon change.
+        #expect(sidebar.setRawIcon("🌱", ofSpace: spaceID))
+        var emojiNameDraft = PhoneSpaceEditorDraft(space: sidebar.space(spaceID)!, isNew: false)
+        emojiNameDraft.setName("Garden")
+        #expect(!emojiNameDraft.iconEdited)
+        // Concurrent Mac icon change while editor is open.
+        #expect(sidebar.setRawIcon("rocket", ofSpace: spaceID))
+        #expect(sidebar.applySpaceDraftCheckingConflicts(emojiNameDraft) == .applied)
+        #expect(sidebar.space(spaceID)?.name == "Garden")
+        #expect(sidebar.space(spaceID)?.look.icon == .symbol("rocket"), "Concurrent icon change preserved")
+
+        // 5. Staged profile name collision refuses commit with zero mutations (never silently picks another profile).
+        var collisionDraft = PhoneSpaceEditorDraft(space: sidebar.space(spaceID)!, isNew: false)
+        collisionDraft.setName("Should Not Apply")
+        let collidingPendingID = collisionDraft.stageNewProfile(named: "Colliding", existingNames: sidebar.keptProfiles.map(\.name))
+        #expect(collidingPendingID != nil)
+        // Another device creates "colliding" before Save.
+        let otherDeviceProfileID = sidebar.makeProfile(named: "colliding")!
+        let beforeProfile = sidebar.space(spaceID)?.profile
+        let beforeName = sidebar.space(spaceID)?.name
+        #expect(sidebar.applySpaceDraftCheckingConflicts(collisionDraft) == .duplicateProfileName("Colliding"))
+        #expect(sidebar.space(spaceID)?.profile == beforeProfile)
+        #expect(sidebar.space(spaceID)?.profile != otherDeviceProfileID)
+        #expect(sidebar.space(spaceID)?.name == beforeName)
     }
 
     @Test func aDeletedSpaceLeavesWhatIsOpen() {
