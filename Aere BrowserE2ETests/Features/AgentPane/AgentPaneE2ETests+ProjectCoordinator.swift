@@ -1171,7 +1171,7 @@ extension AgentPaneE2ETests {
         defer { NotificationCenter.default.removeObserver(token) }
 
         // Tool A -> Tool B in the same turn with no phase/permission change updates Mac & iPhone/Duo snapshots.
-        let toolA = AgentChatToolCall(id: "s1", title: "npm test", kind: "execute", status: .inProgress)
+        let toolA = AgentChatToolCall(id: "s1", title: "npm test", kind: "execute", status: .inProgress, summary: "Run unit tests")
         let expectedA = AgentPaneToolText.line(for: toolA)
         workerClient.emitForTests(.toolCall(toolA))
         let sawMacA = await waitUntil(timeout: 5) {
@@ -1184,9 +1184,10 @@ extension AgentPaneE2ETests {
         XCTAssertTrue(notifiedA)
         let countAfterA = projectChanges
 
-        let toolB = AgentChatToolCall(id: "s2", title: "swiftlint", kind: "execute", status: .inProgress)
+        let toolB = AgentChatToolCall(id: "s2", title: "swiftlint", kind: "execute", status: .inProgress, summary: "Check lint rules")
         let expectedB = AgentPaneToolText.line(for: toolB)
-        workerClient.emitForTests(.toolCallUpdate(AgentChatToolCall(id: "s1", title: "npm test", kind: "execute", status: .completed)))
+        XCTAssertNotEqual(expectedA, expectedB)
+        workerClient.emitForTests(.toolCallUpdate(AgentChatToolCall(id: "s1", title: "npm test", kind: "execute", status: .completed, summary: "Run unit tests")))
         workerClient.emitForTests(.toolCall(toolB))
         let sawMacB = await waitUntil(timeout: 5) {
             ProjectThreadsModel.build(for: space.id, shown: coordinator).rows.first { $0.id.key == thread.projectKey }?.line == expectedB

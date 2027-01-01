@@ -498,7 +498,7 @@ extension AgentPaneUnitTests {
         let prevDelay = AgentPanePermissionCard.answerGuardDelay
         AgentPanePermissionCard.answerGuardDelay = 10
         defer { AgentPanePermissionCard.answerGuardDelay = prevDelay }
-        let guardedCard = AgentPanePermissionCard(request: statusReq, agentName: "Antigravity", alwaysInProject: "Always allow in this project")
+        let guardedCard = AgentPanePermissionCard(request: reportReq, agentName: "Antigravity", alwaysInProject: "Always allow in this project")
         var earlyFired = false
         guardedCard.onAlwaysInProject = { earlyFired = true }
         let guardedBtn = guardedCard.buttons.first { $0.button.identifier?.rawValue == "aere.agentPane.permission.alwaysInProject" }?.button

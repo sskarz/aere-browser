@@ -370,21 +370,30 @@ final class AgentThreadIdleRestUnitTests: AereUnitTestCase {
         XCTAssertEqual(thread.scheduledRestWait, 45)
     }
 
-    func testFinishedThreadNeverRestsWhileNonLocalPermissionWaits() {
+    func testFinishedThreadNeverRestsWhileNonLocalPermissionWaits() async {
         let projectID = UUID()
         let thread = makeChat(projectID: projectID)
         let client = FakeClient()
+        client.holdTurns = true
         thread.becomeReadyForTests(client, info: makeRestableInfo(), session: "s-perm", sessionOnDisk: true, openSessionID: .make())
         thread.markTurnFinishedForTests(wentWell: true, reported: true, cwd: tempFolder.path)
         thread.rescheduleRestForTests()
         XCTAssertEqual(thread.scheduledRestWait, 45)
 
+        // Start a turn so the non-local permission request is accepted (permission requests only arrive mid-turn).
+        XCTAssertTrue(thread.deliver("Run command", from: "the coordinator"))
+        let running = await waitUntil(timeout: 5, pollIntervalMilliseconds: 10) {
+            thread.phase == .running && client.prompts.count == 1
+        }
+        XCTAssertTrue(running)
         thread.handle(.permissionRequest(permissionRequest(id: "p1")))
         XCTAssertEqual(thread.pendingPermission?.id, "p1")
         XCTAssertNil(thread.idleRestWait)
         thread.fireRestTimerForTests()
-        XCTAssertEqual(thread.phase, .ready)
+        XCTAssertEqual(thread.phase, .running)
         XCTAssertEqual(thread.restCount, 0)
+        client.endTurn()
+        _ = await waitUntil(timeout: 5, pollIntervalMilliseconds: 10) { thread.phase == .ready }
     }
 
     // MARK: Rest & transparent wake (message_thread and direct user message)
@@ -483,9 +492,11 @@ final class AgentThreadIdleRestUnitTests: AereUnitTestCase {
         coordinator.becomeReadyForTests(FakeClient(), info: makeRestableInfo(), session: "s-coord", sessionOnDisk: true, openSessionID: .make())
         coordinator.markTurnFinishedForTests(wentWell: true, reported: false, cwd: tempFolder.path)
 
-        // Start activeThread: coordinator must defer resting.
+        // Start activeThread: wait until the fake client actually holds the turn before calling endTurn().
         XCTAssertTrue(activeThread.deliver("Work on task", from: "the coordinator"))
-        let threadRunning = await waitUntil(timeout: 5, pollIntervalMilliseconds: 10) { activeThread.phase == .running }
+        let threadRunning = await waitUntil(timeout: 5, pollIntervalMilliseconds: 10) {
+            activeThread.phase == .running && threadClient.prompts.count == 1
+        }
         XCTAssertTrue(threadRunning)
         coordinator.rescheduleRestForTests()
         XCTAssertTrue(coordinator.hasActiveProjectThreads)
@@ -736,8 +747,14 @@ final class AgentThreadIdleRestUnitTests: AereUnitTestCase {
         client.holdTurns = true
         thread.becomeReadyForTests(client, info: makeRestableInfo(), session: "s-inv", sessionOnDisk: true, openSessionID: .make())
         XCTAssertTrue(thread.deliver("Run tools", from: "the coordinator"))
-        let running = await waitUntil(timeout: 5, pollIntervalMilliseconds: 10) { thread.phase == .running }
+        let running = await waitUntil(timeout: 5, pollIntervalMilliseconds: 10) {
+            thread.phase == .running && client.prompts.count == 1
+        }
         XCTAssertTrue(running)
+        // Drain any coalesced ProjectSpaces.changed() queued by deliver/start before counting tool notifications.
+        await Task.yield()
+        await Task.yield()
+        await MainActor.run { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
 
         var notifications = 0
         let token = NotificationCenter.default.addObserver(forName: ProjectSpaces.didChangeNotification, object: nil, queue: .main) { _ in
@@ -745,7 +762,7 @@ final class AgentThreadIdleRestUnitTests: AereUnitTestCase {
         }
         defer { NotificationCenter.default.removeObserver(token) }
 
-        let toolA = AgentChatToolCall(id: "a1", title: "tool-a", kind: "execute", status: .inProgress)
+        let toolA = AgentChatToolCall(id: "a1", title: "tool-a", kind: "execute", status: .inProgress, summary: "Run tool A")
         let expectedA = AgentPaneToolText.line(for: toolA)
         client.say(.toolCall(toolA))
         let sawA = await waitUntil(timeout: 5, pollIntervalMilliseconds: 10) {
@@ -759,14 +776,14 @@ final class AgentThreadIdleRestUnitTests: AereUnitTestCase {
 
         // Calling again with the exact same activity emits no extra project notification.
         ProjectSpaces.activityChanged(for: thread)
-        await Task.yield()
-        await Task.yield()
+        await MainActor.run { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
         XCTAssertEqual(notifications, afterA)
 
         // Switching to Tool B without any phase/permission change triggers a fresh notification.
-        let toolB = AgentChatToolCall(id: "a2", title: "tool-b", kind: "execute", status: .inProgress)
+        let toolB = AgentChatToolCall(id: "a2", title: "tool-b", kind: "execute", status: .inProgress, summary: "Run tool B")
         let expectedB = AgentPaneToolText.line(for: toolB)
-        client.say(.toolCallUpdate(AgentChatToolCall(id: "a1", title: "tool-a", kind: "execute", status: .completed)))
+        XCTAssertNotEqual(expectedA, expectedB, "Tool A and Tool B must render distinct status lines")
+        client.say(.toolCallUpdate(AgentChatToolCall(id: "a1", title: "tool-a", kind: "execute", status: .completed, summary: "Run tool A")))
         client.say(.toolCall(toolB))
         let sawB = await waitUntil(timeout: 5, pollIntervalMilliseconds: 10) {
             ProjectThreadsModel.currentActivity(of: thread) == expectedB
@@ -852,7 +869,9 @@ final class AgentThreadIdleRestUnitTests: AereUnitTestCase {
         }
         XCTAssertTrue(wokeWithFile)
         XCTAssertTrue(launcher.clients[1].contents[0].contains { content in
-            if case .attachment(let item) = content { return item.name == "note.txt" }
+            if case .attachment(let item) = content {
+                return item.name.hasPrefix("note") && item.text == "attached payload"
+            }
             return false
         }, "attachment delivered on wake: \(launcher.clients[1].contents)")
     }
