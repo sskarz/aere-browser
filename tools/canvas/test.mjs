@@ -1417,6 +1417,86 @@ test('interactive iframe protects editable keys, handles RTL/root overflow, and 
   assert.ok(await lab.js(() => canvas.zoom) > zoomRootFrameOwned, "canvas root ctrl-wheel must not be suppressed by frame 'root'");
   await lab.js(() => canvas.releaseFrame('root'));
 
+  // Reverse-order TouchList must NOT rebase an active pinch.
+  await lab.js(() => aereCanvas.fit());
+  await lab.settle();
+  const zoomBeforeReorder = await lab.js(() => canvas.zoom);
+  await lab.js(() => {
+    const mk = (id, x, y) => ({ identifier: id, clientX: x, clientY: y, screenX: x, screenY: y });
+    const fire = (type, list, changed = list) => {
+      const ev = new Event(type, { bubbles: true, cancelable: true });
+      Object.defineProperties(ev, { touches: { value: list }, changedTouches: { value: changed }, targetTouches: { value: list } });
+      canvas.root.dispatchEvent(ev);
+    };
+    fire('touchstart', [mk(21, 150, 300), mk(22, 250, 300)]);
+    fire('touchmove', [mk(21, 125, 300), mk(22, 275, 300)]);
+    // Same two contacts in reversed order while continuing to spread (100 -> 150 -> 200 px => 2x zoom).
+    fire('touchmove', [mk(22, 300, 300), mk(21, 100, 300)]);
+    fire('touchend', [], [mk(21, 100, 300), mk(22, 300, 300)]);
+  });
+  near(await lab.js(() => canvas.zoom), zoomBeforeReorder * 2, zoomBeforeReorder * 0.1, 'reordered TouchList must not rebase pinch');
+
+  // Live mouse pointer survives parent multi-touch, and aggregate cap (16) holds across frames + parent touches.
+  const twoSamePage = JSON.stringify({
+    frames: [
+      { id: 'fa', name: 'A', file: 'a.html', width: 400, height: 300, x: 0, y: 0 },
+      { id: 'fb', name: 'B', file: 'b.html', width: 400, height: 300, x: 460, y: 0 },
+    ],
+  });
+  await lab.js(([html, design]) => aereCanvas.load({ files: { 'a.html': html, 'b.html': html }, design, mode: 'interact' }), [interactiveHTML, twoSamePage]);
+  await lab.page.waitForFunction(() => document.querySelectorAll('.art iframe[data-aere-loaded="1"]').length === 2);
+  await lab.settle();
+  const zoomBeforeHybrid = await lab.js(() => canvas.zoom);
+  await lab.page.mouse.move(50, 500);
+  await lab.page.mouse.down();
+  await lab.js(() => {
+    const mk = (id, x, y) => ({ identifier: id, clientX: x, clientY: y, screenX: x, screenY: y });
+    const list = [mk(101, 250, 500), mk(102, 320, 500)];
+    const ts = new Event('touchstart', { bubbles: true, cancelable: true });
+    Object.defineProperties(ts, { touches: { value: list }, changedTouches: { value: list }, targetTouches: { value: list } });
+    canvas.root.dispatchEvent(ts);
+    // Lift touch 102 only: live mouse pointer + touch 101 remain (2 contacts), proving mouse was not deleted.
+    const te = new Event('touchend', { bubbles: true, cancelable: true });
+    Object.defineProperties(te, { touches: { value: [list[0]] }, changedTouches: { value: [list[1]] }, targetTouches: { value: [list[0]] } });
+    canvas.root.dispatchEvent(te);
+  });
+  await lab.page.mouse.move(10, 500);
+  await lab.page.mouse.move(200, 500);
+  const zoomAfterHybrid = await lab.js(() => canvas.zoom);
+  await lab.js(() => {
+    const mk = (id, x, y) => ({ identifier: id, clientX: x, clientY: y, screenX: x, screenY: y });
+    const te = new Event('touchend', { bubbles: true, cancelable: true });
+    Object.defineProperties(te, { touches: { value: [] }, changedTouches: { value: [mk(101, 250, 500)] }, targetTouches: { value: [] } });
+    canvas.root.dispatchEvent(te);
+  });
+  await lab.page.mouse.up();
+  assert.ok(zoomAfterHybrid > zoomBeforeHybrid * 1.1 || zoomAfterHybrid < zoomBeforeHybrid * 0.9, 'live mouse pointer survives parent multi-touch');
+
+  // Verify the aggregate contact cap literally stops at 16 by observing zoom does not move for a 17th contact.
+  await lab.js(() => aereCanvas.fit());
+  await lab.settle();
+  const zoomAtCap = await lab.js(() => canvas.zoom);
+  await lab.js(() => {
+    const pA = canvas.pages.get('fa').page, pB = canvas.pages.get('fb').page;
+    const mkF = (n) => Array.from({ length: n }, (_, i) => ({ id: i, x: 20 + i * 5, y: 20, sx: 100 + i * 5, sy: 100 }));
+    window.dispatchEvent(new MessageEvent('message', { origin: 'null', source: pA.view.contentWindow, data: { __aereCanvas: 1, token: pA.bridgeToken, type: 'touch', phase: 'track', touches: mkF(8) } }));
+    window.dispatchEvent(new MessageEvent('message', { origin: 'null', source: pB.view.contentWindow, data: { __aereCanvas: 1, token: pB.bridgeToken, type: 'touch', phase: 'track', touches: mkF(8) } }));
+    // Cap is full (16/16). Two parent touches must NOT displace or overflow the frame pair.
+    const mk = (id, x, y) => ({ identifier: id, clientX: x, clientY: y, screenX: x, screenY: y });
+    const ts = new Event('touchstart', { bubbles: true, cancelable: true });
+    Object.defineProperties(ts, { touches: { value: [mk(201, 100, 400), mk(202, 200, 400)] }, changedTouches: { value: [mk(201, 100, 400), mk(202, 200, 400)] }, targetTouches: { value: [mk(201, 100, 400), mk(202, 200, 400)] } });
+    canvas.root.dispatchEvent(ts);
+    const tm = new Event('touchmove', { bubbles: true, cancelable: true });
+    Object.defineProperties(tm, { touches: { value: [mk(201, 50, 400), mk(202, 350, 400)] }, changedTouches: { value: [mk(201, 50, 400), mk(202, 350, 400)] }, targetTouches: { value: [mk(201, 50, 400), mk(202, 350, 400)] } });
+    canvas.root.dispatchEvent(tm);
+    const te = new Event('touchend', { bubbles: true, cancelable: true });
+    Object.defineProperties(te, { touches: { value: [] }, changedTouches: { value: [mk(201, 50, 400), mk(202, 350, 400)] }, targetTouches: { value: [] } });
+    canvas.root.dispatchEvent(te);
+    canvas.releaseFrame('fa');
+    canvas.releaseFrame('fb');
+  });
+  near(await lab.js(() => canvas.zoom), zoomAtCap, 0.001, 'root touches respect 16-contact aggregate cap');
+
   // Focused input of ANY type (e.g. checkbox) keeps Ctrl/Cmd zoom shortcuts (start non-fitted so Control+0 would differ).
   await lab.js((design) => aereCanvas.load({ files: { 'board.html': '<!doctype html><body><input id="chk" type="checkbox"></body>' }, design, mode: 'interact' }), interactiveDesign);
   await lab.page.waitForFunction(() => document.querySelector('.art iframe')?.dataset.aereLoaded === '1');

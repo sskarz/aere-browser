@@ -20,8 +20,8 @@
     drag = next;
     if (!next || next.kind !== 'pan' || next.fromFrame || !next.isMoving) root.classList.remove('panning');
   };
-  const hostPoint = (x, y) => ({ x, y, sx: x, sy: y, anchorX: x, anchorY: y, anchorSX: x, anchorSY: y, frameId: null });
-  const rootTouchPoint = (x, y) => ({ x, y, sx: x, sy: y, anchorX: x, anchorY: y, anchorSX: x, anchorSY: y, frameId: null, isRootTouch: true });
+  const hostPoint = (x, y, pointerType = 'mouse') => ({ x, y, sx: x, sy: y, anchorX: x, anchorY: y, anchorSX: x, anchorSY: y, frameId: null, pointerType });
+  const rootTouchPoint = (x, y) => ({ x, y, sx: x, sy: y, anchorX: x, anchorY: y, anchorSX: x, anchorSY: y, frameId: null, isRootTouch: true, pointerType: 'touch' });
   const frameContactCount = (frameId) => {
     let n = 0;
     for (const c of fingers.values()) if (c.frameId === frameId) n++;
@@ -64,9 +64,9 @@
     }
     const keys = [...fingers.keys()];
     const hasPreferred = preferredPair && preferredPair.length === 2 && fingers.has(preferredPair[0]) && fingers.has(preferredPair[1]);
-    const hasPair = hasPreferred
-      ? (drag?.kind === 'pinch' && drag.pair && drag.pair[0] === preferredPair[0] && drag.pair[1] === preferredPair[1])
-      : (drag?.kind === 'pinch' && drag.pair && fingers.has(drag.pair[0]) && fingers.has(drag.pair[1]));
+    const pairAlive = drag?.kind === 'pinch' && drag.pair && fingers.has(drag.pair[0]) && fingers.has(drag.pair[1]);
+    // Keep the active pair when the same two IDs survive in either order (no rebase on TouchList reorder).
+    const hasPair = pairAlive && (!hasPreferred || (preferredPair.includes(drag.pair[0]) && preferredPair.includes(drag.pair[1])));
     if (!hasPair) {
       if (drag?.kind === 'move' && it.step) it.cancel();
       const [k1, k2] = hasPreferred ? preferredPair : [keys[0], keys[1]];
@@ -100,7 +100,7 @@
 
   root.addEventListener('pointerdown', (event) => {
     if (event.target.closest('.ui, button')) return;
-    if (fingers.size < MAX_TOTAL_CONTACTS) fingers.set(event.pointerId, hostPoint(event.clientX, event.clientY));
+    if (fingers.size < MAX_TOTAL_CONTACTS) fingers.set(event.pointerId, hostPoint(event.clientX, event.clientY, event.pointerType));
     root.setPointerCapture?.(event.pointerId);
     if (fingers.size >= 2) return syncPinch();
     if (it.closeMenu?.()) { event.preventDefault(); return; }
@@ -149,7 +149,7 @@
 
   root.addEventListener('pointermove', (event) => {
     const { clientX: x, clientY: y } = event;
-    if (fingers.has(event.pointerId)) fingers.set(event.pointerId, hostPoint(x, y));
+    if (fingers.has(event.pointerId)) fingers.set(event.pointerId, hostPoint(x, y, event.pointerType));
     if (!drag) {
       if (event.pointerType === 'touch' || event.buttons) return;
       const isOver = it.tool === 'select' && !event.target.closest('.ui, [data-handle]') && it.canEdit && !it.typing ? it.hit(x, y, event.target) : null;
@@ -219,15 +219,32 @@
     if (event.target.closest?.('.ui')) return;
     if (event.touches.length < 2) return;
     if (event.cancelable) event.preventDefault();
-    for (const [key] of [...fingers]) if (typeof key === 'number') fingers.delete(key);
+    // Reconcile only touch-typed parent pointer entries; never disturb live mouse/pen or frame contacts.
+    for (const [key, contact] of [...fingers]) {
+      if (typeof key === 'number' && contact.pointerType === 'touch') fingers.delete(key);
+    }
+    const activeIds = new Set();
+    for (let i = 0; i < event.touches.length; i++) activeIds.add(`t:${event.touches[i].identifier}`);
+    for (const [key, contact] of [...fingers]) {
+      if (contact.isRootTouch && !activeIds.has(key)) fingers.delete(key);
+    }
     const liveKeys = [];
-    for (let i = 0; i < event.touches.length && i < MAX_TOTAL_CONTACTS; i++) {
+    for (let i = 0; i < event.touches.length; i++) {
       const t = event.touches[i];
       const key = `t:${t.identifier}`;
-      fingers.set(key, rootTouchPoint(t.clientX, t.clientY));
-      liveKeys.push(key);
+      const existing = fingers.get(key);
+      if (existing) {
+        existing.x = t.clientX;
+        existing.y = t.clientY;
+        existing.sx = t.clientX;
+        existing.sy = t.clientY;
+        liveKeys.push(key);
+      } else if (fingers.size < MAX_TOTAL_CONTACTS) {
+        fingers.set(key, rootTouchPoint(t.clientX, t.clientY));
+        liveKeys.push(key);
+      }
     }
-    syncPinch(liveKeys.slice(0, 2));
+    syncPinch(liveKeys.length >= 2 ? liveKeys.slice(0, 2) : null);
   };
   const endRootTouches = (event) => {
     let changed = false;
