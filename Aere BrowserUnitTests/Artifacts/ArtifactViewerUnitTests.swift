@@ -312,6 +312,17 @@ final class ArtifactViewerUnitTests: AereUnitTestCase {
         view.layoutSubtreeIfNeeded()
         XCTAssertTrue(view.modeToggle.isHidden)
         XCTAssertFalse(view.playButton.isHidden)
+
+        // Compact collapse on narrow viewers and rounded-capsule hit isolation.
+        view.show(page.id)
+        view.setFrameSize(NSSize(width: 210, height: 600))
+        view.layoutSubtreeIfNeeded()
+        XCTAssertTrue(view.modeToggle.isCompact, "mode label collapses when viewer pane cannot fit full capsule")
+        XCTAssertLessThanOrEqual(view.modeToggle.frame.width, view.surface.frame.width)
+        let outsideCorner = NSPoint(x: view.modeToggle.frame.minX + 1, y: view.modeToggle.frame.minY + 1)
+        XCTAssertNil(view.modeToggle.hitTest(outsideCorner), "rounded corner outside capsule passes through to canvas")
+        let insideCenter = NSPoint(x: view.modeToggle.frame.midX, y: view.modeToggle.frame.midY - ArtifactCanvasModeToggle.shadowOffset / 2)
+        XCTAssertNotNil(view.modeToggle.hitTest(insideCenter), "capsule interior captures events")
         view.close()
     }
 

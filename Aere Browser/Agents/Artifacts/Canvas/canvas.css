@@ -206,6 +206,7 @@ button { cursor: default; -webkit-tap-highlight-color: transparent; }
 .sheet .th { position: static; width: auto; padding: 0; box-shadow: none; animation: none; background: none; }
 .sheet .th p { font-size: 16px; line-height: 23px; }
 .cramped .sheet, .cramped .dock { bottom: 14px; }
+.cv.has-host-mode-bar.cramped .sheet, .cv.has-host-mode-bar.cramped .dock { bottom: calc(max(14px, env(safe-area-inset-bottom)) + var(--below, 0px)); }
 .cramped .sheet:focus-within :is(.sl, .lb, .sws, .two, .chips, .wt:not(:focus), .askr:not(:focus-within)) { display: none; }
 .sheet .press { height: 40px; font-size: 16px; padding: 0 16px; }
 @keyframes rise { from { transform: translateY(24px); opacity: 0; } }

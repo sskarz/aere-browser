@@ -520,27 +520,40 @@ final class PhoneDesignTests: XCTestCase {
 
     func testPhoneDesignTracksModeAndPages() async {
         let paged = #"{"pages":["Mac","iPhone","Rust"],"frames":[{"id":"m","name":"Main","file":"mac.html","width":1280,"x":0,"y":0,"page":"Mac"},{"id":"i","name":"Phone","file":"phone.html","width":393,"x":0,"y":0,"page":"iPhone"}]}"#
-        stored(1, "pg1", design: paged)
-        let (_, design) = await open()
+        let sampleComments = [
+            RemoteDesignComment(id: UUID(), number: 1, state: "open", text: "Check padding", frame: "m", selector: nil, at: [0.5, 0.5], on: [0.5, 0.5], answer: nil, by: nil, problem: nil),
+        ]
+        stored(1, "pg1", design: paged, comments: sampleComments)
+        let (one, design) = await open()
         design.hear(try! JSONSerialization.data(withJSONObject: ["ready": true, "design": paged]))
         XCTAssertEqual(design.mode, "interact")
         XCTAssertEqual(design.zoomPercent, 100)
+        XCTAssertEqual(design.commentCount, 1)
         XCTAssertEqual(design.pages, ["Mac", "iPhone", "Rust"])
         XCTAssertEqual(design.activePage, "Mac")
 
-        // First load tells the canvas the native Option C mode bar is hosted outside the web view.
+        // hostModeBar defaults to false so slides/keyboard-up views keep the web dock Comment button.
         let firstLoad = said.first(where: { $0.name == "load" })?.state
-        XCTAssertEqual(firstLoad?["hostModeBar"] as? Bool, true)
+        XCTAssertEqual(firstLoad?["hostModeBar"] as? Bool, false)
+        design.hostModeBar = true
+        XCTAssertEqual(said.last?.state["hostModeBar"] as? Bool, true)
 
-        design.hear(Data(#"{"zoom":0.88}"#.utf8))
+        // Authoritative zoomPercent prevents 1% rounding drift (0.885 would otherwise round to 89%).
+        design.hear(Data(#"{"zoom":0.885,"zoomPercent":88}"#.utf8))
         XCTAssertEqual(design.zoomPercent, 88)
-        design.hear(Data(#"{"zoom":9.5}"#.utf8))
+        design.hear(Data(#"{"zoom":0.74}"#.utf8))
+        XCTAssertEqual(design.zoomPercent, 74)
+        design.hear(Data(#"{"zoom":9.5,"zoomPercent":999}"#.utf8))
         XCTAssertEqual(design.zoomPercent, 400)
-        design.hear(Data(#"{"zoom":0.001}"#.utf8))
+        design.hear(Data(#"{"zoom":0.001,"zoomPercent":1}"#.utf8))
         XCTAssertEqual(design.zoomPercent, 3)
 
         design.resetZoom()
         XCTAssertEqual(said.last?.name, "fit")
+
+        // Historical versions send no comments to the canvas and expose commentCount == 0.
+        let older = PhoneDesign(PhoneLink(PhoneMac(mac.link), world: mac.world()), one, of: project, version: 1, isLatest: false)
+        XCTAssertEqual(older.commentCount, 0)
 
         design.setPage("iPhone")
         XCTAssertEqual(design.activePage, "iPhone")

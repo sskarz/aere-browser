@@ -58,7 +58,7 @@ struct ArtifactScreen: View {
         let dockBelow = max(0, (room + paletteInset + CanvasModeToggle.height + 10) - max(14, room))
         ZStack {
             if isGone { GoneView(text: isPlaceGone ? "This \(isFromList ? "project" : "chat") isn\u{2019}t on \(link.name) any more." : "\(title) was deleted on \(link.name).").transition(.opacity) } else {
-                ForEach(pages) { ArtifactView(page: $0, below: showsModePalette ? dockBelow : lift, asks: { leads = $0 }, comes: comes).opacity($0.isThere ? 1 : 0).accessibilityHidden(!$0.isThere).ignoresSafeArea(.container, edges: .bottom).transition(.opacity) }
+                ForEach(pages) { ArtifactView(page: $0, below: showsModePalette ? dockBelow : lift, hostModeBar: showsModePalette, asks: { leads = $0 }, comes: comes).opacity($0.isThere ? 1 : 0).accessibilityHidden(!$0.isThere).ignoresSafeArea(.container, edges: .bottom).transition(.opacity) }
                 if !canShare { waiting(one).transition(.opacity) }
             }
         }
@@ -88,6 +88,7 @@ struct ArtifactScreen: View {
                             .overlay { Capsule().strokeBorder(Color.line, lineWidth: 1) }
                     }
                     .buttonStyle(.press)
+                    .accessibilityIdentifier("aere.artifact.coverage")
                     .accessibilityLabel("Spec coverage \(coverage.matched) of \(coverage.total)")
                     .popover(isPresented: $showsCoverage) {
                         ArtifactCoverageChecklist(coverage: coverage)
@@ -102,7 +103,7 @@ struct ArtifactScreen: View {
             if showsModePalette, let design = currentCanvas?.design {
                 CanvasModeToggle(
                     mode: design.mode,
-                    commentCount: one.about?.comments?.count ?? 0,
+                    commentCount: design.commentCount,
                     zoomPercent: design.zoomPercent,
                     onSelect: { design.setMode($0) },
                     onResetZoom: { design.resetZoom() }
@@ -639,14 +640,17 @@ private final class CanvasListener: NSObject, WKScriptMessageHandler {
 
 struct ArtifactView: UIViewRepresentable {
     let page: ArtifactPage
-    let below: CGFloat
+    var below: CGFloat? = nil
+    var hostModeBar: Bool = false
     let asks: (URL) -> Void
     let comes: (ArtifactPage) -> Void
+    @Environment(\.barLift) private var lift
     func makeCoordinator() -> ArtifactPage { page }
     func makeUIView(context: Context) -> WKWebView { page.makeView() }
     func updateUIView(_ web: WKWebView, context: Context) {
         (page.asks, page.comes) = (asks, comes)
-        page.design?.below = below
+        page.design?.below = below ?? lift
+        page.design?.hostModeBar = hostModeBar
     }
     static func dismantleUIView(_ web: WKWebView, coordinator: ArtifactPage) { coordinator.ends() }
 }
@@ -792,7 +796,7 @@ private struct CanvasModeToggle: View {
                         .monospacedDigit()
                         .foregroundStyle(Color.inkSoft)
                         .lineLimit(1)
-                        .frame(minHeight: 30)
+                        .frame(minWidth: 38, minHeight: 34)
                         .contentShape(.rect)
                 }
                 .buttonStyle(.press)
@@ -806,7 +810,13 @@ private struct CanvasModeToggle: View {
         .padding(.horizontal, 5)
         .padding(.vertical, 4)
         .frame(height: Self.height)
+        .background {
+            Color.clear
+                .contentShape(Capsule())
+                .onTapGesture {}
+        }
         .onInk(corner: Self.height / 2, fill: .card, shadow: 3)
+        .contentShape(Capsule())
         .animation(Feel.quiet.moving(isCalm), value: mode)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Canvas mode")

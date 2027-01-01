@@ -61,8 +61,9 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
     var playing: String?
     /// Active mode on the unified pan/zoom canvas (defaults to live interactive boards).
     var canvasMode: CanvasMode = .interact
-    /// Live zoom factor reported by the unified pan/zoom canvas (`1.0` = 100%).
+    /// Live zoom factor reported by the unified pan/zoom canvas (`1.0` = 100%) and its authoritative rounded display percent.
     var canvasZoom: Double = 1
+    var canvasZoomPercent: Int = 100
     /// Optional page tabs defined in `design.json` (`"pages"` / per-frame `"page"`). Shown when count >= 2.
     var designPages: [String] = []
     var activeDesignPage: String?
@@ -280,6 +281,7 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
             setPageWidth(nil)
             canvasMode = .interact
             canvasZoom = 1
+            canvasZoomPercent = 100
             designPages = []
             activeDesignPage = nil
         }
@@ -304,6 +306,7 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
             setPageWidth(nil)
             canvasMode = .interact
             canvasZoom = 1
+            canvasZoomPercent = 100
             designPages = []
             activeDesignPage = nil
         }
@@ -744,7 +747,7 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
         let before = modeToggle.preferredSize.width
         modeToggle.mode = canvasMode
         modeToggle.commentCount = openCommentCount
-        modeToggle.zoomPercent = Int((canvasZoom * 100).rounded())
+        modeToggle.zoomPercent = canvasZoomPercent
         if modeToggle.preferredSize.width != before { relayout() }
     }
 
@@ -896,6 +899,8 @@ final class ArtifactViewerView: FlippedDrawnView, NSTextFieldDelegate {
         comments.overlay.isHidden = !showsArtifact
         modeToggle.isHidden = !showsModeToggle
         if showsModeToggle {
+            let maxWidth = max(0, surface.frame.width - 16)
+            modeToggle.isCompact = maxWidth < modeToggle.fullPreferredWidth
             let size = modeToggle.preferredSize
             let capsuleWidth = size.width - ArtifactCanvasModeToggle.shadowOffset
             let capsuleHeight = size.height - ArtifactCanvasModeToggle.shadowOffset
@@ -1053,6 +1058,15 @@ final class ArtifactCanvasModeToggle: FlippedDrawnView {
         get { mode == .interact }
         set { mode = newValue ? .interact : .edit }
     }
+    /// Collapses the active mode text label when the viewer pane is too narrow for the full capsule.
+    var isCompact: Bool = false {
+        didSet {
+            guard isCompact != oldValue else { return }
+            modeLabel.isHidden = isCompact
+            needsLayout = true
+            needsDisplay = true
+        }
+    }
     var onSelect: ((ArtifactViewerView.CanvasMode) -> Void)?
     var onResetZoom: (() -> Void)?
 
@@ -1061,12 +1075,21 @@ final class ArtifactCanvasModeToggle: FlippedDrawnView {
     var activeLabelText: String { modeLabel.stringValue }
     let zoomButton = NSButton(title: "100%", target: nil, action: nil)
 
-    var preferredSize: NSSize {
+    var fullPreferredWidth: CGFloat {
         let labelWidth = ceil(modeLabel.attributedStringValue.size().width)
         let zoomWidth = ceil(zoomButton.attributedTitle.size().width) + 2
         let iconsWidth = CGFloat(buttons.count) * Self.iconButtonSize.width + CGFloat(max(0, buttons.count - 1)) * Self.iconGap
         let width = Self.horizontalPadding + iconsWidth + Self.separatorLead + Self.separatorWidth + Self.separatorTrail
             + labelWidth + Self.readoutGap + zoomWidth + Self.trailingPadding
+        return ceil(width) + Self.shadowOffset
+    }
+
+    var preferredSize: NSSize {
+        let zoomWidth = ceil(zoomButton.attributedTitle.size().width) + 2
+        let iconsWidth = CGFloat(buttons.count) * Self.iconButtonSize.width + CGFloat(max(0, buttons.count - 1)) * Self.iconGap
+        let labelPart = isCompact ? 0 : ceil(modeLabel.attributedStringValue.size().width) + Self.readoutGap
+        let width = Self.horizontalPadding + iconsWidth + Self.separatorLead + Self.separatorWidth + Self.separatorTrail
+            + labelPart + zoomWidth + Self.trailingPadding
         return NSSize(width: ceil(width) + Self.shadowOffset, height: Self.capsuleHeight + Self.shadowOffset)
     }
 
@@ -1281,6 +1304,23 @@ final class ArtifactCanvasModeToggle: FlippedDrawnView {
         needsDisplay = true
     }
 
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard !isHidden, alphaValue > 0, let superview else { return nil }
+        let local = convert(point, from: superview)
+        let capsuleRect = CGRect(x: 0, y: 0, width: max(0, bounds.width - Self.shadowOffset), height: max(0, bounds.height - Self.shadowOffset))
+        let radius = capsuleRect.height / 2
+        let capsule = CGPath(roundedRect: capsuleRect, cornerWidth: radius, cornerHeight: radius, transform: nil)
+        guard capsule.contains(local) else { return nil }
+        return super.hitTest(point) ?? self
+    }
+
+    // Absorb pointer, scroll, and pinch gestures on the capsule chrome so they never leak to the canvas beneath.
+    override func mouseDown(with event: NSEvent) {}
+    override func mouseUp(with event: NSEvent) {}
+    override func rightMouseDown(with event: NSEvent) {}
+    override func scrollWheel(with event: NSEvent) {}
+    override func magnify(with event: NSEvent) {}
+
     override func layout() {
         super.layout()
         let capsuleHeight = max(0, bounds.height - Self.shadowOffset)
@@ -1299,13 +1339,18 @@ final class ArtifactCanvasModeToggle: FlippedDrawnView {
 
         separatorX = x + Self.separatorLead
         let readoutX = separatorX + Self.separatorWidth + Self.separatorTrail
-        let labelSize = modeLabel.attributedStringValue.size()
-        let labelWidth = ceil(labelSize.width)
-        let labelHeight = ceil(labelSize.height)
-        modeLabel.frame = NSRect(x: readoutX, y: ((capsuleHeight - labelHeight) / 2).rounded(), width: labelWidth, height: labelHeight)
-
         let zoomWidth = ceil(zoomButton.attributedTitle.size().width) + 2
-        zoomButton.frame = NSRect(x: readoutX + labelWidth + Self.readoutGap, y: ((capsuleHeight - 24) / 2).rounded(), width: zoomWidth, height: 24)
+        if isCompact {
+            modeLabel.isHidden = true
+            zoomButton.frame = NSRect(x: readoutX, y: ((capsuleHeight - 24) / 2).rounded(), width: zoomWidth, height: 24)
+        } else {
+            modeLabel.isHidden = false
+            let labelSize = modeLabel.attributedStringValue.size()
+            let labelWidth = ceil(labelSize.width)
+            let labelHeight = ceil(labelSize.height)
+            modeLabel.frame = NSRect(x: readoutX, y: ((capsuleHeight - labelHeight) / 2).rounded(), width: labelWidth, height: labelHeight)
+            zoomButton.frame = NSRect(x: readoutX + labelWidth + Self.readoutGap, y: ((capsuleHeight - 24) / 2).rounded(), width: zoomWidth, height: 24)
+        }
 
         if let activeFrame = button(for: mode)?.frame {
             let shouldAnimate = hasPlacedSlider && animateSlider && !AereTheme.systemReducesMotion()
@@ -1313,7 +1358,7 @@ final class ArtifactCanvasModeToggle: FlippedDrawnView {
             animateSlider = false
             if shouldAnimate {
                 NSAnimationContext.runAnimationGroup { ctx in
-                    ctx.duration = 0.24
+                    ctx.duration = AereMotion.Timing.splitStapleIn
                     ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1.18, 0.36, 1)
                     ctx.allowsImplicitAnimation = true
                     sliderView.animator().frame = activeFrame

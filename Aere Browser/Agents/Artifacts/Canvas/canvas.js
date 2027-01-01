@@ -92,7 +92,7 @@ const canvas = (() => {
       const pct = Math.round(it.zoom * 100);
       if (pct !== lastHostZoomPct) {
         lastHostZoomPct = pct;
-        send({ zoom: Math.round(it.zoom * 1000) / 1000 });
+        send({ zoom: pct / 100, zoomPercent: pct });
       }
     }
   };
@@ -624,7 +624,10 @@ const canvas = (() => {
     if (state.isPhone !== undefined) { it.isPhone = !!state.isPhone; document.documentElement.classList.toggle('phone', it.isPhone); }
     // Only to be looked at, without a tool in sight: a small picture, a file that is saved.
     if (state.isStill !== undefined) { it.isStill = !!state.isStill; document.documentElement.classList.toggle('still', it.isStill); if (it.isStill) { it.mode = 'edit'; root.dataset.mode = 'edit'; } }
-    if (state.hostModeBar !== undefined) it.hostModeBar = !!state.hostModeBar;
+    if (state.hostModeBar !== undefined) {
+      it.hostModeBar = !!state.hostModeBar;
+      root.classList.toggle('has-host-mode-bar', it.hostModeBar);
+    }
     if (state.mode && ['interact', 'edit', 'comment'].includes(state.mode) && !it.isStill) {
       it.mode = state.mode;
       root.dataset.mode = it.mode;

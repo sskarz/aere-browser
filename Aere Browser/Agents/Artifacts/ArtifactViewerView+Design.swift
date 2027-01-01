@@ -64,12 +64,26 @@ extension ArtifactViewerView {
             commentButtonIsOn = next == .comment
             refreshModePalette()
         }
-        if let rawZoom = (message["zoom"] as? NSNumber)?.doubleValue, rawZoom.isFinite {
-            let clamped = min(4.0, max(0.03, rawZoom))
-            if abs(clamped - canvasZoom) > 0.0005 {
-                canvasZoom = clamped
-                refreshModePalette()
+        let rawZoom = (message["zoom"] as? NSNumber)?.doubleValue
+        let rawPct = (message["zoomPercent"] as? NSNumber)?.intValue
+        if rawZoom != nil || rawPct != nil {
+            var changed = false
+            if let rawZoom, rawZoom.isFinite {
+                let clamped = min(4.0, max(0.03, rawZoom))
+                if abs(clamped - canvasZoom) > 0.0005 {
+                    canvasZoom = clamped
+                    if rawPct == nil { canvasZoomPercent = Int((clamped * 100).rounded()) }
+                    changed = true
+                }
             }
+            if let rawPct {
+                let clampedPct = min(400, max(3, rawPct))
+                if clampedPct != canvasZoomPercent {
+                    canvasZoomPercent = clampedPct
+                    changed = true
+                }
+            }
+            if changed { refreshModePalette() }
         }
         if let nextPage = message["page"] as? String, designPages.contains(nextPage), nextPage != activeDesignPage {
             activeDesignPage = nextPage
@@ -105,7 +119,7 @@ extension ArtifactViewerView {
         if isNew {
             state["canEdit"] = canChange
             state["isStill"] = false
-            state["hostModeBar"] = true
+            state["hostModeBar"] = !isSlides
             state["mode"] = canvasMode.rawValue
             if let activeDesignPage { state["page"] = activeDesignPage }
             state["comments"] = toldComments()

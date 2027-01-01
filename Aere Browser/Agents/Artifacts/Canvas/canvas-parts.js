@@ -484,6 +484,7 @@
     root.classList.toggle('typing', !!typing);
     root.classList.toggle('far', it.zoom < 0.25);  // (names alone stand over small frames)
     percent.textContent = `${Math.round(it.zoom * 100)}%`;
+    percent.hidden = !!it.hostModeBar;
     for (const [name] of [['select'], ['text'], ['frame'], ['note'], ['pen']]) { const el = toolbar.querySelector(`[data-id="tool.${name}"]`); el.classList.toggle('on', it.tool === name); el.setAttribute('aria-pressed', String(it.tool === name)); el.hidden = (it.mode === 'interact') || (!it.canEdit && name !== 'select') || (it.design.isSlides && ['frame', 'note', 'pen'].includes(name)); }
     toolbar.hidden = it.isPhone || it.mode === 'interact';
     // (Where the panel leaves too little room beside it, it ends above the tools.)
