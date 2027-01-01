@@ -164,6 +164,7 @@ One task per agent, later presses join it.
 - **Page reads race a deadline** (`AgentUserContext.readDeadline`, 3 s), or a hung page locks the box for good (#1741). The check for
   password and text fields goes through shadow roots to the real field (#1742).
 - Unsent words stay with the chat they were typed for, in memory only (`AgentPaneDrafts`).
+- **Sent reply Ink Tether (`AgentMessageReply.InkTetherLayout`, #2651):** On Mac (`AgentPaneQuoteChipView` / `AgentPaneUserRow`) and iPhone/Duo (`InkTetherView` / `Bubble`), the `24 × 25 pt` curved connector's round-capped lower stem (`y = 23.6`, `lineWidth = 1.65` → painted bottom `24.425 pt`) uses positive spacing (`bubbleGap = 2 pt`, yielding `2.575 pt` painted clearance at 1× and `>= 2.239 pt` across Mac zoom `0.75×–2.0×`) instead of the old `-5 pt` negative overlap. `trailingInset = 20 pt` places the stem centerline `25.8 pt` from the bubble edge so it clears rounded and continuous short-pill corners (e.g., `"Yes publish it"`), while non-bubble follow-ups keep `plainBodyGap = 4 pt`.
 
 ### Settings of a chat
 
