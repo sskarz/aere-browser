@@ -369,6 +369,10 @@ def _find_bool_soup(
                     if not (kind == "class" and name in _CLASS_MEMBER_KEYWORDS):
                         if _RE_TYPE_PREFIX.match(before):
                             pending_type = (kind, name, _line_of(masked, seg_start + m_type.start()))
+        elif delim == "{" and pending_prop is not None and "=" in pending_prop:
+            if type_stack and type_stack[-1][3] == brace_depth and paren_depth == 0 and bracket_depth == 0:
+                check_stored_bool(pending_prop, seg_end)
+            pending_prop = None
         elif delim != "\n":
             pending_prop = None
         for ch in seg:
@@ -790,6 +794,22 @@ class _SelfTests(unittest.TestCase):
             var c = false
             var d: Bool = { true }()
         }
+        struct WrappedClosureInit {
+            var a = false
+            var b = false
+            var c = false
+            var d: Bool =
+                { true }()
+        }
+        struct WrappedDoubleBreakClosureInit {
+            var a = false
+            var b = false
+            var c = false
+            var d:
+                Bool =
+
+                { true }()
+        }
         struct WrappedStored {
             var a = true
             var b = true
@@ -836,7 +856,18 @@ class _SelfTests(unittest.TestCase):
         '''
         hits = [v for v in self._rules(code) if v.rule == "bool_soup"]
         names = [h.detail.split()[1] for h in hits]
-        self.assertEqual(names, ["SingleLine", "Soup", "WithClosureInit", "WrappedStored", "WrappedEquals"])
+        self.assertEqual(
+            names,
+            [
+                "SingleLine",
+                "Soup",
+                "WithClosureInit",
+                "WrappedClosureInit",
+                "WrappedDoubleBreakClosureInit",
+                "WrappedStored",
+                "WrappedEquals",
+            ],
+        )
 
     def test_oversized_file(self) -> None:
         small = "\n".join("let x = 1" for _ in range(800)) + "\n"
