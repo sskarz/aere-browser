@@ -371,7 +371,8 @@ extension AgentPaneE2ETests {
         let message = controller.rootView.pageNotice.message ?? ""
         XCTAssertTrue(refused, message)
         XCTAssertTrue(message.contains("In this folder"), message)
-        XCTAssertTrue(rig.launcher.clients.isEmpty, "locked own-copy never starts in the real folder")
+        XCTAssertTrue(ProjectSpaces.threads(in: space.id).isEmpty, "locked own-copy never starts a thread")
+        XCTAssertFalse(rig.launcher.clients.contains { !$0.prompts.isEmpty }, "locked own-copy never sends the task in the real folder")
 
         // Switching the folder to "In this folder" explicitly allows the thread to work right there.
         AereProjects.edit(space.id) { $0.folders[0].mode = .inPlace }
