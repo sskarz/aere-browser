@@ -714,6 +714,15 @@ if (( verify )); then
     done
   fi
 else
+  if (( workers > 1 )); then
+    # Read-only diagnostic only: keep native XCTest whole-target selection and dispatch untouched.
+    lpt_cmd=("${support[@]}" plan-lpt --workers "$workers" --summary)
+    for sel in "${only_values[@]}"; do lpt_cmd+=(--only "$sel"); done
+    for sel in "${skip_values[@]}"; do lpt_cmd+=(--skip "$sel"); done
+    for sel in "${held[@]}"; do lpt_cmd+=(--skip "Aere BrowserE2ETests/$sel"); done
+    for sel in "${solo[@]}"; do lpt_cmd+=(--skip "Aere BrowserE2ETests/$sel"); done
+    "${lpt_cmd[@]}" || true
+  fi
   cmd=(xcodebuild test-without-building "${base[@]}" -resultBundlePath "$result" "${args[@]}")
   # The scheme keeps parallel testing off; --workers turns it on for this run only. Classes are the unit XCTest
   # hands out, so a slow class still runs on one worker.

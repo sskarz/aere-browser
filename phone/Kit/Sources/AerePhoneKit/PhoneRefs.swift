@@ -114,6 +114,14 @@ public struct PhoneRefs: Equatable, Sendable {
         return URL(string: "\(Self.artifactScheme):\(id.uuidString)")
     }
 
+    private static func isInlineCode(_ run: AttributedString.Runs.Element) -> Bool {
+        #if canImport(Darwin)
+        run.inlinePresentationIntent?.contains(.code) == true
+        #else
+        false
+        #endif
+    }
+
     /// Splits a parsed Markdown line into plain text runs and inline thread pills (`[title](thread:tN)` and bare `tN`
     /// outside code blocks), always substituting the thread's real title instead of cryptic bare `"tN"`.
     public func segments(in line: AttributedString, code: [Range<AttributedString.Index>] = []) -> [Segment] {
@@ -126,7 +134,7 @@ public struct PhoneRefs: Equatable, Sendable {
             }
         }
         for run in line.runs {
-            let isCode = run.inlinePresentationIntent?.contains(.code) == true
+            let isCode = Self.isInlineCode(run)
                 || (!code.isEmpty && code.contains(where: { $0.overlaps(run.range) }))
             if let url = run.link {
                 if let label = AereInlineRefs.threadID(inLink: url) {
@@ -211,7 +219,7 @@ public struct PhoneRefs: Equatable, Sendable {
         var found: [(Range<AttributedString.Index>, URL)] = []
         for run in line.runs {
             guard run.link == nil else { continue }
-            if run.inlinePresentationIntent?.contains(.code) == true { continue }
+            if Self.isInlineCode(run) { continue }
             guard code.isEmpty || !code.contains(where: { $0.overlaps(run.range) }) else { continue }
             let words = String(line[run.range].characters)
             for match in AereInlineRefs.scan(words, threads: !threads.isEmpty) {

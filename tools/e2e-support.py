@@ -17,12 +17,16 @@ Run with /usr/bin/python3 -I (no third-party modules). Subcommands:
   premerge [--workers N] [--seconds S] [--base REF]
                                      the tests tools/e2e.sh --premerge runs: the [premerge] list, the tests this branch
                                      changes, then those nearest the change that still fit S seconds on N workers
+  plan-lpt [--workers N] [--summary] [--only ID ...] [--skip ID ...]
+                                     read-only LPT shard planner / estimated makespan diagnostic using recorded
+                                     timings in tools/e2e-times.tsv (does not alter XCTest selection or dispatch)
 
 Test ids are written as <Class>/<testMethod> (no "()"), the form -only-testing takes after "Aere BrowserE2ETests/".
 """
 import argparse
 import datetime as dt
 import json
+import math
 import os
 import re
 import subprocess
@@ -570,13 +574,27 @@ def cmd_times(args):
 
 
 def read_times():
+    """Read validated finite nonnegative test timings from tools/e2e-times.tsv."""
     times = {}
-    if os.path.exists(TIMES):
-        with open(TIMES, encoding="utf-8") as f:
-            for line in f:
-                ident, _, seconds = line.rstrip("\n").partition("\t")
-                if seconds and not line.startswith("#"):
-                    times[ident] = float(seconds)
+    if not os.path.exists(TIMES):
+        return times
+    with open(TIMES, encoding="utf-8") as f:
+        for line_no, line in enumerate(f, 1):
+            raw = line.rstrip("\n")
+            if not raw or raw.startswith("#"):
+                continue
+            ident, sep, seconds = raw.partition("\t")
+            if not sep or not ident:
+                continue
+            try:
+                value = float(seconds)
+            except ValueError:
+                print("warning: ignoring invalid timing row {}: {}".format(line_no, raw), file=sys.stderr)
+                continue
+            if not math.isfinite(value) or value < 0.0 or value > 86_400.0:
+                print("warning: ignoring non-finite, negative, or oversized (>24h) timing row {}: {}".format(line_no, raw), file=sys.stderr)
+                continue
+            times[ident] = value
     return times
 
 
@@ -585,6 +603,78 @@ def longest_worker(class_seconds, workers):
     order of its own: at worst the longest class starts last, after everything else was shared out evenly."""
     longest = max(class_seconds.values(), default=0.0)
     return (sum(class_seconds.values()) - longest) / workers + longest
+
+
+def plan_lpt_shards(times, workers=1, only_selectors=(), skip_selectors=()):
+    """Assign recorded classes into deterministic LPT shards across `workers`.
+
+    Returns (shards, class_weights, makespan) where shards is a list of (total_seconds, [class_names]).
+    Uses only validated finite nonnegative recorded durations from tools/e2e-times.tsv and sorted reduction
+    so floating-point totals never depend on hash iteration order.
+    """
+    target = "Aere BrowserE2ETests"
+    prefix = target + "/"
+    norm_only = [s[len(prefix):] if s.startswith(prefix) else s for s in only_selectors]
+    norm_skip = [s[len(prefix):] if s.startswith(prefix) else s for s in skip_selectors]
+    whole_target = not norm_only or any(s == target for s in norm_only)
+
+    def is_selected(ident):
+        cls = ident.split("/", 1)[0]
+        if any(s == ident or s == cls or s == target for s in norm_skip):
+            return False
+        if whole_target:
+            return True
+        return any(s == ident or s == cls for s in norm_only)
+
+    by_class = defaultdict(list)
+    for ident in sorted(times):
+        if is_selected(ident):
+            by_class[ident.split("/", 1)[0]].append(ident)
+
+    class_weights = {}
+    for cls, members in sorted(by_class.items()):
+        try:
+            total = math.fsum(times[ident] for ident in sorted(members))
+        except OverflowError:
+            print("warning: ignoring class {} due to timing sum overflow".format(cls), file=sys.stderr)
+            continue
+        if math.isfinite(total):
+            class_weights[cls] = total
+    if not class_weights:
+        return [], {}, 0.0
+
+    worker_count = max(1, workers)
+    loads = [0.0] * worker_count
+    buckets = [[] for _ in range(worker_count)]
+    for cls, sec in sorted(class_weights.items(), key=lambda kv: (-kv[1], kv[0])):
+        idx = min(range(worker_count), key=lambda i: (loads[i], i))
+        updated = loads[idx] + sec
+        if not math.isfinite(updated):
+            print("warning: ignoring class {} due to worker load overflow".format(cls), file=sys.stderr)
+            continue
+        loads[idx] = updated
+        buckets[idx].append(cls)
+    shards = [(loads[i], buckets[i]) for i in range(worker_count) if buckets[i]]
+    return shards, class_weights, max(loads)
+
+
+def cmd_plan_lpt(args):
+    times = read_times()
+    if not times:
+        print("    LPT plan: no usable timing data in tools/e2e-times.tsv (native XCTest selection unchanged)")
+        return 0
+    shards, weights, est = plan_lpt_shards(times, args.workers, args.only, args.skip)
+    if not weights:
+        print("    LPT plan: no matching recorded classes in tools/e2e-times.tsv (native XCTest selection unchanged)")
+        return 0
+    top = sorted(weights.items(), key=lambda kv: (-kv[1], kv[0]))[:3]
+    top_text = ", ".join("{} {:.0f}s".format(c, s) for c, s in top)
+    print("    LPT plan (diagnostic only; native XCTest dispatch): {} recorded classes, ~{:.0f}s est. makespan on {} worker(s); top: {}".format(
+        len(weights), est, max(1, args.workers), top_text))
+    if not args.summary:
+        for idx, (load, classes) in enumerate(shards, 1):
+            print("    shard {}: {:.1f}s ({} classes): {}".format(idx, load, len(classes), ", ".join(classes)))
+    return 0
 
 
 def cmd_premerge(args):
@@ -757,6 +847,11 @@ def main():
     # the rest of e2e.sh's `premerge_cap` is for a Mac that is busy.
     m.add_argument("--seconds", type=float, default=80)
     m.add_argument("--base", default="origin/main")
+    o = sub.add_parser("plan-lpt")
+    o.add_argument("--workers", type=int, default=1)
+    o.add_argument("--summary", action="store_true")
+    o.add_argument("--only", action="append", default=[])
+    o.add_argument("--skip", action="append", default=[])
     args = p.parse_args()
 
     if args.cmd == "expectations":
@@ -798,6 +893,8 @@ def main():
         return cmd_times(args)
     if args.cmd == "premerge":
         return cmd_premerge(args)
+    if args.cmd == "plan-lpt":
+        return cmd_plan_lpt(args)
     return 64
 
 
