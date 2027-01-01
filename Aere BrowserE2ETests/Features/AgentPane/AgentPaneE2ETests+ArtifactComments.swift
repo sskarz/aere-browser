@@ -125,8 +125,7 @@ extension AgentPaneE2ETests {
         let viewer = rig.viewer
         let comments = try XCTUnwrap(viewer.comments)
         XCTAssertTrue(viewer.isCanvas, "single-file HTML pages open on the unified canvas")
-        XCTAssertNotNil(driver.findView(identifier: "aere.artifact.mode", in: rig.window))
-        XCTAssertTrue(comments.button.isHidden, "canvas mode toggle replaces the legacy DOM comment button")
+        XCTAssertTrue(comments.button.isHidden, "the canvas tool dock replaces the legacy DOM comment button")
         XCTAssertEqual(viewer.canvasMode, .interact, "boards open interactive by default")
         let tabs = rig.controller.workspace.visibleTabItems(in: rig.controller.currentSpace).count
 

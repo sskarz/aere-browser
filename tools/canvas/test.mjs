@@ -326,7 +326,8 @@ test('wheel and pinch keep the point under the pointer', async (lab) => {
   await lab.page.mouse.wheel(30, 40);
   await lab.page.waitForTimeout(80);
   near((await world())[0], before[0] + 30 / (await lab.js(() => canvas.zoom)), 2);
-  await lab.press('zoom.fit');
+  await lab.js(() => aereCanvas.fit());
+  await lab.settle();
   near(await lab.js(() => canvas.zoom), zoom, 0.001);
 }, { plain: true });  // (Playwright halves the wheel on a sharp screen.)
 
@@ -404,7 +405,7 @@ test('a small picture: no tools, and it says when all of it stands', async (lab)
   // The app makes a real one of it.
   await lab.js(() => aereCanvas.load({ isStill: false, canEdit: true }));
   await lab.settle();
-  assert.ok(await lab.page.locator('.tools').isVisible());
+  assert.ok(await lab.page.locator('.bottom-dock').isVisible());
   await lab.click('page', 'h1');
   assert.equal((await lab.picked()).kind, 'Heading');
 }, { state: { canEdit: false, isStill: true } });
@@ -646,19 +647,17 @@ test('on a phone: a tap picks, the sheet changes it, two fingers zoom', async (l
   near(await lab.js(() => canvas.x), x + 60, 12);
 }, { phone: true });
 
-test('on a phone: what stands at the bottom, and comments in the sheet', async (lab) => {
+test('on a phone: the a26 dock, comments in the sheet, and read-only tools', async (lab) => {
   await lab.settle();
-  await lab.press('dock.play');
+  await lab.js(() => aereCanvas.playNearest());
   assert.equal((await lab.told('play')).length, 1);
-  assert.equal(await lab.page.locator('[data-id="dock.send"]').isVisible(), false);
-  await lab.page.locator('[data-id="dock.ask"]').fill('Make it calmer');
-  await lab.press('dock.send');
-  assert.deepEqual(await lab.told('ask'), [{ text: 'Make it calmer' }]);
-  await lab.press('dock.comment');
-  assert.deepEqual(await lab.told('tool'), ['comment']);
+  assert.equal(await lab.page.locator('.bottom-dock .tool-btn').count(), 7);
+  await lab.page.locator('[data-id="tool.comment"]').click();
+  await lab.settle();
+  assert.deepEqual((await lab.told('tool')).at(-1), 'comment');
   await lab.page.touchscreen.tap(...await lab.at('page', 'h1'));
   await lab.settle();
-  assert.equal(await lab.page.locator('.dock').count(), 0);
+  assert.equal(await lab.js(() => document.querySelector('.bottom-dock').hidden), true, 'sheet hides the dock');
   await lab.page.locator('.sheet [data-id="comment.words"]').fill('Bigger');
   await lab.shot('phone-comment-new');
   // Another place for the same words.
@@ -677,14 +676,14 @@ test('on a phone: what stands at the bottom, and comments in the sheet', async (
   await lab.shot('phone-comment');
   assert.match(await lab.page.locator('.sheet').innerText(), /Codex\s*Bigger now\./);
   await lab.press('sheet.done');
-  assert.equal(await lab.page.locator('.dock').count(), 1);
+  assert.equal(await lab.js(() => document.querySelector('.bottom-dock').hidden), false);
   await lab.press('pin.1');
   await lab.press('comment.resolve');
   assert.deepEqual((await lab.told('comment')).at(-1), { resolve: 'c1' });
-  // An older version is only played.
+  // An older version is read-only: only Interact, Pan and Comment remain.
   await lab.js(() => aereCanvas.load({ canEdit: false }));
   await lab.settle();
-  assert.equal(await lab.page.locator('.dock button').count(), 1);
+  assert.equal(await lab.page.locator('.bottom-dock .tool-btn:visible').count(), 3);
 }, { phone: true });
 
 // MARK: What the person is in the middle of stays theirs
@@ -696,10 +695,10 @@ test('on a phone: the bars stand above the app\'s own, and what is changed stays
   const bottom = (what) => lab.js((what) => { const r = document.querySelector(what).getBoundingClientRect(); return innerHeight - r.bottom; }, what);
   const stands = () => lab.js(() => Promise.all(document.getAnimations().map((one) => one.finished.catch(() => 0))).then(() => 1));
   await stands();
-  const before = await bottom('.dock');
+  const before = await bottom('.bottom-dock');
   await lab.js(() => aereCanvas.load({ below: 52 }));
   await lab.settle();
-  near(await bottom('.dock'), before + 52);
+  near(await bottom('.bottom-dock'), before + 52);
   await lab.js(() => { const frame = canvas.frame('phone'); canvas.fit(frame); canvas.setPick({ kind: 'thing', frame, el: canvas.pageOf(frame).doc.querySelector('.cta, a, button') }); });
   await lab.settle();
   await stands();
@@ -842,7 +841,7 @@ test('in a narrow window the panel leaves the tools their room', async (lab) => 
   await lab.click('page', '.cta');
   await lab.js(() => aereCanvas.panel('look'));
   await lab.settle();
-  const [tools, panel, wide] = await lab.js(() => [...['.tools', '.panel'].map((name) => { const r = document.querySelector(name).getBoundingClientRect(); return [r.left, r.right, r.top, r.bottom]; }), innerWidth]);
+  const [tools, panel, wide] = await lab.js(() => [...['.bottom-dock', '.panel'].map((name) => { const r = document.querySelector(name).getBoundingClientRect(); return [r.left, r.right, r.top, r.bottom]; }), innerWidth]);
   assert.ok(tools[0] >= 0 && tools[1] <= wide, `${tools}`);
   assert.ok(panel[3] <= tools[2], `${panel} over ${tools}`);
   assert.equal(await lab.page.locator('.quick').count(), 0);
@@ -1535,14 +1534,13 @@ test('option C: zoom telemetry, mode shortcuts 1/2/3, and cleared bottom toolbar
   await lab.settle();
   assert.equal((await lab.told('zoom')).length, afterZoom.length, 'unchanged zoom percent must deduplicate');
 
-  // hostModeBar hides duplicate .zz zoom readout in desktop Edit/Comment .tools bar.
-  await lab.js(() => aereCanvas.load({ hostModeBar: true }));
+  // The floating dock + zoom pill stay at the bottom in every mode (a26).
   await lab.key('2');
   assert.equal(await lab.js(() => canvas.mode), 'edit');
-  const toolsBottom = await lab.js(() => parseFloat(getComputedStyle(document.querySelector('.tools')).bottom));
-  assert.ok(toolsBottom >= 64, `expected .tools bottom >= 64px in Edit mode, got ${toolsBottom}`);
-  assert.equal(await lab.js(() => document.querySelector('[data-id="zoom.fit"]').hidden), true);
-  assert.equal(await lab.js(() => document.querySelector('.cv').classList.contains('has-host-mode-bar')), true);
+  assert.equal(await lab.page.locator('[data-id="tool.pen"]').getAttribute('aria-pressed'), 'false');
+  assert.equal(await lab.page.locator('.bottom-dock').isVisible(), true);
+  assert.equal(await lab.page.locator('[data-id="zoom.pill"]').isVisible(), true);
+  assert.equal(await lab.js(() => parseFloat(getComputedStyle(document.querySelector('.bottom-dock')).bottom)), 14);
   await lab.key('3');
   assert.equal(await lab.js(() => canvas.mode), 'comment');
   assert.equal(await lab.js(() => canvas.tool), 'comment');
@@ -1565,28 +1563,94 @@ test('option C: zoom telemetry, mode shortcuts 1/2/3, and cleared bottom toolbar
   assert.equal(await lab.js(() => document.querySelectorAll('.pin .pn').length), 2);
 });
 
-test('option C on phone: hostModeBar removes duplicate dock comment button and keeps cramped inset', async (lab) => {
-  await lab.js(() => aereCanvas.load({ hostModeBar: true, below: 64 }));
+test('a26 on phone: dock and zoom pill respect --below and hide under a sheet', async (lab) => {
+  await lab.js(() => aereCanvas.load({ below: 64 }));
   await lab.settle();
-  assert.equal(await lab.page.locator('[data-id="dock.play"]').count(), 1);
-  assert.equal(await lab.page.locator('[data-id="dock.ask"]').count(), 1);
-  assert.equal(await lab.page.locator('[data-id="dock.comment"]').count(), 0);
-  const crampedWithHost = await lab.js(() => {
-    const cv = document.querySelector('.cv');
-    cv.classList.add('cramped');
-    return parseFloat(getComputedStyle(document.querySelector('.dock')).bottom);
-  });
-  assert.ok(crampedWithHost >= 64, `cramped dock must preserve host clearance when palette visible, got ${crampedWithHost}`);
-  await lab.js(() => aereCanvas.load({ hostModeBar: false }));
+  assert.equal(await lab.page.locator('.bottom-dock .tool-btn').count(), 7);
+  assert.equal(await lab.page.locator('[data-id="tool.select"]').getAttribute('aria-pressed'), 'true');
+  const bottom = await lab.js(() => ({
+    dock: parseFloat(getComputedStyle(document.querySelector('.bottom-dock')).bottom),
+    zoom: parseFloat(getComputedStyle(document.querySelector('.zoom-pill')).bottom),
+  }));
+  assert.ok(bottom.dock >= 64 && bottom.zoom >= 64, `dock ${bottom.dock} / pill ${bottom.zoom} must clear --below`);
+  await lab.js(() => canvas.setPick({ kind: 'frame', frame: canvas.frame('page') }));
   await lab.settle();
-  assert.equal(await lab.page.locator('[data-id="dock.comment"]').count(), 1);
-  const crampedWithoutHost = await lab.js(() => {
-    const cv = document.querySelector('.cv');
-    cv.classList.add('cramped');
-    return parseFloat(getComputedStyle(document.querySelector('.dock')).bottom);
-  });
-  assert.equal(crampedWithoutHost, 14, 'cramped dock drops to 14px when native palette is hidden');
+  assert.equal(await lab.js(() => document.querySelector('.bottom-dock').hidden), true, 'sheet hides dock');
+  assert.equal(await lab.js(() => document.querySelector('.zoom-pill').hidden), true, 'sheet hides zoom pill');
+  await lab.js(() => canvas.setPick(null));
+  await lab.settle();
+  assert.equal(await lab.page.locator('.bottom-dock').isVisible(), true);
 }, { phone: true });
+
+test('a26 dock switches Interact default, Pan, tools and Comment', async (lab) => {
+  const pressed = (id) => lab.page.locator(`[data-id="tool.${id}"]`).getAttribute('aria-pressed');
+  assert.equal(await pressed('select'), 'true');
+  for (const id of ['hand', 'text', 'frame', 'note', 'pen', 'comment']) assert.equal(await pressed(id), 'false', id);
+  await lab.page.locator('[data-id="tool.text"]').click();
+  await lab.settle();
+  assert.equal(await lab.js(() => canvas.tool), 'text');
+  assert.equal(await lab.js(() => canvas.mode), 'edit');
+  assert.equal(await pressed('text'), 'true');
+  assert.equal(await pressed('select'), 'false');
+  await lab.page.locator('[data-id="tool.hand"]').click();
+  await lab.settle();
+  assert.equal(await lab.js(() => canvas.tool), 'hand');
+  assert.equal(await pressed('hand'), 'true');
+  await lab.page.locator('[data-id="tool.comment"]').click();
+  await lab.settle();
+  assert.equal(await lab.js(() => canvas.mode), 'comment');
+  assert.equal(await pressed('comment'), 'true');
+  await lab.page.locator('[data-id="tool.select"]').click();
+  await lab.settle();
+  assert.equal(await lab.js(() => canvas.mode), 'interact');
+  assert.equal(await lab.js(() => canvas.tool), 'select');
+  assert.equal(await pressed('select'), 'true');
+  await lab.js(() => aereCanvas.comments([{ id: 'c1', number: 1, state: 'open', text: 'One', frame: 'page', at: [0.2, 0.2], on: [0.2, 0.2] }]));
+  await lab.settle();
+  assert.equal(await lab.page.locator('[data-id="tool.comment"] .t-badge').innerText(), '1');
+});
+
+test('a26 zoom pill formats percent and offers Fit all / 50% / 100% / 200%', async (lab) => {
+  await lab.js(() => aereCanvas.fit());
+  await lab.settle();
+  const fitText = await lab.js(() => canvas.zoomText());
+  assert.match(fitText, /^\d+%$/);
+  assert.equal(await lab.page.locator('[data-id="zoom.pill"] .zp').innerText(), fitText);
+  await lab.page.locator('[data-id="zoom.pill"]').click();
+  await lab.settle();
+  const menu = await lab.page.locator('.menu').innerText();
+  for (const text of ['Fit all', '50%', '100%', '200%']) assert.ok(menu.includes(text), text);
+  await lab.page.locator('[data-id="menu.zoom.50"]').click();
+  await lab.settle();
+  assert.ok(Math.abs((await lab.js(() => canvas.zoom)) - 0.5) < 0.001);
+  assert.equal(await lab.page.locator('[data-id="zoom.pill"] .zp').innerText(), '50%');
+  await lab.js(() => aereCanvas.zoomTo(0.14));
+  await lab.settle();
+  assert.equal(await lab.page.locator('[data-id="zoom.pill"] .zp').innerText(), '14%');
+  assert.equal(await lab.js(() => canvas.zoomText(0.146)), '15%');
+  await lab.js(() => aereCanvas.zoomTo(0.03));
+  await lab.settle();
+  assert.equal(await lab.page.locator('[data-id="zoom.pill"] .zp').innerText(), '3%');
+});
+
+test('a26 per-frame Reset, Play and Focus header buttons are real actions', async (lab) => {
+  const header = (id, act) => lab.page.locator(`.nm[data-frame="${id}"] [data-frame-act="${act}"]`);
+  for (const act of ['reset', 'play', 'focus']) assert.equal(await header('page', act).count(), 1, act);
+  await header('page', 'play').click();
+  await lab.settle();
+  assert.deepEqual((await lab.told('play')).at(-1), { frame: 'page' });
+  const before = await lab.js(() => { const f = canvas.frame('phone'), r = canvas.rectOfPick({ kind: 'frame', frame: f }); return { zoom: canvas.zoom, r, w: document.querySelector('.cv').clientWidth, h: document.querySelector('.cv').clientHeight }; });
+  await header('phone', 'focus').click();
+  await lab.settle();
+  const after = await lab.js(() => { const f = canvas.frame('phone'), r = canvas.rectOfPick({ kind: 'frame', frame: f }); return { zoom: canvas.zoom, isFitted: canvas.isFitted, r, w: document.querySelector('.cv').clientWidth, h: document.querySelector('.cv').clientHeight }; });
+  assert.equal(after.isFitted, false, 'focus leaves fit-all');
+  assert.ok(after.zoom > before.zoom, 'focus zooms into the frame');
+  assert.ok(after.r.left >= -1 && after.r.top >= -1 && after.r.left + after.r.width <= after.w + 1 && after.r.top + after.r.height <= after.h + 1, 'focused frame fits in view');
+  await lab.js(() => { window.__beforeFrame = canvas.pages.get('page').page.view; });
+  await header('page', 'reset').click();
+  await lab.page.waitForFunction(() => { const part = canvas.pages.get('page'); return part.page.view !== window.__beforeFrame && part.isReady; });
+  assert.equal(await lab.js(() => canvas.pages.get('page').page.view !== window.__beforeFrame), true, 'reset reloads the frame page');
+});
 
 test('option C: interactive iframe forwards un-prevented 1/2/3 mode shortcuts', async (lab) => {
   const boardHTML = `<!doctype html><html><body>

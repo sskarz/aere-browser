@@ -245,6 +245,9 @@ nonisolated enum PenIcon: String, CaseIterable {
     case head = "M6 5V19M18 5V19M6 12H18"
     case bullet = "M5 7V7.1M5 12V12.1M5 17V17.1M10 7H20M10 12H20M10 17H20"
     case bold = "M7 5H12.5C17.5 5 17.5 11.5 12.5 11.5H7ZM7 11.5H13.5C19 11.5 19 19 13.5 19H7Z"
+    /// The canvas's Dials and Comment marks (`a26`).
+    case dials = "M4 8H9.8M14.2 8H20M10.2 8A2.2 2.2 0 1 0 14.6 8 2.2 2.2 0 1 0 10.2 8M4 16H13.8M18.2 16H20M14.2 16A2.2 2.2 0 1 0 18.6 16 2.2 2.2 0 1 0 14.2 16"
+    case comment = "M5.5 12A6.8 6.8 0 1 1 12.3 18.8H6.2L5.5 15.2Z"
 }
 
 struct PenMark: View {

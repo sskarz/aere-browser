@@ -54,6 +54,8 @@ enum Page: Hashable {
     }
 
     var isThreads: Bool { if case .threads = self { true } else { false } }
+    /// An opened artifact fills the whole display (`a26`), never half of a split Duo.
+    var isArtifact: Bool { if case .artifact = self { true } else { false } }
     /// With room for both it stands beside what it was opened from.
     var isBeside: Bool {
         switch self {
@@ -218,6 +220,8 @@ final class AppModel {
     var screens: [Page: PhoneScreen] = [:]
     /// And the older one the person looks at.
     @ObservationIgnored var pickedVersions: [Page: Int] = [:]
+    /// Comment mode and its toggle, shared between an open artifact and the Duo's side strip.
+    let artifactChrome = ArtifactChromeState()
     var asking: Asking? {
         get { askingNow }
         set { if newValue != askingNow { Keyboard.putAway(); held = nil }; askingNow = newValue }
@@ -1064,8 +1068,11 @@ final class AppModel {
         UserDefaults.standard.set(keepsSide, forKey: Self.sideKey)
     }
 
+    /// An artifact is the page on top: it takes the whole display.
+    func isShowingArtifact() -> Bool { path.last?.isArtifact == true }
+
     /// The sidebar is beside the page.
-    var hasSide: Bool { isWide && keepsSide && panel == nil }
+    var hasSide: Bool { ArtifactCanvasLayout.showsSidebar(isWide: isWide, keepsSide: keepsSide, hasPanel: panel != nil, topIsArtifact: isShowingArtifact()) }
 
     private func threadsAt(in tab: Tab) -> Int? { isWide ? paths[tab]?.firstIndex(where: \.isBeside) : nil }
 
@@ -1073,7 +1080,13 @@ final class AppModel {
     var panel: [Page]? { threadsAt(in: tab).map { Array(path[$0...]) } }
 
     /// A page that takes all of the screen, without the tabs below it.
-    var fillsPage: Bool { if panel != nil { false } else { switch path.last { case .terminal?, .screen?: true; default: false } } }
+    var fillsPage: Bool {
+        if panel != nil, !isShowingArtifact() { return false }
+        switch path.last {
+        case .terminal?, .screen?, .artifact?: return true
+        default: return false
+        }
+    }
     /// The right-hand panel shows a terminal (`PanelPages`).
     var isTerminalInPanel: Bool { if case .terminal? = panel?.last { true } else { false } }
     /// And is dark in both looks.

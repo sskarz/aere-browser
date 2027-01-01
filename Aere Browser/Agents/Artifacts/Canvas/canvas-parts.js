@@ -102,8 +102,14 @@
 
   // MARK: Menus
 
-  let menu = null;
-  it.closeMenu = () => { if (!menu) return false; menu.remove(); menu = null; return true; };
+  let menu = null, zoomPill = null;
+  it.closeMenu = () => {
+    if (!menu) return false;
+    menu.remove();
+    menu = null;
+    zoomPill?.setAttribute('aria-expanded', 'false');
+    return true;
+  };
   const showMenu = (x, y, rows, width = 200) => {
     it.closeMenu();
     menu = make('div', 'menu ui', { role: 'menu', style: `width:${width}px` }, rows.filter(Boolean).map((row) => row === '-' ? make('hr') :
@@ -159,14 +165,6 @@
     field.select();
     it.field = () => end(true);
   };
-
-  // MARK: The tools
-
-  const tool = (name, label) => button(`tool.${name}`, label, icon(name === 'select' ? 'arrow' : name, 19, 1.5), () => it.setTool(name));
-  const percent = button('zoom.fit', 'Show everything', '', () => it.fit(), 'zz');
-  const toolbar = make('div', 'tools ui', { role: 'toolbar', 'aria-label': 'Tools' }, tool('select', 'Pick and move'), tool('text', 'Text'), tool('frame', 'Frame'), tool('note', 'Note'), tool('pen', 'Pencil'), make('i', 'sep'),
-    button('zoom.out', 'Zoom out', icon('minus', 16), () => it.zoomAt(0.8)), percent, button('zoom.in', 'Zoom in', icon('plus', 16), () => it.zoomAt(1.25)));
-  root.append(ink(toolbar, { seed: 31 }));
 
   // MARK: At what is picked
 
@@ -430,25 +428,82 @@
     sheetIn.replaceChildren(make('div', 'sht', {}, make('b', '', {}, `Comment ${comment.number}`), button('sheet.done', 'Done', icon('check', 22, 1.9), () => { it.openComment = null; it.draw(); })), make('div', 'th', {}, ...threadIn(comment)));
   });
 
-  // MARK: What a phone has at the bottom while nothing is picked
+  // MARK: The floating tool dock + standalone zoom pill (a26)
 
-  const dock = make('div', 'dock ui', { role: 'toolbar', 'aria-label': 'Design' });
-  const drawDock = once((canEdit, tool, isSlides, hostModeBar) => [canEdit, tool, isSlides, hostModeBar], (canEdit, tool, isSlides, hostModeBar) => {
-    const round = (id, label, name, act, isOn) => ink(button(id, label, icon(name, 22, 1.7), act, 'rnd' + (isOn ? ' on' : '')), { radius: 23, seed: 40 + label.length });
-    const field = make('textarea', '', { rows: '1', 'aria-label': 'Ask for a change', 'data-id': 'dock.ask', placeholder: 'Ask for a change' });
-    const go = button('dock.send', 'Send', '\u2191', () => { const text = field.value.trim(); if (!text) return; send({ ask: { text } }); field.value = ''; go.hidden = true; field.blur(); }, 'go');
-    go.hidden = true;
-    field.addEventListener('input', () => { go.hidden = !field.value.trim(); });
-    dock.replaceChildren(...[round('dock.play', isSlides ? 'Present' : 'Play', 'play', () => { const frame = it.nearestFrame(); if (frame) send({ play: { frame: frame.id } }); }, true),
-      canEdit ? ink(make('div', 'fld', {}, field, go), { radius: 18, seed: 61 }) : null,
-      canEdit && !hostModeBar ? round('dock.comment', 'Comment', 'comment', () => it.setTool(tool === 'comment' ? 'select' : 'comment'), tool === 'comment') : null].filter(Boolean));
-  });
   /// The frame in the middle of the screen, or the one closest to it.
   it.nearestFrame = () => {
     if (it.design.isSlides) return it.slideAt();
     const middle = [(root.clientWidth - it.inset) / 2, root.clientHeight / 2];
     const far = (frame) => { const r = it.rectOfPick({ kind: 'frame', frame }); return Math.hypot(Math.max(r.left - middle[0], 0, middle[0] - r.left - r.width), Math.max(r.top - middle[1], 0, middle[1] - r.top - r.height)); };
     return it.design.frames.reduce((best, frame) => !best || far(frame) < far(best) ? frame : best, null);
+  };
+
+  const glyph = (d, filled = false) => {
+    const span = make('span', 'ic' + (filled ? ' filled' : ''));
+    span.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}" fill="${filled ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+    return span;
+  };
+  const tools = [
+    { id: 'select', label: 'Interact / Select', d: 'M6.5 4.2L17.5 11.4 11.8 12.6 9.3 18.2Z', filled: true, run: () => { it.setMode('interact'); if (it.tool !== 'select') it.setTool('select'); } },
+    { id: 'hand', label: 'Pan', d: 'M8.5 13V6.5C8.5 5.2 10.5 5.2 10.5 6.5V11M10.5 10.5V5.2C10.5 3.9 12.7 3.9 12.7 5.2V11M12.7 10.8V6.2C12.7 4.9 14.9 4.9 14.9 6.2V11.5M14.9 11.2V8.2C14.9 7 17 7 17 8.4V14.5C17 18 14.8 20 11.8 20 9.1 20 7.6 18.2 5.4 14.6 4.6 13.3 6.2 11.8 7.5 12.8L8.5 13.6', run: () => it.setTool('hand') },
+    { id: 'text', label: 'Text', d: 'M5.5 6.5V5H18.5V6.5M12 5V19M9 19H15', run: () => it.setTool('text') },
+    { id: 'frame', label: 'Frame', d: 'M8.5 4V20M15.5 4V20M4 8.5H20M4 15.5H20', run: () => it.setTool('frame') },
+    { id: 'note', label: 'Note', d: 'M5.5 4.5H18.5V15L14.5 19.5H5.5ZM18.5 15H14.5V19.5', run: () => it.setTool('note') },
+    { id: 'pen', label: 'Pen', d: 'M5 19L6.3 14.8 15.8 5.3 18.7 8.2 9.2 17.7ZM13.8 7.3L16.7 10.2', run: () => it.setTool('pen') },
+    { id: 'comment', label: 'Comment', d: 'M5.5 12A6.8 6.8 0 1 1 12.3 18.8H6.2L5.5 15.2Z', run: () => it.setTool('comment') },
+  ];
+  const dock = make('div', 'bottom-dock ui', { role: 'toolbar', 'aria-label': 'Canvas tools' });
+  const toolBadge = make('span', 't-badge', { hidden: true });
+  const dockTools = tools.map((entry) => {
+    const el = make('button', 'tool-btn', {
+      type: 'button', 'data-id': `tool.${entry.id}`, 'aria-label': entry.label, title: entry.label, 'aria-pressed': 'false',
+      onclick: (event) => { event.stopPropagation(); it.closeMenu(); entry.run(); },
+    }, glyph(entry.d, entry.filled));
+    if (entry.id === 'comment') el.append(toolBadge);
+    dock.append(el);
+    return { ...entry, el };
+  });
+  const zoomText = make('span', 'zp', {}, '100%');
+  zoomPill = make('button', 'zoom-pill ui', { type: 'button', 'data-id': 'zoom.pill', 'aria-label': 'Zoom 100%', 'aria-haspopup': 'menu', 'aria-expanded': 'false' }, zoomText, glyph('M6 9.5L12 15.5 18 9.5'));
+  zoomPill.addEventListener('click', (event) => {
+    event.stopPropagation();
+    const wasOpen = zoomPill.getAttribute('aria-expanded') === 'true';
+    it.closeMenu();
+    if (wasOpen) return;
+    const rows = [
+      { id: 'zoom.fit', name: 'Fit all', key: it.zoomText(), isOn: it.isFitted, act: () => it.fit() },
+      ...[0.5, 1, 2].map((level) => ({
+        id: `zoom.${Math.round(level * 100)}`,
+        name: it.zoomText(level),
+        isOn: !it.isFitted && Math.abs(it.zoom - level) < 0.005,
+        act: () => it.zoomTo(level),
+      })),
+    ];
+    const r = zoomPill.getBoundingClientRect();
+    showMenu(r.right, r.top - 6, rows, 168);
+    zoomPill.setAttribute('aria-expanded', 'true');
+  });
+  root.append(dock, zoomPill);
+  dock.hidden = true;
+  zoomPill.hidden = true;
+  const syncDock = (isSheet, isTyping) => {
+    const hasFrames = it.design.frames.length > 0, hidePhone = it.isPhone && (isSheet || isTyping);
+    dock.hidden = it.isStill || it.design.isSlides || !hasFrames || hidePhone;
+    zoomPill.hidden = it.isStill || !hasFrames || hidePhone;
+    for (const entry of dockTools) {
+      const active = entry.id === 'select' ? (it.mode !== 'comment' && it.tool === 'select')
+        : entry.id === 'comment' ? (it.mode === 'comment' || it.tool === 'comment')
+        : it.tool === entry.id;
+      entry.el.setAttribute('aria-pressed', String(active));
+      entry.el.hidden = !it.canEdit && !['select', 'hand', 'comment'].includes(entry.id);
+    }
+    const count = it.comments?.length ?? 0;
+    toolBadge.hidden = count <= 0;
+    toolBadge.textContent = count > 99 ? '99+' : String(count);
+    const label = `Zoom ${it.zoomText()}`;
+    zoomText.textContent = it.zoomText();
+    zoomPill.setAttribute('aria-label', label);
+    zoomPill.title = label;
   };
 
   // MARK: Notices
@@ -483,14 +538,9 @@
     if (pick?.kind === 'thing' && !pick.el.isConnected) return it.setPick(null);
     root.classList.toggle('typing', !!typing);
     root.classList.toggle('far', it.zoom < 0.25);  // (names alone stand over small frames)
-    percent.textContent = `${Math.round(it.zoom * 100)}%`;
-    percent.hidden = !!it.hostModeBar;
-    for (const [name] of [['select'], ['text'], ['frame'], ['note'], ['pen']]) { const el = toolbar.querySelector(`[data-id="tool.${name}"]`); el.classList.toggle('on', it.tool === name); el.setAttribute('aria-pressed', String(it.tool === name)); el.hidden = (it.mode === 'interact') || (!it.canEdit && name !== 'select') || (it.design.isSlides && ['frame', 'note', 'pen'].includes(name)); }
-    toolbar.hidden = it.isPhone || it.mode === 'interact';
-    // (Where the panel leaves too little room beside it, it ends above the tools.)
+    // (Where the panel leaves too little room beside it, it stays narrow.)
     const isNarrow = !!it.inset && box.width - it.inset - it.strip() < 420;
     root.classList.toggle('narrow', isNarrow);
-    toolbar.style.left = `${(box.width - (isNarrow ? 0 : it.inset) + it.strip()) / 2}px`;
     fit(mark, r, pick?.kind === 'thing' ? 4 : 1);
     mark.classList.toggle('bare', pick?.kind === 'line' || !!typing || (it.design.isSlides && pick?.kind === 'frame'));
     fit(hover, it.hover && it.rectOfPick(it.hover), 3);
@@ -512,7 +562,7 @@
     if (isQuick) {
       drawQuick(pick, palette(pick.frame));
       if (!quick.parentElement) over.append(quick);
-      const w = quick.offsetWidth, h = quick.offsetHeight, right = box.width - it.inset, bottomClear = it.mode === 'interact' ? 76 : 120;
+      const w = quick.offsetWidth, h = quick.offsetHeight, right = box.width - it.inset, bottomClear = 76;
       const top = r.top - h - 14 >= 8 ? r.top - h - 14 : r.top + r.height + 14 + h <= box.height - bottomClear ? r.top + r.height + 14 : Math.max(8, Math.min(box.height - h - bottomClear, r.top + 8));
       quick.style.left = `${Math.max(8, Math.min(right - w - 8, r.left - 4))}px`;
       quick.style.top = `${top}px`;
@@ -544,8 +594,7 @@
     } else sheet.remove();
     if (holds !== 'pick') inSight = aside = null;
 
-    const isDock = it.isPhone && !it.isStill && !isSheet && it.design.frames.length > 0;
-    if (isDock) { if (!dock.parentElement) root.append(dock); drawDock(it.canEdit, it.tool, it.design.isSlides, it.hostModeBar); } else dock.remove();
+    syncDock(isSheet, isTyping);
 
     drawComments();
   });
@@ -554,7 +603,10 @@
     load: it.load, undo: it.undo, redo: it.redo, fit: () => it.fit(), view: it.view, flush, waits: it.waits,
     tool: (name) => it.setTool(name), panel: (name) => it.openPanel(name), dropPick: it.dropPick, say: it.say, change: () => it.pick && it.described(),
     comments: (list) => { it.comments = list; it.draw(); }, openComment: (id) => { const frame = it.comments.find((comment) => comment.id === id)?.frame; if (frame) it.goTo(frame); it.openComment = id; it.draw(); },
-    zoom: (by) => it.zoomAt(by),
+    zoom: (by) => it.zoomAt(by), zoomTo: (level) => it.zoomTo(level),
+    dials: () => it.design.dials, setDial: ({ id, value }) => it.changeDial(id, value),
+    playNearest: () => { const frame = it.nearestFrame(); if (frame) send({ play: { frame: frame.id } }); },
+    reloadFrame: it.reloadFrame, focusFrame: it.focusFrame,
     setMode: it.setMode, setPage: it.setPage,
   };
 

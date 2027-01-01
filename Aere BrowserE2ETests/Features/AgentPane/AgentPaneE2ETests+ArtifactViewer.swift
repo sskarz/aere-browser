@@ -42,7 +42,7 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(viewer.topBarHeight, desk.header.frame.height, "one band across the chat and the viewer")
         XCTAssertFalse(desk.panelVisible, "the panel folds behind")
         XCTAssertTrue(desk.panelShown, "the window's own setting stays")
-        for id in ["aere.artifact.title", "aere.artifact.versions", "aere.artifact.openInTab", "aere.artifact.share",
+        for id in ["aere.artifact.versions", "aere.artifact.openInTab", "aere.artifact.share",
                    "aere.artifact.more", "aere.artifact.close"] {
             XCTAssertEqual(driver.findView(identifier: id, in: window)?.isHiddenOrHasHiddenAncestor, false, id)
         }
@@ -83,7 +83,7 @@ extension AgentPaneE2ETests {
         controller.artifactViewer?.openInTabButton.performClick(nil)
         let tab = try XCTUnwrap(controller.selectedTab as? ArtifactTab)
         XCTAssertEqual(tab.state.title, "Pricing page · Aere Site")
-        XCTAssertEqual(tab.viewer?.titleLabel.stringValue, "aere://artifact/aere-site/a1")
+        XCTAssertEqual(tab.viewer?.versionButton.title, "1  Pricing page")
         XCTAssertNil(desk.viewer)
     }
 
@@ -164,8 +164,9 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(viewer.designPages, ["Mac", "iPhone", "Rust"])
         XCTAssertEqual(viewer.activeDesignPage, "Mac")
         XCTAssertFalse(viewer.pageTabsView.isHidden)
-        XCTAssertEqual(viewer.modeToggle.frame.width, viewer.modeToggle.preferredSize.width, accuracy: 0.5)
-        XCTAssertGreaterThan(viewer.modeToggle.frame.minY, viewer.topBarHeight)
+        let dock = try? await viewer.surface.webView?.evaluateJavaScript("(() => { const d = document.querySelector('.bottom-dock'), z = document.querySelector('.zoom-pill'), r = d?.getBoundingClientRect(), p = z?.getBoundingClientRect(); return { buttons: d?.querySelectorAll('.tool-btn').length || 0, dockTop: r?.top || 0, pillRight: p?.right || 0, width: innerWidth }; })()") as? [String: Any]
+        XCTAssertEqual(dock?["buttons"] as? Int, 7, "a26 floating tool dock")
+        XCTAssertEqual(dock?["pillRight"] as? Double ?? 0, dock?["width"] as? Double ?? -1, accuracy: 24, "zoom pill sits at the bottom right")
 
         var macReady = false
         var macSrcdoc = ""

@@ -566,4 +566,31 @@ final class PhoneDesignTests: XCTestCase {
         design.setMode("comment")
         XCTAssertEqual(design.mode, "comment")
     }
+    func testDialsComeFromTheDesignAndTurnThroughTheCanvas() async throws {
+        let dialsDesign = #"{"dials":[{"id":"accent","kind":"color","value":"#112233","options":["#112233","#445566"]},{"id":"round","kind":"range","value":12,"min":0,"max":40,"step":2,"unit":"px"},{"id":"card","kind":"switch","value":true},{"id":"layout","kind":"choice","value":"grid","options":["grid","list"]}]}"#
+        stored(1, "dials", design: dialsDesign)
+        let (_, design) = await open()
+        design.hear(try! JSONSerialization.data(withJSONObject: ["ready": true, "design": dialsDesign]))
+        XCTAssertEqual(design.dials.map(\.id), ["accent", "round", "card", "layout"])
+        XCTAssertEqual(design.dials.first?.kind, .color("#112233", options: ["#112233", "#445566"]))
+
+        design.setDial("accent", color: "#445566")
+        XCTAssertEqual(design.dials.first?.kind, .color("#445566", options: ["#112233", "#445566"]))
+        XCTAssertEqual(said.last?.name, "setDial")
+        XCTAssertEqual(said.last?.state["id"] as? String, "accent")
+        XCTAssertEqual(said.last?.state["value"] as? String, "#445566")
+
+        design.setDial("round", number: 100)
+        XCTAssertEqual(design.dials[1].kind, .range(40, min: 0, max: 40, step: 2, unit: "px"))
+        XCTAssertEqual((said.last?.state["value"] as? NSNumber)?.doubleValue, 40)
+
+        design.setDial("card", on: false)
+        XCTAssertEqual(design.dials[2].kind, .toggle(false))
+        XCTAssertEqual(said.last?.state["value"] as? Bool, false)
+
+        design.setDial("layout", choice: "list")
+        XCTAssertEqual(design.dials[3].kind, .choice("list", options: ["grid", "list"]))
+        XCTAssertEqual(said.last?.state["value"] as? String, "list")
+    }
+
 }
