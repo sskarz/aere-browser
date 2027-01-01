@@ -17,6 +17,9 @@ Run with /usr/bin/python3 -I (no third-party modules). Subcommands:
   premerge [--workers N] [--seconds S] [--base REF]
                                      the tests tools/e2e.sh --premerge runs: the [premerge] list, the tests this branch
                                      changes, then those nearest the change that still fit S seconds on N workers
+  order-lpt [--workers N] [--skip ID ...] [--only ID ...]
+                                     order test classes slowest-first (LPT) using tools/e2e-times.tsv; expands
+                                     whole-target selectors into class selectors and prints a summary line to stderr
 
 Test ids are written as <Class>/<testMethod> (no "()"), the form -only-testing takes after "Aere BrowserE2ETests/".
 """
@@ -587,6 +590,97 @@ def longest_worker(class_seconds, workers):
     return (sum(class_seconds.values()) - longest) / workers + longest
 
 
+def lpt_makespan(class_seconds, workers):
+    """Estimated wall time when classes are dispatched slowest-first (LPT) to whichever worker is free next."""
+    if workers <= 1 or not class_seconds:
+        return sum(class_seconds.values())
+    loads = [0.0] * workers
+    for seconds in sorted(class_seconds.values(), reverse=True):
+        idx = loads.index(min(loads))
+        loads[idx] += seconds
+    return max(loads)
+
+
+def order_lpt(only_selectors, skip_selectors=(), workers=1):
+    """Return (-only-testing values ordered slowest-first by class, {class: seconds}).
+
+    Expands target-level selectors (`Aere BrowserE2ETests`) into explicit class selectors ordered by descending
+    recorded duration from tools/e2e-times.tsv so XCTest receives giant classes first instead of leaving them
+    for the tail. Skipped tests are subtracted only from duration weights; filtering stays with xcodebuild's
+    -skip-testing arguments so nothing can be accidentally omitted.
+    """
+    target = "Aere BrowserE2ETests"
+    prefix = target + "/"
+    classes, tests = all_tests()
+    times = read_times()
+
+    normalized_skip = [s[len(prefix):] if s.startswith(prefix) else s for s in skip_selectors]
+
+    def is_skipped(ident):
+        cls = ident.split("/", 1)[0]
+        return any(s == ident or s == cls or s == target for s in normalized_skip)
+
+    # Precompute class weights across known tests minus explicitly skipped tests.
+    tests_by_class = defaultdict(list)
+    for ident in tests:
+        tests_by_class[ident.split("/", 1)[0]].append(ident)
+
+    def class_weight(cls, method_subset=None):
+        members = method_subset if method_subset is not None else tests_by_class.get(cls, [])
+        if not members:
+            return 0.0
+        # Order purely by recorded timings so opt-in/untimed methods never inflate a class's weight.
+        return sum(times.get(ident, 0.0) for ident in members if not is_skipped(ident))
+
+    normalized_only = [s[len(prefix):] if s.startswith(prefix) else s for s in only_selectors]
+    expand_all = not normalized_only or any(s == target for s in normalized_only)
+
+    if expand_all:
+        weights = {cls: class_weight(cls) for cls in classes}
+        ordered = [prefix + cls for cls in sorted(classes, key=lambda c: (-weights[c], c))]
+        return ordered, weights
+
+    # Subset: group by class, keeping a class-level selector when present (dropping redundant method selectors).
+    class_full = set()
+    class_methods = defaultdict(list)
+    seen_methods = set()
+    for sel in normalized_only:
+        cls, sep, method = sel.partition("/")
+        if not sep:
+            class_full.add(cls)
+        elif sel not in seen_methods:
+            seen_methods.add(sel)
+            class_methods[cls].append(sel)
+
+    selected_classes = sorted(class_full | set(class_methods))
+    weights = {}
+    for cls in selected_classes:
+        if cls in class_full:
+            weights[cls] = class_weight(cls)
+        else:
+            weights[cls] = class_weight(cls, class_methods[cls])
+
+    ordered = []
+    for cls in sorted(selected_classes, key=lambda c: (-weights[c], c)):
+        if cls in class_full:
+            ordered.append(prefix + cls)
+        else:
+            ordered.extend(prefix + m for m in class_methods[cls])
+    return ordered, weights
+
+
+def cmd_order_lpt(args):
+    ordered, weights = order_lpt(args.only, args.skip, args.workers)
+    for sel in ordered:
+        print(sel)
+    top = sorted(weights.items(), key=lambda kv: (-kv[1], kv[0]))[:3]
+    top_text = ", ".join("{} {:.0f}s".format(c, s) for c, s in top)
+    est = lpt_makespan(weights, args.workers)
+    print("    schedule: LPT slowest-first across {} classes (~{:.0f}s est. on {} worker(s); top: {})".format(
+        len(weights), est, args.workers, top_text or "none"), file=sys.stderr)
+    return 0
+
+
 def cmd_premerge(args):
     entries, errors = parse_expectations()
     if errors:
@@ -757,6 +851,10 @@ def main():
     # the rest of e2e.sh's `premerge_cap` is for a Mac that is busy.
     m.add_argument("--seconds", type=float, default=80)
     m.add_argument("--base", default="origin/main")
+    o = sub.add_parser("order-lpt")
+    o.add_argument("--workers", type=int, default=1)
+    o.add_argument("--only", action="append", default=[])
+    o.add_argument("--skip", action="append", default=[])
     args = p.parse_args()
 
     if args.cmd == "expectations":
@@ -798,6 +896,8 @@ def main():
         return cmd_times(args)
     if args.cmd == "premerge":
         return cmd_premerge(args)
+    if args.cmd == "order-lpt":
+        return cmd_order_lpt(args)
     return 64
 
 

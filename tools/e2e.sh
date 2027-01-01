@@ -714,7 +714,27 @@ if (( verify )); then
     done
   fi
 else
-  cmd=(xcodebuild test-without-building "${base[@]}" -resultBundlePath "$result" "${args[@]}")
+  run_args=("${args[@]}")
+  if (( workers > 1 )); then
+    # Order classes slowest-first (LPT) from tools/e2e-times.tsv so giant classes start immediately across workers
+    # instead of idling the tail on a fresh DerivedData. Keep non-selection flags and -skip-testing verbatim.
+    lpt_cmd=("${support[@]}" order-lpt --workers "$workers")
+    for sel in "${only_values[@]}"; do lpt_cmd+=(--only "$sel"); done
+    for sel in "${skip_values[@]}"; do lpt_cmd+=(--skip "$sel"); done
+    for sel in "${held[@]}"; do lpt_cmd+=(--skip "Aere BrowserE2ETests/$sel"); done
+    for sel in "${solo[@]}"; do lpt_cmd+=(--skip "Aere BrowserE2ETests/$sel"); done
+    if lpt_out="$("${lpt_cmd[@]}")" && [[ -n "$lpt_out" ]]; then
+      lpt_args=()
+      for sel in ${(f)lpt_out}; do lpt_args+=("-only-testing:$sel"); done
+      for a in "${passthrough[@]}"; do lpt_args+=("$a"); done
+      # `solo` skips live only in `args` (not `passthrough`), so carry them into the parallel pass.
+      for id in "${solo[@]}"; do lpt_args+=("-skip-testing:Aere BrowserE2ETests/$id"); done
+      run_args=("${lpt_args[@]}")
+    else
+      echo "    warning: LPT ordering failed; falling back to default test selection order" >&2
+    fi
+  fi
+  cmd=(xcodebuild test-without-building "${base[@]}" -resultBundlePath "$result" "${run_args[@]}")
   # The scheme keeps parallel testing off; --workers turns it on for this run only. Classes are the unit XCTest
   # hands out, so a slow class still runs on one worker.
   (( workers > 1 )) && cmd+=(-parallel-testing-enabled YES -parallel-testing-worker-count "$workers"

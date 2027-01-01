@@ -1,7 +1,9 @@
 import AereAgentKit
 import AereAlertKit
 @testable import AerePhoneKit
+#if canImport(CoreGraphics)
 import CoreGraphics
+#endif
 import Foundation
 import XCTest
 #if canImport(UserNotifications)

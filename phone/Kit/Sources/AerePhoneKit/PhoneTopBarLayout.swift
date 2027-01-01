@@ -9,7 +9,10 @@
 //  - Standard iPhone Portrait (Dynamic Island) & Landscape (compact height)
 //
 
+#if canImport(CoreGraphics)
 import CoreGraphics
+#endif
+import Foundation
 
 public enum PhoneTopBarLayout {
     public static let barHeight: CGFloat = 52
@@ -174,10 +177,33 @@ public enum PhoneTopBarLayout {
     /// 2. Falls back to tight top-corner status glyph clusters (`minY >= 4 && maxY < 120`, edge-anchored within 36 pt, unioned width >= 60 pt)
     ///    so isolated side camera cutouts (~34×34 pt) are never treated as status corners.
     /// Rejects the centered Dynamic Island and full-width rotation-stale bars.
+    private static func unionRect(_ a: CGRect, _ b: CGRect) -> CGRect {
+        #if canImport(CoreGraphics)
+        a.union(b)
+        #else
+        if a.origin.x.isInfinite || a.origin.y.isInfinite { return b }
+        if b.origin.x.isInfinite || b.origin.y.isInfinite { return a }
+        let minX = min(a.minX, b.minX)
+        let minY = min(a.minY, b.minY)
+        let maxX = max(a.maxX, b.maxX)
+        let maxY = max(a.maxY, b.maxY)
+        return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
+        #endif
+    }
+
+    private static func rectsIntersect(_ a: CGRect, _ b: CGRect) -> Bool {
+        #if canImport(CoreGraphics)
+        a.intersects(b)
+        #else
+        guard a.width > 0, a.height > 0, b.width > 0, b.height > 0 else { return false }
+        return a.minX < b.maxX && b.minX < a.maxX && a.minY < b.maxY && b.minY < a.maxY
+        #endif
+    }
+
     public static func cornerRegion(from occlusionFrames: [CGRect], in screenSize: CGSize) -> CornerRegion? {
         let flush = occlusionFrames.filter { $0.minY < cornerFlushTopThreshold }
         if let first = flush.first {
-            let all = flush.reduce(first) { $0.union($1) }
+            let all = flush.reduce(first) { unionRect($0, $1) }
             let isLeading = all.minX < cornerFlushTopThreshold
             if isLeading || all.maxX > screenSize.width - cornerFlushTopThreshold,
                max(all.width, all.height) < min(screenSize.width, screenSize.height) / 2 {
@@ -194,7 +220,7 @@ public enum PhoneTopBarLayout {
         for isLeading in [true, false] {
             let side = upper.filter { isLeading ? $0.midX < half : $0.midX >= half }
             guard let first = side.first else { continue }
-            let all = side.reduce(first) { $0.union($1) }
+            let all = side.reduce(first) { unionRect($0, $1) }
             let nearEdge = isLeading ? all.minX < cornerTightEdgeThreshold : all.maxX > screenSize.width - cornerTightEdgeThreshold
             guard nearEdge,
                   all.width >= cornerStatusMinWidth,
@@ -223,13 +249,13 @@ public enum PhoneTopBarLayout {
                 height: status.height
             )
         }
-        guard let hole = occlusionFrames.first(where: {
-            $0.minY >= cornerFlushTopThreshold
-                && $0.maxY < sideCameraMaxY
-                && $0.width < sideCameraMaxSide
-                && $0.height < sideCameraMaxSide
-                && ($0.maxX < sideCameraEdgeReach || $0.minX > screenSize.width - sideCameraEdgeReach)
-                && statusRect?.intersects($0) != true
+        guard let hole = occlusionFrames.first(where: { rect in
+            rect.minY >= cornerFlushTopThreshold
+                && rect.maxY < sideCameraMaxY
+                && rect.width < sideCameraMaxSide
+                && rect.height < sideCameraMaxSide
+                && (rect.maxX < sideCameraEdgeReach || rect.minX > screenSize.width - sideCameraEdgeReach)
+                && statusRect.map { rectsIntersect($0, rect) } != true
         }) else {
             return nil
         }
