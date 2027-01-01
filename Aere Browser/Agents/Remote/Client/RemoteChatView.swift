@@ -199,11 +199,7 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
         }
         transcript.onOpenThread = { [weak self] thread in self?.openQuestionThread(thread, in: self?.place?.project) }
         transcript.threadStatus = { [weak self] threadID in
-            guard let self, let projectID = self.place?.project,
-                  let thread = self.link?.project(projectID)?.threads.first(where: { $0.id == threadID }) else {
-                return .done
-            }
-            return CoordinatorRelay.ThreadStatus.from(remoteGroup: thread.group)
+            CoordinatorRelay.threadStatus(for: threadID, in: self?.link?.projects)
         }
         transcript.onCardAction = { [weak self] card, action in self?.pressed(card, action) }
         transcript.onCardWords = { [weak self] card, words in self?.press { id, chat in .card(id: id, chat: chat, card: card.id, action: nil, words: words) } }
@@ -227,10 +223,7 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
                 guard let self, let link = self.link, sender == ObjectIdentifier(link) else { return }
                 if key == self.place?.chat {
                     self.follow(change)
-                } else if self.shown?.state.isCoordinator == true,
-                          let projectID = self.place?.project,
-                          let key,
-                          link.project(projectID)?.threads.contains(where: { $0.id == key }) == true {
+                } else if self.shown?.state.isCoordinator == true {
                     self.transcript.refreshRelays()
                 }
             }

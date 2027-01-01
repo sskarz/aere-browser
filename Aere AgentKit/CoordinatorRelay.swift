@@ -17,6 +17,27 @@ nonisolated public enum CoordinatorRelay {
     /// Minimum consecutive logical handoffs required before collapsing into an Ink Relay Capsule.
     public static let defaultMinimumRun = 2
 
+    /// Deterministic, order-preserving handoff ID tied to the source transcript entry ID so
+    /// prepending earlier entries never shifts event identity or breaks drawer focus/state.
+    public static func stableHandoffID(entryID: Int, offset: Int = 0) -> Int {
+        guard entryID >= 0 else { return entryID }
+        return (entryID << 8) | min(max(0, offset), 255)
+    }
+
+    /// Resolves live status for a thread or coordinator UUID across ALL reachable remote projects.
+    public static func threadStatus(for id: UUID, in projects: [RemoteProject]?) -> ThreadStatus {
+        guard let projects else { return .done }
+        for project in projects {
+            if let coordinator = project.coordinator, coordinator.id == id {
+                return ThreadStatus.from(remoteGroup: coordinator.group)
+            }
+            if let thread = project.threads.first(where: { $0.id == id }) {
+                return ThreadStatus.from(remoteGroup: thread.group)
+            }
+        }
+        return .done
+    }
+
     public enum Direction: String, Codable, Equatable, Sendable {
         case outgoing
         case incoming
@@ -347,10 +368,10 @@ nonisolated public enum CoordinatorRelay {
             return parts.joined(separator: ", ")
         }
 
-        /// Resolves stable group keys across `handoffs` so an unresolved `tN` merges with a resolved
-        /// UUID-bearing `tN` in the same `projectScope`, without ever conflating two distinct UUIDs that
-        /// happen to share `tN` across different projects.
-        static func resolveGroupKeys(_ handoffs: [Handoff]) -> [Int: String] {
+        /// Resolves stable group keys and unambiguous UUIDs across `handoffs` so an unresolved `tN`
+        /// merges with a UUID-bearing `tN` in the same `projectScope`, without ever conflating two
+        /// distinct UUIDs that happen to share `tN` across different projects.
+        static func resolveIdentities(_ handoffs: [Handoff]) -> (keys: [Int: String], uuids: [Int: UUID]) {
             var uuidByScopedLabel: [String: UUID] = [:]
             var ambiguousScopedLabels: Set<String> = []
             for handoff in handoffs {
@@ -361,20 +382,27 @@ nonisolated public enum CoordinatorRelay {
                     uuidByScopedLabel[labelKey] = tid
                 }
             }
-            var resolved: [Int: String] = [:]
-            resolved.reserveCapacity(handoffs.count)
+            var resolvedKeys: [Int: String] = [:]
+            var resolvedUUIDs: [Int: UUID] = [:]
+            resolvedKeys.reserveCapacity(handoffs.count)
             for handoff in handoffs {
                 if let tid = handoff.threadID {
-                    resolved[handoff.id] = "uuid:\(tid.uuidString)"
+                    resolvedKeys[handoff.id] = "uuid:\(tid.uuidString)"
+                    resolvedUUIDs[handoff.id] = tid
                 } else if let labelKey = handoff.scopedLabelKey,
                           !ambiguousScopedLabels.contains(labelKey),
                           let tid = uuidByScopedLabel[labelKey] {
-                    resolved[handoff.id] = "uuid:\(tid.uuidString)"
+                    resolvedKeys[handoff.id] = "uuid:\(tid.uuidString)"
+                    resolvedUUIDs[handoff.id] = tid
                 } else {
-                    resolved[handoff.id] = handoff.threadKey
+                    resolvedKeys[handoff.id] = handoff.threadKey
                 }
             }
-            return resolved
+            return (resolvedKeys, resolvedUUIDs)
+        }
+
+        static func resolveGroupKeys(_ handoffs: [Handoff]) -> [Int: String] {
+            resolveIdentities(handoffs).keys
         }
 
         /// Grouped `By thread` summary with active threads first, then failure/stuck, then most recent handoff descending.
@@ -499,7 +527,9 @@ nonisolated public enum CoordinatorRelay {
             extractedByIndex.append(itemHandoffs)
             allHandoffs.append(contentsOf: itemHandoffs)
         }
-        let globalResolvedKeys = Run.resolveGroupKeys(allHandoffs)
+        let identities = Run.resolveIdentities(allHandoffs)
+        let globalResolvedKeys = identities.keys
+        let globalResolvedUUIDs = identities.uuids
         var lastItemIndexForKey: [String: Int] = [:]
         for (index, itemHandoffs) in extractedByIndex.enumerated() {
             for handoff in itemHandoffs {
@@ -562,15 +592,26 @@ nonisolated public enum CoordinatorRelay {
         for entry in rawRuns {
             let runMaxIndex = entry.raw.indices.max() ?? -1
             let isTrailing = lastNonTransparentIndex.map { entry.raw.indices.contains($0) } ?? false
+            // Carry unambiguous resolved UUIDs onto timeline handoffs too.
+            let resolvedHandoffs = entry.raw.handoffs.map { handoff -> Handoff in
+                guard handoff.threadID == nil, let resolvedUUID = globalResolvedUUIDs[handoff.id] else { return handoff }
+                var updated = handoff
+                updated.threadID = resolvedUUID
+                return updated
+            }
             let effectiveStatus: (Handoff) -> ThreadStatus = { handoff in
-                let rawStatus = resolveStatus(handoff)
-                guard rawStatus.isActive else { return rawStatus }
+                var probe = handoff
+                if probe.threadID == nil { probe.threadID = globalResolvedUUIDs[handoff.id] }
+                let rawStatus = resolveStatus(probe)
+                // Scope ALL current resolved statuses (.running, .needsYou, .failed, .stuck) to the
+                // latest reference so older historical capsules keep only their recorded outcomes.
+                guard rawStatus != .done else { return .done }
                 let key = globalResolvedKeys[handoff.id] ?? handoff.threadKey
                 let lastIndex = lastItemIndexForKey[key] ?? -1
                 return lastIndex <= runMaxIndex ? rawStatus : .done
             }
             let provisionalGroups = Run.groupThreads(
-                entry.raw.handoffs,
+                resolvedHandoffs,
                 isLive: true,
                 resolveStatus: effectiveStatus,
                 resolvedKeys: globalResolvedKeys
@@ -580,15 +621,15 @@ nonisolated public enum CoordinatorRelay {
             let groups = isLive
                 ? provisionalGroups
                 : Run.groupThreads(
-                    entry.raw.handoffs,
+                    resolvedHandoffs,
                     isLive: false,
                     resolveStatus: effectiveStatus,
                     resolvedKeys: globalResolvedKeys
                 )
-            let leadID = entry.raw.handoffs.first?.id ?? entry.raw.indices[0]
+            let leadID = resolvedHandoffs.first?.id ?? entry.raw.indices[0]
             let run = Run(
                 id: leadID,
-                handoffs: entry.raw.handoffs,
+                handoffs: resolvedHandoffs,
                 groups: groups,
                 isLive: isLive,
                 isTrailing: isTrailing,

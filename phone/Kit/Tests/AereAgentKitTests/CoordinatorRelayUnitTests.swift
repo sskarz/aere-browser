@@ -165,20 +165,23 @@ final class CoordinatorRelayUnitTests: XCTestCase {
         XCTAssertEqual(result[2], .single(index: 3))
     }
 
-    func testResolvedFailureAndStuckReachDrawerBeforeEndedCard() {
+    func testResolvedFailureAndStuckScopeToLatestReferenceOnly() {
         let entries: [Entry] = [
             .handoff([handoff(1, .outgoing, thread: t1, label: "t1", title: "Deploy", verb: "Asked")]),
             .handoff([handoff(2, .outgoing, thread: t2, label: "t2", title: "Auth", verb: "Asked")]),
+            .human("Try t1 again."),
+            .handoff([handoff(3, .outgoing, thread: t1, label: "t1", title: "Deploy", verb: "Asked")]),
         ]
         let result = segment(entries, status: [t1: .failed, t2: .stuck])
-        guard case .run(_, let run) = result[0] else { return XCTFail("Expected run") }
-        XCTAssertFalse(run.isLive)
-        XCTAssertTrue(run.hasProblem)
-        XCTAssertEqual(run.groups.first(where: { $0.threadID == t1 })?.status, .failed)
-        XCTAssertEqual(run.groups.first(where: { $0.threadID == t2 })?.status, .stuck)
+        guard case .run(_, let older) = result[0] else { return XCTFail("Expected run") }
+        XCTAssertFalse(older.isLive)
+        XCTAssertEqual(older.groups.first(where: { $0.threadID == t1 })?.status, .done,
+                       "current .failed must not leak into historical capsule when a newer event references t1")
+        XCTAssertEqual(older.groups.first(where: { $0.threadID == t2 })?.status, .stuck,
+                       "t2's latest reference is still inside this capsule")
     }
 
-    func testUnresolvedLabelMergesWithinProjectScopeButNeverCollidesAcrossProjects() {
+    func testUnresolvedLabelMergesWithinProjectScopeAndBackfillsTimelineUUID() {
         let entries: [Entry] = [
             .handoff([handoff(1, .outgoing, thread: nil, projectScope: "projA", label: "t1", title: "", verb: "Asked")]),
             .handoff([handoff(2, .incoming, thread: t1, projectScope: "projA", label: "t1", title: "Main work")]),
@@ -190,8 +193,29 @@ final class CoordinatorRelayUnitTests: XCTestCase {
         let projAGroup = run.groups.first(where: { $0.threadID == t1 })
         XCTAssertEqual(projAGroup?.count, 2)
         XCTAssertEqual(projAGroup?.status, .running)
+        // Timeline item for originally UUID-less handoff 1 now carries unambiguous resolved UUID.
+        XCTAssertEqual(run.timeline.first(where: { $0.id == 1 })?.threadID, t1)
         let projBGroup = run.groups.first(where: { $0.threadID == otherT1 })
         XCTAssertEqual(projBGroup?.count, 1)
+    }
+
+    func testStableHandoffIDAndRemoteCrossProjectStatusLookup() {
+        let a = CoordinatorRelay.stableHandoffID(entryID: 42, offset: 0)
+        let b = CoordinatorRelay.stableHandoffID(entryID: 42, offset: 1)
+        XCTAssertNotEqual(a, b)
+        XCTAssertEqual(a, CoordinatorRelay.stableHandoffID(entryID: 42, offset: 0))
+        XCTAssertLessThan(a, CoordinatorRelay.stableHandoffID(entryID: 43, offset: 0))
+
+        var coord = RemoteThread(id: t1, label: nil, title: "Other Coordinator", agent: "codex", agentName: "Codex", group: "working")
+        var otherThread = RemoteThread(id: otherT1, label: "t1", title: "Cross-project task", agent: "claude", agentName: "Claude", group: "needsYou")
+        let p2 = RemoteProject(id: UUID(), name: "Other", coordinator: coord, threads: [otherThread], isMuted: false)
+        XCTAssertEqual(CoordinatorRelay.threadStatus(for: t1, in: [p2]), .running)
+        XCTAssertEqual(CoordinatorRelay.threadStatus(for: otherT1, in: [p2]), .needsYou)
+        XCTAssertEqual(CoordinatorRelay.threadStatus(for: t2, in: [p2]), .done)
+        coord.group = "idle"
+        otherThread.group = "idle"
+        let settledP2 = RemoteProject(id: p2.id, name: "Other", coordinator: coord, threads: [otherThread], isMuted: false)
+        XCTAssertEqual(CoordinatorRelay.threadStatus(for: t1, in: [settledP2]), .done)
     }
 
     func testHumanAndVisibleCoordinatorMessagesBreakRuns() {

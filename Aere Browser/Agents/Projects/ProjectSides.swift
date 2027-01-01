@@ -18,6 +18,7 @@
 //  `aere.project.answerCard` with `aere.project.answer`, the desk `aere.project.desk` and its tabs `aere.project.deskTab.<uuid>`.
 //
 
+import AereAgentKit
 import AppKit
 import Foundation
 import SwiftUI
@@ -348,10 +349,15 @@ final class ProjectDeskView: FlippedDrawnView {
     let threadsPanel = ProjectThreadsPanel(frame: .zero)
     /// (Screen and terminal) The chat's or project's terminals, under the chat.
     let terminal = TerminalDrawer(frame: .zero)
-    /// (a19 Option A) Dockable side drawer for inspecting a coordinator Ink Relay Capsule.
+    /// (a19 Option A) Dockable side drawer for inspecting a coordinator Ink Relay Capsule,
+    /// keyed by `(chat, leadEntryID)` so prepending older entries never retargets or stales it.
+    struct RelayDrawerKey: Equatable {
+        var chat: ObjectIdentifier?
+        var leadEntryID: Int
+    }
     let relayDrawer = ProjectRelayDrawerView(frame: .zero)
-    private(set) var relayDrawerRunID: Int?
-    var showsRelayDrawer: Bool { relayDrawerRunID != nil }
+    private(set) var relayDrawerKey: RelayDrawerKey?
+    var showsRelayDrawer: Bool { relayDrawerKey != nil }
     /// "Archived · Unarchive" under the header of an archived project.
     let archivedStrip = ProjectArchivedStrip(frame: .zero)
     /// The page is a project's (header and panel); false: a plain chat filling the window.
@@ -438,20 +444,33 @@ final class ProjectDeskView: FlippedDrawnView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    func showRelayDrawer(_ run: CoordinatorRelay.Run, cardsByHandoffID: [Int: AgentPaneCard] = [:]) {
-        relayDrawerRunID = run.id
+    func showRelayDrawer(
+        _ run: CoordinatorRelay.Run,
+        chat: ObjectIdentifier? = nil,
+        leadEntryID: Int? = nil,
+        cardsByHandoffID: [Int: AgentPaneCard] = [:]
+    ) {
+        let key = RelayDrawerKey(chat: chat, leadEntryID: leadEntryID ?? run.id)
+        relayDrawerKey = key
         relayDrawer.show(run, cardsByHandoffID: cardsByHandoffID)
         refreshVisibility()
     }
 
-    func refreshRelayDrawer(run: CoordinatorRelay.Run, cardsByHandoffID: [Int: AgentPaneCard] = [:]) {
-        guard relayDrawerRunID == run.id else { return }
-        relayDrawer.show(run, cardsByHandoffID: cardsByHandoffID)
+    func refreshRelayDrawer(
+        chat: ObjectIdentifier?,
+        activeRuns: [Int: (run: CoordinatorRelay.Run, cards: [Int: AgentPaneCard])]
+    ) {
+        guard let key = relayDrawerKey, key.chat == chat else { return }
+        guard let match = activeRuns[key.leadEntryID] else {
+            closeRelayDrawer()
+            return
+        }
+        relayDrawer.show(match.run, cardsByHandoffID: match.cards)
     }
 
     func closeRelayDrawer() {
-        guard relayDrawerRunID != nil else { return }
-        relayDrawerRunID = nil
+        guard relayDrawerKey != nil else { return }
+        relayDrawerKey = nil
         refreshVisibility()
     }
 

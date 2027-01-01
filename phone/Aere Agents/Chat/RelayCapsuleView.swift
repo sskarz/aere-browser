@@ -412,9 +412,13 @@ private struct RelayDrawerSheet: View {
                 }
             }
             if isOpen {
+                let firstHandoffIDByEntry: [Int: Int] = Dictionary(
+                    group.handoffs.map { ($0.entryID, $0.id) },
+                    uniquingKeysWith: { first, _ in first }
+                )
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(group.handoffs) { handoff in
-                        handoffDetailCard(handoff)
+                        handoffDetailCard(handoff, showsEntrySteps: firstHandoffIDByEntry[handoff.entryID] == handoff.id)
                     }
                 }
                 .padding(.leading, 10)
@@ -502,15 +506,17 @@ private struct RelayDrawerSheet: View {
                             .textSelection(.enabled)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    ForEach(Array(handoff.foldedReplies.enumerated()), id: \.offset) { _, reply in
-                        Text(verbatim: reply)
-                            .font(.footnote)
-                            .foregroundStyle(Color.inkSoft)
-                            .textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
+                    // StepsView already renders agent entries; only fall back to plain replies when no StepsView entries exist.
                     if !entrySteps.isEmpty {
                         StepsView(steps: entrySteps, media: media)
+                    } else {
+                        ForEach(Array(handoff.foldedReplies.enumerated()), id: \.offset) { _, reply in
+                            Text(verbatim: reply)
+                                .font(.footnote)
+                                .foregroundStyle(Color.inkSoft)
+                                .textSelection(.enabled)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                 }
                 .padding(.leading, 26)
@@ -522,8 +528,8 @@ private struct RelayDrawerSheet: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func handoffDetailCard(_ handoff: CoordinatorRelay.Handoff) -> some View {
-        let entrySteps = stepsByEntry[handoff.entryID] ?? []
+    private func handoffDetailCard(_ handoff: CoordinatorRelay.Handoff, showsEntrySteps: Bool) -> some View {
+        let entrySteps = showsEntrySteps ? (stepsByEntry[handoff.entryID] ?? []) : []
         return VStack(alignment: .leading, spacing: 4) {
             Text(verbatim: "\(handoff.direction.glyph) \(handoff.lineText)")
                 .font(.caption.weight(.bold))
@@ -535,15 +541,16 @@ private struct RelayDrawerSheet: View {
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            ForEach(Array(handoff.foldedReplies.enumerated()), id: \.offset) { _, reply in
-                Text(verbatim: reply)
-                    .font(.footnote)
-                    .foregroundStyle(Color.inkSoft)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
             if !entrySteps.isEmpty {
                 StepsView(steps: entrySteps, media: media)
+            } else if showsEntrySteps {
+                ForEach(Array(handoff.foldedReplies.enumerated()), id: \.offset) { _, reply in
+                    Text(verbatim: reply)
+                        .font(.footnote)
+                        .foregroundStyle(Color.inkSoft)
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
         .padding(.vertical, 3)

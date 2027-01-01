@@ -69,7 +69,7 @@ final class PhoneRelayGroupingTests: XCTestCase {
             asked(5, 2, "Tests", "Re-run suite"),
         ]
         let rows = buildRows(entries)
-        let display = PhoneChatRow.displayItems(from: rows, inCoordinator: true, projectScope: "projA")
+        let display = PhoneChatRow.displayItems(from: rows, inCoordinator: true, rawEntries: entries, projectScope: "projA")
         guard case .relay(_, let run, _, _, let attachedSteps, let stepsByEntry) = display[1] else {
             return XCTFail("Expected relay capsule")
         }
@@ -80,6 +80,24 @@ final class PhoneRelayGroupingTests: XCTestCase {
         XCTAssertEqual(stepsByEntry[run.handoffs[0].entryID]?.count, 2)
     }
 
+    func testRepeatedReportsForSameThreadPreserveBothRawEventsAndIDs() {
+        let entries = [
+            said(0, "Go"),
+            report(2, 1, "Build", "First report"),
+            report(3, 1, "Build", "Second report"),
+        ]
+        let rows = buildRows(entries)
+        let display = PhoneChatRow.displayItems(from: rows, inCoordinator: true, rawEntries: entries, projectScope: "projA")
+        XCTAssertEqual(display.count, 2)
+        guard case .relay(_, let run, _, _, _, _) = display[1] else {
+            return XCTFail("Expected repeated reports for t1 to collapse into capsule")
+        }
+        XCTAssertEqual(run.handoffCount, 2, "both repeated reports preserved when rawEntries supplied")
+        XCTAssertEqual(run.handoffs.map(\.entryID), [2, 3])
+        XCTAssertEqual(run.handoffs.map(\.detail), ["First report", "Second report"])
+        XCTAssertEqual(run.timeline.map(\.entryID), [3, 2])
+    }
+
     func testPreFoldedMergedStartRowCollapsesIntoCapsule() {
         let entries = [
             said(0, "Start both"),
@@ -88,7 +106,7 @@ final class PhoneRelayGroupingTests: XCTestCase {
         ]
         let rows = buildRows(entries)
         XCTAssertEqual(rows.count, 2, "PhoneChatRow merges consecutive starts into one note row")
-        let display = PhoneChatRow.displayItems(from: rows, inCoordinator: true, projectScope: "projA")
+        let display = PhoneChatRow.displayItems(from: rows, inCoordinator: true, rawEntries: entries, projectScope: "projA")
         XCTAssertEqual(display.count, 2)
         guard case .relay(_, let run, _, _, _, _) = display[1] else {
             return XCTFail("Expected pre-folded row with 2 logical handoffs to collapse")
@@ -106,7 +124,7 @@ final class PhoneRelayGroupingTests: XCTestCase {
             report(5, 2, "Two", "Done"),
         ]
         let rows = buildRows(entries)
-        let display = PhoneChatRow.displayItems(from: rows, inCoordinator: true, projectScope: "projA")
+        let display = PhoneChatRow.displayItems(from: rows, inCoordinator: true, rawEntries: entries, projectScope: "projA")
         XCTAssertEqual(display.count, 3)
         guard case .relay = display[0],
               case .row(let qRow) = display[1],
@@ -114,6 +132,11 @@ final class PhoneRelayGroupingTests: XCTestCase {
             return XCTFail("Question card must break relay runs and remain directly reachable")
         }
         XCTAssertEqual(qRow.id, 3)
+        guard case .entry(let qEntry, _) = qRow.kind,
+              case .question(_, _, let question, _)? = RemoteCard(qEntry)?.kind else {
+            return XCTFail("Expected decodable question card between relay runs")
+        }
+        XCTAssertEqual(question.options.map(\.label), ["Light", "Dark"])
     }
 
     func testActiveToSettledTransitionAndSingleNonCoordinatorBehavior() {

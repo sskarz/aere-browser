@@ -104,10 +104,35 @@ final class ProjectRelayCapsuleUnitTests: AereUnitTestCase {
         XCTAssertTrue(timelineDetails.contains("Folded coordinator reply full text."))
         XCTAssertTrue(timelineDetails.contains("Read ProjectRelayCapsuleRow.swift"))
 
+        // Native "Steps" button toggles the real underlying Activity + folded Agent reply rows.
+        let stepsBtn = try XCTUnwrap(capsule.stepsButtons.first)
+        stepsBtn.performClick(nil)
+        transcript.layoutSubtreeIfNeeded()
+        XCTAssertGreaterThan(transcript.rows[3].frame.height, 0, "real activity row opens with full input/output/diffs")
+        XCTAssertGreaterThan(transcript.rows[4].frame.height, 0, "real folded reply row opens with rendered Markdown")
+        stepsBtn.performClick(nil)
+        transcript.layoutSubtreeIfNeeded()
+        XCTAssertEqual(transcript.rows[3].frame.height, 0)
+        XCTAssertEqual(transcript.rows[4].frame.height, 0)
+
         // Open routes via original card action (preserving cross-project routing).
         let openBtn = try XCTUnwrap(capsule.openButtons.first)
         openBtn.performClick(nil)
         XCTAssertEqual(routedCards.count, 1)
+    }
+
+    func testRepeatedReportsFromSameThreadPreserveBothRawEventsAndStableIDs() throws {
+        let transcript = makeCoordinatorTranscript()
+        let firstReport = reported("t1", "First report")
+        let secondReport = reported("t1", "Second report")
+        transcript.reload([person("Go"), firstReport, secondReport])
+        transcript.layoutSubtreeIfNeeded()
+
+        let capsule = try XCTUnwrap(transcript.relayCapsuleRows.first)
+        XCTAssertEqual(capsule.run.handoffCount, 2, "repeated reports from t1 are preserved")
+        XCTAssertEqual(capsule.run.handoffs.map(\.entryID), [firstReport.id, secondReport.id])
+        XCTAssertEqual(capsule.run.handoffs.map(\.detail), ["First report", "Second report"])
+        XCTAssertEqual(capsule.run.timeline.map(\.entryID), [secondReport.id, firstReport.id])
     }
 
     func testRefreshRelaysUpdatesLiveToSettledAndReusesRowControls() throws {
@@ -138,7 +163,9 @@ final class ProjectRelayCapsuleUnitTests: AereUnitTestCase {
     func testQuestionCardSplitsRunsAndDeskHostsDockedRelayDrawer() throws {
         let q = AgentChatQuestion(header: "Color", text: "Pick one", options: [.init(label: "Light"), .init(label: "Dark")], allowsOther: false)
         let questionCard = card(.question(thread: keys["t1"]!, threadTitle: "t1 \u{00B7} UI", requestID: "req-1", question: q, answer: nil))
+        var cardActions: [(AgentPaneCard, String)] = []
         let transcript = makeCoordinatorTranscript()
+        transcript.onCardAction = { card, action in cardActions.append((card, action)) }
         transcript.reload([
             started("t1"),
             asked("t2", "Work"),
@@ -149,16 +176,29 @@ final class ProjectRelayCapsuleUnitTests: AereUnitTestCase {
         transcript.layoutSubtreeIfNeeded()
         XCTAssertEqual(transcript.relayCapsuleRows.count, 2)
         XCTAssertEqual(transcript.cardRows.count, 1, "question card stays reachable between runs")
+        let qRow = try XCTUnwrap(transcript.cardRows.first)
+        guard case .card(let qCard) = qRow.entry.kind else { return XCTFail("Expected card") }
+        qRow.onAction?(qCard, "choice.0")
+        XCTAssertEqual(cardActions.count, 1)
+        XCTAssertEqual(cardActions.first?.1, "choice.0")
 
         let desk = ProjectDeskView(frame: NSRect(x: 0, y: 0, width: 1_280, height: 800))
         desk.showsThreads = true
         desk.panelShown = false
+        let chatID = ObjectIdentifier(self)
+        let leadID = transcript.relayCapsuleRows[0].entry.id
         let run = transcript.relayCapsuleRows[0].run
-        desk.showRelayDrawer(run, cardsByHandoffID: transcript.relayCapsuleRows[0].cardsByHandoffID)
+        let cards = transcript.relayCapsuleRows[0].cardsByHandoffID
+        desk.showRelayDrawer(run, chat: chatID, leadEntryID: leadID, cardsByHandoffID: cards)
         desk.layoutSubtreeIfNeeded()
         XCTAssertFalse(desk.relayDrawer.isHidden)
-        XCTAssertEqual(desk.relayDrawer.run?.id, run.id)
-        desk.closeRelayDrawer()
+        XCTAssertEqual(desk.relayDrawerKey, .init(chat: chatID, leadEntryID: leadID))
+        // Different chat update does not disturb open drawer.
+        desk.refreshRelayDrawer(chat: ObjectIdentifier(transcript), activeRuns: [:])
+        XCTAssertFalse(desk.relayDrawer.isHidden)
+        // Same chat losing that run clears the drawer.
+        desk.refreshRelayDrawer(chat: chatID, activeRuns: [:])
         XCTAssertTrue(desk.relayDrawer.isHidden)
+        XCTAssertNil(desk.relayDrawerKey)
     }
 }

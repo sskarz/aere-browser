@@ -249,12 +249,20 @@ extension BrowserWindowController {
 
     // MARK: Relay Drawer (a19 Option A)
 
-    func openRelayDrawer(_ run: CoordinatorRelay.Run, cardsByHandoffID: [Int: AgentPaneCard] = [:]) {
-        projectDesk.showRelayDrawer(run, cardsByHandoffID: cardsByHandoffID)
+    func openRelayDrawer(
+        _ run: CoordinatorRelay.Run,
+        chat: ObjectIdentifier?,
+        leadEntryID: Int,
+        cardsByHandoffID: [Int: AgentPaneCard] = [:]
+    ) {
+        projectDesk.showRelayDrawer(run, chat: chat, leadEntryID: leadEntryID, cardsByHandoffID: cardsByHandoffID)
     }
 
-    func refreshRelayDrawer(run: CoordinatorRelay.Run, cardsByHandoffID: [Int: AgentPaneCard] = [:]) {
-        projectDesk.refreshRelayDrawer(run: run, cardsByHandoffID: cardsByHandoffID)
+    func refreshRelayDrawer(
+        chat: ObjectIdentifier?,
+        activeRuns: [Int: (run: CoordinatorRelay.Run, cards: [Int: AgentPaneCard])]
+    ) {
+        projectDesk.refreshRelayDrawer(chat: chat, activeRuns: activeRuns)
     }
 
     /// "t3 · Fix export".

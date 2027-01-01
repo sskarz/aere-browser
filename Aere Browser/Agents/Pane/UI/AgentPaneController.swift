@@ -1050,11 +1050,13 @@ final class AgentPaneController {
             return .done
         }
         if !isThreadPane {
-            pane.transcript.onDockRelayDrawer = { [weak self] run, cards in
-                self?.browser?.openRelayDrawer(run, cardsByHandoffID: cards)
+            pane.transcript.onDockRelayDrawer = { [weak self] leadEntryID, run, cards in
+                guard let self else { return }
+                self.browser?.openRelayDrawer(run, chat: self.chat.map(ObjectIdentifier.init), leadEntryID: leadEntryID, cardsByHandoffID: cards)
             }
-            pane.transcript.onRelayRunUpdated = { [weak self] run, cards in
-                self?.browser?.refreshRelayDrawer(run: run, cardsByHandoffID: cards)
+            pane.transcript.onRelayRunsUpdated = { [weak self] activeRuns in
+                guard let self else { return }
+                self.browser?.refreshRelayDrawer(chat: self.chat.map(ObjectIdentifier.init), activeRuns: activeRuns)
             }
         }
         // (PR 4) The coordinator chat's header and cards.

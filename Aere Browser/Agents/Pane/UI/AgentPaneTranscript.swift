@@ -2044,9 +2044,9 @@ final class AgentPaneTranscriptView: NSScrollView {
     /// (a19 Option A) Resolves live status for a thread referenced inside a coordinator Ink Relay Capsule.
     var threadStatus: ((UUID) -> CoordinatorRelay.ThreadStatus)?
     /// (a19 Option A) Optional handler to dock a coordinator Ink Relay Capsule into a side drawer.
-    var onDockRelayDrawer: ((CoordinatorRelay.Run, [Int: AgentPaneCard]) -> Void)?
-    /// (a19 Option A) Fired whenever an active relay capsule updates so a docked side drawer stays in sync.
-    var onRelayRunUpdated: ((CoordinatorRelay.Run, [Int: AgentPaneCard]) -> Void)?
+    var onDockRelayDrawer: ((Int, CoordinatorRelay.Run, [Int: AgentPaneCard]) -> Void)?
+    /// (a19 Option A) Fired whenever active relay capsules change so a docked side drawer stays in sync or clears.
+    var onRelayRunsUpdated: (([Int: (run: CoordinatorRelay.Run, cards: [Int: AgentPaneCard])]) -> Void)?
     /// (a19 Option A) Whether consecutive coordinator note rows collapse into an Ink Relay Capsule.
     var collapsesRelays = true
 
@@ -2661,35 +2661,54 @@ final class AgentPaneTranscriptView: NSScrollView {
 
         let visualOrder = order.count == rows.count ? order : Array(rows.indices)
         let projectScope = linkContext?.projectID?.uuidString
-        var nextHandoffID = 1
         var extracted: [Int: [CoordinatorRelay.Handoff]] = [:]
         var cardsByHandoffID: [Int: AgentPaneCard] = [:]
+        var attachedEntriesByHandoffID: [Int: [Int]] = [:]
+        var stepsByNoteEntryID: [Int: [AgentPaneActivityRow]] = [:]
+        var answersByNoteEntryID: [Int: [AgentPaneAgentRow]] = [:]
 
+        // First record each note row's real attached Activity/Answer rows so raw events preserve them.
         for index in visualOrder {
-            guard let note = rows[index] as? ProjectNoteLineRow, let line = note.line else { continue }
-            let stepCount = note.steps.reduce(0) { $0 + $1.stepCount }
-            let replyCount = note.answers.count
+            guard let note = rows[index] as? ProjectNoteLineRow else { continue }
+            if !note.steps.isEmpty { stepsByNoteEntryID[note.entry.id] = note.steps }
+            if !note.answers.isEmpty { answersByNoteEntryID[note.entry.id] = note.answers }
+        }
+
+        // Extract from the RAW entry (`ProjectNoteLine.note(of:)`) instead of the lossy pre-merged
+        // `note.line` so repeated same-kind reports from the same thread are never overwritten and
+        // every event keeps its real transcript entry ID and order.
+        for index in visualOrder {
+            guard let note = rows[index] as? ProjectNoteLineRow,
+                  let rawLine = ProjectNoteLine.note(of: note.entry) else { continue }
+            // Skip Aere's duplicate `caughtUp` notice when `ProjectNoteLine.lines` already folded it.
+            if rawLine.kind == .caughtUp, note.line == nil { continue }
+
+            let attachedSteps = stepsByNoteEntryID[note.entry.id] ?? note.steps
+            let attachedAnswers = answersByNoteEntryID[note.entry.id] ?? note.answers
+            let attachedEntryIDs = attachedSteps.map(\.entry.id) + attachedAnswers.map(\.entry.id)
+            let stepCount = attachedSteps.reduce(0) { $0 + $1.stepCount }
+            let replyCount = attachedAnswers.count
             let metaParts = [
                 stepCount > 0 ? "\(stepCount) step\(stepCount == 1 ? "" : "s")" : nil,
                 replyCount > 0 ? (replyCount == 1 ? "reply" : "\(replyCount) replies") : nil,
             ].compactMap { $0 }
             let meta = metaParts.joined(separator: ", ")
-            let foldedReplies = note.answers.compactMap { row -> String? in
+            let foldedReplies = attachedAnswers.compactMap { row -> String? in
                 guard case .agent(let text) = row.entry.kind else { return nil }
                 return text
             }
-            let foldedSteps = note.steps.compactMap { stepRow -> String? in
+            let foldedSteps = attachedSteps.compactMap { stepRow -> String? in
                 guard let activity = stepRow.activity else { return nil }
                 let titles = activity.tools.map(\.title).filter { !$0.isEmpty }
                 if !titles.isEmpty { return titles.joined(separator: ", ") }
                 return activity.summary
             }
-            let direction: CoordinatorRelay.Direction = line.isOutgoing ? .outgoing : .incoming
+            let direction: CoordinatorRelay.Direction = rawLine.isOutgoing ? .outgoing : .incoming
             let verb: String
             let outcome: CoordinatorRelay.ThreadStatus
-            switch line.kind {
+            switch rawLine.kind {
             case .started: verb = "Started"; outcome = .done
-            case .asked: verb = line.threads.allSatisfy(\.label.isEmpty) ? "Wrote to" : "Asked"; outcome = .done
+            case .asked: verb = rawLine.threads.allSatisfy(\.label.isEmpty) ? "Wrote to" : "Asked"; outcome = .done
             case .forwarded: verb = "Forwarded"; outcome = .done
             case .caughtUp: verb = "Caught up on"; outcome = .done
             case .ended(let how):
@@ -2700,9 +2719,9 @@ final class AgentPaneTranscriptView: NSScrollView {
             case .reported, .wrote, .told: verb = ""; outcome = .done
             }
 
-            if line.threads.isEmpty {
-                let id = nextHandoffID
-                nextHandoffID += 1
+            if rawLine.threads.isEmpty {
+                let id = CoordinatorRelay.stableHandoffID(entryID: note.entry.id, offset: 0)
+                if !attachedEntryIDs.isEmpty { attachedEntriesByHandoffID[id] = attachedEntryIDs }
                 extracted[index] = [CoordinatorRelay.Handoff(
                     id: id,
                     entryID: note.entry.id,
@@ -2710,7 +2729,7 @@ final class AgentPaneTranscriptView: NSScrollView {
                     threadID: nil,
                     projectScope: projectScope,
                     label: "",
-                    title: line.kind == .caughtUp ? "its threads" : "Thread",
+                    title: rawLine.kind == .caughtUp ? "its threads" : "Thread",
                     verb: verb,
                     detail: "",
                     meta: meta,
@@ -2719,16 +2738,24 @@ final class AgentPaneTranscriptView: NSScrollView {
                     outcomeStatus: outcome
                 )]
             } else {
-                extracted[index] = line.threads.enumerated().map { offset, thread in
-                    let id = nextHandoffID
-                    nextHandoffID += 1
-                    if let card = thread.card { cardsByHandoffID[id] = card }
-                    // Preserve full unclipped text so the expanded drawer never drops content.
+                // Keep any resolved card metadata from `note.line` when matching by label.
+                let resolvedByLabel: [String: ProjectNoteLine.Thread] = Dictionary(
+                    (note.line?.threads ?? []).compactMap { t in t.label.isEmpty ? nil : (t.label, t) },
+                    uniquingKeysWith: { first, _ in first }
+                )
+                extracted[index] = rawLine.threads.enumerated().map { offset, rawThread in
+                    let id = CoordinatorRelay.stableHandoffID(entryID: note.entry.id, offset: offset)
+                    let card = rawThread.card ?? resolvedByLabel[rawThread.label]?.card
+                    if let card { cardsByHandoffID[id] = card }
+                    if offset == 0, !attachedEntryIDs.isEmpty {
+                        attachedEntriesByHandoffID[id] = attachedEntryIDs
+                    }
+                    let title = rawThread.plainName.isEmpty ? (resolvedByLabel[rawThread.label]?.plainName ?? rawThread.label) : rawThread.plainName
                     let detail: String
-                    let trimmed = thread.words.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let trimmed = rawThread.words.trimmingCharacters(in: .whitespacesAndNewlines)
                     if !trimmed.isEmpty {
                         detail = trimmed
-                    } else if case .ended(let how) = line.kind {
+                    } else if case .ended(let how) = rawLine.kind {
                         detail = how
                     } else {
                         detail = ""
@@ -2737,10 +2764,10 @@ final class AgentPaneTranscriptView: NSScrollView {
                         id: id,
                         entryID: note.entry.id,
                         direction: direction,
-                        threadID: thread.card?.noteThread,
+                        threadID: card?.noteThread,
                         projectScope: projectScope,
-                        label: thread.label,
-                        title: thread.plainName,
+                        label: rawThread.label,
+                        title: title,
                         verb: verb,
                         detail: detail,
                         meta: offset == 0 ? meta : "",
@@ -2773,6 +2800,8 @@ final class AgentPaneTranscriptView: NSScrollView {
         )
 
         var activeLeadIDs = Set<Int>()
+        var activeRuns: [Int: (run: CoordinatorRelay.Run, cards: [Int: AgentPaneCard])] = [:]
+        var anyRunChanged = false
         for segment in segments {
             guard case .run(let positions, let run) = segment, let firstPos = positions.first else { continue }
             let rowIndices = positions.map { visualOrder[$0] }
@@ -2799,6 +2828,10 @@ final class AgentPaneTranscriptView: NSScrollView {
             let runCards = run.handoffs.reduce(into: [Int: AgentPaneCard]()) { acc, handoff in
                 if let card = cardsByHandoffID[handoff.id] { acc[handoff.id] = card }
             }
+            let runAttached = run.handoffs.reduce(into: [Int: [Int]]()) { acc, handoff in
+                if let ids = attachedEntriesByHandoffID[handoff.id] { acc[handoff.id] = ids }
+            }
+            activeRuns[leadEntryID] = (run, runCards)
 
             let capsule: ProjectRelayCapsuleRow
             if let existing = relayCapsules[leadEntryID] {
@@ -2820,21 +2853,47 @@ final class AgentPaneTranscriptView: NSScrollView {
                 }
                 document.addSubview(capsule, positioned: .below, relativeTo: working)
                 relayCapsules[leadEntryID] = capsule
+                anyRunChanged = true
             }
             capsule.style = style
             if capsule.memory !== expansion { capsule.memory = expansion }
             capsule.onOpenThread = { [weak self] tid in self?.onOpenThread?(tid) }
             capsule.onOpenCard = { [weak self] card in self?.onCardAction?(card, "open") }
-            capsule.onDockDrawer = onDockRelayDrawer.map { handler in { run, cards in handler(run, cards) } }
-            let runChanged = capsule.run != run || capsule.cardsByHandoffID != runCards || capsule.foldedStepsText != foldedText
-            capsule.update(run: run, cardsByHandoffID: runCards, foldedStepsText: foldedText)
-            if runChanged { onRelayRunUpdated?(run, runCards) }
+            capsule.onToggleAttached = { [weak self] entryIDs, open in
+                guard let self else { return }
+                let targetSet = Set(entryIDs)
+                self.arranging {
+                    for (idx, row) in self.rows.enumerated() where targetSet.contains(row.entry.id) {
+                        if let step = row as? AgentPaneActivityRow { step.setOpen(open) }
+                        else if let answer = row as? AgentPaneAgentRow { answer.setOpen(open) }
+                        self.heights[idx] = row.height(forWidth: self.rowWidth)
+                    }
+                    self.place()
+                }
+            }
+            capsule.onDockDrawer = onDockRelayDrawer.map { handler in { leadID, run, cards in handler(leadID, run, cards) } }
+            let runChanged = capsule.run != run
+                || capsule.cardsByHandoffID != runCards
+                || capsule.attachedEntriesByHandoffID != runAttached
+                || capsule.foldedStepsText != foldedText
+            capsule.update(
+                run: run,
+                cardsByHandoffID: runCards,
+                attachedEntriesByHandoffID: runAttached,
+                foldedStepsText: foldedText
+            )
+            if runChanged { anyRunChanged = true }
             heights[leadIndex] = capsule.height(forWidth: width)
         }
 
+        var removedAny = false
         for (entryID, capsule) in relayCapsules where !activeLeadIDs.contains(entryID) {
             capsule.removeFromSuperview()
             relayCapsules.removeValue(forKey: entryID)
+            removedAny = true
+        }
+        if anyRunChanged || removedAny {
+            onRelayRunsUpdated?(activeRuns)
         }
     }
 

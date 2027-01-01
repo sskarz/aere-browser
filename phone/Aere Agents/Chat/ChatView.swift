@@ -59,10 +59,10 @@ struct ChatView: View {
         let display = PhoneChatRow.displayItems(
             from: rows,
             inCoordinator: there.state.isCoordinator,
+            rawEntries: entries,
             projectScope: project.uuidString,
             threadStatus: { id in
-                let group = link.thread(id)?.group
-                return CoordinatorRelay.ThreadStatus.from(remoteGroup: group)
+                CoordinatorRelay.threadStatus(for: id, in: link.projects)
             },
             isCoordinatorActive: there.state.status == "working" && there.state.turnSeconds != nil
         )

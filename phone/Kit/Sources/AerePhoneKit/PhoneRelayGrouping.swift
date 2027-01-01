@@ -5,8 +5,9 @@
 //  (a19 Option A) Bridges `PhoneChatRow` transcripts to `CoordinatorRelay` so consecutive
 //  coordinator↔thread handoff rows collapse into one Ink Relay Capsule on iPhone and Duo,
 //  while keeping `PhoneChatRow.rows(...)` unchanged for single-line note behavior and tests.
-//  Preserves full unclipped messages, folded replies, and attached steps so nothing is lost.
-//  Pure SwiftPM Linux-safe.
+//  When `rawEntries` is supplied, reads raw note events directly (`PhoneNoteLine.of`) so
+//  repeated same-kind reports from the same thread are never overwritten and every event
+//  keeps its stable original transcript entry ID and order. Pure SwiftPM Linux-safe.
 //
 
 import AereAgentKit
@@ -37,6 +38,7 @@ public extension PhoneChatRow {
     static func displayItems(
         from rows: [PhoneChatRow],
         inCoordinator: Bool,
+        rawEntries: [RemoteEntry] = [],
         projectScope: String? = nil,
         minimumRun: Int = CoordinatorRelay.defaultMinimumRun,
         threadStatus: (UUID) -> CoordinatorRelay.ThreadStatus = { _ in .done },
@@ -46,9 +48,24 @@ public extension PhoneChatRow {
             return rows.map { .row($0) }
         }
 
-        var nextHandoffID = 1
-        func makeHandoffs(from row: PhoneChatRow) -> [CoordinatorRelay.Handoff] {
-            guard case .note(let line, let steps) = row.kind else { return [] }
+        // Index raw note entries in original transcript order so merged rows do not lose
+        // repeated same-kind events (e.g. two consecutive reports from t1) or their true IDs.
+        let rawIndexByID: [Int: Int] = Dictionary(
+            rawEntries.enumerated().map { ($1.id, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        let knownThreadsByLabel: [String: PhoneNoteLine.Thread] = {
+            var map: [String: PhoneNoteLine.Thread] = [:]
+            for row in rows {
+                guard case .note(let line, _) = row.kind else { continue }
+                for thread in line.threads where !thread.label.isEmpty && thread.id != nil {
+                    map[thread.label] = thread
+                }
+            }
+            return map
+        }()
+
+        func handoffs(fromLine line: PhoneNoteLine, entryID: Int, steps: [RemoteEntry]) -> [CoordinatorRelay.Handoff] {
             let meta = Self.stepsMeta(for: steps)
             let foldedReplies = steps.filter { $0.kind == "agent" }.map { PhoneText.visible($0.text) }
             let foldedSteps = steps.compactMap { entry -> String? in
@@ -84,12 +101,11 @@ public extension PhoneChatRow {
             }
 
             if line.threads.isEmpty {
-                let id = nextHandoffID
-                nextHandoffID += 1
+                let id = CoordinatorRelay.stableHandoffID(entryID: entryID, offset: 0)
                 let fallbackTitle = line.kind == .caughtUp ? "its threads" : "Thread"
                 return [CoordinatorRelay.Handoff(
                     id: id,
-                    entryID: row.id,
+                    entryID: entryID,
                     direction: direction,
                     threadID: nil,
                     projectScope: projectScope,
@@ -105,10 +121,11 @@ public extension PhoneChatRow {
             }
 
             return line.threads.enumerated().map { offset, thread in
-                let id = nextHandoffID
-                nextHandoffID += 1
+                let id = CoordinatorRelay.stableHandoffID(entryID: entryID, offset: offset)
+                let resolved = (thread.id == nil && !thread.label.isEmpty) ? knownThreadsByLabel[thread.label] : nil
+                let effectiveID = thread.id ?? resolved?.id
+                let effectiveTitle = thread.title.isEmpty ? (resolved?.title ?? thread.label) : thread.title
                 let rawWords = line.words(of: thread)
-                // Preserve full unclipped text so the expanded drawer never drops content.
                 let detail: String
                 if !rawWords.isEmpty {
                     detail = PhoneText.visible(rawWords)
@@ -119,12 +136,12 @@ public extension PhoneChatRow {
                 }
                 return CoordinatorRelay.Handoff(
                     id: id,
-                    entryID: row.id,
+                    entryID: entryID,
                     direction: direction,
-                    threadID: thread.id,
+                    threadID: effectiveID,
                     projectScope: projectScope,
                     label: thread.label,
-                    title: RemoteNames.oneLine(PhoneText.visible(thread.title.isEmpty ? thread.label : thread.title), limit: 120),
+                    title: RemoteNames.oneLine(PhoneText.visible(effectiveTitle), limit: 120),
                     verb: verb,
                     detail: detail,
                     meta: offset == 0 ? meta : "",
@@ -135,8 +152,66 @@ public extension PhoneChatRow {
             }
         }
 
-        // Precompute handoffs once per row so IDs stay strictly deterministic and unique.
-        let extracted: [[CoordinatorRelay.Handoff]] = rows.map(makeHandoffs)
+        // Track note-entry positions spanned by each `PhoneChatRow` when `rawEntries` is provided.
+        let nonNoteBoundaries: [Int] = rows.compactMap { row in
+            guard case .note = row.kind else { return rawIndexByID[row.id] }
+            return nil
+        }.sorted()
+
+        func makeHandoffs(from row: PhoneChatRow, rowPosition: Int) -> ([CoordinatorRelay.Handoff], [Int: [RemoteEntry]]) {
+            guard case .note(let line, let steps) = row.kind else { return ([], [:]) }
+            guard !rawEntries.isEmpty, let startIdx = rawIndexByID[row.id] else {
+                let items = handoffs(fromLine: line, entryID: row.id, steps: steps)
+                let stepMap = steps.isEmpty ? [:] : [row.id: steps]
+                return (items, stepMap)
+            }
+
+            // Find the end boundary (next rendered row's raw index, or end of rawEntries).
+            var endIdx = rawEntries.count
+            for nextRow in rows[(rowPosition + 1)...] {
+                if let idx = rawIndexByID[nextRow.id] {
+                    endIdx = idx
+                    break
+                }
+            }
+            // Stop at any non-note boundary inside the span just in case.
+            if let cut = nonNoteBoundaries.first(where: { $0 > startIdx && $0 < endIdx }) {
+                endIdx = cut
+            }
+
+            var collected: [CoordinatorRelay.Handoff] = []
+            var stepMap: [Int: [RemoteEntry]] = [:]
+            var attachedFirst = false
+            for idx in startIdx..<endIdx {
+                let entry = rawEntries[idx]
+                guard let rawLine = PhoneNoteLine.of(entry, inCoordinator: true) else { continue }
+                // Skip duplicate `caughtUp` notice when `PhoneNoteLine.lines` already folded it.
+                if rawLine.kind == .caughtUp, idx != startIdx { continue }
+                let rowSteps = (!attachedFirst && !steps.isEmpty) ? steps : []
+                if !rowSteps.isEmpty {
+                    stepMap[entry.id] = rowSteps
+                    attachedFirst = true
+                }
+                collected.append(contentsOf: handoffs(fromLine: rawLine, entryID: entry.id, steps: rowSteps))
+            }
+            if collected.isEmpty {
+                let items = handoffs(fromLine: line, entryID: row.id, steps: steps)
+                let fallbackMap = steps.isEmpty ? [:] : [row.id: steps]
+                return (items, fallbackMap)
+            }
+            return (collected, stepMap)
+        }
+
+        var extracted: [[CoordinatorRelay.Handoff]] = []
+        var stepMapsByRow: [[Int: [RemoteEntry]]] = []
+        extracted.reserveCapacity(rows.count)
+        stepMapsByRow.reserveCapacity(rows.count)
+        for (idx, row) in rows.enumerated() {
+            let (items, map) = makeHandoffs(from: row, rowPosition: idx)
+            extracted.append(items)
+            stepMapsByRow.append(map)
+        }
+
         let segments = CoordinatorRelay.segment(
             Array(rows.indices),
             minimumRun: minimumRun,
@@ -164,10 +239,10 @@ public extension PhoneChatRow {
                 let groupedRows = indices.map { rows[$0] }
                 var stepsByEntry: [Int: [RemoteEntry]] = [:]
                 var attachedSteps: [RemoteEntry] = []
-                for row in groupedRows {
-                    if case .note(_, let steps) = row.kind, !steps.isEmpty {
-                        stepsByEntry[row.id] = steps
-                        attachedSteps.append(contentsOf: steps)
+                for idx in indices {
+                    for (entryID, entrySteps) in stepMapsByRow[idx] {
+                        stepsByEntry[entryID, default: []].append(contentsOf: entrySteps)
+                        attachedSteps.append(contentsOf: entrySteps)
                     }
                 }
                 let leadRow = rows[firstIndex]

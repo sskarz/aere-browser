@@ -41,12 +41,18 @@ final class ProjectRelayCapsuleRow: AgentPaneRowView {
         didSet { inspectorView.onOpenCard = onOpenCard }
     }
 
-    var onDockDrawer: ((CoordinatorRelay.Run, [Int: AgentPaneCard]) -> Void)? {
+    var onToggleAttached: (([Int], Bool) -> Void)? {
+        didSet { inspectorView.onToggleAttached = onToggleAttached }
+    }
+
+    var onDockDrawer: ((Int, CoordinatorRelay.Run, [Int: AgentPaneCard]) -> Void)? {
         didSet {
             inspectorView.canDock = onDockDrawer != nil
             needsLayout = true
         }
     }
+
+    private(set) var attachedEntriesByHandoffID: [Int: [Int]] = [:]
 
     private var localExpanded = false
     private var localTab: CoordinatorRelay.Tab = .byThread
@@ -67,6 +73,8 @@ final class ProjectRelayCapsuleRow: AgentPaneRowView {
     var rowButtons: [NSButton] { inspectorView.rowToggleButtons }
     /// Open buttons for each visible row (route to the thread or cross-project coordinator).
     var openButtons: [NSButton] { inspectorView.rowOpenButtons }
+    /// Native "Steps & replies" toggle buttons opening real transcript activity/answer rows.
+    var stepsButtons: [NSButton] { inspectorView.rowStepsButtons }
     var detailLabels: [NSTextField] { inspectorView.expandedDetailLabels }
 
     override init(entry: AgentPaneEntry) {
@@ -96,7 +104,7 @@ final class ProjectRelayCapsuleRow: AgentPaneRowView {
         }
         inspectorView.onDock = { [weak self] in
             guard let self else { return }
-            self.onDockDrawer?(self.run, self.cardsByHandoffID)
+            self.onDockDrawer?(self.entry.id, self.run, self.cardsByHandoffID)
         }
 
         addSubview(capsuleView)
@@ -107,10 +115,19 @@ final class ProjectRelayCapsuleRow: AgentPaneRowView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    func update(run: CoordinatorRelay.Run, cardsByHandoffID: [Int: AgentPaneCard] = [:], foldedStepsText: String = "") {
-        let changed = self.run != run || self.cardsByHandoffID != cardsByHandoffID || self.foldedStepsText != foldedStepsText
+    func update(
+        run: CoordinatorRelay.Run,
+        cardsByHandoffID: [Int: AgentPaneCard] = [:],
+        attachedEntriesByHandoffID: [Int: [Int]] = [:],
+        foldedStepsText: String = ""
+    ) {
+        let changed = self.run != run
+            || self.cardsByHandoffID != cardsByHandoffID
+            || self.attachedEntriesByHandoffID != attachedEntriesByHandoffID
+            || self.foldedStepsText != foldedStepsText
         self.run = run
         self.cardsByHandoffID = cardsByHandoffID
+        self.attachedEntriesByHandoffID = attachedEntriesByHandoffID
         self.foldedStepsText = foldedStepsText
         guard changed else { return }
         apply()
@@ -165,7 +182,13 @@ final class ProjectRelayCapsuleRow: AgentPaneRowView {
     private func apply() {
         let open = isExpanded
         capsuleView.update(run: run, isOpen: open)
-        inspectorView.update(run: run, cardsByHandoffID: cardsByHandoffID, tab: selectedTab, foldedStepsText: foldedStepsText)
+        inspectorView.update(
+            run: run,
+            cardsByHandoffID: cardsByHandoffID,
+            attachedEntriesByHandoffID: attachedEntriesByHandoffID,
+            tab: selectedTab,
+            foldedStepsText: foldedStepsText
+        )
         inspectorView.isHidden = !open
         toggleButton.setAccessibilityLabel(run.spokenSummary)
         toggleButton.setAccessibilityValue(open ? "expanded" : "collapsed")
@@ -544,14 +567,18 @@ private final class RelayArrowsGlyphView: FlippedDrawnView {
 
 private final class ProjectRelayItemRowView: FlippedDrawnView {
     let toggleButton = NSButton(title: "", target: nil, action: nil)
+    let stepsButton = NSButton(title: "Steps", target: nil, action: nil)
     let openButton = NSButton(title: "Open", target: nil, action: nil)
     let detailLabel = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 11.5), swatch: .inkSecondary, selectable: true)
 
     let itemKey: String
     var isExpanded = false
+    var areStepsOpen = false
+    var attachedEntryIDs: [Int] = []
     var targetCard: AgentPaneCard?
     var targetThreadID: UUID?
     var onToggle: (() -> Void)?
+    var onToggleSteps: (() -> Void)?
     var onOpen: (() -> Void)?
     private var style: AgentPaneStyle = .side
     private var detailText: String = ""
@@ -568,6 +595,14 @@ private final class ProjectRelayItemRowView: FlippedDrawnView {
         toggleButton.target = self
         toggleButton.action = #selector(togglePressed)
 
+        stepsButton.isBordered = false
+        stepsButton.refusesFirstResponder = true
+        stepsButton.target = self
+        stepsButton.action = #selector(stepsPressed)
+        stepsButton.wantsLayer = true
+        stepsButton.layer?.cornerRadius = 6
+        stepsButton.isHidden = true
+
         openButton.isBordered = false
         openButton.refusesFirstResponder = true
         openButton.target = self
@@ -579,12 +614,13 @@ private final class ProjectRelayItemRowView: FlippedDrawnView {
         detailLabel.lineBreakMode = .byWordWrapping
         detailLabel.isHidden = true
 
-        [toggleButton, openButton, detailLabel].forEach(addSubview)
+        [toggleButton, stepsButton, openButton, detailLabel].forEach(addSubview)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     @objc private func togglePressed() { onToggle?() }
+    @objc private func stepsPressed() { onToggleSteps?() }
     @objc private func openPressed() { onOpen?() }
 
     func configure(
@@ -592,6 +628,8 @@ private final class ProjectRelayItemRowView: FlippedDrawnView {
         spokenLabel: String,
         toolTip: String,
         fullDetail: String,
+        attachedEntryIDs: [Int],
+        areStepsOpen: Bool,
         canOpen: Bool,
         openLabel: String,
         card: AgentPaneCard?,
@@ -603,6 +641,8 @@ private final class ProjectRelayItemRowView: FlippedDrawnView {
     ) {
         self.style = style
         self.isExpanded = isExpanded
+        self.areStepsOpen = areStepsOpen
+        self.attachedEntryIDs = attachedEntryIDs
         self.targetCard = card
         self.targetThreadID = threadID
         self.detailText = fullDetail
@@ -615,6 +655,19 @@ private final class ProjectRelayItemRowView: FlippedDrawnView {
         toggleButton.setAccessibilityValue(isExpanded ? "expanded" : "collapsed")
         toggleButton.setAccessibilityHelp(fullDetail.isEmpty ? nil : (isExpanded ? "Hides full details" : "Shows full details"))
         ScribbleLabels.identify(toggleButton, "\(identifierBase).toggle", label: spokenLabel)
+
+        let hasSteps = !attachedEntryIDs.isEmpty
+        stepsButton.isHidden = !hasSteps
+        if hasSteps {
+            stepsButton.layer?.backgroundColor = AereTheme.Swatch.field.cgColor(dark: dark)
+            let label = areStepsOpen ? "Hide steps" : "Steps"
+            stepsButton.attributedTitle = NSAttributedString(string: label, attributes: [
+                .font: AereTheme.nsBodyFont(size: style.sized(11), weight: .semibold),
+                .foregroundColor: AereTheme.Swatch.inkSecondary.resolved(dark: dark),
+            ])
+            stepsButton.setAccessibilityValue(areStepsOpen ? "expanded" : "collapsed")
+            ScribbleLabels.identify(stepsButton, "\(identifierBase).steps", label: "Show or hide original steps and replies")
+        }
 
         openButton.isHidden = !canOpen
         if canOpen {
@@ -644,13 +697,20 @@ private final class ProjectRelayItemRowView: FlippedDrawnView {
     override func layout() {
         super.layout()
         let headerH = style.room(38)
-        let openW: CGFloat = openButton.isHidden ? 0 : ceil(openButton.attributedTitle.size().width) + 14
-        let toggleW = max(24, bounds.width - openW - (openButton.isHidden ? 8 : 14))
-        toggleButton.frame = NSRect(x: 4, y: 2, width: toggleW, height: headerH - 4)
+        let btnH: CGFloat = 22
+        var rightX = bounds.width - 6
         if !openButton.isHidden {
-            let btnH: CGFloat = 22
-            openButton.frame = NSRect(x: bounds.width - openW - 6, y: (headerH - btnH) / 2, width: openW, height: btnH)
+            let openW = ceil(openButton.attributedTitle.size().width) + 14
+            openButton.frame = NSRect(x: rightX - openW, y: (headerH - btnH) / 2, width: openW, height: btnH)
+            rightX = openButton.frame.minX - 6
         }
+        if !stepsButton.isHidden {
+            let stepsW = ceil(stepsButton.attributedTitle.size().width) + 14
+            stepsButton.frame = NSRect(x: rightX - stepsW, y: (headerH - btnH) / 2, width: stepsW, height: btnH)
+            rightX = stepsButton.frame.minX - 6
+        }
+        let toggleW = max(24, rightX - 4)
+        toggleButton.frame = NSRect(x: 4, y: 2, width: toggleW, height: headerH - 4)
         if !detailLabel.isHidden {
             let innerW = max(40, bounds.width - 20)
             let detH = AgentPaneRowView.textHeight(detailLabel, width: innerW)
@@ -669,6 +729,7 @@ final class ProjectRelayInspectorView: FlippedDrawnView {
 
     var onTabChange: ((CoordinatorRelay.Tab) -> Void)?
     var onRowToggle: (() -> Void)?
+    var onToggleAttached: (([Int], Bool) -> Void)?
     var onOpenThread: ((UUID) -> Void)?
     var onOpenCard: ((AgentPaneCard) -> Void)?
     var onClose: (() -> Void)?
@@ -684,14 +745,17 @@ final class ProjectRelayInspectorView: FlippedDrawnView {
 
     private var run = CoordinatorRelay.Run(id: 0, handoffs: [], groups: [], isLive: false, isTrailing: false, activeThreadCount: 0)
     private var cardsByHandoffID: [Int: AgentPaneCard] = [:]
+    private var attachedEntriesByHandoffID: [Int: [Int]] = [:]
     private var selectedTab: CoordinatorRelay.Tab = .byThread
     private var foldedStepsText = ""
     private var expandedRowKeys: Set<String> = []
+    private var openStepRowKeys: Set<String> = []
     private var rowsByKey: [String: ProjectRelayItemRowView] = [:]
     private var orderedRows: [ProjectRelayItemRowView] = []
 
     var rowToggleButtons: [NSButton] { orderedRows.map(\.toggleButton) }
     var rowOpenButtons: [NSButton] { orderedRows.filter { !$0.openButton.isHidden }.map(\.openButton) }
+    var rowStepsButtons: [NSButton] { orderedRows.filter { !$0.stepsButton.isHidden }.map(\.stepsButton) }
     var expandedDetailLabels: [NSTextField] { orderedRows.filter { !$0.detailLabel.isHidden }.map(\.detailLabel) }
 
     static let headerHeight: CGFloat = 38
@@ -729,11 +793,13 @@ final class ProjectRelayInspectorView: FlippedDrawnView {
     func update(
         run: CoordinatorRelay.Run,
         cardsByHandoffID: [Int: AgentPaneCard] = [:],
+        attachedEntriesByHandoffID: [Int: [Int]] = [:],
         tab: CoordinatorRelay.Tab,
         foldedStepsText: String = ""
     ) {
         self.run = run
         self.cardsByHandoffID = cardsByHandoffID
+        self.attachedEntriesByHandoffID = attachedEntriesByHandoffID
         self.selectedTab = tab
         self.foldedStepsText = foldedStepsText
         rebuild()
@@ -780,6 +846,15 @@ final class ProjectRelayInspectorView: FlippedDrawnView {
             } else {
                 self.expandedRowKeys.insert(created.itemKey)
             }
+            self.rebuild()
+            self.onRowToggle?()
+        }
+        created.onToggleSteps = { [weak self, weak created] in
+            guard let self, let created, !created.attachedEntryIDs.isEmpty else { return }
+            let nowOpen = !self.openStepRowKeys.contains(created.itemKey)
+            if nowOpen { self.openStepRowKeys.insert(created.itemKey) }
+            else { self.openStepRowKeys.remove(created.itemKey) }
+            self.onToggleAttached?(created.attachedEntryIDs, nowOpen)
             self.rebuild()
             self.onRowToggle?()
         }
@@ -880,12 +955,15 @@ final class ProjectRelayInspectorView: FlippedDrawnView {
                     .foregroundColor: AereTheme.Swatch.inkSecondary.resolved(dark: dark),
                 ]))
                 let card = cardsByHandoffID[group.latest.id] ?? group.handoffs.reversed().compactMap { cardsByHandoffID[$0.id] }.first
+                let attached = Array(Set(group.handoffs.flatMap { attachedEntriesByHandoffID[$0.id] ?? [] })).sorted()
                 let safeID = group.id.replacingOccurrences(of: ":", with: ".").replacingOccurrences(of: "|", with: ".")
                 row.configure(
                     headerTitle: attr,
                     spokenLabel: group.spokenSummary,
                     toolTip: group.fullName,
                     fullDetail: Self.fullText(for: group),
+                    attachedEntryIDs: attached,
+                    areStepsOpen: openStepRowKeys.contains(key),
                     canOpen: card != nil || group.threadID != nil,
                     openLabel: "Open \(group.fullName)",
                     card: card,
@@ -927,11 +1005,14 @@ final class ProjectRelayInspectorView: FlippedDrawnView {
                     ]))
                 }
                 let card = cardsByHandoffID[handoff.id]
+                let attached = attachedEntriesByHandoffID[handoff.id] ?? []
                 row.configure(
                     headerTitle: attr,
                     spokenLabel: handoff.spokenSummary,
                     toolTip: handoff.detail.isEmpty ? handoff.fullName : "\(handoff.fullName)\n\(handoff.detail)",
                     fullDetail: Self.fullText(for: handoff),
+                    attachedEntryIDs: attached,
+                    areStepsOpen: openStepRowKeys.contains(key),
                     canOpen: card != nil || handoff.threadID != nil,
                     openLabel: "Open \(handoff.fullName)",
                     card: card,
