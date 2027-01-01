@@ -143,10 +143,11 @@ final class ComposerTextView: UITextView {
         didSet { if wantsFocus != oldValue { scheduleFocusUpdate() } }
     }
     var showsCommands = false {
-        didSet { if showsCommands != oldValue, isFirstResponder { reloadInputViews() } }
+        didSet { if showsCommands != oldValue, isFirstResponder { scheduleReloadInputViews() } }
     }
     private var pasteTask: Task<Void, Never>?
     private var focusTask: Task<Void, Never>?
+    private var reloadTask: Task<Void, Never>?
 
     func setUpField() {
         backgroundColor = .clear
@@ -182,6 +183,8 @@ final class ComposerTextView: UITextView {
         pasteTask = nil
         focusTask?.cancel()
         focusTask = nil
+        reloadTask?.cancel()
+        reloadTask = nil
         onFocus = nil
         onKey = nil
         fileRoom = nil
@@ -213,6 +216,8 @@ final class ComposerTextView: UITextView {
         if window == nil {
             focusTask?.cancel()
             focusTask = nil
+            reloadTask?.cancel()
+            reloadTask = nil
         } else {
             scheduleFocusUpdate()
         }
@@ -230,6 +235,17 @@ final class ComposerTextView: UITextView {
             } else {
                 _ = self.resignFirstResponder()
             }
+        }
+    }
+
+    /// Input view reloads run on the next main turn, never inside a SwiftUI update pass.
+    func scheduleReloadInputViews() {
+        reloadTask?.cancel()
+        reloadTask = Task { @MainActor [weak self] in
+            guard !Task.isCancelled else { return }
+            await Task.yield()
+            guard let self, !Task.isCancelled, self.window != nil, self.isFirstResponder else { return }
+            self.reloadInputViews()
         }
     }
 
