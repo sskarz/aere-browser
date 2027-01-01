@@ -5,6 +5,17 @@
         <link>https://raw.githubusercontent.com/sskarz/aere-browser/main/appcast.xml</link>
         <language>en</language>
         <item>
+            <title>Aere Browser 1.0.0 (v1.0.0-beta.62)</title>
+            <pubDate>Fri, 01 Jan 2027 12:17:57 +0000</pubDate>
+            <sparkle:version>2313</sparkle:version>
+            <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <description sparkle:format="markdown"><![CDATA[Full-screen artifact canvas, floating bottom tool palette, Quiet Ink Stream chat styling, and Spaces menu and editor overhaul across Mac, iPhone, and Duo.
+
+Clickable inline artifact links, artifact runtime refresh on reconnect, comment resolution, iPhone Agents image copy/paste and thread harness icons, Ink Tether and question card fixes, shared remote link core, and nightly reliability fixes.]]></description>
+            <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.62/Aere-Browser-1.0.0-2313.dmg" length="58786278" type="application/octet-stream" sparkle:edSignature="HvMi8i2Aw4cp3/llS7z/GIXapSC7MRfGLAj9ZUUzH4LdmwbKPzRX+9nfAby/lN3saP/UPEzlfGVJyme8qPmiBg=="/>
+        </item>
+        <item>
             <title>Aere Browser 1.0.0 (v1.0.0-beta.61)</title>
             <pubDate>Fri, 01 Jan 2027 03:20:17 +0000</pubDate>
             <sparkle:version>2295</sparkle:version>
@@ -118,19 +129,6 @@ Tabs and Agents switch at once in long chats, YouTube in the dark needs less bat
 What you sent in forms no longer stays in saved tabs, projects use fewer tokens, a Mac that stays reachable updates itself from now on, and there is a dark app icon.
 ]]></description>
             <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.53/Aere-Browser-1.0.0-1883.dmg" length="44979081" type="application/octet-stream" sparkle:edSignature="repS1HidUMGNFlHl2W69kMl83lkHcXN3zdZm3IXm2v2kOw6eAGe0WPJOQXuEQoSrLjIXWsH7XVhO+jaMza9GCA=="/>
-        </item>
-        <item>
-            <title>Aere Browser 1.0.0 (v1.0.0-beta.52)</title>
-            <pubDate>Sat, 26 Dec 2026 05:42:24 +0000</pubDate>
-            <sparkle:version>1728</sparkle:version>
-            <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-            <link>https://github.com/sskarz/aere-browser/releases/tag/v1.0.0-beta.52</link>
-            <description sparkle:format="markdown"><![CDATA[Aere keeps its own copy of your agent chats, your agents share a memory, and Opus 5.6 is in Claude Code's list.
-
-Chat text runs behind Cue down to the message box, the start page's logo comes to rest, and Aere is ready for the new iPhone apps.
-]]></description>
-            <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.52/Aere-Browser-1.0.0-1728.dmg" length="41868516" type="application/octet-stream" sparkle:edSignature="qdISQvY6YxVPMg3gOyOKs9ZFB7Qv0XQa/bctreNPbmlOag7F2neSvPABEUd43zZ5fqpEBADRs+6HJmlAZiyvDg=="/>
         </item>
     </channel>
 </rss>
