@@ -1493,7 +1493,8 @@ final class PasswordsE2ETests: AereE2ETestCase {
             let zoomed = try await openTabAndWait(fixtureURL("/qa/login"))
             let zoomWeb = try webView(of: zoomed)
             zoomWeb.pageZoom = 1.5
-            await nextFrame(in: zoomWeb)
+            let zoomedFrame = await nextFrame(in: zoomWeb)
+            XCTAssertTrue(zoomedFrame, "The page rendered a frame at 150 % zoom")
             try await focus("#user", in: zoomed, window: window)
             let zoomCardFound = await waitForCard(in: window)
             let zoomCard = try XCTUnwrap(zoomCardFound)

@@ -620,12 +620,18 @@ extension MediaE2ETests {
             for zoom in [CGFloat(1.5), 0.67] {
                 let (tab, wv) = try await self.qaOpenPlayingVideo(path: "/media/lens/qa?case=plain")
                 wv.pageZoom = zoom
-                await self.nextFrame(in: wv)
+                let zoomedFrame = await self.nextFrame(in: wv)
+                XCTAssertTrue(zoomedFrame, "zoom \(zoom): page rendered a frame")
+                let armBefore = try await self.evaluateJavaScript("window.__fx.armGeneration", in: wv) as? Int ?? -1
+                XCTAssertGreaterThanOrEqual(armBefore, 1, "zoom \(zoom): watcher was initially armed")
                 _ = try await self.evaluateJavaScript("window.__fx.arm()", in: wv)
                 let armed = await self.waitUntilAsync(timeout: 5) {
-                    ((try? await self.evaluateJavaScript("window.__fx.armed", in: wv)) as? Bool) == true
+                    let state = (try? await self.evaluateJavaScript(
+                        "[window.__fx.armed ? 1 : 0, window.__fx.armGeneration]", in: wv)) as? [NSNumber]
+                    guard let state, state.count == 2 else { return false }
+                    return state[0].intValue == 1 && state[1].intValue > armBefore
                 }
-                XCTAssertTrue(armed)
+                XCTAssertTrue(armed, "zoom \(zoom): watcher re-armed after counter reset")
                 let paneSize = wv.frame.size
                 browser.selectTab(id: other.id)
                 let up = await self.qaWaitPresented(auto)
@@ -882,7 +888,7 @@ extension MediaE2ETests {
 
     /// The watcher `untouchedPage` has, as a script, for pages built here.
     nonisolated static let qaWatcherScript = """
-        window.__fx = { mutations: [], resizes: 0, scrolls: 0, vis: [], widths: [], armed: false, frames: 0, frameReady: false };
+        window.__fx = { mutations: [], resizes: 0, scrolls: 0, vis: [], widths: [], armed: false, armGeneration: 0, frames: 0, frameReady: false };
         new MutationObserver((list) => {
           if (!__fx.armed) { return; }
           for (const m of list) { __fx.mutations.push(m.type + ':' + (m.target.id || m.target.nodeName) + ':' + (m.attributeName || '')); }
@@ -891,8 +897,9 @@ extension MediaE2ETests {
         addEventListener('scroll', () => { if (__fx.armed) { __fx.scrolls++; } });
         document.addEventListener('visibilitychange', () => { if (__fx.armed) { __fx.vis.push(document.visibilityState); } });
         __fx.arm = () => {
+          __fx.armed = false;
           requestAnimationFrame(() => requestAnimationFrame(() => {
-            __fx.mutations = []; __fx.resizes = 0; __fx.scrolls = 0; __fx.vis = []; __fx.widths = []; __fx.armed = true;
+            __fx.mutations = []; __fx.resizes = 0; __fx.scrolls = 0; __fx.vis = []; __fx.widths = []; __fx.armed = true; __fx.armGeneration++;
           }));
           return 0;
         };

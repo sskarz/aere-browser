@@ -184,8 +184,8 @@ extension AgentSafetyE2ETests {
 
         // After the guard, a real press answers a card (deny: the load never happens).
         let again = navigateTask(session, urlB("/safety/other").absoluteString, tab: AgentTabID(tab.id), newTab: false)
-        let card = try await waitForCard()
-        await waitForCardReady(card)
+        let secondCard = try await waitForCard()
+        await waitForCardReady(secondCard)
         try await clickCard("aere.agentGrant.deny")
         await expectFailure(again, .notGranted)
         XCTAssertEqual(fixtureServer.requestCount(matchingPath: "/safety/other", origin: .secondary), 0)
