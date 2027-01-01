@@ -77,7 +77,7 @@ final class SpaceEditorAndMenuUnitTests: WindowTabsTestCase {
         XCTAssertNil(menu.close)
         XCTAssertEqual(menu.own.count, 2)
         XCTAssertEqual(menu.delete.count, 1)
-        let built = menu.build()
+        let built = try XCTUnwrap(menu.build())
         let ids = built.items.filter { !$0.isSeparatorItem }.compactMap { $0.identifier?.rawValue }
         XCTAssertEqual(ids, ["aere.menu.editSpace", "aere.menu.shareSpace", "aere.menu.deleteSpace"])
         XCTAssertTrue(built.items.contains { $0.isSeparatorItem }, "Delete Space is separated")
@@ -94,7 +94,7 @@ final class SpaceEditorAndMenuUnitTests: WindowTabsTestCase {
             onShare: {},
             onDelete: {}
         ))
-        let singleIDs = single.build().items.filter { !$0.isSeparatorItem }.compactMap { $0.identifier?.rawValue }
+        let singleIDs = try XCTUnwrap(single.build()).items.filter { !$0.isSeparatorItem }.compactMap { $0.identifier?.rawValue }
         XCTAssertEqual(singleIDs, ["aere.menu.editSpace", "aere.menu.shareSpace"])
         XCTAssertTrue(single.delete.isEmpty)
 

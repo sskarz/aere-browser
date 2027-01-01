@@ -925,6 +925,14 @@ final class SpaceColorPickerControls: ScribbleDrawnView, NSTextFieldDelegate {
             applyHexField()
             return true
         }
+        // Delegate Escape / Tab / other commands up to the enclosing OverlayCardView so Esc always reverts & dismisses.
+        var node = superview
+        while let view = node {
+            if let card = view as? OverlayCardView {
+                return card.control(control, textView: textView, doCommandBy: commandSelector)
+            }
+            node = view.superview
+        }
         return false
     }
 

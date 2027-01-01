@@ -35,15 +35,24 @@ extension SpaceIcon {
             let tx = rect.midX - box * scale / 2
             let ty = rect.midY - box * scale / 2
             ctx.saveGState()
-            ctx.setAlpha(ctx.alpha * emphasis)
+            ctx.setAlpha(emphasis)
             if let look, let fill = fillColors(look, dark: dark), let first = fill.first, look.color != nil || look.theme != .ink {
-                // Soft disc tint under the ink stroke on sidebar dots when a Space look is supplied.
+                // (#1408) Fill the icon disc with the Space's colour or multi-stop gradient under the crisp ink stroke.
                 let disc = rect.insetBy(dx: -rect.width * 0.08, dy: -rect.height * 0.08)
                 ctx.saveGState()
-                ctx.setAlpha(ctx.alpha * 0.28)
                 ctx.addEllipse(in: disc)
-                ctx.setFillColor(first.cgColor)
-                ctx.fillPath()
+                ctx.clip()
+                ctx.setAlpha(emphasis * 0.85)
+                if fill.count == 1 || CGColorSpace(name: CGColorSpace.sRGB) == nil {
+                    ctx.setFillColor(first.cgColor)
+                    ctx.fill(disc)
+                } else if let space = CGColorSpace(name: CGColorSpace.sRGB),
+                          let gradient = CGGradient(colorsSpace: space, colors: fill.map(\.cgColor) as CFArray,
+                                                    locations: fill.indices.map { CGFloat($0) / CGFloat(fill.count - 1) }) {
+                    ctx.drawLinearGradient(gradient, start: CGPoint(x: disc.minX, y: disc.minY),
+                                           end: CGPoint(x: disc.maxX, y: disc.maxY),
+                                           options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+                }
                 ctx.restoreGState()
             }
             ctx.translateBy(x: tx, y: ty)

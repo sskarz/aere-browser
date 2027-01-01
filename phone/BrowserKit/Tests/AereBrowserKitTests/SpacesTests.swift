@@ -83,22 +83,29 @@ import Testing
         #expect(sidebar.space(spaceID)?.look.isPlain == true)
 
         // Icons: canonical ink, legacy alias, emoji, invalid refused, clear.
-        #expect(sidebar.setRawIcon("paintbrush", ofSpace: spaceID))
+        let r1 = sidebar.setRawIcon("paintbrush", ofSpace: spaceID)
+        #expect(r1)
         #expect(sidebar.space(spaceID)?.look.icon == .symbol("paintbrush"))
-        #expect(sidebar.setRawIcon("sf:music.note", ofSpace: spaceID))
+        let r2 = sidebar.setRawIcon("sf:music.note", ofSpace: spaceID)
+        #expect(r2)
         #expect(sidebar.space(spaceID)?.look.icon == .symbol("music.note"))
         #expect(sidebar.space(spaceID)?.look.inkPath == PhoneSpace.iconPath("music"))
-        #expect(sidebar.setRawIcon("🌱", ofSpace: spaceID))
+        let r3 = sidebar.setRawIcon("🌱", ofSpace: spaceID)
+        #expect(r3)
         #expect(sidebar.space(spaceID)?.look.icon == .emoji("🌱"))
-        #expect(!sidebar.setRawIcon("bad icon", ofSpace: spaceID))
+        let r4 = sidebar.setRawIcon("bad icon", ofSpace: spaceID)
+        #expect(!r4)
         #expect(sidebar.space(spaceID)?.look.icon == .emoji("🌱"))
-        #expect(sidebar.setRawIcon(nil, ofSpace: spaceID))
+        let r5 = sidebar.setRawIcon(nil, ofSpace: spaceID)
+        #expect(r5)
         #expect(sidebar.space(spaceID)?.look.icon == nil)
 
         // Inline profile creation: rejects empty/duplicate, adds & assigns valid profile.
-        #expect(sidebar.makeProfile(named: "   ", assigningToSpace: spaceID) == nil)
+        let blankProfile = sidebar.makeProfile(named: "   ", assigningToSpace: spaceID)
+        #expect(blankProfile == nil)
         let existing = sidebar.keptProfiles[0].name
-        #expect(sidebar.makeProfile(named: existing.lowercased(), assigningToSpace: spaceID) == nil)
+        let dupProfile = sidebar.makeProfile(named: existing.lowercased(), assigningToSpace: spaceID)
+        #expect(dupProfile == nil)
         let studioID = sidebar.makeProfile(named: "Studio", assigningToSpace: spaceID)
         #expect(studioID != nil)
         #expect(sidebar.space(spaceID)?.profile == studioID)
@@ -147,19 +154,23 @@ import Testing
         let pendingID = profileDraft.stageNewProfile(named: "Research", existingNames: sidebar.keptProfiles.map(\.name))
         #expect(pendingID != nil)
         #expect(!sidebar.keptProfiles.contains { $0.name == "Research" })
-        #expect(sidebar.applySpaceDraftCheckingConflicts(profileDraft) == .applied)
+        let researchCommit = sidebar.applySpaceDraftCheckingConflicts(profileDraft)
+        #expect(researchCommit == .applied)
         let created = sidebar.keptProfiles.first { $0.name == "Research" }
         #expect(created != nil)
         #expect(sidebar.space(spaceID)?.profile == created?.id)
 
         // 4. Name-only Save on a Space opened with an emoji preserves a concurrent icon change.
-        #expect(sidebar.setRawIcon("🌱", ofSpace: spaceID))
+        let setSeed = sidebar.setRawIcon("🌱", ofSpace: spaceID)
+        #expect(setSeed)
         var emojiNameDraft = PhoneSpaceEditorDraft(space: sidebar.space(spaceID)!, isNew: false)
         emojiNameDraft.setName("Garden")
         #expect(!emojiNameDraft.iconEdited)
         // Concurrent Mac icon change while editor is open.
-        #expect(sidebar.setRawIcon("rocket", ofSpace: spaceID))
-        #expect(sidebar.applySpaceDraftCheckingConflicts(emojiNameDraft) == .applied)
+        let setRocket = sidebar.setRawIcon("rocket", ofSpace: spaceID)
+        #expect(setRocket)
+        let emojiCommit = sidebar.applySpaceDraftCheckingConflicts(emojiNameDraft)
+        #expect(emojiCommit == .applied)
         #expect(sidebar.space(spaceID)?.name == "Garden")
         #expect(sidebar.space(spaceID)?.look.icon == .symbol("rocket"), "Concurrent icon change preserved")
 
@@ -172,7 +183,8 @@ import Testing
         let otherDeviceProfileID = sidebar.makeProfile(named: "colliding")!
         let beforeProfile = sidebar.space(spaceID)?.profile
         let beforeName = sidebar.space(spaceID)?.name
-        #expect(sidebar.applySpaceDraftCheckingConflicts(collisionDraft) == .duplicateProfileName("Colliding"))
+        let collisionCommit = sidebar.applySpaceDraftCheckingConflicts(collisionDraft)
+        #expect(collisionCommit == .duplicateProfileName("Colliding"))
         #expect(sidebar.space(spaceID)?.profile == beforeProfile)
         #expect(sidebar.space(spaceID)?.profile != otherDeviceProfileID)
         #expect(sidebar.space(spaceID)?.name == beforeName)
@@ -183,7 +195,8 @@ import Testing
         let spaceID = sidebar.current
 
         // Open with emoji 🌱, edit to intermediate 🚀, then restore 🌱.
-        #expect(sidebar.setRawIcon("🌱", ofSpace: spaceID))
+        let setSeed = sidebar.setRawIcon("🌱", ofSpace: spaceID)
+        #expect(setSeed)
         var draft = PhoneSpaceEditorDraft(space: sidebar.space(spaceID)!, isNew: false)
         draft.setIcon("🚀")
         #expect(draft.icon == "🚀" && draft.iconEdited)
@@ -198,8 +211,10 @@ import Testing
 
         // Concurrent Mac icon change while editor is open survives Save after revert.
         draft.setName("Reverted Emoji")
-        #expect(sidebar.setRawIcon("star", ofSpace: spaceID))
-        #expect(sidebar.applySpaceDraftCheckingConflicts(draft) == .applied)
+        let setStar = sidebar.setRawIcon("star", ofSpace: spaceID)
+        #expect(setStar)
+        let commit = sidebar.applySpaceDraftCheckingConflicts(draft)
+        #expect(commit == .applied)
         #expect(sidebar.space(spaceID)?.name == "Reverted Emoji")
         #expect(sidebar.space(spaceID)?.look.icon == .symbol("star"))
 
