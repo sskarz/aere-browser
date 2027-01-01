@@ -60,10 +60,20 @@ extension AgentPaneE2ETests {
         let drawn = await waitUntil(timeout: 5) { self.drawnLinks(row) == expected }
         XCTAssertTrue(drawn, "\(drawnLinks(row))")
 
-        // Clicking the thread's link opens it in the panel; the coordinator stays.
+        // Clicking the thread's hairline tag link opens it in the panel; the coordinator stays.
         let block = try XCTUnwrap(row.markdown.blockViews.first as? AgentPaneTextBlockView)
         let storage = try XCTUnwrap(block.textStorage)
-        let at = (storage.string as NSString).range(of: "Fix the footer").location
+        var threadAt: Int?
+        var threadAttachment: NSTextAttachment?
+        storage.enumerateAttribute(AgentPaneInlineLinks.drawnKey, in: NSRange(location: 0, length: storage.length)) { value, range, stop in
+            if value as? String == "thread:t1:idle" {
+                threadAt = range.location
+                threadAttachment = storage.attribute(.attachment, at: range.location, effectiveRange: nil) as? NSTextAttachment
+                stop.pointee = true
+            }
+        }
+        let at = try XCTUnwrap(threadAt, "thread hairline tag link")
+        XCTAssertEqual(threadAttachment?.image?.accessibilityDescription, "Fix the footer, Idle thread")
         let link = try XCTUnwrap(storage.attribute(.link, at: at, effectiveRange: nil))
         XCTAssertTrue(block.textView(block, clickedOnLink: link, at: at))
         window.layoutIfNeeded()
@@ -73,6 +83,7 @@ extension AgentPaneE2ETests {
         // A PR's link opens the PR in a tab.
         let tabs = controller.tabs.count
         let prAt = (storage.string as NSString).range(of: "PR 157").location
+        XCTAssertNotEqual(prAt, NSNotFound, "PR 157 link text")
         let prLink = try XCTUnwrap(storage.attribute(.link, at: prAt, effectiveRange: nil))
         XCTAssertTrue(block.textView(block, clickedOnLink: prLink, at: prAt))
         _ = await waitUntil(timeout: 3) { controller.tabs.count == tabs + 1 }

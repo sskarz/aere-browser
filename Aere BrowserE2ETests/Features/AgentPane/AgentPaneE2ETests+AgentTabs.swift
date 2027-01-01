@@ -189,11 +189,19 @@ extension AgentPaneE2ETests {
         let (controller, window) = try paneWindow()
         let client = try await paneOpenChat(rig, in: controller, window: window)
         let pane = try paneView(controller)
-        let logins = UUID()  // (#2415) that chat's profile; the window shows another
-        AgentChatProfiles.set(logins, of: "s-2", kind: .claude)
+        let foreign = UUID()  // (PR 550) a session known to belong to another profile stays hidden from this one
+        AgentChatProfiles.set(foreign, of: "s-2", kind: .claude)
         window.layoutIfNeeded()
         XCTAssertFalse(pane.historyButton.isHidden, "the agent lists its chats, so the history button shows")
 
+        try paneOpenMenu("history", in: window)
+        _ = try await waitForView("aere.agentPane.history.0", in: window)
+        XCTAssertNil(driver.findView(identifier: "aere.agentPane.history.1", in: window), "another profile's chat is hidden")
+        XCTAssertEqual(client.listCalls, 1, "asked the agent, once")
+
+        let logins = controller.currentSpace.profileID
+        AgentChatProfiles.set(logins, of: "s-2", kind: .claude)
+        pane.closeMenu()
         try paneOpenMenu("history", in: window)
         _ = try await waitForView("aere.agentPane.history.1", in: window)
         XCTAssertEqual(client.listCalls, 1, "asked the agent, once")

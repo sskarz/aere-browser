@@ -346,6 +346,8 @@ extension AgentPaneE2ETests {
         XCTAssertEqual(first.shownPicks["mode"], "plan")
         let work = try workspace.createProfileWithSpace(name: "Work").space
         controller.switchToSpace(work.id)  // the window goes to another profile's Space meanwhile
+        XCTAssertNil(panes.chat, "switching to another profile's Space swaps the earlier profile's chat out")
+        panes.select(first)  // retry the failed chat while the window shows Work
         XCTAssertNotEqual(first.profileID, work.profileID)
         XCTAssertTrue(first.rest())
         rig.launcher.startErrorsByKind[.claude] = .timedOut("session/load")

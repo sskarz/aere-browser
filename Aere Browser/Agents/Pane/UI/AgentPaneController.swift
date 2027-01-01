@@ -2372,10 +2372,10 @@ final class AgentPaneController {
             } else {
                 restartNewChat()
             }
-        } else if let chat, Self.shouldRestartEmptyBox(chat, forProfile: profile) {
+        } else if isOtherProfile, let chat, Self.shouldRestartEmptyBox(chat, forProfile: profile) {
             // (2026-12-25) For another profile's too, as it was set: it would go on with that one's sign-ins and memory.
             restartNewChatAsSet()
-        } else {
+        } else if isOtherProfile {
             let swap = Self.switchedSpaceReplacement(for: chat, in: chats, activeProfile: profile)
             if swap.shouldReplace {
                 select(swap.replacement)

@@ -105,10 +105,10 @@ extension AgentPaneE2ETests {
         let writes = await waitUntil { box.bodyBox.field.currentEditor() != nil }
         XCTAssertTrue(writes, "\(String(describing: window.firstResponder))")
         press("aere.projectSettings.tab.folders", in: window)
-        XCTAssertTrue(window.firstResponder === settings.tabButtons[3])
+        XCTAssertTrue(window.firstResponder === settings.tabButtons[4])
         driver.pressKey("\u{F700}", keyCode: 126, in: window)
-        XCTAssertEqual(settings.section, .kit)
-        XCTAssertTrue(window.firstResponder === settings.tabButtons[2])
+        XCTAssertEqual(settings.section, .artifacts)
+        XCTAssertTrue(window.firstResponder === settings.tabButtons[3])
         press("aere.projectSettings.tab.general", in: window)
         driver.typeText("Keep posts short.", into: box.bodyBox.field)
         XCTAssertTrue(box.isEdited)
