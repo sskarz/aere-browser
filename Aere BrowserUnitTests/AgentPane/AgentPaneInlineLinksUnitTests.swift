@@ -97,7 +97,7 @@ final class AgentPaneInlineLinksUnitTests: AereUnitTestCase {
         let text = AgentPaneInlineLinks.decorate(paragraph("Started [Fix export](thread:t3) for you."), in: context)
         XCTAssertEqual(drawn(text), ["thread:t3:working"])
         let attachment = try XCTUnwrap(text.attribute(.attachment, at: 8, effectiveRange: nil) as? NSTextAttachment)
-        XCTAssertEqual(attachment.image?.accessibilityDescription, "Working")
+        XCTAssertEqual(attachment.image?.accessibilityDescription, "Fix export, Working thread")
         let titleAt = (text.string as NSString).range(of: "Fix export").location
         XCTAssertNotEqual(titleAt, NSNotFound)
         let tip = try XCTUnwrap(text.attribute(.toolTip, at: titleAt, effectiveRange: nil) as? String)
@@ -113,7 +113,7 @@ final class AgentPaneInlineLinksUnitTests: AereUnitTestCase {
         let decorated = AgentPaneInlineLinks.decorate(paragraph("Asked t3 and t9."), in: context)
         XCTAssertEqual(drawn(decorated), ["thread:t3:working"])
         let attachment = try XCTUnwrap(decorated.attribute(.attachment, at: 6, effectiveRange: nil) as? NSTextAttachment)
-        XCTAssertEqual(attachment.image?.accessibilityDescription, "Working", "never cryptic bare t3")
+        XCTAssertEqual(attachment.image?.accessibilityDescription, "Fix export, Working thread", "never cryptic bare t3")
         XCTAssertTrue(decorated.string.contains("Fix export"))
         XCTAssertEqual(drawn(AgentPaneInlineLinks.decorate(paragraph("Run `t3` now."), in: context)), [], "never inside code")
         let plain = AgentPaneLinkContext(projectID: nil, folders: [])

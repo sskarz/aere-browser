@@ -118,13 +118,16 @@ private struct StandsAtBottom: ViewModifier {
     @Environment(\.homeRoom) private var room
     @Environment(\.barLift) private var lift
     @Environment(\.barWidest) private var envWidest
+    @Environment(\.horizontalSizeClass) private var horizontalSize
 
     func body(content: Content) -> some View {
         // From where iOS wants it to end: down into the room for the line that leads home, or up over what stands below it.
         // A finger may still hold the last of the keyboard: what is above the line below the bar stays on it, until it is where it belongs.
         let rest = room + keyboard - Floating.belowBar(room) - lift, down = isOverKeyboard ? -8 : keyboard > 0 ? min(rest, Floating.line - 8) : rest
+        let preferred = widest > 0 ? widest : envWidest
+        let barWidth = horizontalSize == .compact ? min(preferred, envWidest) : preferred
         content
-            .frame(maxWidth: widest > 0 ? widest : envWidest)
+            .frame(maxWidth: barWidth)
             .padding(.horizontal, inset)
             .padding(.top, 6)
             // A view can't give away more height than it has: the rest of the way it is only drawn lower.

@@ -325,9 +325,10 @@ nonisolated public enum CoordinatorRelay {
             return "\(handoffCount) handoff\(handoffCount == 1 ? "" : "s")"
         }
 
-        /// Thread count matching `a23` Option A (`N threads`).
+        /// Live rows count active threads; settled rows count every thread in the run (`a23` Option A).
         public var countLabel: String {
-            "\(threadCount) thread\(threadCount == 1 ? "" : "s")"
+            let shown = isLive && activeThreadCount > 0 ? activeThreadCount : threadCount
+            return "\(shown) thread\(shown == 1 ? "" : "s")"
         }
 
         /// Quiet borderless disclosure row title (`Working · 3 threads` / `4 handoffs · 4 threads`).

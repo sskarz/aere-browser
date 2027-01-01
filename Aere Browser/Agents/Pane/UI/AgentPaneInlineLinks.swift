@@ -563,7 +563,11 @@ enum AgentPaneInlineLinks {
         let baseFont = base[.font] as? NSFont ?? AgentPaneMarkdownStyle.bodyFont
         attributes[.font] = AereTheme.nsBodyFont(size: max(11, baseFont.pointSize - 0.5), weight: .semibold)
         let out = NSMutableAttributedString()
-        out.append(mark(.thread(thread.state), font: baseFont, attributes: attributes))
+        let leading = NSMutableAttributedString(attributedString: mark(.thread(thread.state), font: baseFont, attributes: attributes))
+        if let attachment = leading.attribute(.attachment, at: 0, effectiveRange: nil) as? NSTextAttachment {
+            attachment.image?.accessibilityDescription = "\(shownTitle), \(thread.state.name) thread"
+        }
+        out.append(leading)
         out.append(gap(attributes))
         out.append(NSAttributedString(string: shownTitle, attributes: attributes))
         out.addAttribute(.underlineStyle, value: 0, range: NSRange(location: 0, length: out.length))
@@ -618,7 +622,12 @@ enum AgentPaneInlineLinks {
             ctx.setLineJoin(.round)
             switch kind {
             case .thread(let state):
-                let ink: AereTheme.Swatch = state == .needsYou ? .accent : (state == .resolved ? .ink : .inkSecondary)
+                let ink: AereTheme.Swatch = switch state {
+                case .needsYou: .accent
+                case .working: .unread
+                case .idle: .inkSecondary
+                case .resolved: .ink
+                }
                 ctx.setStrokeColor(ink.cgColor(dark: dark))
                 ctx.setFillColor(ink.cgColor(dark: dark))
                 switch state {

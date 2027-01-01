@@ -142,7 +142,7 @@ struct AgentPaneStyle: Equatable {
         case (.person, .person), (.person, .small): return 12
         case (.divider, _), (_, .divider), (.person, _), (_, .person): return turnGap
         case (.line, .line): return 4
-        case (.line, _): return 8
+        case (.line, _): return 10
         // The agent goes on after some words: more steps, then the rest of the answer.
         case (_, .line): return 10
         case (_, .small), (.answer, .answer): return 12

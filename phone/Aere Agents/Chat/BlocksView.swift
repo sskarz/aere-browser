@@ -7,6 +7,7 @@
 
 import AereAgentKit
 import AerePhoneKit
+import CoreText
 import Foundation
 import SwiftUI
 import UIKit
@@ -74,6 +75,46 @@ struct KnowsRefs: ViewModifier {
     }
 }
 
+/// Concrete UIKit fonts for inline code and thread mentions so ancestor `fontDesign` never overrides them.
+private struct InlineTypography {
+    let textStyle: UIFont.TextStyle
+    let size: CGFloat
+    let isHeading: Bool
+
+    static let body = InlineTypography(textStyle: .body, size: 17, isHeading: false)
+    static let table = InlineTypography(textStyle: .subheadline, size: 15, isHeading: false)
+    static func heading(level: Int) -> InlineTypography {
+        InlineTypography(textStyle: level <= 2 ? .title2 : .title3, size: level <= 2 ? 22 : 20, isHeading: true)
+    }
+
+    private var metrics: UIFontMetrics { UIFontMetrics(forTextStyle: textStyle) }
+
+    private func bridged(_ font: UIFont) -> Font { Font(metrics.scaledFont(for: font) as CTFont) }
+
+    func code(bold: Bool, italic: Bool) -> Font {
+        let side = size * (isHeading ? 0.94 : 0.9)
+        var font = UIFont.monospacedSystemFont(ofSize: side, weight: bold || isHeading ? .bold : .medium)
+        if italic {
+            let descriptor = font.fontDescriptor.withSymbolicTraits(font.fontDescriptor.symbolicTraits.union(.traitItalic)) ?? font.fontDescriptor
+            font = UIFont(descriptor: descriptor, size: side)
+        }
+        return bridged(font)
+    }
+
+    var mention: Font {
+        let side = size * (isHeading ? 0.94 : 0.9)
+        let base = UIFont.systemFont(ofSize: side, weight: .bold)
+        var descriptor = base.fontDescriptor
+        if isHeading {
+            descriptor = descriptor.withDesign(.serif) ?? descriptor
+            descriptor = descriptor.withSymbolicTraits(descriptor.symbolicTraits.union(.traitItalic)) ?? descriptor
+        } else {
+            descriptor = descriptor.withDesign(.rounded) ?? descriptor
+        }
+        return bridged(UIFont(descriptor: descriptor, size: side))
+    }
+}
+
 private struct BlockView: View {
     let block: PhoneBlock
     let showsAll: Bool
@@ -89,15 +130,13 @@ private struct BlockView: View {
         return (try? AttributedString(markdown: PhoneText.markdown(text), options: options)) ?? AttributedString(text)
     }
 
-    /// Explicit inline code (monospaced + soft `codeBack` tint) and calm artifact links. Other runs keep bold, italic, strike and links.
-    private func styled(_ text: AttributedString) -> AttributedString {
+    /// Explicit inline code (concrete monospaced font + soft `codeBack` tint) and calm artifact links. Other runs keep bold, italic, strike and links.
+    private func styled(_ text: AttributedString, typography: InlineTypography) -> AttributedString {
         var out = text
         for run in out.runs {
             let intent = run.inlinePresentationIntent
             if intent?.contains(.code) == true {
-                var code = Font.system(.subheadline, design: .monospaced, weight: intent?.contains(.stronglyEmphasized) == true ? .semibold : .medium)
-                if intent?.contains(.emphasized) == true { code = code.italic() }
-                out[run.range].font = code
+                out[run.range].font = typography.code(bold: intent?.contains(.stronglyEmphasized) == true, italic: intent?.contains(.emphasized) == true)
                 out[run.range].backgroundColor = Color.codeBack
                 out[run.range].foregroundColor = Color.ink
             } else if let url = run.link, PhoneRefs.artifactUUID(in: url) != nil {
@@ -109,36 +148,35 @@ private struct BlockView: View {
     }
 
     /// Option A (`a23`): soft accent-tinted inline thread mention inside the native text run, wrapping cleanly at word breaks.
-    private func threadMention(_ info: PhoneRefs.ThreadInfo, title: String) -> AttributedString {
-        let isDone = info.isResolved
-        let mark = isDone ? "\u{2713}" : info.needsAttention ? "\u{25CF}" : info.isWorking ? "\u{25D0}" : "\u{25CB}"
-        var out = AttributedString(mark + "\u{00A0}" + title)
+    private func threadMention(_ info: PhoneRefs.ThreadInfo, title: String, typography: InlineTypography) -> AttributedString {
+        let tint: Color = info.isResolved ? .inkSoft : info.needsAttention ? .signal : Color(.stampBlue)
+        var out = AttributedString(title)
         out.link = PhoneRefs.address(of: info.id)
-        out.font = .system(.subheadline, design: .rounded, weight: .bold)
-        out.foregroundColor = isDone ? .inkSoft : Color(.stampBlue)
-        out.backgroundColor = isDone
+        out.font = typography.mention
+        out.foregroundColor = tint
+        out.backgroundColor = info.isResolved
             ? Color.ink.opacity(scheme == .dark ? 0.08 : 0.065)
-            : Color(.stampBlue).opacity(scheme == .dark ? 0.15 : 0.10)
+            : tint.opacity(scheme == .dark ? 0.15 : 0.10)
         return out
     }
 
-    private func inline(_ text: String) -> AttributedString {
+    private func inline(_ text: String, typography: InlineTypography = .body) -> AttributedString {
         refs.segments(in: parsed(text)).reduce(into: AttributedString()) { all, segment in
             switch segment {
-            case .text(let attr): all.append(styled(attr))
-            case .thread(let info, let title): all.append(threadMention(info, title: title))
+            case .text(let attr): all.append(styled(attr, typography: typography))
+            case .thread(let info, let title): all.append(threadMention(info, title: title, typography: typography))
             }
         }
     }
 
-    private func inlineView(_ text: String) -> some View {
-        Text(inline(text))
+    private func inlineView(_ text: String, typography: InlineTypography = .body) -> some View {
+        Text(inline(text, typography: typography))
     }
 
     var body: some View {
         switch block {
         case .heading(let level, let text):
-            inlineView(text).font(.system(level <= 2 ? .title2 : .title3, design: .serif, weight: .bold).italic()).fontDesign(.serif).lineSpacing(0).padding(.top, 5).accessibilityAddTraits(.isHeader)
+            inlineView(text, typography: .heading(level: level)).font(.system(level <= 2 ? .title2 : .title3, design: .serif, weight: .bold).italic()).fontDesign(.serif).lineSpacing(0).padding(.top, 5).accessibilityAddTraits(.isHeader)
         case .paragraph(let text):
             inlineView(text)
         case .list(let items):
@@ -166,7 +204,7 @@ private struct BlockView: View {
                 ForEach(Array((rows.isEmpty ? [header.map { _ in "" }] : rows).enumerated()), id: \.offset) { _, row in
                     VStack(alignment: .leading, spacing: 3) {
                         ForEach(Array(zip(header, row).enumerated()), id: \.offset) { _, cell in
-                            Text("\(Text(inline(cell.0)).bold())  \(Text(inline(cell.1)))")
+                            Text("\(Text(inline(cell.0, typography: .table)).bold())  \(Text(inline(cell.1, typography: .table)))")
                         }
                     }
                     .padding(.leading, 12)
@@ -177,10 +215,10 @@ private struct BlockView: View {
         case .table(let header, let rows):
             ScrollView(.horizontal, showsIndicators: false) {
                 Grid(alignment: .topLeading, horizontalSpacing: 16, verticalSpacing: 7) {
-                    GridRow { ForEach(Array(header.enumerated()), id: \.offset) { Text(inline($0.element)).bold() } }
+                    GridRow { ForEach(Array(header.enumerated()), id: \.offset) { Text(inline($0.element, typography: .table)).bold() } }
                     Divider()
                     ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                        GridRow { ForEach(Array(row.enumerated()), id: \.offset) { Text(inline($0.element)).frame(maxWidth: 220, alignment: .leading) } }
+                        GridRow { ForEach(Array(row.enumerated()), id: \.offset) { Text(inline($0.element, typography: .table)).frame(maxWidth: 220, alignment: .leading) } }
                     }
                 }
                 .font(.subheadline)

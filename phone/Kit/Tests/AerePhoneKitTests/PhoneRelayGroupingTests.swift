@@ -177,14 +177,14 @@ final class PhoneRelayGroupingTests: XCTestCase {
             inCoordinator: true,
             rawEntries: entries,
             projectScope: "projA",
-            threadStatus: { _ in .running }
+            threadStatus: { $0 == Self.ids[1] ? .running : .done }
         )
         let settled = PhoneChatRow.displayItems(from: rows, inCoordinator: true, rawEntries: entries, projectScope: "projA")
         guard case .relay(_, let liveRun, _, _, _, _) = live.first,
               case .relay(_, let settledRun, _, _, _, _) = settled.first else {
             return XCTFail("Expected relay runs")
         }
-        XCTAssertEqual(liveRun.rowTitle, "Working \u{00B7} 2 threads")
+        XCTAssertEqual(liveRun.rowTitle, "Working \u{00B7} 1 thread")
         XCTAssertEqual(settledRun.rowTitle, "2 handoffs \u{00B7} 2 threads")
     }
 

@@ -129,7 +129,7 @@ final class ProjectRelayCapsuleUnitTests: AereUnitTestCase {
         transcript.reload([person("Go"), started("t1"), asked("t2", "Check")])
         transcript.layoutSubtreeIfNeeded()
         let capsule = try XCTUnwrap(transcript.relayCapsuleRows.first)
-        XCTAssertEqual(capsule.quietRowTitle, "Working \u{00B7} 2 threads")
+        XCTAssertEqual(capsule.quietRowTitle, "Working \u{00B7} 1 thread")
         XCTAssertEqual(capsule.height(forWidth: 500), 38, "quiet live row keeps one-line breathing height")
         isRunning = false
         transcript.refreshRelays()
