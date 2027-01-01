@@ -36,19 +36,8 @@ SpaceSwipeE2ETests/testPreviewCostIdsAndMatchAfterLanding | 2026-12-23 | - | a 2
 
 [flaky]
 # From the Mac mini notes (2026-12-13/14): all pass alone, fail now and then in long or parallel runs.
-AgentSettingsE2ETests/testLoopbackReceiverLifecycleEdges | 2026-12-13 | 2027-01-15 | loopback receiver timing in long runs
-AgentPaneE2ETests/testQAHostileFloodsKeepTheTranscriptBoundedAndResponsive | 2026-12-13 | 2027-01-15 | responsiveness budget under load
-BrowserShellE2ETests/testBackSwipeCoversTheSwapWithADraggedSidebarWidthAndInSplitPanes | 2026-12-13 | 2027-01-15 | back-swipe snapshot timing
-SpaceSwipeE2ETests/testGesturesThatMustNotStartASwipe | 2026-12-14 | 2027-01-15 | fails in long runs only
 MediaE2ETests/testMiniplayerQAGesturesAcrossPanelCloseMomentumAndWheel | 2026-12-14 | 2027-01-15 | Miniplayer wheel test, long runs only
 MediaE2ETests/testMiniplayerRealEventTrackpadPanWheelDragAndDoubleClick | 2026-12-14 | 2027-01-15 | Miniplayer wheel test, long runs only
-# From the first full run with retries (PR 92, 2026-12-14, --workers 2):
-PerfAndDeadCodeE2ETests/testShellQAParkedRowsWithDeletionsAndASecondWindow | 2026-12-14 | 2027-01-15 | failed in the suite and its retry, then passed 14 times in a row alone and under load
-ContentBlockingE2ETests/testRealScaleStalePlanCacheFallsBackToFullConversion | 2026-12-14 | 2027-01-15 | cached plan counters 0 vs 1 in a 2-worker full run; passes alone
-AgentBridgeE2ETests/testConcurrentCallsAndCancellation | 2026-12-14 | 2027-01-15 | cancelledCalls 0 vs 1 in 2- and 3-worker full runs, also on main at 1974a76; passes alone
-# From the full runs of 2026-12-14/15:
-EaselCanvasE2ETests/testAnEaselCannotJoinASplitAndPageOnlyActionsAndCommandWDoTheRightThing | 2026-12-15 | 2027-01-15 | a page-only menu item ("Show in Finder") still enabled in 2- and 3-worker runs; passes alone
-ListenToPageE2ETests/testReaderCardListenButtonMarksTheSentenceBeingRead | 2026-12-15 | 2027-01-15 | the hit test finds a glyph instead of the reader button in 2- and 3-worker runs; passes alone
 
 [slow]
 

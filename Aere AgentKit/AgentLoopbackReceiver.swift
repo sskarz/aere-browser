@@ -100,6 +100,9 @@ nonisolated public final class AgentLoopbackReceiver: @unchecked Sendable {
         return bound
     }
 
+    /// Tests: whether a wait is registered and waiting for the callback (or the end).
+    public var isWaitingForCode: Bool { state.withLock { $0.continuation != nil } }
+
     /// The authorization code of the one valid callback, or the error that ended the wait.
     public func waitForCode() async throws -> String {
         try await withTaskCancellationHandler {

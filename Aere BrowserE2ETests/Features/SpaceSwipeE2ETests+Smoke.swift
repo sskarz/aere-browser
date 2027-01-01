@@ -30,8 +30,10 @@ extension SpaceSwipeE2ETests {
         let screen = window.convertPoint(toScreen: point)
         let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
         cg.location = CGPoint(x: screen.x, y: primaryHeight - screen.y)
-        // A CGEvent-made scroll event has no time (0); NSEvent reads the field as nanoseconds since boot.
-        cg.timestamp = clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+        // The scenario's own clock, 120 events a second: what a busy Mac's wall time does to a gesture's speed or
+        // rest can't change which outcome the test gets.
+        clockTime += 1.0 / 120
+        cg.timestamp = clockBase + UInt64(clockTime * 1_000_000_000)
         cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: continuous ? 1 : 0)
         cg.setIntegerValueField(.scrollWheelEventPointDeltaAxis1, value: Int64(dy))
         cg.setIntegerValueField(.scrollWheelEventPointDeltaAxis2, value: Int64(dx))
@@ -225,7 +227,7 @@ extension SpaceSwipeE2ETests {
         let short = Int32(width * 0.2 / 6)
         swipe(at: point, in: window, step: -short, steps: 6, end: false)
         XCTAssertTrue(browser.spaceSwipe.isTracking)
-        try await Task.sleep(for: .milliseconds(250))
+        clockTime += 0.25  // a quarter of a second resting before lifting: no velocity
         send(at: point, in: window, phase: .ended)
         XCTAssertEqual(browser.spaceSwipe.lastOutcome, .cancelled, "Under 30 %, slowly: no switch")
         XCTAssertEqual(browser.currentSpaceID, spaces[0].id)

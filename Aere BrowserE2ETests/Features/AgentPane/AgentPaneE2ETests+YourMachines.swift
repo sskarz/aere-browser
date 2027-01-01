@@ -1421,11 +1421,10 @@ extension AgentPaneE2ETests {
         addTeardownBlock { MainActor.assumeIsolated { RemotePages.patience = patience } }
         let (_, controller, _, space, _, pipes) = try await machinesRig()
         let (machine, link) = try await addMachine()
-        // A port that was free a moment ago.
-        let gone = LocalHTTPFixtureServer()
-        try gone.start()
-        let port = try XCTUnwrap(gone.primaryBaseURL.port)
-        gone.stop()
+        // A port with nothing listening on it, held so no other worker's test server can take it.
+        guard let closedPort = ReservedClosedPort() else { return XCTFail("No closed loopback port could be reserved") }
+        defer { withExtendedLifetime(closedPort) {} }
+        let port = closedPort.port
         controller.openRemoteProject(space, on: machine.id)
         let tab = await openTheirPage(try XCTUnwrap(URL(string: "http://localhost:\(port)/")), controller)
         _ = await waitUntil(timeout: 10) { tab?.state.title.hasPrefix("Nothing runs on") == true }
@@ -1455,7 +1454,8 @@ extension AgentPaneE2ETests {
         // It is back. The next try by itself is some time away: a reload doesn't wait for it.
         for _ in 0..<5 {
             link.connect()
-            _ = await waitUntil(timeout: 5) { if case .trouble = link.state { true } else { false } }
+            let tried = await waitUntil(timeout: 5) { if case .trouble = link.state { true } else { false } }
+            XCTAssertTrue(tried, "Each try reports the trouble (state \(link.state))")
         }
         XCTAssertFalse(link.mayComeBackSoon)
         RemoteMachines.pipeOverride = works

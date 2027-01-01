@@ -209,7 +209,8 @@ extension AgentBridgeE2ETests {
 
         fake.holds["find"] = 1.5
         let slow = client.send("tools/call", ["name": "find", "arguments": ["query": "slow"]], id: "slow-1")
-        try await Task.sleep(for: .milliseconds(100))
+        let slowStarted = await waitUntil(timeout: 5) { self.fake.calls.contains("find slow") }
+        XCTAssertTrue(slowStarted, "The slow call is running before the fast one is sent")
         let fast = client.send("tools/call", ["name": "read", "arguments": [:] as [String: Any]], id: 42)
         let fastReply = await client.response(fast, timeout: 10)
         XCTAssertNotNil(fastReply, "the fast call is answered")
@@ -218,8 +219,11 @@ extension AgentBridgeE2ETests {
         XCTAssertNotNil(slowReply?["result"], "then the slow one, by its own id")
 
         let cancelled = client.send("tools/call", ["name": "find", "arguments": ["query": "never"]], id: 77)
-        try await Task.sleep(for: .milliseconds(150))
+        let neverStarted = await waitUntil(timeout: 5) { self.fake.calls.contains("find never") }
+        XCTAssertTrue(neverStarted, "The call to cancel is running before it is cancelled")
         client.notify("notifications/cancelled", ["requestId": 77, "reason": "user pressed stop"])
+        let counted = await waitUntil(timeout: 2) { server.cancelledCalls == 1 }
+        XCTAssertTrue(counted, "The server counted the cancelled call (\(server.cancelledCalls))")
         let ping = await client.request("ping")
         XCTAssertNotNil(ping?["result"])
         let none = await client.response(cancelled, timeout: 2.5)

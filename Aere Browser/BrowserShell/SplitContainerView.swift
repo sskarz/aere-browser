@@ -644,10 +644,10 @@ final class SplitPaneView: FlippedView {
     func bringHeaderIn() {
         for view in [header, content] {
             guard let layer = view.layer else { continue }
-            ToastMotion.add(ToastMotion.basic("transform.translation.y", from: -Self.headerHeight, to: 0,
-                                              duration: AereMotion.Timing.SplitSpring.header,
-                                              timing: AereMotion.Curve.fastStart.timingFunction),
-                            to: layer, key: SplitSpringRun.headerKey)
+            SplitSpringRun.addHeld(ToastMotion.basic("transform.translation.y", from: -Self.headerHeight, to: 0,
+                                                     duration: AereMotion.Timing.SplitSpring.header,
+                                                     timing: AereMotion.Curve.fastStart.timingFunction),
+                                   to: layer, key: SplitSpringRun.headerKey)
         }
     }
 

@@ -33,11 +33,11 @@ extension CaptureE2ETests {
     }
 
     /// Hovers at (x, y) web view points and waits for the page's answer (whatever it outlines).
-    func hoverAndSettle(_ x: CGFloat, _ y: CGFloat, overlay: CaptureOverlayView, webView: WKWebView) async throws {
+    func hoverAndSettle(_ x: CGFloat, _ y: CGFloat, overlay: CaptureOverlayView, webView: WKWebView) async {
         let queries = overlay.snapQueryCount
         overlay.hover(at: overlayPoint(x, y, overlay: overlay, webView: webView))
-        _ = await waitUntil(timeout: 5) { overlay.snapQueryCount > queries }
-        try await Task.sleep(nanoseconds: 400_000_000)
+        let answered = await waitUntil(timeout: 5) { overlay.snapQueryCount > queries && !overlay.hasPendingSnapQuery }
+        XCTAssertTrue(answered, "The page answered the hover at \(x), \(y) (got \(String(describing: overlay.snapped?.label)))")
     }
 
     func partAPartNearThePointerIsFoundAndHoldsSteady() async throws {
@@ -77,13 +77,13 @@ extension CaptureE2ETests {
         found = await hoverPart(a.midX, a.midY, expecting: "button", overlay: overlay, webView: webView)
         XCTAssertTrue(found)
         assertBox(overlay.snapped?.frame, a, "Button A")
-        try await hoverAndSettle(a.maxX + 11, a.midY, overlay: overlay, webView: webView)
+        await hoverAndSettle(a.maxX + 11, a.midY, overlay: overlay, webView: webView)
         assertBox(overlay.snapped?.frame, a, "11 pt past A (9 from B): still A")
-        try await hoverAndSettle(b.midX, b.midY, overlay: overlay, webView: webView)
+        await hoverAndSettle(b.midX, b.midY, overlay: overlay, webView: webView)
         assertBox(overlay.snapped?.frame, b, "Right on button B: B at once")
-        try await hoverAndSettle(b.minX - 11, b.midY, overlay: overlay, webView: webView)
+        await hoverAndSettle(b.minX - 11, b.midY, overlay: overlay, webView: webView)
         assertBox(overlay.snapped?.frame, b, "11 pt before B (9 from A): still B")
-        try await hoverAndSettle(a.maxX + 4, a.midY, overlay: overlay, webView: webView)
+        await hoverAndSettle(a.maxX + 4, a.midY, overlay: overlay, webView: webView)
         assertBox(overlay.snapped?.frame, a, "4 pt past A: A")
 
         // A click just beside the picture captures the picture.

@@ -1,5 +1,6 @@
 @testable import Aere_Browser
 import AppKit
+import Darwin
 import Foundation
 import WebKit
 import XCTest
@@ -192,13 +193,19 @@ extension AereE2ETestCase {
 }
 
 /// A beat on the main actor every 5 ms: how long it was held up at most, from the start until `stop()`.
+/// Wall clock by default, so a main thread blocked on a lock, SQLite, I/O or XPC still counts as held up.
+/// `cpuWork: true` opts into the main thread's own CPU time instead, for a budget that flakes only because
+/// other programs loading the Mac stretch wall time (a parallel test worker); blocking waits are then not measured.
 @MainActor
 final class MainActorHeartbeat {
+    private let cpuWork: Bool
     private var longest: TimeInterval = 0
-    private var last = ProcessInfo.processInfo.systemUptime
+    private var last: Double = 0
     private var task: Task<Void, Never>?
 
-    init() {
+    init(cpuWork: Bool = false) {
+        self.cpuWork = cpuWork
+        last = Self.now(cpuWork: cpuWork)
         task = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(5))
@@ -208,13 +215,18 @@ final class MainActorHeartbeat {
         }
     }
 
+    private static func now(cpuWork: Bool) -> TimeInterval {
+        cpuWork ? Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)) / 1_000_000_000
+            : ProcessInfo.processInfo.systemUptime
+    }
+
     private func beat() {
-        let now = ProcessInfo.processInfo.systemUptime
+        let now = Self.now(cpuWork: cpuWork)
         longest = max(longest, now - last)
         last = now
     }
 
-    /// Ends it. The longest time between two beats in seconds, the time since the last one included.
+    /// Ends it. The longest hold-up between two beats in seconds, since the last beat included.
     func stop() -> TimeInterval {
         if task != nil { beat() }
         task?.cancel()

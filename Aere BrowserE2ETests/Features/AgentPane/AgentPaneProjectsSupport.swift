@@ -64,11 +64,13 @@ extension AgentPaneE2ETests {
     func paneCoordinator(_ controller: BrowserWindowController, _ spaceID: UUID, message: String? = nil) async throws -> AgentPaneChat {
         paneUseProjectChatFolder()
         controller.openProjectPage(spaceID)
-        _ = await waitUntil(timeout: 8) { ProjectSpaces.coordinator(in: spaceID)?.phase == .ready }
+        let ready = await waitUntil(timeout: 15) { ProjectSpaces.coordinator(in: spaceID)?.phase == .ready }
+        XCTAssertTrue(ready, "The project's coordinator is ready")
         let coordinator = try XCTUnwrap(ProjectSpaces.coordinator(in: spaceID), "the project's page is its coordinator chat")
         if let message {
             XCTAssertTrue(coordinator.send(message, context: [], contextNames: nil))
-            _ = await waitUntil(timeout: 8) { coordinator.phase == .ready && coordinator.entries.count >= 2 }
+            let answered = await waitUntil(timeout: 15) { coordinator.phase == .ready && coordinator.entries.count >= 2 }
+            XCTAssertTrue(answered, "The coordinator answered '\(message)'")
         }
         return coordinator
     }

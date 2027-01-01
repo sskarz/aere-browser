@@ -241,7 +241,8 @@ extension AgentSettingsE2ETests {
             let receiver = AgentLoopbackReceiver(path: "/cb", expectedState: nil, timeout: 30)
             let port = try await receiver.start()
             let first = Task { try await receiver.waitForCode() }
-            try await Task.sleep(nanoseconds: 100_000_000)
+            let waiting = await waitUntil { receiver.isWaitingForCode }
+            XCTAssertTrue(waiting, "The first wait is registered before the second asks")
             do { _ = try await receiver.waitForCode(); XCTFail() } catch { XCTAssertEqual(error as? AgentSignInError, .cancelled) }
             let ok = await Task.detached { RawLoopback.status(RawLoopback.get(port: port, target: "/cb?code=only")) }.value
             XCTAssertEqual(ok, "200")
@@ -253,7 +254,8 @@ extension AgentSettingsE2ETests {
             let receiver = AgentLoopbackReceiver(path: "/cb", expectedState: "s", timeout: 30)
             _ = try await receiver.start()
             let task = Task { try await receiver.waitForCode() }
-            try await Task.sleep(nanoseconds: 100_000_000)
+            let waiting = await waitUntil { receiver.isWaitingForCode }
+            XCTAssertTrue(waiting, "The wait is registered before it is cancelled")
             task.cancel()
             do { _ = try await task.value; XCTFail() } catch { XCTAssertEqual(error as? AgentSignInError, .cancelled) }
 
@@ -285,22 +287,28 @@ extension AgentSettingsE2ETests {
         }
 
         try await scenario("it listens on 127.0.0.1 only, also on a fixed port (the real ChatGPT redirect port is fixed)") {
-            // Find a free port, then ask for exactly that one.
-            let probe = AgentLoopbackReceiver(path: "/cb", expectedState: nil, timeout: 30)
-            let free = try await probe.start()
-            probe.cancel()
+            // A fixed port of our own (away from the OS ephemeral range, which parallel test servers use).
             var fixed: AgentLoopbackReceiver?
             var fixedPort: UInt16 = 0
+            var requestedPort: UInt16 = 0
+            var candidate = UInt16(30000 + Int(getpid() % 15000))
             for _ in 0..<40 where fixed == nil {
-                let candidate = AgentLoopbackReceiver(path: "/cb", expectedState: nil, port: free, timeout: 30)
-                if let port = try? await candidate.start() { fixed = candidate; fixedPort = port } else { try await Task.sleep(nanoseconds: 100_000_000) }
+                let receiver = AgentLoopbackReceiver(path: "/cb", expectedState: nil, port: candidate, timeout: 30)
+                if let port = try? await receiver.start() {
+                    fixed = receiver
+                    fixedPort = port
+                    requestedPort = candidate
+                } else {
+                    candidate = candidate == 44999 ? 30000 : candidate + 1
+                }
             }
             XCTAssertNotNil(fixed, "a receiver on a fixed port must start (it threw EINVAL before)")
-            XCTAssertEqual(fixedPort, free)
-            let ok = await Task.detached { RawLoopback.status(RawLoopback.get(port: free, target: "/nope")) }.value
+            XCTAssertNotEqual(requestedPort, 0)
+            XCTAssertEqual(fixedPort, requestedPort, "the receiver listened on the fixed port it was asked for")
+            let ok = await Task.detached { RawLoopback.status(RawLoopback.get(port: fixedPort, target: "/nope")) }.value
             XCTAssertEqual(ok, "404")
             if let other = RawLoopback.nonLoopbackIPv4() {
-                let outside = await Task.detached { RawLoopback.exchange(port: free, bytes: Data("GET /cb?code=x HTTP/1.1\r\n\r\n".utf8), readSeconds: 1, hostAddress: other) }.value
+                let outside = await Task.detached { RawLoopback.exchange(port: fixedPort, bytes: Data("GET /cb?code=x HTTP/1.1\r\n\r\n".utf8), readSeconds: 1, hostAddress: other) }.value
                 XCTAssertNil(outside, "reachable from another address than 127.0.0.1")
             }
             fixed?.cancel()

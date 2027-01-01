@@ -240,9 +240,11 @@ final class SplitViewE2ETests: AereE2ETestCase {
         XCTAssertTrue(browser.addToSplit(c.id))
         XCTAssertEqual(browser.selectedTabID, c.id)
         driver.sendKeyEquivalent(characters: "w", modifierFlags: .command, in: window)
+        let closed = await waitUntil(timeout: 5) {
+            workspace.items[c.id] == nil && split.isHidden && browser.selectedTabID == a.id
+        }
+        XCTAssertTrue(closed, "⌘W closes the focused pane's tab and shows A again")
         XCTAssertNil(workspace.items[c.id])
-        XCTAssertTrue(split.isHidden)
-        XCTAssertEqual(browser.selectedTabID, a.id)
         XCTAssertEqual(fixtureServer.requestCount(matchingPath: "/split/pane-a"), 1, "A never reloaded")
         XCTAssertFalse(NSApp.isActive)
     }
