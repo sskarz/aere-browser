@@ -672,9 +672,14 @@ final class PhonePolishTests: XCTestCase {
         // Rotation-stale full-width top bar is rejected.
         XCTAssertNil(PhoneTopBarLayout.cornerRegion(from: [CGRect(x: 0, y: 0, width: 852, height: 59)], in: iphoneLand))
 
-        // Empty frames, null sentinel, zero-size rects, and edge-touching (non-overlapping) status/camera rects.
+        // Empty frames, lone zero-area frames, null sentinel, zero-size rects, and edge-touching (non-overlapping) status/camera rects.
         XCTAssertNil(PhoneTopBarLayout.cornerRegion(from: [], in: duoPortrait))
         XCTAssertNil(PhoneTopBarLayout.sideCamera(from: [], in: duoPortrait))
+        XCTAssertNil(PhoneTopBarLayout.cornerRegion(from: [CGRect.zero], in: duoPortrait))
+        XCTAssertNil(PhoneTopBarLayout.sideCamera(from: [CGRect.zero], in: duoPortrait))
+        let zeroAreaSide = [CGRect(x: 0, y: 20, width: 0, height: 0)]
+        XCTAssertNil(PhoneTopBarLayout.cornerRegion(from: zeroAreaSide, in: duoOpenLand))
+        XCTAssertNil(PhoneTopBarLayout.sideCamera(from: zeroAreaSide, in: duoOpenLand))
         let nullAndCamera = [CGRect.null, CGRect(x: 0, y: 0, width: 0, height: 0), CGRect(x: 899, y: 20, width: 34, height: 34)]
         XCTAssertEqual(
             PhoneTopBarLayout.sideCamera(from: nullAndCamera, in: duoOpenLand),

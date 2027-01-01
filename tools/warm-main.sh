@@ -189,11 +189,6 @@ cmd_update() {
   local target_sha
   target_sha="$(git -C "$ROOT" rev-parse --verify origin/main)"
 
-  if validate_main_dd && [[ "$(tr -d '[:space:]' < "$SHA_FILE")" == "$target_sha" ]]; then
-    echo "==> $MAIN_DD is already warm at ${target_sha[1,8]}"
-    exit 0
-  fi
-
   check_health || exit $?
 
   if ! mkdir "$COMPILE_LOCK" 2>/dev/null; then

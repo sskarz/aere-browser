@@ -631,10 +631,15 @@ def plan_lpt_shards(times, workers=1, only_selectors=(), skip_selectors=()):
         if is_selected(ident):
             by_class[ident.split("/", 1)[0]].append(ident)
 
-    class_weights = {
-        cls: math.fsum(times[ident] for ident in sorted(members))
-        for cls, members in sorted(by_class.items())
-    }
+    class_weights = {}
+    for cls, members in sorted(by_class.items()):
+        try:
+            total = math.fsum(times[ident] for ident in sorted(members))
+        except OverflowError:
+            print("warning: ignoring class {} due to timing sum overflow".format(cls), file=sys.stderr)
+            continue
+        if math.isfinite(total):
+            class_weights[cls] = total
     if not class_weights:
         return [], {}, 0.0
 

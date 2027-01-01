@@ -183,7 +183,7 @@ public enum PhoneTopBarLayout {
     }
 
     private static func isInfiniteRect(_ r: CGRect) -> Bool {
-        r.origin.x == -.infinity && r.origin.y == -.infinity && r.size.width == .infinity && r.size.height == .infinity
+        r == CGRect.infinite
     }
 
     private static func standardizedRect(_ r: CGRect) -> CGRect {
@@ -193,6 +193,15 @@ public enum PhoneTopBarLayout {
         return CGRect(x: x, y: y, width: abs(r.size.width), height: abs(r.size.height))
     }
 
+    private static func validFrames(from occlusionFrames: [CGRect]) -> [CGRect] {
+        occlusionFrames.compactMap { frame in
+            guard !isNullRect(frame) else { return nil }
+            let rect = standardizedRect(frame)
+            guard rect.size.width > 0, rect.size.height > 0 else { return nil }
+            return rect
+        }
+    }
+
     private static func unionRect(_ a: CGRect, _ b: CGRect) -> CGRect {
         #if canImport(CoreGraphics)
         a.union(b)
@@ -200,7 +209,7 @@ public enum PhoneTopBarLayout {
         if isNullRect(a) { return standardizedRect(b) }
         if isNullRect(b) { return standardizedRect(a) }
         if isInfiniteRect(a) || isInfiniteRect(b) {
-            return CGRect(x: -.infinity, y: -.infinity, width: .infinity, height: .infinity)
+            return CGRect.infinite
         }
         let sa = standardizedRect(a), sb = standardizedRect(b)
         let minX = min(sa.origin.x, sb.origin.x)
@@ -230,7 +239,8 @@ public enum PhoneTopBarLayout {
     }
 
     public static func cornerRegion(from occlusionFrames: [CGRect], in screenSize: CGSize) -> CornerRegion? {
-        let flush = occlusionFrames.filter { $0.minY < cornerFlushTopThreshold }
+        let frames = validFrames(from: occlusionFrames)
+        let flush = frames.filter { $0.minY < cornerFlushTopThreshold }
         if let first = flush.first {
             let all = flush.reduce(first) { unionRect($0, $1) }
             let isLeading = all.minX < cornerFlushTopThreshold
@@ -244,7 +254,7 @@ public enum PhoneTopBarLayout {
                 )
             }
         }
-        let upper = occlusionFrames.filter { $0.minY >= cornerFlushTopThreshold && $0.maxY < cornerTightMaxY }
+        let upper = frames.filter { $0.minY >= cornerFlushTopThreshold && $0.maxY < cornerTightMaxY }
         let half = screenSize.width / 2
         for isLeading in [true, false] {
             let side = upper.filter { isLeading ? $0.midX < half : $0.midX >= half }
@@ -270,7 +280,8 @@ public enum PhoneTopBarLayout {
     /// an isolated compact side-edge camera cutout (`minY >= 4`, `maxY < 100`, `< 60×60 pt`, within 100 pt of left/right bezel),
     /// excluding any rect belonging to an identified status corner cluster.
     public static func sideCamera(from occlusionFrames: [CGRect], in screenSize: CGSize) -> CornerRegion? {
-        let statusRect = cornerRegion(from: occlusionFrames, in: screenSize).map { status in
+        let frames = validFrames(from: occlusionFrames)
+        let statusRect = cornerRegion(from: frames, in: screenSize).map { status in
             CGRect(
                 x: status.isLeading ? 0 : screenSize.width - status.width,
                 y: status.minY,
@@ -278,7 +289,7 @@ public enum PhoneTopBarLayout {
                 height: status.height
             )
         }
-        guard let hole = occlusionFrames.first(where: { rect in
+        guard let hole = frames.first(where: { rect in
             rect.minY >= cornerFlushTopThreshold
                 && rect.maxY < sideCameraMaxY
                 && rect.width < sideCameraMaxSide
