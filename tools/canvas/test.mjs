@@ -26,9 +26,13 @@ let state = {}, asked = [];
 const server = http.createServer((request, response) => {
   const name = request.url.split('?')[0];
   asked.push(name);
-  const send = (type, body, status = 200) => { response.writeHead(status, { 'Content-Type': type, 'Content-Security-Policy': policy }); response.end(body); };
-  if (name === '/') return send('text/html', pageOf(state));
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const canvasPolicy = `default-src 'none'; script-src 'self' ${origin} 'unsafe-inline'; style-src 'self' ${origin} 'unsafe-inline' aere-artifact://kit; font-src 'self' ${origin} data:; img-src 'self' ${origin} data: blob:; media-src 'self' ${origin} data: blob:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'self' ${origin}`;
+  const send = (type, body, status = 200, csp = policy) => { response.writeHead(status, { 'Content-Type': type, 'Content-Security-Policy': csp }); response.end(body); };
+  if (name === '/') return send('text/html', pageOf(state), 200, canvasPolicy);
   if (name === '/canvas.css' || scripts.some((item) => name === `/${item}.js`)) return send(name.endsWith('css') ? 'text/css' : 'text/javascript', fs.readFileSync(path.join(code, name.slice(1))));
+  if (name === '/boards/shared.css') return send('text/css', 'body { background: rgb(1, 2, 3); }');
+  if (name === '/boards/shared.js') return send('text/javascript', "document.documentElement.dataset.shared = '1'; document.getElementById('btn').addEventListener('click', () => { const count = document.getElementById('count'); count.textContent = String(Number(count.textContent) + 1); });");
   send('text/plain', '', 404);
 }).listen(0, '127.0.0.1');
 await new Promise((done) => server.once('listening', done));
@@ -61,7 +65,7 @@ class Lab {
   async shot(name) { if (shotsAt) { await this.settle(); await this.page.waitForTimeout(220); await this.page.screenshot({ path: path.join(shotsAt, `${name}.png`) }); } }
 }
 const near = (a, b, by = 1.5, what = '') => assert.ok(Math.abs(a - b) <= by, `${what} ${a} is not near ${b}`);
-const command = 'Control';
+const command = process.platform === 'darwin' ? 'Meta' : 'Control';
 
 // MARK: Tests
 
@@ -793,7 +797,7 @@ test('a note, a name and the panel keep what is typed when the app says somethin
   await lab.press('panel');
   const words = lab.page.locator('.panel [data-id="words"]');
   await words.click();
-  await lab.key('Control+a');
+  await lab.key(`${command}+a`);
   await lab.page.keyboard.type('Take ');
   await lab.js(() => { aereCanvas.flush(); aereCanvas.flush(); });
   await lab.settle();
@@ -1120,6 +1124,24 @@ test('interactive iframe keeps sandbox isolation and forwards wheel zoom and pan
   await lab.settle();
   assert.deepEqual(await lab.js(() => ({ x: canvas.x, y: canvas.y, zoom: canvas.zoom })), viewBefore);
 }, { plain: true, state: { files: { 'board.html': interactiveHTML }, design: interactiveDesign, mode: 'interact' } });
+
+const sharedDesign = JSON.stringify({
+  frames: [
+    { id: 'board', name: 'Board', file: 'boards/board.html', width: 600, height: 400, x: 0, y: 0 },
+  ],
+});
+const sharedHTML = `<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="shared.css"></head>
+<body><button id="btn" type="button">Tap</button><span id="count">0</span><script src="shared.js"></script></body></html>`;
+
+test('interactive iframe loads external scripts and styles from its own folder', async (lab) => {
+  await lab.page.waitForFunction(() => document.querySelector('.art iframe')?.dataset.aereLoaded === '1');
+  await lab.settle();
+  const frame = lab.page.frameLocator('.art iframe');
+  assert.equal(await frame.locator('body').evaluate((el) => getComputedStyle(el).backgroundColor), 'rgb(1, 2, 3)');
+  assert.equal(await frame.locator('html').evaluate((el) => el.dataset.shared), '1');
+  await frame.locator('#btn').click();
+  assert.equal(await frame.locator('#count').textContent(), '1');
+}, { plain: true, state: { files: { 'boards/board.html': sharedHTML }, design: sharedDesign, mode: 'interact' } });
 
 test('interactive iframe on phone supports button taps with wobble, pinch-zoom, cross-boundary pinch, and 1-finger pan', async (lab) => {
   await lab.js(() => {
@@ -1625,7 +1647,7 @@ const browser = await chromium.launch();
 let failed = 0;
 const wanted = args.length ? tests.filter((item) => args.some((part) => item.name.includes(part))) : tests;
 for (const { name, body, options } of wanted) {
-  state = { files, design, ...(options.phone ? { isPhone: true } : {}), ...options.state };
+  state = { files, design, mode: 'edit', ...(options.phone ? { isPhone: true } : {}), ...options.state };
   asked = [];
   const context = await browser.newContext({ viewport: options.phone ? { width: 393, height: 740 } : mac, colorScheme: options.dark ? 'dark' : 'light', hasTouch: !!options.phone, deviceScaleFactor: shotsAt && !options.plain ? 2 : 1 });
   const page = await context.newPage(), problems = [];

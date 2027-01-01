@@ -121,10 +121,19 @@ public final class PhoneArtifact: Identifiable {
         guard let artifacts else { return nil }
         let known = about?.version == version ? about?.stamp : about?.versions?.first { $0.version == version }?.stamp
         if let kept = artifacts.kept(name, of: id, version, known) { return kept }
+        let isOwn = name.hasPrefix(".")
         var data = Data(), stamp: String?
+        var generation = artifacts.ownGeneration
         while !Task.isCancelled {
             guard let answer = await artifacts.ask(RemoteArtifactAsk(id, part: .init(version: version, file: name, from: data.count)), in: chat), answer.state != .later else {
                 try? await Task.sleep(for: .seconds(0.5 * artifacts.second))
+                continue
+            }
+            // A host update came back while this was on its way: start over with the new build's bytes.
+            if isOwn, generation != artifacts.ownGeneration {
+                data = Data()
+                stamp = nil
+                generation = artifacts.ownGeneration
                 continue
             }
             // The version was written again meanwhile (a design's).
@@ -245,6 +254,15 @@ public final class PhoneArtifacts {
     func forget(_ chat: UUID) {
         guard let its = items[chat] else { return }
         files.removeAll { one in one.key.artifact.map { its[$0] != nil } ?? false }
+    }
+
+    /// Incremented whenever `forgetOwn()` drops host-built files, so in-flight fetches restart instead of caching stale bytes.
+    private(set) var ownGeneration = 0
+
+    /// Aere's own files (`.aere-…`) come from the host's build, not the artifact version: after it updates, ask it again.
+    func forgetOwn() {
+        ownGeneration += 1
+        files.removeAll { $0.key.name.hasPrefix(".") }
     }
 
     var second: Double { link?.second ?? 1 }

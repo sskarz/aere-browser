@@ -134,6 +134,57 @@ final class PhoneArtifactTests: XCTestCase {
         XCTAssertFalse(link.artifacts.item(plan, in: chat) === one, "nothing is kept once nobody looks at the chat")
     }
 
+    @MainActor func testTheHostsOwnRuntimeFilesAreFetchedAgainAfterReconnect() async {
+        let mac = FakeMac(), page = Data("page".utf8), old = Data("old runtime".utf8), new = Data("new runtime".utf8)
+        mac[\.artifacts] = [plan: made(1)]
+        mac[\.artifactFiles] = ["1/index.html": ("text/html", page), "1/\(ArtifactRules.viewFile)": ("text/html", old)]
+        let link = await known(mac), one = link.artifacts.item(plan, in: chat)
+        let first = await one.file(ArtifactRules.viewFile, version: 1)
+        XCTAssertEqual(first?.data, old)
+        _ = await one.file(ArtifactRules.viewFile, version: 1)
+        _ = await one.file("index.html", version: 1)
+        XCTAssertEqual(asks(mac).filter { $0.part?.file == ArtifactRules.viewFile }.compactMap(\.part?.from), [0], "cached while the host stays the same")
+
+        // That Mac updated and came back: its own files are asked for again, the artifact's files stay cached.
+        mac[\.artifactFiles] = ["1/index.html": ("text/html", page), "1/\(ArtifactRules.viewFile)": ("text/html", new)]
+        mac[\.reachable] = false
+        mac.drop()
+        await wait("away") { !link.isOn }
+        mac[\.reachable] = true
+        link.wake()
+        await wait("back") { link.isOn }
+        let refreshed = await one.file(ArtifactRules.viewFile, version: 1)
+        XCTAssertEqual(refreshed?.data, new)
+        let pageAsks = asks(mac).filter { $0.part?.file == "index.html" }.count
+        let keptPage = await one.file("index.html", version: 1)
+        XCTAssertEqual(keptPage?.data, page)
+        XCTAssertEqual(asks(mac).filter { $0.part?.file == "index.html" }.count, pageAsks)
+    }
+
+    @MainActor func testAnInFlightOwnRuntimeFileRestartsWhenTheHostUpdates() async {
+        let mac = FakeMac(), old = Data((0..<2_500).map { UInt8(truncatingIfNeeded: $0) }), new = Data((0..<2_500).map { UInt8(truncatingIfNeeded: $0 &+ 7) })
+        mac[\.artifacts] = [plan: made(1)]
+        mac[\.artifactFiles] = ["1/\(ArtifactRules.mermaidFile)": ("text/javascript", old)]
+        mac[\.artifactPartLimit] = 1
+        let link = await known(mac), one = link.artifacts.item(plan, in: chat)
+        let fetching = Task { await one.file(ArtifactRules.mermaidFile, version: 1) }
+        await wait("second chunk asked") { asks(mac).compactMap(\.part?.from) == [0, 1_000] }
+
+        // The host updated while the second chunk was on its way: the restart must not mix old and new bytes.
+        mac[\.artifactFiles] = ["1/\(ArtifactRules.mermaidFile)": ("text/javascript", new)]
+        mac[\.artifactPartLimit] = Int.max
+        mac.drop()
+        await wait("away") { !link.isOn }
+        link.wake()
+        await wait("back") { link.isOn }
+        let whole = await fetching.value
+        XCTAssertEqual(whole?.data, new)
+        let cachedAsks = asks(mac).count
+        let again = await one.file(ArtifactRules.mermaidFile, version: 1)
+        XCTAssertEqual(again?.data, new)
+        XCTAssertEqual(asks(mac).count, cachedAsks, "the new host's bytes are cached")
+    }
+
     @MainActor func testAFileGoesOnWhenTheLineIsBack() async {
         let mac = FakeMac(), page = Data((0..<2_500).map { UInt8(truncatingIfNeeded: $0) })
         mac[\.artifactFiles] = ["1/index.html": ("text/html", page)]

@@ -334,9 +334,7 @@ const Page = (() => {
     static baseURL(file) {
       let origin = '';
       try {
-        if (typeof location !== 'undefined' && location.protocol === 'aere-artifact:' && location.host) {
-          origin = `${location.protocol}//${location.host}`;
-        }
+        if (typeof location !== 'undefined' && location.host && ['aere-artifact:', 'http:', 'https:'].includes(location.protocol)) origin = `${location.protocol}//${location.host}`;
       } catch {}
       const clean = typeof file === 'string' && Design.isFile(file) ? file : '';
       if (!origin || !clean) return { origin, href: '' };
