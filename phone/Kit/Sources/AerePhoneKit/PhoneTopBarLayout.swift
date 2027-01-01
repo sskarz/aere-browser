@@ -195,9 +195,12 @@ public enum PhoneTopBarLayout {
 
     private static func validFrames(from occlusionFrames: [CGRect]) -> [CGRect] {
         occlusionFrames.compactMap { frame in
-            guard !isNullRect(frame) else { return nil }
+            guard !isNullRect(frame),
+                  frame.origin.x.isFinite, frame.origin.y.isFinite,
+                  frame.size.width.isFinite, frame.size.height.isFinite else { return nil }
             let rect = standardizedRect(frame)
-            guard rect.size.width > 0, rect.size.height > 0 else { return nil }
+            guard rect.size.width > 0, rect.size.height > 0,
+                  rect.maxX.isFinite, rect.maxY.isFinite else { return nil }
             return rect
         }
     }

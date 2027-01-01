@@ -680,6 +680,9 @@ final class PhonePolishTests: XCTestCase {
         let zeroAreaSide = [CGRect(x: 0, y: 20, width: 0, height: 0)]
         XCTAssertNil(PhoneTopBarLayout.cornerRegion(from: zeroAreaSide, in: duoOpenLand))
         XCTAssertNil(PhoneTopBarLayout.sideCamera(from: zeroAreaSide, in: duoOpenLand))
+        let nonFiniteSide = [CGRect(x: -CGFloat.infinity, y: 20, width: 5, height: 5)]
+        XCTAssertNil(PhoneTopBarLayout.cornerRegion(from: nonFiniteSide, in: duoOpenLand))
+        XCTAssertNil(PhoneTopBarLayout.sideCamera(from: nonFiniteSide, in: duoOpenLand))
         let nullAndCamera = [CGRect.null, CGRect(x: 0, y: 0, width: 0, height: 0), CGRect(x: 899, y: 20, width: 34, height: 34)]
         XCTAssertEqual(
             PhoneTopBarLayout.sideCamera(from: nullAndCamera, in: duoOpenLand),

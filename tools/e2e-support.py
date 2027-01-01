@@ -591,8 +591,8 @@ def read_times():
             except ValueError:
                 print("warning: ignoring invalid timing row {}: {}".format(line_no, raw), file=sys.stderr)
                 continue
-            if not math.isfinite(value) or value < 0.0:
-                print("warning: ignoring non-finite or negative timing row {}: {}".format(line_no, raw), file=sys.stderr)
+            if not math.isfinite(value) or value < 0.0 or value > 86_400.0:
+                print("warning: ignoring non-finite, negative, or oversized (>24h) timing row {}: {}".format(line_no, raw), file=sys.stderr)
                 continue
             times[ident] = value
     return times
@@ -648,7 +648,11 @@ def plan_lpt_shards(times, workers=1, only_selectors=(), skip_selectors=()):
     buckets = [[] for _ in range(worker_count)]
     for cls, sec in sorted(class_weights.items(), key=lambda kv: (-kv[1], kv[0])):
         idx = min(range(worker_count), key=lambda i: (loads[i], i))
-        loads[idx] += sec
+        updated = loads[idx] + sec
+        if not math.isfinite(updated):
+            print("warning: ignoring class {} due to worker load overflow".format(cls), file=sys.stderr)
+            continue
+        loads[idx] = updated
         buckets[idx].append(cls)
     shards = [(loads[i], buckets[i]) for i in range(worker_count) if buckets[i]]
     return shards, class_weights, max(loads)
