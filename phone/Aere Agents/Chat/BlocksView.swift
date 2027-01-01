@@ -50,11 +50,12 @@ struct KnowsRefs: ViewModifier {
     let link: PhoneLink
     let project: UUID
     var chat: UUID? = nil
+    var profileID: UUID? = nil
     private let app = AppModel.shared
 
     func body(content: Content) -> some View {
         content
-            .environment(\.refs, PhoneRefs(link.project(project), artifacts: link.artifacts(of: project), chat: chat))
+            .environment(\.refs, PhoneRefs(link.project(project), artifacts: link.artifacts(of: project), chat: chat, profileID: profileID))
             .environment(\.openURL, OpenURLAction { url in
                 if let id = PhoneRefs.artifact(in: url), let artifact = link.artifacts(of: project).first(where: { $0.id == id }) {
                     app.open(artifact: id, in: artifact.chat, of: project, on: link.id)

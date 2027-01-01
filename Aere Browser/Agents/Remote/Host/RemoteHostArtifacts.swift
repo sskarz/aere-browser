@@ -47,7 +47,7 @@ enum RemoteHostArtifacts {
             list.map { artifact in
                 RemoteArtifactItem(id: artifact.id, number: artifact.number, title: artifact.title, kind: artifact.kind.rawValue, version: artifact.latestVersion,
                                    by: String(ArtifactLook.maker(artifact, liveChats: live).dropFirst("by ".count)), chat: artifact.chatKey, changed: artifact.updatedAt,
-                                   picture: ArtifactLook.thumbnailStamp(artifact), pinned: artifact.pinned ? true : nil)
+                                   picture: ArtifactLook.thumbnailStamp(artifact), pinned: artifact.pinned ? true : nil, profileID: artifact.profileID)
             }
         }
     }

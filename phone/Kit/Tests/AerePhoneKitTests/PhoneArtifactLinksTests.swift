@@ -8,8 +8,8 @@ final class PhoneArtifactLinksTests: XCTestCase {
     private let chatID = UUID()
     private let t3ID = UUID()
 
-    private func sampleArtifact(number: Int = 23, title: String = "Homepage mockup", chat: UUID? = nil) -> RemoteArtifactItem {
-        RemoteArtifactItem(id: UUID(), number: number, title: title, kind: "page", by: "t3", chat: chat ?? chatID, changed: Date(timeIntervalSince1970: 1_000))
+    private func sampleArtifact(number: Int = 23, title: String = "Homepage mockup", chat: UUID? = nil, profileID: UUID? = nil) -> RemoteArtifactItem {
+        RemoteArtifactItem(id: UUID(), number: number, title: title, kind: "page", by: "t3", chat: chat ?? chatID, changed: Date(timeIntervalSince1970: 1_000), profileID: profileID)
     }
 
     private func sampleProject(id: UUID? = nil) -> RemoteProject {
@@ -160,36 +160,61 @@ final class PhoneArtifactLinksTests: XCTestCase {
         XCTAssertEqual(links.map(\.1), [expected, expected, expected])
     }
 
-    func testStandaloneDuplicateA1IsScopedToReadingChatAndAmbiguousDropped() {
-        let chatA = UUID(), chatB = UUID(), chatC = UUID()
-        let a1ProfileA = sampleArtifact(number: 1, title: "Profile A doc", chat: chatA)
-        let a1ProfileB = sampleArtifact(number: 1, title: "Profile B doc", chat: chatB)
+    func testStandaloneSameProfileCrossChatAndDifferentProfileDuplicateA1() {
+        let profileA = UUID(), profileB = UUID(), profileC = UUID()
+        let chatA = UUID(), chatSameProfile = UUID(), chatB = UUID(), chatOtherInB = UUID(), chatC = UUID()
+        let a1ProfileA = sampleArtifact(number: 1, title: "Profile A doc", chat: chatA, profileID: profileA)
+        let a1ProfileB = sampleArtifact(number: 1, title: "Profile B doc", chat: chatB, profileID: profileB)
         let combined = [a1ProfileA, a1ProfileB]
 
-        let refsA = PhoneRefs(nil, artifacts: combined, chat: chatA)
-        XCTAssertEqual(refsA.artifact("a1")?.id, a1ProfileA.id)
-        XCTAssertEqual(collectedLinks(refsA.linked(AttributedString("See a1 and #a1."))).map(\.1),
+        // Same-profile cross-chat (e.g. a1 made in chatA or a predecessor chat) resolves cleanly in chatSameProfile.
+        let refsSameA = PhoneRefs(nil, artifacts: combined, chat: chatSameProfile, profileID: profileA)
+        XCTAssertEqual(refsSameA.artifact("a1")?.id, a1ProfileA.id)
+        XCTAssertEqual(collectedLinks(refsSameA.linked(AttributedString("See a1 and #a1."))).map(\.1),
                        ["aere-artifact-ref:\(a1ProfileA.id.uuidString)", "aere-artifact-ref:\(a1ProfileA.id.uuidString)"])
 
-        let refsB = PhoneRefs(nil, artifacts: combined, chat: chatB)
-        XCTAssertEqual(refsB.artifact("a1")?.id, a1ProfileB.id)
-        XCTAssertEqual(collectedLinks(refsB.linked(AttributedString("See a1."))).map(\.1),
+        // Different profile resolves its own a1 UUID without collision (both nil and RemoteWire.noProject).
+        let refsSameB = PhoneRefs(sampleProject(id: RemoteWire.noProject), artifacts: combined, chat: chatOtherInB, profileID: profileB)
+        XCTAssertEqual(refsSameB.artifact("a1")?.id, a1ProfileB.id)
+        XCTAssertEqual(collectedLinks(refsSameB.linked(AttributedString("See a1."))).map(\.1),
                        ["aere-artifact-ref:\(a1ProfileB.id.uuidString)"])
 
-        let refsC = PhoneRefs(nil, artifacts: combined, chat: chatC)
-        XCTAssertNil(refsC.artifact("a1"))
-        XCTAssertTrue(collectedLinks(refsC.linked(AttributedString("See a1."))).isEmpty)
+        // A third profile with no standalone artifacts never sees another profile's a1.
+        let refsProfileC = PhoneRefs(nil, artifacts: combined, chat: chatC, profileID: profileC)
+        XCTAssertNil(refsProfileC.artifact("a1"))
+        XCTAssertTrue(collectedLinks(refsProfileC.linked(AttributedString("See a1."))).isEmpty)
 
-        // With no reading chat specified, ambiguous duplicate handles are dropped rather than guessing.
+        // Legacy host without chat profileID falls back safely to exact-chat matching (and drops duplicates with no chat).
+        let refsLegacyA = PhoneRefs(nil, artifacts: combined, chat: chatA)
+        XCTAssertEqual(refsLegacyA.artifact("a1")?.id, a1ProfileA.id)
+        let refsLegacyOther = PhoneRefs(nil, artifacts: combined, chat: chatSameProfile)
+        XCTAssertNil(refsLegacyOther.artifact("a1"))
         let refsNoChat = PhoneRefs(nil, artifacts: combined)
         XCTAssertNil(refsNoChat.artifact("a1"))
         XCTAssertTrue(collectedLinks(refsNoChat.linked(AttributedString("See a1."))).isEmpty)
 
-        // Sentinel RemoteWire.noProject behaves identically to nil project.
-        let refsSentinel = PhoneRefs(sampleProject(id: RemoteWire.noProject), artifacts: combined, chat: chatB)
-        XCTAssertEqual(refsSentinel.artifact("a1")?.id, a1ProfileB.id)
-        XCTAssertEqual(collectedLinks(refsSentinel.linked(AttributedString("See a1."))).map(\.1),
-                       ["aere-artifact-ref:\(a1ProfileB.id.uuidString)"])
+        // Legacy item missing profileID matches only its owning chat when reading chat carries profileID.
+        let legacyOwn = sampleArtifact(number: 2, title: "Legacy own", chat: chatSameProfile, profileID: nil)
+        let legacyOther = sampleArtifact(number: 3, title: "Legacy other", chat: chatA, profileID: nil)
+        let refsMixed = PhoneRefs(nil, artifacts: [legacyOwn, legacyOther], chat: chatSameProfile, profileID: profileA)
+        XCTAssertEqual(refsMixed.artifact("a2")?.id, legacyOwn.id)
+        XCTAssertNil(refsMixed.artifact("a3"))
+    }
+
+    func testRemoteArtifactAndChatStateProfileIDCodableBackwardsCompatibility() throws {
+        let profile = UUID(), chat = UUID(), id = UUID()
+        let item = RemoteArtifactItem(id: id, number: 5, title: "Doc", kind: "doc", by: "chat", chat: chat, changed: Date(timeIntervalSince1970: 1_000), profileID: profile)
+        let decodedItem = try JSONDecoder().decode(RemoteArtifactItem.self, from: JSONEncoder().encode(item))
+        XCTAssertEqual(decodedItem.profileID, profile)
+
+        let legacyItemJSON = #"{"id":"\#(id.uuidString)","number":5,"title":"Doc","kind":"doc","version":1,"by":"chat","chat":"\#(chat.uuidString)","changed":1000,"picture":0}"#
+        let legacyItem = try JSONDecoder().decode(RemoteArtifactItem.self, from: Data(legacyItemJSON.utf8))
+        XCTAssertNil(legacyItem.profileID)
+
+        var state = RemoteChatState(title: "Solo", agent: "codex", agentName: "Codex")
+        state.profileID = profile
+        let decodedState = try JSONDecoder().decode(RemoteChatState.self, from: JSONEncoder().encode(state))
+        XCTAssertEqual(decodedState.profileID, profile)
     }
 
     // MARK: PhoneRefs — safety, code labels & rejected explicit links (P2)

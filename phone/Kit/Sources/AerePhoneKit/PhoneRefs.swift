@@ -58,12 +58,22 @@ public struct PhoneRefs: Equatable, Sendable {
     /// By their handle ("a23").
     var artifactsByHandle: [String: RemoteArtifactItem] = [:]
 
-    public init(_ project: RemoteProject?, artifacts: [RemoteArtifactItem] = [], chat: UUID? = nil) {
+    public init(_ project: RemoteProject?, artifacts: [RemoteArtifactItem] = [], chat: UUID? = nil, profileID: UUID? = nil) {
         self.artifacts = Set(artifacts.map(\.id))
         let isStandalone = project == nil || project?.id == RemoteWire.noProject
         var twiceArtifacts: Set<String> = []
         for item in artifacts where item.number > 0 {
-            if isStandalone, let chat, item.chat != chat { continue }
+            if isStandalone {
+                if let profileID {
+                    if let itemProfile = item.profileID {
+                        guard itemProfile == profileID else { continue }
+                    } else {
+                        guard let chat, item.chat == chat else { continue }
+                    }
+                } else if let chat {
+                    guard item.chat == chat else { continue }
+                }
+            }
             let handle = "a\(item.number)"
             if let known = artifactsByHandle[handle], known.id != item.id {
                 twiceArtifacts.insert(handle)

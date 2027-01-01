@@ -185,8 +185,9 @@ enum RemoteHostChats {
             let agentName = AereAgent(kind: saved.kind).displayName
             // Whoever looks at it gets it opened (`RemoteHost.watch`): what was said comes with that.
             let isOpening = RemoteHostProjects.isOpening(key), notice = RemoteHostProjects.openProblem(of: key) ?? "What was said here comes back when you write to it."
-            let state = RemoteChatState(title: ProjectSpaces.recentTitle(saved), agent: saved.kind.rawValue, agentName: agentName,
+            var state = RemoteChatState(title: ProjectSpaces.recentTitle(saved), agent: saved.kind.rawValue, agentName: agentName,
                                         status: RemoteOut.status(isOpening ? .starting : .resting), line: isOpening ? "Opening\u{2026}" : "Asleep \u{00B7} a message wakes it")
+            state.profileID = saved.profileID
             return RemoteChat(id: key, project: RemoteWire.noProject, revision: 1, state: state,
                               entries: isOpening ? [] : RemoteHostProjects.copy(of: key) ?? [RemoteEntry(id: 0, kind: "notice", text: notice)]).fitted()
         case nil: return nil
@@ -253,7 +254,10 @@ enum RemoteHostChats {
             if chat.workplace.mode == .ownCopy { state.isOwnCopy = true }
         }
         if chat.phase != .closed { state.folders = folders(of: chat) }
-        if chat.projectSpaceID == nil, let earlier = EarlierChats.chat(before: chat.projectKey), find(earlier) != nil { state.earlier = earlier }
+        if chat.projectSpaceID == nil {
+            state.profileID = chat.profileID ?? ProjectSpaces.controller(of: chat)?.browser?.currentSpace.profileID
+            if let earlier = EarlierChats.chat(before: chat.projectKey), find(earlier) != nil { state.earlier = earlier }
+        }
         return state
     }
 }

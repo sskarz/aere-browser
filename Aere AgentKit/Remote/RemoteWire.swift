@@ -986,6 +986,8 @@ nonisolated public struct RemoteChatState: Codable, Equatable, Sendable {
     public var folders: [RemoteChatFolder]?
     /// The chat outside projects that this one went on from, with another agent, as long as it is there.
     public var earlier: UUID?
+    /// Owning profile of a standalone chat (scopes standalone `aN` artifact handles across chats in the same profile). Nil from older hosts.
+    public var profileID: UUID?
     /// The agent's own list of what it has to do. Nil: it made none this turn.
     public var steps: [RemoteStep]?
     /// Normalized checklist of tasks across all harnesses (`TodoWrite`/`TaskCreate`/`TaskUpdate`, `update_plan`, `update_steps`, `todowrite`). Optional for older hosts.
