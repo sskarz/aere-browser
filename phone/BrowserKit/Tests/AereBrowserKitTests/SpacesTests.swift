@@ -36,12 +36,73 @@ import Testing
     }
 
     @Test func allThatIsOfferedCanBeDrawn() {
-        for icon in PhoneSpace.icons { #expect(PhoneLook(theme: "paper", color: nil, icon: "sf:\(icon)").icon == .symbol(icon)) }
+        #expect(PhoneSpace.icons.count == 47)
+        #expect(PhoneSpace.iconPageCount == 3)
+        #expect(PhoneSpace.iconPages.allSatisfy { $0.count == 16 })
+        #expect(PhoneSpace.iconPages[0][0] == PhoneSpace.iconDotToken)
+        for icon in PhoneSpace.icons {
+            #expect(PhoneLook(theme: "paper", color: nil, icon: "sf:\(icon)").icon == .symbol(icon))
+            #expect(PhoneSpace.iconPath(icon) != nil)
+        }
         #expect(Set(PhoneSpaceColor.allCases.map(\.encoded)).count == PhoneSpaceColor.allCases.count)
     }
 
     @Test func everyIconHasAName() {
-        #expect(PhoneSpace.icons.map(PhoneSpace.iconName) == ["House", "Briefcase", "Book", "Heart", "Star", "Music", "Airplane", "Leaf"])
+        for icon in [PhoneSpace.iconDotToken] + PhoneSpace.icons {
+            #expect(!PhoneSpace.iconName(icon).isEmpty)
+        }
+        // Legacy SF Symbol aliases remain valid and map cleanly to canonical ink icons.
+        #expect(PhoneSpace.canonicalIconID("hammer") == "wrench")
+        #expect(PhoneSpace.canonicalIconID("gamecontroller") == "gamepad")
+        #expect(PhoneSpace.canonicalIconID("music.note") == "music")
+        #expect(PhoneSpace.canonicalIconID("cart") == "bag")
+        #expect(PhoneSpace.canonicalIconID("graduationcap") == "gradcap")
+        #expect(PhoneSpace.iconName("music.note") == "Music")
+    }
+
+    @Test func unifiedEditorHelpersCoverColorIconAndInlineProfile() {
+        var sidebar = PhoneSidebar()
+        let spaceID = sidebar.current
+
+        // Scribble colour spec: presets, hex, harmony stops, intensity/grain, clear.
+        let preset = PhoneSpaceColorSpec.presetPages[0][7].spec
+        sidebar.setColorSpec(preset, ofSpace: spaceID)
+        #expect(sidebar.space(spaceID)?.look.colorSpec == preset)
+
+        let added = preset.addingStop()
+        #expect(added.stops.count == 2)
+        let tripled = added.addingStop()
+        #expect(tripled.stops.count == 3)
+        let cycled = tripled.cyclingHarmony()
+        #expect(cycled.harmony != tripled.harmony)
+        let hexed = preset.applying(hex: "#3A7BD5")
+        #expect(hexed != nil)
+        #expect(preset.applying(hex: "not-hex") == nil)
+
+        sidebar.setColorSpec(nil, ofSpace: spaceID)
+        #expect(sidebar.space(spaceID)?.look.isPlain == true)
+
+        // Icons: canonical ink, legacy alias, emoji, invalid refused, clear.
+        #expect(sidebar.setRawIcon("paintbrush", ofSpace: spaceID))
+        #expect(sidebar.space(spaceID)?.look.icon == .symbol("paintbrush"))
+        #expect(sidebar.setRawIcon("sf:music.note", ofSpace: spaceID))
+        #expect(sidebar.space(spaceID)?.look.icon == .symbol("music.note"))
+        #expect(sidebar.space(spaceID)?.look.inkPath == PhoneSpace.iconPath("music"))
+        #expect(sidebar.setRawIcon("🌱", ofSpace: spaceID))
+        #expect(sidebar.space(spaceID)?.look.icon == .emoji("🌱"))
+        #expect(!sidebar.setRawIcon("bad icon", ofSpace: spaceID))
+        #expect(sidebar.space(spaceID)?.look.icon == .emoji("🌱"))
+        #expect(sidebar.setRawIcon(nil, ofSpace: spaceID))
+        #expect(sidebar.space(spaceID)?.look.icon == nil)
+
+        // Inline profile creation: rejects empty/duplicate, adds & assigns valid profile.
+        #expect(sidebar.makeProfile(named: "   ", assigningToSpace: spaceID) == nil)
+        let existing = sidebar.keptProfiles[0].name
+        #expect(sidebar.makeProfile(named: existing.lowercased(), assigningToSpace: spaceID) == nil)
+        let studioID = sidebar.makeProfile(named: "Studio", assigningToSpace: spaceID)
+        #expect(studioID != nil)
+        #expect(sidebar.space(spaceID)?.profile == studioID)
+        #expect(sidebar.profile(studioID!)?.name == "Studio")
     }
 
     @Test func aDeletedSpaceLeavesWhatIsOpen() {

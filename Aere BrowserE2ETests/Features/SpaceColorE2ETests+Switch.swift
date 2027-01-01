@@ -241,7 +241,7 @@ extension SpaceColorE2ETests {
         assertSame(try sample(first, window), refOne, "first window unchanged")
 
         // The colour picker: previews a colour on Space 1, Esc returns to the paper look.
-        try chooseMenuItem("aere.menu.editSpaceColor", for: .space(one.id), in: first)
+        first.showSpaceColorPicker(for: one.id)
         let card = try XCTUnwrap(driver.findView(identifier: "aere.spaceColorPicker", in: window) as? SpaceColorPickerCard)
         let preset = try XCTUnwrap(card.swatches.first { !$0.isChosen })
         SpaceColorTransition.animatesUnderTests = true

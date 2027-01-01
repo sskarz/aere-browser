@@ -69,8 +69,8 @@ final class SpaceIconsE2ETests: AereE2ETestCase {
         let ghost = browser.spaceSlide.makePreview(for: garden, inputs: inputs).ghost
         XCTAssertEqual(ghost.spaceDots.first { $0.entry.id == garden.id }?.entry.icon, "🌱", "the swipe preview shows it")
 
-        // Change Icon… on the dot's menu opens the editor on this Space; a symbol replaces the emoji.
-        try chooseMenuItem("aere.menu.editSpaceIcon", for: .space(garden.id), in: browser)
+        // Edit Space… on the dot's menu opens the unified editor on this Space; a symbol replaces the emoji.
+        try chooseMenuItem("aere.menu.editSpace", for: .space(garden.id), in: browser)
         XCTAssertEqual(try textField("aere.spaceIconEmojiField", in: window).stringValue, "🌱")
         XCTAssertTrue(driver.pressElement(identifier: "aere.spaceIcon.sf.leaf", in: window))
         XCTAssertEqual(try textField("aere.spaceIconEmojiField", in: window).stringValue, "", "choosing a symbol empties the field")
@@ -94,7 +94,7 @@ final class SpaceIconsE2ETests: AereE2ETestCase {
         XCTAssertNil(workspace.space(named: "Home")?.icon)
 
         // Dot clears it, and that is saved too.
-        try chooseMenuItem("aere.menu.editSpaceIcon", for: .space(workspace.space(named: "Garden")!.id), in: browser)
+        try chooseMenuItem("aere.menu.editSpace", for: .space(workspace.space(named: "Garden")!.id), in: browser)
         XCTAssertTrue(driver.pressElement(identifier: "aere.spaceIconClear", in: window))
         XCTAssertTrue(driver.pressElement(identifier: "aere.spaceSaveButton", in: window))
         XCTAssertNil(workspace.space(named: "Garden")?.icon)
@@ -124,13 +124,19 @@ final class SpaceIconsE2ETests: AereE2ETestCase {
             XCTAssertNil(SpaceIcon.clean(bad), "refuses \(bad.unicodeScalars.map(\.value).prefix(6))")
         }
         for name in SpaceIcon.symbols {
-            XCTAssertNotNil(NSImage(systemSymbolName: name, accessibilityDescription: nil), "SF Symbol \(name) exists")
+            XCTAssertNotNil(SpaceIcon.inkPath(for: name), "Ink SVG path for \(name) exists")
+            XCTAssertNotNil(SpaceIcon.cgPath(for: name), "CGPath for \(name) builds")
             XCTAssertEqual(SpaceIcon.clean(SpaceIcon.symbolValue(name)), SpaceIcon.symbolValue(name))
+        }
+        // Legacy SF Symbol names remain accepted for backwards compatibility.
+        for legacy in ["hammer", "gamecontroller", "music.note", "cart", "graduationcap"] {
+            XCTAssertEqual(SpaceIcon.clean(SpaceIcon.symbolValue(legacy)), SpaceIcon.symbolValue(legacy))
+            XCTAssertNotNil(SpaceIcon.inkPath(for: legacy))
         }
 
         // The editor: two emoji, text, and a huge string all show the error and change nothing.
         for typed in ["😀😀", "hello", String(repeating: "🌱", count: 5000), "<script>"] {
-            try chooseMenuItem("aere.menu.editSpaceIcon", for: .space(space.id), in: browser)
+            try chooseMenuItem("aere.menu.editSpace", for: .space(space.id), in: browser)
             driver.typeText(typed, into: try textField("aere.spaceIconEmojiField", in: window))
             XCTAssertTrue(driver.pressElement(identifier: "aere.spaceSaveButton", in: window))
             let error = try XCTUnwrap(driver.findView(identifier: "aere.spaceEditorError", in: window) as? NSTextField)

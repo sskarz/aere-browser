@@ -144,14 +144,14 @@ extension SpacesSidebarE2ETests {
         XCTAssertEqual(try textField("aere.spaceNameInput", in: window).stringValue, "Trips")
         browser.dismissOverlay()
 
-        try chooseMenuItem("aere.menu.renameSpace", for: .space(trips.id), in: browser)
-        let rename = try textField("aere.renameInput", in: window)
+        try chooseMenuItem("aere.menu.editSpace", for: .space(trips.id), in: browser)
+        let rename = try textField("aere.spaceNameInput", in: window)
         XCTAssertEqual(rename.stringValue, "Trips")
         driver.typeText(only.name, into: rename)
-        XCTAssertTrue(driver.pressElement(identifier: "aere.renameSaveButton", in: window))
+        XCTAssertTrue(driver.pressElement(identifier: "aere.spaceSaveButton", in: window))
         XCTAssertEqual(workspace.space(trips.id)?.name, "Trips", "Names are unique: the card says so and stays")
         driver.typeText("Journeys", into: rename)
-        XCTAssertTrue(driver.pressElement(identifier: "aere.renameSaveButton", in: window))
+        XCTAssertTrue(driver.pressElement(identifier: "aere.spaceSaveButton", in: window))
         XCTAssertEqual(workspace.space(trips.id)?.name, "Journeys")
         XCTAssertEqual(workspace.space(trips.id)?.theme, trips.theme, "Only the name changed")
 

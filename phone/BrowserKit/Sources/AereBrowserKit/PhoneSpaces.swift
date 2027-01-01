@@ -30,10 +30,23 @@ public nonisolated enum PhoneSpaceColor: String, CaseIterable, Identifiable, Sen
 }
 
 extension PhoneSpace {
-    /// Some of the Mac's, one row of them.
-    public nonisolated static let icons = ["house", "briefcase", "book", "heart", "star", "music.note", "airplane", "leaf"]
-    /// What VoiceOver says. (By itself it says "Airplane Mode" and "Song".)
-    public nonisolated static func iconName(_ icon: String) -> String { icon == "music.note" ? "Music" : icon.capitalized }
+    /// All 47 hand-drawn ink icons shared with the Mac (`SpaceIcon.symbols`).
+    public nonisolated static let icons = SpaceIcon.symbols
+    /// The token representing the plain dot (no icon) in the paged picker grid.
+    public nonisolated static let iconDotToken = SpaceIcon.dotToken
+    /// 3 paged rows of 16 choices (`dot` + 47 hand-drawn ink icons = 48 total).
+    public nonisolated static let iconPages = SpaceIcon.pages
+    public nonisolated static let iconPageCount = SpaceIcon.pageCount
+    /// What VoiceOver says for any icon ID (canonical or legacy SF Symbol alias).
+    public nonisolated static func iconName(_ icon: String) -> String { SpaceIcon.displayName(for: icon) }
+    /// Hand-drawn ink SVG path data (24 × 24 viewBox) for any canonical or legacy icon ID.
+    public nonisolated static func iconPath(_ icon: String) -> String? { SpaceIcon.inkPath(for: icon) }
+    /// Maps a stored/legacy symbol name to its canonical hand-drawn ink ID.
+    public nonisolated static func canonicalIconID(_ icon: String) -> String? { SpaceIcon.inkID(for: icon) }
+    /// Returns the 0-based page index (`0..<iconPageCount`) containing `icon`.
+    public nonisolated static func iconPage(containing icon: String?) -> Int { SpaceIcon.page(containing: icon) }
+    /// Validates an emoji or `sf:<symbol>` string.
+    public nonisolated static func cleanIcon(_ raw: String?) -> String? { SpaceIcon.clean(raw) }
     public nonisolated var paint: PhoneSpaceColor? { color.flatMap { color in PhoneSpaceColor.allCases.first { $0.encoded == color } } }
 }
 
@@ -63,8 +76,49 @@ extension PhoneSidebar {
 
     public mutating func paintSpace(_ id: UUID, _ paint: PhoneSpaceColor) { change(space: id) { $0.color = paint.encoded } }
 
+    /// Sets a custom Scribble colour spec (`nil` clears back to plain paper).
+    public mutating func setColorSpec(_ spec: PhoneSpaceColorSpec?, ofSpace id: UUID) {
+        change(space: id) { $0.color = spec?.rawColor?.encoded }
+    }
+
     /// Nil: its first letter.
     public mutating func setIcon(_ icon: String?, ofSpace id: UUID) { change(space: id) { $0.icon = icon.map(SpaceIcon.symbolValue) } }
+
+    /// Accepts `nil`/empty (clears to dot), one emoji, or a canonical/legacy symbol ID (`house` or `sf:house`).
+    /// Returns `false` and changes nothing for invalid values.
+    @discardableResult
+    public mutating func setRawIcon(_ raw: String?, ofSpace id: UUID) -> Bool {
+        guard !isPrivate(space: id), spaces.contains(where: { $0.id == id }) else { return false }
+        let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if trimmed.isEmpty {
+            change(space: id) { $0.icon = nil }
+            return true
+        }
+        let candidate = trimmed.hasPrefix(SpaceIcon.symbolPrefix) ? trimmed
+            : (SpaceIcon.inkID(for: trimmed) != nil ? SpaceIcon.symbolValue(trimmed) : trimmed)
+        guard let cleaned = SpaceIcon.clean(candidate) else { return false }
+        change(space: id) { $0.icon = cleaned }
+        return true
+    }
+
+    /// Assigns an existing non-private profile to `id`.
+    public mutating func setProfile(_ profileID: UUID, ofSpace id: UUID) {
+        guard !isPrivate(space: id), profile(profileID) != nil, profileID != hidden?.profile else { return }
+        change(space: id) { $0.profile = profileID }
+    }
+
+    /// Creates a new profile inline and optionally assigns it to `spaceID`.
+    /// Returns `nil` for empty or duplicate names among visible profiles.
+    @discardableResult
+    public mutating func makeProfile(named raw: String, assigningToSpace spaceID: UUID? = nil) -> UUID? {
+        let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty,
+              !keptProfiles.contains(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) else { return nil }
+        let id = UUID()
+        profiles.append(PhoneProfile(id: id, name: name, website: UUID()))
+        if let spaceID { setProfile(id, ofSpace: spaceID) }
+        return id
+    }
 
     /// With what is pinned in it. What is open there goes on in another one, and the last one stays.
     public mutating func deleteSpace(_ id: UUID) {

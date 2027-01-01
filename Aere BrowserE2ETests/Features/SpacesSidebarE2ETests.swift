@@ -80,17 +80,17 @@ final class SpacesSidebarE2ETests: AereE2ETestCase {
         XCTAssertEqual(driver.findView(identifier: "aere.spaceProfileOption.Personal", in: window)?.accessibilityValue() as? String,
                        "selected")
         driver.typeText("Research", into: try textField("aere.spaceNameInput", in: window))
-        XCTAssertTrue(driver.pressElement(identifier: "aere.spaceThemeOption.green", in: window))
-        XCTAssertEqual(driver.findView(identifier: "aere.spaceThemeOption.green", in: window)?.accessibilityValue() as? String,
+        XCTAssertTrue(driver.pressElement(identifier: "aere.spaceColorPreset.soft-6", in: window))
+        XCTAssertEqual(driver.findView(identifier: "aere.spaceColorPreset.soft-6", in: window)?.accessibilityValue() as? String,
                        "selected")
         saveSnapshot(of: editor, "m4-space-editor")
         XCTAssertTrue(driver.pressElement(identifier: "aere.spaceSaveButton", in: window))
         XCTAssertNil(driver.findView(identifier: "aere.spaceEditorPopover", in: window))
 
         let research = try XCTUnwrap(try workspace.space(named: "Research"))
-        XCTAssertEqual(research.theme, .green)
+        XCTAssertEqual(research.color, SpaceColor.presetPages[0][6].color)
         XCTAssertEqual(browser.currentSpaceID, research.id)
-        XCTAssertEqual(bezel.accessibilityValue() as? String, SpaceTheme.green.rawValue)
+        XCTAssertEqual(bezel.accessibilityValue() as? String, "custom")
         XCTAssertEqual(driver.findView(identifier: "aere.spaceButton.Research", in: window)?.accessibilityValue() as? String,
                        "selected")
         XCTAssertNil(driver.findView(identifier: "aere.tabRow.\(homeTab.id.uuidString)", in: window),
@@ -121,10 +121,10 @@ final class SpacesSidebarE2ETests: AereE2ETestCase {
 
         try chooseMenuItem("aere.menu.editSpace", for: .space(research.id), in: browser)
         driver.typeText("Lab", into: try textField("aere.spaceNameInput", in: window))
-        XCTAssertTrue(driver.pressElement(identifier: "aere.spaceThemeOption.red", in: window))
+        XCTAssertTrue(driver.pressElement(identifier: "aere.spaceColorPreset.soft-3", in: window))
         XCTAssertTrue(driver.pressElement(identifier: "aere.spaceSaveButton", in: window))
         XCTAssertEqual(research.name, "Lab")
-        XCTAssertEqual(research.theme, .red)
+        XCTAssertEqual(research.color, SpaceColor.presetPages[0][3].color)
         XCTAssertNotNil(driver.findView(identifier: "aere.spaceButton.Lab", in: window))
         XCTAssertEqual(browser.currentSpaceID, try workspace.space(named: "Home")?.id, "Editing doesn't switch")
         XCTAssertFalse(NSApp.isActive)

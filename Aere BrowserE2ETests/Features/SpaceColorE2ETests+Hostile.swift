@@ -30,7 +30,7 @@ extension SpaceColorE2ETests {
             XCTAssertNil(SpaceColorPickerCard.parseHex(text), "\(text.prefix(20).debugDescription) is no colour")
         }
 
-        try chooseMenuItem("aere.menu.editSpaceColor", for: .space(home.id), in: browser)
+        browser.showSpaceColorPicker(for: home.id)
         let card = try XCTUnwrap(driver.findView(identifier: "aere.spaceColorPicker", in: window) as? SpaceColorPickerCard)
         let field = card.hexBox.field
         let error = try XCTUnwrap(driver.findView(identifier: "aere.spaceColorHexError", in: window) as? NSTextField)

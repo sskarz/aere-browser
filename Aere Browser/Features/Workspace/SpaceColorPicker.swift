@@ -757,10 +757,11 @@ final class SpaceColorSwatchButton: SpaceColorHoverButton {
     }
 }
 
-// MARK: - Card
+// MARK: - Reusable Scribble Colour Picker Controls
 
-final class SpaceColorPickerCard: OverlayCardView {
-    let theme: SpaceTheme
+/// Aere's original Scribble colour picker controls, embeddable inside `SpaceEditorCard` (Option A) and wrapped by
+/// standalone `SpaceColorPickerCard`.
+final class SpaceColorPickerControls: ScribbleDrawnView, NSTextFieldDelegate {
     /// The colours on the pad (0–3; none = the Space keeps its preset theme).
     private(set) var stops: [SpaceColor.Stop]
     private(set) var harmony: SpaceColor.Harmony?
@@ -774,10 +775,11 @@ final class SpaceColorPickerCard: OverlayCardView {
         stops.isEmpty ? nil : SpaceColor(stops: stops, harmony: harmony, intensity: intensity, grain: grain, mode: mode)
     }
 
-    /// Every change, for the live preview.
-    var onChange: ((SpaceTheme, SpaceColor?) -> Void)?
-    /// The card left the window, however it went.
-    var onClosed: (() -> Void)?
+    /// Every change, for live preview. Second parameter is `true` for instant jumps (preset, hex, eyedropper) that fade.
+    var onChange: ((SpaceColor?, Bool) -> Void)?
+
+    /// Desired pad height (`nil` = square pad matching width). Option A Studio Card uses `196`.
+    var padHeight: CGFloat?
 
     private(set) var pad: SpaceColorPadView!
     let waveSlider = SpaceColorWaveSlider()
@@ -804,21 +806,15 @@ final class SpaceColorPickerCard: OverlayCardView {
     /// colour) while the main colour is still that one.
     private var enteredHex: (stop: SpaceColor.Stop, text: String)?
 
-    /// (Tests) Answers the eyedropper instead of `NSColorSampler` (nil = the user cancelled). Under the XCTest host
-    /// without a hook the eyedropper does nothing: a real sampler would take over the owner's screen.
-    static var colorSamplerHook: ((@escaping (NSColor?) -> Void) -> Void)?
-    /// Eyedropper presses that showed no sampler (XCTest host, no hook).
-    private(set) static var refusedSamplerRuns = 0
-
-    init(spaceName: String, theme: SpaceTheme, color: SpaceColor?) {
-        self.theme = theme
+    init(color: SpaceColor?, padHeight: CGFloat? = nil) {
         let start = color?.normalized
         stops = start?.stops ?? []
         harmony = start?.harmony
         intensity = start?.intensity ?? 0.55
         grain = start?.grain ?? 0.25
         mode = start?.mode ?? .auto
-        super.init(identifier: "aere.spaceColorPicker", title: "\(spaceName) Colour")
+        self.padHeight = padHeight
+        super.init(frame: .zero)
 
         pad = SpaceColorPadView(target: self, scheme: #selector(schemeClicked(_:)), add: #selector(addClicked),
                                 remove: #selector(removeClicked), harmony: #selector(harmonyClicked))
@@ -852,14 +848,8 @@ final class SpaceColorPickerCard: OverlayCardView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    override var acceptsFirstResponder: Bool { true }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        if window != nil { focus(self) }  // so Esc reaches the card
-    }
-
-    override func overlayDidDismiss() { onClosed?() }
+    override var isFlipped: Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
 
     // MARK: Presets
 
@@ -891,21 +881,6 @@ final class SpaceColorPickerCard: OverlayCardView {
 
     // MARK: Hex and eyedropper (M15a)
 
-    /// "#3A7BD5", "3a7bd5", "#36C" or "36c" (spaces around it are ignored); nil for anything else.
-    static func parseHex(_ text: String) -> SpaceRGB? {
-        var digits = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if digits.hasPrefix("#") { digits.removeFirst() }
-        guard digits.count == 3 || digits.count == 6, digits.allSatisfy(isASCIIHexDigit) else { return nil }
-        if digits.count == 3 { digits = digits.map { "\($0)\($0)" }.joined() }
-        return UInt32(digits, radix: 16).map(SpaceRGB.init(hex:))
-    }
-
-    /// (M15a QA, #315) 0-9, a-f, A-F only. `Character.isHexDigit` also takes fullwidth forms, which the live check
-    /// let through and Return then refused.
-    nonisolated static func isASCIIHexDigit(_ character: Character) -> Bool {
-        character.isASCII && character.isHexDigit
-    }
-
     /// Sets the main colour from a sRGB value (hue and saturation; the pad has no brightness).
     func applyColor(_ rgb: SpaceRGB) {
         let hsb = rgb.hsb
@@ -918,7 +893,7 @@ final class SpaceColorPickerCard: OverlayCardView {
     /// Applies the hex field (Return). A bad value shows why and changes nothing.
     @discardableResult
     func applyHexField() -> Bool {
-        guard let rgb = Self.parseHex(hexBox.field.stringValue) else {
+        guard let rgb = SpaceColorPickerCard.parseHex(hexBox.field.stringValue) else {
             refusedHexCount += 1
             showHexError(Self.hexHint)
             AereSound.beep()
@@ -942,15 +917,15 @@ final class SpaceColorPickerCard: OverlayCardView {
     func controlTextDidChange(_ notification: Notification) {
         var text = hexBox.field.stringValue.trimmingCharacters(in: .whitespaces)
         if text.hasPrefix("#") { text.removeFirst() }
-        showHexError(text.allSatisfy(Self.isASCIIHexDigit) && text.count <= 6 ? nil : Self.hexHint)
+        showHexError(text.allSatisfy(SpaceColorPickerCard.isASCIIHexDigit) && text.count <= 6 ? nil : Self.hexHint)
     }
 
-    override func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
         if control === hexBox.field, commandSelector == #selector(NSResponder.insertNewline(_:)) {
             applyHexField()
             return true
         }
-        return super.control(control, textView: textView, doCommandBy: commandSelector)
+        return false
     }
 
     @objc private func eyedropperClicked() {
@@ -961,10 +936,10 @@ final class SpaceColorPickerCard: OverlayCardView {
             self.showHexError(nil)
             self.applyColor(rgb)
         }
-        if let hook = Self.colorSamplerHook {
+        if let hook = SpaceColorPickerCard.colorSamplerHook {
             hook(answer)
         } else if AereLaunchOptions.current.isXCTestHost {
-            Self.refusedSamplerRuns += 1
+            SpaceColorPickerCard.refusedSamplerRuns += 1
         } else {
             NSColorSampler().show { color in
                 MainActor.assumeIsolated { answer(color) }
@@ -978,7 +953,6 @@ final class SpaceColorPickerCard: OverlayCardView {
         if stops.isEmpty {
             stops = [stop]
         } else if harmony == nil, stops.count > 1 {
-            // A colour without a harmony (saved before harmonies) keeps its offsets.
             let dh = stop.hue - stops[0].hue, ds = stop.saturation - stops[0].saturation
             stops = stops.enumerated().map { i, s in
                 i == 0 ? stop : SpaceColor.Stop(hue: s.hue + dh, saturation: s.saturation + ds)
@@ -998,7 +972,6 @@ final class SpaceColorPickerCard: OverlayCardView {
     @objc private func addClicked() {
         guard (1..<SpaceColor.maxStops).contains(stops.count) else { return }
         let next = stops.count + 1
-        // Like Zen: analogous grows into analogous, otherwise the first harmony for the new count.
         harmony = harmony == .singleAnalogous && next == 3 ? .analogous : SpaceColor.Harmony.options(forCount: next).first
         stops.append(stops[0])
         changed()
@@ -1027,12 +1000,12 @@ final class SpaceColorPickerCard: OverlayCardView {
 
     // MARK: Changes
 
-    /// Re-applies the harmony, redraws everything and previews. `fades`: a colour applied at once (M15a).
+    /// Re-applies the harmony, redraws everything and notifies. `fades`: a colour applied at once (M15a).
     private func changed(fades: Bool = false) {
         lastChangeFades = fades
-        if let color { stops = color.stops }  // harmony placement and clamping
+        if let color { stops = color.stops }
         refresh()
-        onChange?(theme, color)
+        onChange?(color, fades)
     }
 
     private func refresh() {
@@ -1047,7 +1020,6 @@ final class SpaceColorPickerCard: OverlayCardView {
         waveSlider.value = intensity
         grainDial.value = grain
         for swatch in swatches { swatch.isChosen = color == swatch.preset.color }
-        // The field shows the main dot's colour unless it is being typed into.
         if hexBox.field.currentEditor() == nil {
             if let main = stops.first, let entered = enteredHex, abs(main.hue - entered.stop.hue) < 1e-6,
                abs(main.saturation - entered.stop.saturation) < 1e-6 {
@@ -1057,49 +1029,41 @@ final class SpaceColorPickerCard: OverlayCardView {
             }
             showHexError(nil)
         }
-        setAccessibilityValue(color?.summary ?? theme.rawValue)
     }
 
     // MARK: Layout
 
-    private static let faceWidth: CGFloat = 364
-    private static let presetRow: CGFloat = 30
-    private static let captionRow: CGFloat = 18
-    private static let controlsRow: CGFloat = 72
-    private static let hexRow: CGFloat = 30
-    private static let gap: CGFloat = 14
+    static let presetRow: CGFloat = 30
+    static let captionRow: CGFloat = 18
+    static let controlsRow: CGFloat = 72
+    static let hexRow: CGFloat = 30
+    static let gap: CGFloat = 12
 
-    /// Title and red underline (laid out by `OverlayCardView`), the pad, presets, the hex row, then intensity and grain.
-    private var belowPad: CGFloat {
-        Self.gap + Self.presetRow + Self.gap + Self.hexRow + Self.gap + Self.captionRow + Self.controlsRow
+    static var belowPadHeight: CGFloat {
+        gap + presetRow + gap + hexRow + gap + captionRow + controlsRow
     }
-    private var aboveContent: CGFloat { 16 + titleLabel.fittingSize.height + 14 }
 
-    override func preferredSize(maxWidth: CGFloat) -> NSSize {
-        let off = AereTheme.shadowOffset
-        let side = Self.faceWidth - 2 * Self.padding
-        return NSSize(width: min(Self.faceWidth + off + 2, maxWidth),
-                      height: aboveContent + side + belowPad + Self.padding + off + 2)
+    func preferredHeight(forWidth width: CGFloat) -> CGFloat {
+        (padHeight ?? width) + Self.belowPadHeight
     }
 
     override func layout() {
         super.layout()
-        let content = contentRect
-        let x = content.minX, width = content.width
-        let side = min(width, max(160, content.height - belowPad))
-        pad.frame = NSRect(x: content.midX - side / 2, y: content.minY, width: side, height: side)
+        let x: CGFloat = 0, width = bounds.width
+        let desiredPadH = padHeight ?? min(width, max(160, bounds.height - Self.belowPadHeight))
+        pad.frame = NSRect(x: x, y: 0, width: width, height: desiredPadH)
         var y = pad.frame.maxY + Self.gap
 
-        previousPageButton.frame = NSRect(x: x - 6, y: y + 1, width: 28, height: 28)
-        nextPageButton.frame = NSRect(x: x + width - 22, y: y + 1, width: 28, height: 28)
-        let left = previousPageButton.frame.maxX, right = nextPageButton.frame.minX
+        previousPageButton.frame = NSRect(x: x, y: y + 1, width: 28, height: 28)
+        nextPageButton.frame = NSRect(x: x + width - 28, y: y + 1, width: 28, height: 28)
+        let left = previousPageButton.frame.maxX + 2, right = nextPageButton.frame.minX - 2
         let step = (right - left - 30) / CGFloat(max(1, swatches.count - 1))
         for (i, swatch) in swatches.enumerated() {
             swatch.frame = NSRect(x: left + CGFloat(i) * step, y: y, width: 30, height: 30)
         }
         y += Self.presetRow + Self.gap
 
-        eyedropperButton.frame = NSRect(x: x - 2, y: y + 1, width: 28, height: 28)
+        eyedropperButton.frame = NSRect(x: x, y: y + 1, width: 28, height: 28)
         hexBox.frame = NSRect(x: eyedropperButton.frame.maxX + 6, y: y, width: 112, height: Self.hexRow)
         hexError.frame = NSRect(x: hexBox.frame.maxX + 10, y: y + (Self.hexRow - 16) / 2,
                                 width: max(0, x + width - hexBox.frame.maxX - 10), height: 16)
@@ -1112,5 +1076,102 @@ final class SpaceColorPickerCard: OverlayCardView {
         y += Self.captionRow
         grainDial.frame = NSRect(x: dialX, y: y, width: dial, height: dial)
         waveSlider.frame = NSRect(x: x, y: y + (dial - 44) / 2, width: dialX - 16 - x, height: 44)
+    }
+}
+
+// MARK: - Standalone Card (kept for standalone callers & legacy tests)
+
+final class SpaceColorPickerCard: OverlayCardView {
+    let theme: SpaceTheme
+    let controls: SpaceColorPickerControls
+
+    var stops: [SpaceColor.Stop] { controls.stops }
+    var harmony: SpaceColor.Harmony? { controls.harmony }
+    var intensity: Double { controls.intensity }
+    var grain: Double { controls.grain }
+    var mode: SpaceColor.Mode { controls.mode }
+    var page: Int { controls.page }
+    var color: SpaceColor? { controls.color }
+
+    var pad: SpaceColorPadView! { controls.pad }
+    var waveSlider: SpaceColorWaveSlider { controls.waveSlider }
+    var grainDial: SpaceColorGrainDial { controls.grainDial }
+    var swatches: [SpaceColorSwatchButton] { controls.swatches }
+    var previousPageButton: SpaceColorIconButton! { controls.previousPageButton }
+    var nextPageButton: SpaceColorIconButton! { controls.nextPageButton }
+    var hexBox: ScribbleFieldBox { controls.hexBox }
+    var hexError: NSTextField { controls.hexError }
+    var eyedropperButton: SpaceColorIconButton! { controls.eyedropperButton }
+    var lastChangeFades: Bool { controls.lastChangeFades }
+    var refusedHexCount: Int { controls.refusedHexCount }
+
+    /// Every change, for the live preview.
+    var onChange: ((SpaceTheme, SpaceColor?) -> Void)?
+    /// The card left the window, however it went.
+    var onClosed: (() -> Void)?
+
+    /// (Tests) Answers the eyedropper instead of `NSColorSampler` (nil = the user cancelled). Under the XCTest host
+    /// without a hook the eyedropper does nothing: a real sampler would take over the owner's screen.
+    static var colorSamplerHook: ((@escaping (NSColor?) -> Void) -> Void)?
+    /// Eyedropper presses that showed no sampler (XCTest host, no hook).
+    fileprivate(set) static var refusedSamplerRuns = 0
+
+    init(spaceName: String, theme: SpaceTheme, color: SpaceColor?) {
+        self.theme = theme
+        controls = SpaceColorPickerControls(color: color, padHeight: nil)
+        super.init(identifier: "aere.spaceColorPicker", title: "\(spaceName) Colour")
+        controls.onChange = { [weak self] next, _ in
+            guard let self else { return }
+            self.setAccessibilityValue(next?.summary ?? self.theme.rawValue)
+            self.onChange?(self.theme, next)
+        }
+        addSubview(controls)
+        setAccessibilityValue(color?.summary ?? theme.rawValue)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var acceptsFirstResponder: Bool { true }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil { focus(self) }  // so Esc reaches the card
+    }
+
+    override func overlayDidDismiss() { onClosed?() }
+
+    func showPage(_ index: Int) { controls.showPage(index) }
+    func applyColor(_ rgb: SpaceRGB) { controls.applyColor(rgb) }
+    @discardableResult func applyHexField() -> Bool { controls.applyHexField() }
+
+    /// "#3A7BD5", "3a7bd5", "#36C" or "36c" (spaces around it are ignored); nil for anything else.
+    static func parseHex(_ text: String) -> SpaceRGB? {
+        var digits = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if digits.hasPrefix("#") { digits.removeFirst() }
+        guard digits.count == 3 || digits.count == 6, digits.allSatisfy(isASCIIHexDigit) else { return nil }
+        if digits.count == 3 { digits = digits.map { "\($0)\($0)" }.joined() }
+        return UInt32(digits, radix: 16).map(SpaceRGB.init(hex:))
+    }
+
+    /// (M15a QA, #315) 0-9, a-f, A-F only. `Character.isHexDigit` also takes fullwidth forms, which the live check
+    /// let through and Return then refused.
+    nonisolated static func isASCIIHexDigit(_ character: Character) -> Bool {
+        character.isASCII && character.isHexDigit
+    }
+
+    private static let faceWidth: CGFloat = 364
+    private var aboveContent: CGFloat { 16 + titleLabel.fittingSize.height + 14 }
+
+    override func preferredSize(maxWidth: CGFloat) -> NSSize {
+        let off = AereTheme.shadowOffset
+        let side = Self.faceWidth - 2 * Self.padding
+        return NSSize(width: min(Self.faceWidth + off + 2, maxWidth),
+                      height: aboveContent + controls.preferredHeight(forWidth: side) + Self.padding + off + 2)
+    }
+
+    override func layout() {
+        super.layout()
+        let content = contentRect
+        controls.frame = content
     }
 }

@@ -203,7 +203,10 @@ struct SpacePaper: View {
 
     var body: some View {
         let tones = look.page(dark: look.isDark(scheme == .dark)).map(\.color)
-        if tones.count > 1 { LinearGradient(colors: tones, startPoint: .topLeading, endPoint: .bottomTrailing) } else { tones.first ?? .paper }
+        ZStack {
+            if tones.count > 1 { LinearGradient(colors: tones, startPoint: .topLeading, endPoint: .bottomTrailing) } else { tones.first ?? .paper }
+            SpaceGrainOverlay(amount: look.grain)
+        }
     }
 }
 

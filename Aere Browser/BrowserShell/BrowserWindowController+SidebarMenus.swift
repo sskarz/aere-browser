@@ -66,11 +66,8 @@ extension BrowserWindowController {
         var menu = ItemMenu()
         menu.own = [
             .action(.init("Edit Space…", "aere.menu.editSpace") { [weak self] in self?.showSpaceEditor(editing: id) }),
-            .action(.init("Change Icon…", "aere.menu.editSpaceIcon") { [weak self] in self?.showSpaceEditor(editing: id) }),
-            .action(.init("Edit Theme Colour…", "aere.menu.editSpaceColor") { [weak self] in self?.showSpaceColorPicker(for: id) }),
             .action(.init("Share Space…", "aere.menu.shareSpace") { [weak self] in self?.showShareSpace(spaceID: id) }),
         ]
-        menu.rename = .init("Rename Space…", "aere.menu.renameSpace") { [weak self] in self?.showRenameSpace(id) }
         if workspace.visibleSpaces.count > 1 {
             menu.delete = [.init("Delete Space…", "aere.menu.deleteSpace") { [weak self] in self?.confirmDeleteSpace(id) }]
         }

@@ -104,7 +104,7 @@ nonisolated extension ManagedItems {
             found: "The dots at the foot of the sidebar.",
             made: "New Space in the + menu or the Command Bar.",
             opened: "Click its dot, or swipe the sidebar.",
-            renamed: "Rename Space… on right-click; Edit Space in the Command Bar.",
+            renamed: "Edit Space… on right-click or in the Command Bar.",
             closed: nil,
             removed: "Delete Space… on right-click or in the Command Bar; the last Space stays.",
             removal: .confirm(because: "Its tabs, pinned tabs, folders, notes and Sketchbooks go for good."),

@@ -567,7 +567,33 @@ final class BrowserModel {
     }
 
     /// The Space is as it should be. In a new one the address comes next: there is nothing else in it.
-    func finishSpace() { if isNewSpace, page == nil { newTab() } else { leaveSearch() } }
+    func finishSpace() {
+        keepSpaceName()
+        editingSnapshot = nil
+        if isNewSpace, page == nil { newTab() } else { leaveSearch() }
+    }
+
+    func cancelSpaceEdit() {
+        let snapshot = editingSnapshot
+        editingSnapshot = nil
+        if let editing {
+            if isNewSpace, sidebar.keptSpaces.count > 1 {
+                deleteSpace(editing)
+            } else if let snapshot {
+                editingName = snapshot.name
+                keptName = snapshot.name
+                browser.change {
+                    $0.renameSpace(editing, to: snapshot.name)
+                    $0.setColorSpec(snapshot.color, ofSpace: editing)
+                    _ = $0.setRawIcon(snapshot.icon, ofSpace: editing)
+                    $0.setProfile(snapshot.profile, ofSpace: editing)
+                }
+            }
+        }
+        leaveSearch()
+    }
+
+    @ObservationIgnored private var editingSnapshot: (name: String, color: PhoneSpaceColorSpec?, icon: String?, profile: UUID)?
 
     /// Reads the page aloud, or ends that.
     func listen() {
@@ -615,6 +641,7 @@ final class BrowserModel {
         if id != sidebar.current { go(to: id) }
         guard let space = sidebar.space(id) else { return }
         namesProfile = nil
+        editingSnapshot = (name: space.name, color: space.look.colorSpec, icon: space.icon, profile: space.profile)
         (editing, editingName, isNewSpace) = (id, isNew ? "" : space.name, isNew)
         keptName = editingName
         screen = .space

@@ -89,117 +89,689 @@ private func caption(_ text: String) -> NSTextField {
     ScribbleLabels.body(text, size: 11.5, swatch: .inkSecondary, weight: .semibold)
 }
 
+// MARK: - Space editor (a20 v3 · Option A · Live Tinted Studio Card)
+
+/// Small uppercase section label matching `a20` v3 `.sec-lbl`.
+private func studioSectionLabel(_ text: String) -> NSTextField {
+    let label = ScribbleLabels.body(text.uppercased(), size: 10.5, swatch: .inkSecondary, weight: .bold)
+    if let font = label.font {
+        label.attributedStringValue = NSAttributedString(
+            string: text.uppercased(),
+            attributes: [.font: font, .foregroundColor: AereTheme.Swatch.inkSecondary.nsColor, .kern: 0.55]
+        )
+    }
+    return label
+}
+
+/// Clickable 40 × 40 icon badge inside the Live Tinted Hero Preview Card.
+final class SpaceHeroIconBadge: ScribbleDrawnButton {
+    var iconValue: String? { didSet { needsDisplay = true } }
+    var fallbackLetter: String = "S" { didSet { needsDisplay = true } }
+    var usesDarkChrome = false { didSet { needsDisplay = true } }
+
+    init() {
+        super.init(frame: NSRect(x: 0, y: 0, width: 40, height: 40))
+        isBordered = false
+        title = ""
+        setButtonType(.momentaryChange)
+        focusRingType = .none
+        ScribbleLabels.identify(self, "aere.spaceHeroIconButton", label: "Space icon")
+        toolTip = "Choose icon"
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var isFlipped: Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let sink: CGFloat = isHighlighted ? 1 : 0
+        let face = bounds.insetBy(dx: 1, dy: 1).offsetBy(dx: 0, dy: sink)
+        let fg = (usesDarkChrome ? AereTheme.Swatch.ink.cgColor(dark: true) : AereTheme.Swatch.ink.cgColor(dark: false))
+        let fill = usesDarkChrome ? CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.14)
+                                  : CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 0.34)
+        let shape = ScribblePen.roughRoundedRect(face, radius: 11, seed: AereTheme.seed(for: "aere.spaceHeroIconButton"),
+                                                 wobble: 0.4, outline: false).cgPath
+        ctx.addPath(shape)
+        ctx.setFillColor(fill)
+        ctx.fillPath()
+        let outline = ScribblePen.roughRoundedRect(face, radius: 11, seed: AereTheme.seed(for: "aere.spaceHeroIconButton"),
+                                                   wobble: 0.4, outline: true).cgPath
+        ctx.addPath(outline)
+        ctx.setStrokeColor(fg)
+        ctx.setLineWidth(1.6)
+        ctx.strokePath()
+
+        if let iconValue, !iconValue.isEmpty {
+            SpaceIcon.draw(iconValue, in: face.insetBy(dx: 8, dy: 8), dark: usesDarkChrome, strokeColor: fg, strokeWidth: 2.15)
+        } else {
+            let dotSize: CGFloat = 10
+            let dot = CGRect(x: face.midX - dotSize / 2, y: face.midY - dotSize / 2, width: dotSize, height: dotSize)
+            ctx.setFillColor(fg)
+            ctx.fillEllipse(in: dot)
+        }
+    }
+}
+
+/// Live tinted & grained hero preview card containing the clickable icon badge, inline editable serif italic
+/// Space name, and quiet metadata subtitle (`a20` v3 Option A `.hero-card`).
+final class SpaceHeroPreviewView: ScribbleDrawnView {
+    let iconBadge = SpaceHeroIconBadge()
+    let nameField = NSTextField(string: "")
+    let metaLabel = ScribbleLabels.body("", size: 11, swatch: .inkSecondary, weight: .semibold)
+
+    var previewTheme: SpaceTheme = .paper { didSet { refreshAppearanceAndPaint() } }
+    var previewColor: SpaceColor? { didSet { refreshAppearanceAndPaint() } }
+    var iconValue: String? {
+        didSet { iconBadge.iconValue = iconValue }
+    }
+    var metaText: String = "" {
+        didSet {
+            metaLabel.stringValue = metaText
+            metaLabel.setAccessibilityLabel(metaText)
+        }
+    }
+
+    init(name: String, theme: SpaceTheme, color: SpaceColor?, icon: String?) {
+        self.previewTheme = theme
+        self.previewColor = color
+        super.init(frame: .zero)
+        ScribbleLabels.identify(self, "aere.spaceHeroPreview", label: "Space preview")
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+
+        let titleFont = AereTheme.nsTitleFont(size: 20, weight: .bold)
+        ScribbleLabels.makePlain(nameField, font: titleFont, multiline: false, placeholder: "Space name")
+        ScribbleLabels.identify(nameField, "aere.spaceNameInput", label: "Space name")
+        nameField.cell?.sendsActionOnEndEditing = false
+        nameField.stringValue = name
+        ScribbleLabels.identify(metaLabel, "aere.spaceHeroMeta")
+
+        iconBadge.iconValue = icon
+        iconBadge.fallbackLetter = String(name.prefix(1)).uppercased()
+        addSubview(iconBadge)
+        addSubview(nameField)
+        addSubview(metaLabel)
+        refreshAppearanceAndPaint()
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var isFlipped: Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    private var usesDarkChrome: Bool {
+        let sysDark = AereTheme.Swatch.isDark(effectiveAppearance)
+        if let previewColor { return previewColor.isDark(systemDark: sysDark) }
+        return previewTheme == .ink || previewTheme == .red || previewTheme == .blue || previewTheme == .green || sysDark
+    }
+
+    private func refreshAppearanceAndPaint() {
+        let dark = usesDarkChrome
+        iconBadge.usesDarkChrome = dark
+        let textColor = AereTheme.Swatch.ink.resolved(dark: dark)
+        nameField.textColor = textColor
+        nameField.placeholderAttributedString = NSAttributedString(
+            string: "Space name",
+            attributes: [.font: AereTheme.nsTitleFont(size: 20, weight: .bold),
+                         .foregroundColor: textColor.withAlphaComponent(0.5)]
+        )
+        metaLabel.textColor = textColor.withAlphaComponent(0.76)
+        setAccessibilityValue(previewColor?.summary ?? previewTheme.displayName)
+        needsDisplay = true
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        refreshAppearanceAndPaint()
+    }
+
+    override func layout() {
+        super.layout()
+        let face = CGRect(x: 1, y: 1, width: max(1, bounds.width - 4), height: max(1, bounds.height - 4))
+        iconBadge.frame = NSRect(x: face.minX + 12, y: face.midY - 20, width: 40, height: 40)
+        let textX = iconBadge.frame.maxX + 11
+        let textW = max(40, face.maxX - 12 - textX)
+        nameField.frame = NSRect(x: textX, y: face.minY + 10, width: textW, height: 26)
+        metaLabel.frame = NSRect(x: textX, y: nameField.frame.maxY + 1, width: textW, height: 15)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let sysDark = AereTheme.Swatch.isDark(effectiveAppearance)
+        let seed = AereTheme.seed(for: "aere.spaceHeroPreview")
+        let face = CGRect(x: 1, y: 1, width: max(1, bounds.width - 4), height: max(1, bounds.height - 4))
+        let radius: CGFloat = 14
+
+        // Checker shadow (2.5 pt offset matching a20 v3).
+        let shadow = ScribblePen.roughRoundedRect(face.offsetBy(dx: 2.5, dy: 2.5), radius: radius, seed: seed,
+                                                  wobble: 0.45, outline: false).cgPath
+        ScribbleTexture.fillChecker(ctx, area: shadow, color: AereTheme.Swatch.ink.cgColor(dark: sysDark),
+                                    cell: AereTheme.checkerCell)
+
+        let body = ScribblePen.roughRoundedRect(face, radius: radius, seed: seed, wobble: 0.45, outline: false).cgPath
+        ctx.saveGState()
+        ctx.addPath(body)
+        ctx.clip()
+        if let previewColor {
+            let colorDark = previewColor.isDark(systemDark: sysDark)
+            SpaceBackdrop.fill(ctx, rect: face, canvas: face, color: previewColor, dark: colorDark,
+                               scale: window?.backingScaleFactor ?? 2)
+        } else {
+            ctx.setFillColor(previewTheme.face.cgColor(dark: sysDark))
+            ctx.fill(face)
+            let dotColor = AereTheme.Swatch.ink.cgColor(dark: usesDarkChrome).copy(alpha: 0.08)!
+            if let tile = ScribbleTexture.dots(dotColor, spacing: 14, dot: 1.3, scale: window?.backingScaleFactor ?? 2) {
+                ctx.draw(tile, in: CGRect(x: face.minX, y: face.minY, width: 14, height: 14), byTiling: true)
+            }
+        }
+        ctx.restoreGState()
+
+        ctx.addPath(ScribblePen.roughRoundedRect(face, radius: radius, seed: seed, wobble: 0.45, outline: true).cgPath)
+        ctx.setStrokeColor(AereTheme.Swatch.ink.cgColor(dark: sysDark))
+        ctx.setLineWidth(1.7)
+        ctx.strokePath()
+    }
+}
+
+/// Compact rounded pill button used in the Profile row (solid ink when selected, dashed outline for `+ New`).
+final class SpaceProfilePillButton: ScribbleDrawnButton {
+    let label: String
+    let isDashedAdd: Bool
+    var isChosen = false {
+        didSet {
+            guard isChosen != oldValue else { return }
+            setAccessibilityValue(isChosen ? "selected" : "")
+            needsDisplay = true
+        }
+    }
+
+    init(label: String, identifier: String, isDashedAdd: Bool = false) {
+        self.label = label
+        self.isDashedAdd = isDashedAdd
+        super.init(frame: .zero)
+        isBordered = false
+        title = ""
+        setButtonType(.momentaryChange)
+        focusRingType = .none
+        ScribbleLabels.identify(self, identifier, label: isDashedAdd ? "New profile" : label)
+        setAccessibilityValue("")
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var isFlipped: Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override var intrinsicContentSize: NSSize {
+        let font = AereTheme.nsBodyFont(size: 12.5, weight: .bold)
+        let textW = (label as NSString).size(withAttributes: [.font: font]).width
+        return NSSize(width: ceil(textW) + (isDashedAdd ? 22 : 24), height: 32)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        let sink: CGFloat = isHighlighted ? 1 : 0
+        let face = bounds.insetBy(dx: 1, dy: 1.5).offsetBy(dx: 0, dy: sink)
+        let radius: CGFloat = 10
+        let seed = AereTheme.seed(for: label)
+
+        if isChosen && !isDashedAdd {
+            let shadow = ScribblePen.roughRoundedRect(face.offsetBy(dx: 2, dy: 2), radius: radius, seed: seed,
+                                                      wobble: 0.35, outline: false).cgPath
+            ScribbleTexture.fillChecker(ctx, area: shadow, color: AereTheme.Swatch.ink.cgColor(dark: dark),
+                                        cell: AereTheme.checkerCell)
+            ctx.addPath(ScribblePen.roughRoundedRect(face, radius: radius, seed: seed, wobble: 0.35, outline: false).cgPath)
+            ctx.setFillColor(AereTheme.Swatch.ink.cgColor(dark: dark))
+            ctx.fillPath()
+        } else if !isDashedAdd {
+            ctx.addPath(ScribblePen.roughRoundedRect(face, radius: radius, seed: seed, wobble: 0.35, outline: false).cgPath)
+            ctx.setFillColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark).copy(alpha: 0.16)!)
+            ctx.fillPath()
+        } else if isChosen {
+            ctx.addPath(ScribblePen.roughRoundedRect(face, radius: radius, seed: seed, wobble: 0.35, outline: false).cgPath)
+            ctx.setFillColor(AereTheme.Swatch.inkFaint.cgColor(dark: dark).copy(alpha: 0.25)!)
+            ctx.fillPath()
+        }
+
+        let outline = ScribblePen.roughRoundedRect(face, radius: radius, seed: seed, wobble: 0.35, outline: true).cgPath
+        ctx.saveGState()
+        ctx.addPath(outline)
+        if isDashedAdd && !isChosen {
+            ctx.setLineDash(phase: 0, lengths: [4, 3])
+            ctx.setStrokeColor(AereTheme.Swatch.ink.cgColor(dark: dark))
+            ctx.setLineWidth(1.4)
+        } else if isChosen {
+            ctx.setStrokeColor(AereTheme.Swatch.ink.cgColor(dark: dark))
+            ctx.setLineWidth(1.5)
+        } else {
+            ctx.setStrokeColor(AereTheme.Swatch.rule.cgColor(dark: dark))
+            ctx.setLineWidth(1.2)
+        }
+        ctx.strokePath()
+        ctx.restoreGState()
+
+        let textColor: NSColor
+        if isChosen && !isDashedAdd {
+            textColor = AereTheme.Swatch.onInk.resolved(dark: dark)
+        } else if isDashedAdd || isChosen {
+            textColor = AereTheme.Swatch.ink.resolved(dark: dark)
+        } else {
+            textColor = AereTheme.Swatch.inkSecondary.resolved(dark: dark)
+        }
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: AereTheme.nsBodyFont(size: 12.5, weight: .bold),
+            .foregroundColor: textColor,
+        ]
+        let size = (label as NSString).size(withAttributes: attrs)
+        (label as NSString).draw(at: CGPoint(x: face.midX - size.width / 2, y: face.midY - size.height / 2),
+                                 withAttributes: attrs)
+    }
+}
+
+/// Profile pills + dashed `+ New` button + collapsible inline creation bar (`aere.spaceProfilePicker`).
+final class SpaceProfileBar: ScribbleDrawnView {
+    private(set) var pills: [SpaceProfilePillButton] = []
+    let newButton = SpaceProfilePillButton(label: "+ New", identifier: "aere.spaceProfileNewButton", isDashedAdd: true)
+    let createBar = FlippedDrawnView()
+    let newNameField = ScribbleFieldBox(identifier: "aere.spaceProfileNewNameInput", placeholder: "New profile name…")
+    private(set) var addButton: ScribbleNSButton!
+    private(set) var cancelButton: ScribbleNSButton!
+
+    private(set) var isCreating = false
+    var onSelect: ((Int) -> Void)?
+    var onToggleCreate: ((Bool) -> Void)?
+    var onAddProfile: ((String) -> Void)?
+
+    init() {
+        super.init(frame: .zero)
+        ScribbleLabels.identify(self, "aere.spaceProfilePicker", label: "Profile")
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+
+        newButton.target = self
+        newButton.action = #selector(newClicked)
+        addSubview(newButton)
+
+        ScribbleLabels.identify(createBar, "aere.spaceProfileCreateBar", label: "New profile")
+        createBar.isHidden = true
+        newNameField.field.font = AereTheme.nsBodyFont(size: 12.5, weight: .semibold)
+        addButton = .make("Add", identifier: "aere.spaceProfileNewAddButton", style: .primary, target: self,
+                          action: #selector(addClicked))
+        cancelButton = .make("×", identifier: "aere.spaceProfileNewCancelButton", target: self,
+                             action: #selector(cancelClicked))
+        cancelButton.setAccessibilityLabel("Cancel new profile")
+        createBar.addSubview(newNameField)
+        createBar.addSubview(addButton)
+        createBar.addSubview(cancelButton)
+        addSubview(createBar)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var isFlipped: Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+
+    func setProfiles(_ names: [String], selectedIndex: Int?) {
+        pills.forEach { $0.removeFromSuperview() }
+        pills = names.enumerated().map { index, name in
+            let pill = SpaceProfilePillButton(label: name, identifier: "aere.spaceProfileOption.\(name)")
+            pill.tag = index
+            pill.target = self
+            pill.action = #selector(pillClicked(_:))
+            pill.isChosen = index == selectedIndex
+            addSubview(pill)
+            return pill
+        }
+        needsLayout = true
+    }
+
+    func select(_ index: Int?) {
+        for (i, pill) in pills.enumerated() { pill.isChosen = i == index }
+    }
+
+    func setCreating(_ creating: Bool) {
+        guard isCreating != creating else { return }
+        isCreating = creating
+        createBar.isHidden = !creating
+        newButton.isChosen = creating
+        newButton.setAccessibilityValue(creating ? "expanded" : "")
+        if creating {
+            newNameField.field.stringValue = ""
+        }
+        needsLayout = true
+        onToggleCreate?(creating)
+    }
+
+    @objc private func pillClicked(_ sender: SpaceProfilePillButton) {
+        select(sender.tag)
+        onSelect?(sender.tag)
+    }
+
+    @objc private func newClicked() { setCreating(!isCreating) }
+    @objc private func addClicked() { onAddProfile?(newNameField.field.stringValue) }
+    @objc private func cancelClicked() { setCreating(false) }
+
+    func height(forWidth width: CGFloat) -> CGFloat {
+        let pillsH = layoutPills(width: width, apply: false)
+        return isCreating ? pillsH + 8 + 38 : pillsH
+    }
+
+    @discardableResult
+    private func layoutPills(width: CGFloat, apply: Bool) -> CGFloat {
+        let all = pills + [newButton]
+        var x: CGFloat = 0, y: CGFloat = 0, rowH: CGFloat = 32
+        for button in all {
+            let size = button.intrinsicContentSize
+            if x > 0, x + size.width > width {
+                x = 0
+                y += rowH + 6
+                rowH = 32
+            }
+            if apply { button.frame = NSRect(x: x, y: y, width: size.width, height: size.height) }
+            x += size.width + 6
+            rowH = max(rowH, size.height)
+        }
+        return y + rowH
+    }
+
+    override func layout() {
+        super.layout()
+        let pillsH = layoutPills(width: bounds.width, apply: true)
+        if isCreating {
+            createBar.frame = NSRect(x: 0, y: pillsH + 8, width: bounds.width, height: 38)
+            let cancelW: CGFloat = 30
+            let addSize = addButton.intrinsicContentSize
+            cancelButton.frame = NSRect(x: bounds.width - cancelW, y: 2, width: cancelW, height: 34)
+            addButton.frame = NSRect(x: cancelButton.frame.minX - 6 - addSize.width, y: 2,
+                                     width: addSize.width, height: 34)
+            newNameField.frame = NSRect(x: 0, y: 2, width: max(40, addButton.frame.minX - 6), height: 34)
+        }
+    }
+}
+
+/// Quiet delete button styled in red ink (`aere.spaceDeleteButton`).
+final class SpaceQuietDeleteButton: ScribbleDrawnButton {
+    private var isHovering = false { didSet { needsDisplay = true } }
+    private var trackingArea: NSTrackingArea?
+
+    init() {
+        super.init(frame: .zero)
+        isBordered = false
+        title = ""
+        setButtonType(.momentaryChange)
+        focusRingType = .none
+        ScribbleLabels.identify(self, "aere.spaceDeleteButton", label: "Delete Space")
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override var isFlipped: Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override var intrinsicContentSize: NSSize {
+        let font = AereTheme.nsBodyFont(size: 12.5, weight: .bold)
+        let w = ("Delete Space" as NSString).size(withAttributes: [.font: font]).width
+        return NSSize(width: ceil(w) + 18, height: 32)
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        refreshHoverArea(&trackingArea)
+    }
+    override func mouseEntered(with event: NSEvent) { isHovering = true }
+    override func mouseExited(with event: NSEvent) { isHovering = false }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        if isHovering || isHighlighted {
+            let bg = ScribblePen.roughRoundedRect(bounds.insetBy(dx: 1, dy: 2), radius: 9,
+                                                  seed: AereTheme.seed(for: "aere.spaceDeleteButton"),
+                                                  wobble: 0.3, outline: false).cgPath
+            ctx.addPath(bg)
+            ctx.setFillColor(AereTheme.Swatch.accentTint.cgColor(dark: dark))
+            ctx.fillPath()
+        }
+        let attrs: [NSAttributedString.Key: Any] = [
+            .font: AereTheme.nsBodyFont(size: 12.5, weight: .bold),
+            .foregroundColor: AereTheme.Swatch.accent.resolved(dark: dark),
+        ]
+        let text = "Delete Space" as NSString
+        let size = text.size(withAttributes: attrs)
+        text.draw(at: CGPoint(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2), withAttributes: attrs)
+    }
+}
+
 // MARK: - Space editor
 
-/// New Space / Edit Space: name, theme, profile. `aere.spaceEditorPopover`.
+/// Unified New Space / Edit Space studio card (`a20` v3 Option A):
+/// Live tinted & grained hero card with clickable icon badge + inline Space name,
+/// Aere's original Scribble colour picker (no static theme text pills),
+/// 48 cohesive hand-drawn ink icons across 3 paged rows (`< 1/3 >`) + quiet Emoji field,
+/// Profile pills with inline `+ New` creation, and quiet Delete / Cancel / Save footer.
+/// `aere.spaceEditorPopover`.
 final class SpaceEditorCard: OverlayCardView, ErrorLabelCard {
     struct Result {
         var name: String
         var theme: SpaceTheme
         var profileID: UUID
-        /// A theme chip was pressed (so a custom colour blend gives way to it).
-        var choseTheme = false
-        /// (2026-12-10) The chosen icon (an emoji or `sf:<symbol>`), nil for the plain dot.
+        /// Custom Scribble colour (nil = preset `theme`).
+        var color: SpaceColor?
+        /// True when colour controls changed (or on creation with a custom colour).
+        var updatesColor: Bool
+        /// The chosen icon (one emoji or `sf:<symbol>`), nil for the plain dot.
         var icon: String?
     }
 
-    let nameBox = ScribbleFieldBox(identifier: "aere.spaceNameInput", placeholder: "Space name")
-    let themeRow = ChipRowView(identifier: "aere.spaceThemePicker", label: "Theme")
-    let profileRow = ChipRowView(identifier: "aere.spaceProfilePicker", label: "Profile")
-    private let themeCaption = caption("Colour")
-    private let iconCaption = caption("Icon")
-    /// (2026-12-10) Type or paste one emoji (⌃⌘Space opens the system Character Viewer); empty = no emoji.
+    let heroPreview: SpaceHeroPreviewView
+    let colorControls: SpaceColorPickerControls
     let iconField = ScribbleFieldBox(identifier: "aere.spaceIconEmojiField", placeholder: "Emoji")
-    let iconGrid = SpaceIconGridView()
-    private(set) var iconClearButton: ScribbleNSButton!
-    private var chosenSymbol: String?
-    private let profileCaption = caption("Profile")
+    let iconGrid: SpaceIconGridView
+    private(set) var iconPrevButton: SpaceColorIconButton!
+    private(set) var iconNextButton: SpaceColorIconButton!
+    private let iconPageLabel = ScribbleLabels.body("1/3", size: 11, swatch: .inkSecondary, weight: .bold)
+    let profileBar = SpaceProfileBar()
+
+    private let iconCaption = studioSectionLabel("Icon")
+    private let profileCaption = studioSectionLabel("Profile")
     let errorLabel = ScribbleLabels.body("", size: 11.5, swatch: .warningText)
+
+    private let scrollView = NSScrollView()
+    private let bodyView = FlippedDrawnView()
+    private let footerSeparator = FlippedDrawnView()
     private(set) var saveButton: ScribbleNSButton!
     private(set) var cancelButton: ScribbleNSButton!
-    private(set) var deleteButton: ScribbleNSButton?
+    private(set) var deleteButton: SpaceQuietDeleteButton?
 
-    private let profiles: [(id: UUID, name: String)]
+    private var profiles: [(id: UUID, name: String)]
     private(set) var theme: SpaceTheme
+    private(set) var currentColor: SpaceColor?
+    private(set) var hasColorEdit = false
     private(set) var profileID: UUID
-    private var choseTheme = false
+    private var chosenSymbol: String?
+    private(set) var lastChangeFades = false
+
+    /// Convenience alias for callers expecting a text field property.
+    var nameField: NSTextField { heroPreview.nameField }
+
     var onSave: ((Result) -> Void)?
     var onDelete: (() -> Void)?
-    /// (Space colour) "Custom…": save, then open the colour picker.
-    var onCustomColour: ((Result) -> Void)?
+    /// Live preview callback as the user drags dots, picks a swatch, applies hex, or adjusts intensity/grain.
+    var onPreviewColor: ((SpaceTheme, SpaceColor?, Bool) -> Void)?
+    /// Creates a new profile inline; throws `WorkspaceError` on empty/duplicate/too-long names.
+    var onCreateProfile: ((String) throws -> (id: UUID, name: String))?
+    /// Fired when the card leaves the window, however it went (so callers can drop any live preview).
+    var onClosed: (() -> Void)?
 
-    init(title: String, name: String, theme: SpaceTheme, hasCustomColour: Bool = false, icon: String? = nil,
+    init(title: String, name: String, theme: SpaceTheme, color: SpaceColor? = nil, icon: String? = nil,
          profileID: UUID, profiles: [(id: UUID, name: String)], canDelete: Bool) {
         self.profiles = profiles
         self.theme = theme
+        self.currentColor = color?.normalized
         self.profileID = profileID
-        super.init(identifier: "aere.spaceEditorPopover", title: title)
-        nameBox.field.stringValue = name
-        nameBox.field.delegate = self
-        ScribbleLabels.identify(errorLabel, "aere.spaceEditorError")
-        errorLabel.isHidden = true
 
-        themeRow.setChips(SpaceTheme.allCases.map {
-            ($0.displayName, "aere.spaceThemeOption.\($0.rawValue)", $0.face, $0.label)
-        } + [("Custom…", "aere.spaceThemeOption.custom", nil, nil)])
-        themeRow.select(hasCustomColour ? SpaceTheme.allCases.count : SpaceTheme.allCases.firstIndex(of: theme))
-        themeRow.onSelect = { [weak self] index in
+        let initialSymbol = icon.flatMap(SpaceIcon.symbolName(of:)).flatMap(SpaceIcon.inkID(for:))
+        self.chosenSymbol = initialSymbol
+        heroPreview = SpaceHeroPreviewView(name: name, theme: theme, color: color?.normalized, icon: icon)
+        colorControls = SpaceColorPickerControls(color: color?.normalized, padHeight: 196)
+        iconGrid = SpaceIconGridView(initialPage: SpaceIcon.page(containing: initialSymbol))
+        super.init(identifier: "aere.spaceEditorPopover", title: title)
+        showsTitle = false
+
+        heroPreview.nameField.delegate = self
+        heroPreview.iconBadge.target = self
+        heroPreview.iconBadge.action = #selector(heroIconClicked)
+
+        colorControls.onChange = { [weak self] next, fades in
             guard let self else { return }
-            guard SpaceTheme.allCases.indices.contains(index) else {
-                // Not with text in the icon field that isn't an emoji: saving it would clear the Space's icon.
-                guard self.iconChoice.valid else {
-                    self.showError("The icon must be a single emoji, or pick a symbol.")
-                    return
-                }
-                self.onCustomColour?(self.result)
-                return
-            }
-            self.theme = SpaceTheme.allCases[index]
-            self.choseTheme = true
+            self.currentColor = next
+            self.hasColorEdit = true
+            self.lastChangeFades = fades
+            self.heroPreview.previewColor = next
+            self.refreshHeroMeta()
+            self.onPreviewColor?(self.theme, next, fades)
         }
 
+        iconField.field.font = AereTheme.nsBodyFont(size: 11.5, weight: .semibold)
+        iconField.field.alignment = .center
         iconField.field.delegate = self
         if let icon {
-            if let symbol = SpaceIcon.symbolName(of: icon) {
-                chosenSymbol = symbol
-                iconGrid.selected = symbol
+            if initialSymbol != nil {
+                iconGrid.selected = initialSymbol
             } else {
                 iconField.field.stringValue = icon
+                iconGrid.hasCustomEmoji = true
             }
         }
+        iconGrid.selected = chosenSymbol
         iconGrid.onChoose = { [weak self] symbol in
             guard let self else { return }
             self.chosenSymbol = symbol
             self.iconGrid.selected = symbol
+            self.iconGrid.hasCustomEmoji = false
             self.iconField.field.stringValue = ""
+            self.heroPreview.iconValue = symbol.map(SpaceIcon.symbolValue)
         }
-        iconClearButton = .make("Dot", identifier: "aere.spaceIconClear", target: self, action: #selector(clearIconClicked))
+        iconGrid.onPageChange = { [weak self] _ in self?.refreshIconPager() }
 
-        profileRow.setChips(profiles.map { ($0.name, "aere.spaceProfileOption.\($0.name)", nil, nil) })
-        profileRow.select(profiles.firstIndex { $0.id == profileID })
-        profileRow.onSelect = { [weak self] index in
-            guard let self else { return }
+        iconPrevButton = SpaceColorIconButton(.chevronLeft, identifier: "aere.spaceIconPagePrevious",
+                                              label: "Previous icons", target: self, action: #selector(previousIconPage))
+        iconNextButton = SpaceColorIconButton(.chevronRight, identifier: "aere.spaceIconPageNext",
+                                              label: "Next icons", target: self, action: #selector(nextIconPage))
+        ScribbleLabels.identify(iconPageLabel, "aere.spaceIconPageLabel")
+        iconPageLabel.alignment = .center
+        refreshIconPager()
+
+        profileBar.setProfiles(profiles.map(\.name), selectedIndex: profiles.firstIndex { $0.id == profileID })
+        profileBar.newNameField.field.delegate = self
+        profileBar.onSelect = { [weak self] index in
+            guard let self, self.profiles.indices.contains(index) else { return }
             self.profileID = self.profiles[index].id
+            self.refreshHeroMeta()
         }
+        profileBar.onToggleCreate = { [weak self] creating in
+            guard let self else { return }
+            if creating {
+                self.showError(nil)
+                self.focus(self.profileBar.newNameField.field)
+            }
+            self.relayoutCard()
+        }
+        profileBar.onAddProfile = { [weak self] raw in self?.createInlineProfile(raw) }
+
+        ScribbleLabels.identify(errorLabel, "aere.spaceEditorError")
+        errorLabel.isHidden = true
 
         saveButton = .make("Save", identifier: "aere.spaceSaveButton", style: .primary, target: self,
                            action: #selector(saveClicked))
         cancelButton = .make("Cancel", identifier: "aere.spaceCancelButton", target: self, action: #selector(cancelClicked))
         if canDelete {
-            deleteButton = .make("Delete Space", identifier: "aere.spaceDeleteButton", target: self,
-                                 action: #selector(deleteClicked))
+            let del = SpaceQuietDeleteButton()
+            del.target = self
+            del.action = #selector(deleteClicked)
+            deleteButton = del
         }
-        onSubmit = { [weak self] in self?.saveClicked() }
-        [nameBox, themeCaption, themeRow, iconCaption, iconField, iconClearButton, iconGrid, profileCaption, profileRow,
-         errorLabel, saveButton, cancelButton].forEach(addSubview)
+
+        scrollView.hasVerticalScroller = true
+        scrollView.autohidesScrollers = true
+        scrollView.drawsBackground = false
+        scrollView.borderType = .noBorder
+        scrollView.documentView = bodyView
+        scrollView.scrollerStyle = .overlay
+
+        [heroPreview, colorControls, iconCaption, iconPrevButton, iconPageLabel, iconNextButton, iconField, iconGrid,
+         profileCaption, profileBar, errorLabel].forEach(bodyView.addSubview)
+
+        [scrollView, footerSeparator, saveButton, cancelButton].forEach(addSubview)
         if let deleteButton { addSubview(deleteButton) }
-        focus(nameBox.field)
+
+        refreshHeroMeta()
+        onSubmit = { [weak self] in self?.saveClicked() }
+        focus(heroPreview.nameField)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    /// The icon the fields hold: a typed emoji wins over a chosen symbol; nil for none. `valid` is false for text that
-    /// is not exactly one emoji.
+    override func overlayDidDismiss() { onClosed?() }
+
+    override func leaveForm() -> Bool {
+        if profileBar.isCreating {
+            profileBar.setCreating(false)
+            focus(heroPreview.nameField)
+            return true
+        }
+        return false
+    }
+
+    /// Keeps `heroPreview` subtitle concise (Rule 8): e.g. `"Personal · Auto · 2 colours"`.
+    private func refreshHeroMeta() {
+        let profileName = profiles.first { $0.id == profileID }?.name ?? "Personal"
+        if let c = currentColor {
+            let count = c.stops.count == 1 ? "1 colour" : "\(c.stops.count) colours"
+            heroPreview.metaText = "\(profileName) · \(c.mode.displayName) · \(count)"
+        } else {
+            heroPreview.metaText = "\(profileName) · \(theme.displayName)"
+        }
+    }
+
+    private func refreshIconPager() {
+        iconPageLabel.stringValue = "\(iconGrid.page + 1)/\(SpaceIcon.pageCount)"
+        iconPrevButton.isEnabled = iconGrid.page > 0
+        iconNextButton.isEnabled = iconGrid.page < SpaceIcon.pageCount - 1
+    }
+
+    @objc private func previousIconPage() { iconGrid.showPage(iconGrid.page - 1) }
+    @objc private func nextIconPage() { iconGrid.showPage(iconGrid.page + 1) }
+    @objc private func heroIconClicked() {
+        let targetPage = SpaceIcon.page(containing: chosenSymbol)
+        if iconGrid.page != targetPage { iconGrid.showPage(targetPage) }
+        focus(iconField.field)
+    }
+
+    private func createInlineProfile(_ raw: String) {
+        guard let onCreateProfile else { return }
+        do {
+            let created = try onCreateProfile(raw)
+            profiles.append(created)
+            profileID = created.id
+            profileBar.setProfiles(profiles.map(\.name), selectedIndex: profiles.count - 1)
+            profileBar.setCreating(false)
+            showError(nil)
+            refreshHeroMeta()
+            relayoutCard()
+        } catch {
+            showError(error.localizedDescription)
+            relayoutCard()
+        }
+    }
+
+    /// The icon the fields hold: a typed emoji wins over a chosen symbol; nil for none.
     private var iconChoice: (value: String?, valid: Bool) {
         let typed = iconField.field.stringValue
         if !Workspace.cleanedName(typed).isEmpty {
@@ -210,82 +782,143 @@ final class SpaceEditorCard: OverlayCardView, ErrorLabelCard {
     }
 
     private var result: Result {
-        Result(name: nameBox.field.stringValue, theme: theme, profileID: profileID, choseTheme: choseTheme,
-               icon: iconChoice.value)
+        Result(name: heroPreview.nameField.stringValue, theme: theme, profileID: profileID,
+               color: currentColor, updatesColor: hasColorEdit, icon: iconChoice.value)
     }
 
     @objc private func saveClicked() {
         guard iconChoice.valid else {
             showError("The icon must be a single emoji, or pick a symbol.")
+            relayoutCard()
             return
         }
         onSave?(result)
     }
 
-    @objc private func clearIconClicked() {
-        chosenSymbol = nil
-        iconGrid.selected = nil
-        iconField.field.stringValue = ""
+    func controlTextDidChange(_ obj: Notification) {
+        guard let field = obj.object as? NSTextField else { return }
+        if field === heroPreview.nameField {
+            heroPreview.iconBadge.fallbackLetter = String(field.stringValue.prefix(1)).uppercased()
+        } else if field === iconField.field {
+            let hasText = !field.stringValue.isEmpty
+            if hasText {
+                chosenSymbol = nil
+                iconGrid.selected = nil
+            }
+            iconGrid.hasCustomEmoji = hasText
+            if let cleaned = SpaceIcon.clean(field.stringValue) {
+                heroPreview.iconValue = cleaned
+            } else if !hasText {
+                heroPreview.iconValue = nil
+            }
+        }
     }
 
-    func controlTextDidChange(_ obj: Notification) {
-        guard (obj.object as? NSTextField) === iconField.field else { return }
-        // Typing an emoji replaces a chosen symbol.
-        if !iconField.field.stringValue.isEmpty { chosenSymbol = nil; iconGrid.selected = nil }
+    override func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        if control === profileBar.newNameField.field, commandSelector == #selector(NSResponder.insertNewline(_:)) {
+            createInlineProfile(profileBar.newNameField.field.stringValue)
+            return true
+        }
+        return super.control(control, textView: textView, doCommandBy: commandSelector)
     }
 
     @objc private func cancelClicked() { onCancel?() }
     @objc private func deleteClicked() { onDelete?() }
 
-    private let width: CGFloat = 340
+    private func relayoutCard() {
+        needsLayout = true
+        superview?.needsLayout = true
+    }
+
+    private static let cardWidth: CGFloat = 404
+    private static let innerPad: CGFloat = 16
+    private static let heroHeight: CGFloat = 66
+    private static let footerHeight: CGFloat = 52
+    private static let sectionGap: CGFloat = 10
+
+    private func bodyContentHeight(forWidth width: CGFloat) -> CGFloat {
+        var h: CGFloat = 12
+        h += Self.heroHeight + Self.sectionGap
+        h += colorControls.preferredHeight(forWidth: width) + Self.sectionGap
+        h += 24 + 5 + SpaceIconGridView.height + Self.sectionGap
+        h += 16 + 5 + profileBar.height(forWidth: width) + 10
+        if !errorLabel.isHidden { h += 22 }
+        return h
+    }
 
     override func preferredSize(maxWidth: CGFloat) -> NSSize {
-        let inner = width - 2 * Self.padding - AereTheme.shadowOffset - 2
-        var h: CGFloat = 16 + titleLabel.fittingSize.height + 14
-        h += 38 + 14 + 18 + themeRow.height(forWidth: inner) + 12 + 18 + 34 + 6 + SpaceIconGridView.height + 12
-        h += 18 + profileRow.height(forWidth: inner) + 14
-        if !errorLabel.isHidden { h += 22 }
-        h += 36 + Self.padding + AereTheme.shadowOffset + 2
-        return NSSize(width: min(width, maxWidth), height: h)
+        let off = AereTheme.shadowOffset
+        let width = min(Self.cardWidth, maxWidth)
+        let inner = max(200, width - 2 * Self.innerPad - off - 2)
+        let maxHeight = (window?.contentView?.bounds.height ?? 820) - 48
+        let total = 1 + bodyContentHeight(forWidth: inner) + Self.footerHeight + off + 2
+        return NSSize(width: width, height: min(total, max(360, maxHeight)))
     }
 
     override func layout() {
         super.layout()
-        let r = contentRect
-        var y = r.minY
-        nameBox.frame = NSRect(x: r.minX, y: y, width: r.width, height: 38)
-        y += 38 + 14
-        themeCaption.frame = NSRect(x: r.minX, y: y, width: r.width, height: 16)
-        y += 18
-        let themeHeight = themeRow.height(forWidth: r.width)
-        themeRow.frame = NSRect(x: r.minX, y: y, width: r.width, height: themeHeight)
-        y += themeHeight + 12
-        iconCaption.frame = NSRect(x: r.minX, y: y, width: r.width, height: 16)
-        y += 18
-        iconField.frame = NSRect(x: r.minX, y: y, width: 84, height: 34)
-        let clear = iconClearButton.intrinsicContentSize
-        iconClearButton.frame = NSRect(x: iconField.frame.maxX + 10, y: y + (34 - clear.height) / 2, width: clear.width,
-                                       height: clear.height)
-        y += 34 + 6
-        iconGrid.frame = NSRect(x: r.minX, y: y, width: r.width, height: SpaceIconGridView.height)
-        y += SpaceIconGridView.height + 12
-        profileCaption.frame = NSRect(x: r.minX, y: y, width: r.width, height: 16)
-        y += 18
-        let profileHeight = profileRow.height(forWidth: r.width)
-        profileRow.frame = NSRect(x: r.minX, y: y, width: r.width, height: profileHeight)
-        y += profileHeight + 14
+        let face = faceRect
+        let footerTop = face.maxY - Self.footerHeight
+        scrollView.frame = NSRect(x: face.minX + 1, y: face.minY + 1, width: face.width - 2,
+                                  height: max(100, footerTop - face.minY - 1))
+
+        let innerW = max(160, scrollView.contentSize.width - 2 * Self.innerPad)
+        var y: CGFloat = 12
+        let x = Self.innerPad
+
+        heroPreview.frame = NSRect(x: x, y: y, width: innerW, height: Self.heroHeight)
+        y += Self.heroHeight + Self.sectionGap
+
+        let pickerH = colorControls.preferredHeight(forWidth: innerW)
+        colorControls.frame = NSRect(x: x, y: y, width: innerW, height: pickerH)
+        y += pickerH + Self.sectionGap
+
+        // Icon header: ICON on left, `< 1/3 > [Emoji]` on right.
+        let emojiW: CGFloat = 58
+        iconField.frame = NSRect(x: x + innerW - emojiW, y: y, width: emojiW, height: 24)
+        iconNextButton.frame = NSRect(x: iconField.frame.minX - 6 - 24, y: y, width: 24, height: 24)
+        iconPageLabel.frame = NSRect(x: iconNextButton.frame.minX - 28, y: y + 4, width: 28, height: 16)
+        iconPrevButton.frame = NSRect(x: iconPageLabel.frame.minX - 24, y: y, width: 24, height: 24)
+        iconCaption.frame = NSRect(x: x, y: y + 4, width: max(40, iconPrevButton.frame.minX - x - 8), height: 16)
+        y += 24 + 5
+
+        iconGrid.frame = NSRect(x: x, y: y, width: innerW, height: SpaceIconGridView.height)
+        y += SpaceIconGridView.height + Self.sectionGap
+
+        profileCaption.frame = NSRect(x: x, y: y, width: innerW, height: 16)
+        y += 16 + 5
+        let profileH = profileBar.height(forWidth: innerW)
+        profileBar.frame = NSRect(x: x, y: y, width: innerW, height: profileH)
+        y += profileH + 10
+
         if !errorLabel.isHidden {
-            errorLabel.frame = NSRect(x: r.minX, y: y, width: r.width, height: 18)
+            errorLabel.frame = NSRect(x: x, y: y, width: innerW, height: 18)
             y += 22
         }
+        bodyView.frame = NSRect(x: 0, y: 0, width: scrollView.contentSize.width, height: y)
+
+        // Footer bar pinned cleanly at the bottom.
+        footerSeparator.frame = NSRect(x: face.minX + 12, y: footerTop, width: face.width - 24, height: 1)
+        let btnY = footerTop + (Self.footerHeight - 34) / 2
         let save = saveButton.intrinsicContentSize, cancel = cancelButton.intrinsicContentSize
-        saveButton.frame = NSRect(x: r.maxX - save.width, y: y, width: save.width, height: save.height)
-        cancelButton.frame = NSRect(x: saveButton.frame.minX - 8 - cancel.width, y: y, width: cancel.width,
+        saveButton.frame = NSRect(x: face.maxX - Self.innerPad - save.width, y: btnY, width: save.width, height: save.height)
+        cancelButton.frame = NSRect(x: saveButton.frame.minX - 8 - cancel.width, y: btnY, width: cancel.width,
                                     height: cancel.height)
         if let deleteButton {
-            let size = deleteButton.intrinsicContentSize
-            deleteButton.frame = NSRect(x: r.minX, y: y, width: size.width, height: size.height)
+            let del = deleteButton.intrinsicContentSize
+            deleteButton.frame = NSRect(x: face.minX + Self.innerPad - 8, y: btnY + 1, width: del.width, height: del.height)
         }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        let dark = AereTheme.Swatch.isDark(effectiveAppearance)
+        let y = footerSeparator.frame.midY
+        let line = CGMutablePath()
+        ScribblePen.stroke(line, CGPoint(x: faceRect.minX + 12, y: y), CGPoint(x: faceRect.maxX - 12, y: y),
+                           seed: AereTheme.seed(for: "aere.spaceEditorPopover.rule"), wobble: 0.25)
+        ScribbleFlat.stroke(ctx, line, .rule, width: AereTheme.hairline, dark: dark)
     }
 }
 
