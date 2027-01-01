@@ -70,6 +70,23 @@ enum ArtifactDesignComments {
 
     static func resetForTests() { waiting = [:] }
 
+    enum AddOutcome: Equatable {
+        case added(ArtifactComment)
+        case full
+        case empty
+        case notLoaded
+    }
+
+    /// Waits for persisted comments to finish loading before allocating a number, so a new design comment
+    /// never reuses a persisted `.done` number during a delayed or failed store read.
+    static func addLoaded(_ place: ArtifactDesignPlace, _ text: String, to artifact: AereArtifact, version: Int) async -> AddOutcome {
+        await ArtifactComments.load(artifact.id)?.value
+        guard ArtifactComments.isReady(artifact.id) else { return .notLoaded }
+        guard ArtifactComments.open(artifact.id).count < ArtifactComments.most else { return .full }
+        guard let added = add(place, text, to: artifact, version: version) else { return .empty }
+        return .added(added)
+    }
+
     /// Nil: there are too many, or it says nothing.
     static func add(_ place: ArtifactDesignPlace, _ text: String, to artifact: AereArtifact, version: Int) -> ArtifactComment? {
         let open = ArtifactComments.open(artifact.id)

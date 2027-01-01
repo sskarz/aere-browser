@@ -287,6 +287,11 @@ enum ArtifactComments {
     /// Sent, and the artifact not updated since.
     static func sent(_ id: UUID) -> [ArtifactComment] { open(id).filter { $0.state == .sent } }
 
+    static let notReadyMessage = "Comments are still loading. Try again in a moment."
+
+    /// True once persisted rows for `artifact` have finished loading, or when no backing store is open.
+    static func isReady(_ id: UUID) -> Bool { loaded.contains(id) || AereArtifacts.openStore == nil }
+
     static func comment(_ id: UUID, of artifact: UUID) -> ArtifactComment? { all[artifact]?.first { $0.id == id } }
 
     /// Highest comment number ever seen on `artifact` (including persisted `.done` and removed rows).
@@ -405,8 +410,9 @@ enum ArtifactComments {
 
     /// Marks the unique open/sent comment on `artifact` matching each number in `numbers` (1-based `anchor.number`)
     /// as `.done`, persisting the change and broadcasting `changed` to open Mac viewers and connected devices.
-    /// Legacy rows that share a number are narrowed by `chatKey` when unique; still-ambiguous numbers are left open.
-    /// Removed undo records are never resolved by number.
+    /// Legacy rows that share a number are narrowed across all historical matches (including `.done`) by `chatKey`
+    /// before checking state, so retrying an already-resolved number never closes another chat's comment.
+    /// Still-ambiguous numbers are left open. Removed undo records are never resolved by number.
     @discardableResult
     static func resolve(_ numbers: [Int], of artifact: UUID, by chatKey: UUID? = nil) -> ResolveResult {
         var seen = Set<Int>()
@@ -419,21 +425,24 @@ enum ArtifactComments {
                 result.notFound.append(number)
                 continue
             }
-            let openMatches = matching.filter { $0.state != .done }
-            guard !openMatches.isEmpty else {
-                result.alreadyResolved.append(number)
-                continue
-            }
             let target: ArtifactComment
-            if openMatches.count == 1 {
-                target = openMatches[0]
+            if matching.count == 1 {
+                target = matching[0]
             } else {
-                let forChat = chatKey.map { key in openMatches.filter { $0.anchor.to == key } } ?? []
+                let forChat = chatKey.map { key in matching.filter { $0.anchor.to == key } } ?? []
                 guard forChat.count == 1 else {
-                    result.ambiguous.append(number)
+                    if matching.allSatisfy({ $0.state == .done }) {
+                        result.alreadyResolved.append(number)
+                    } else {
+                        result.ambiguous.append(number)
+                    }
                     continue
                 }
                 target = forChat[0]
+            }
+            guard target.state != .done else {
+                result.alreadyResolved.append(number)
+                continue
             }
             var updated = target
             updated.state = .done

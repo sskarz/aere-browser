@@ -211,13 +211,34 @@ extension ArtifactViewerView {
         if let done = id("resolve") { return comments.resolve(done) }
         guard let browser else { return }
         guard !browser.isIncognito else { return browser.rootView.pageNotice.show("Agents aren’t available in private windows.", kind: .problem) }
-        if let again = id("send") { return ArtifactDesignComments.send(again, of: artifact, pane: browser.agentPaneController) }
-        guard let place = ArtifactDesignPlace(comment), let text = comment["text"] as? String, let version else { return }
-        guard let added = ArtifactDesignComments.add(place, text, to: artifact, version: version) else {
-            return browser.rootView.pageNotice.show("A design holds \(ArtifactComments.most) comments at most. Resolve some first.", kind: .problem)
+        if let again = id("send") {
+            Task { @MainActor [weak browser] in
+                await ArtifactComments.load(artifact.id)?.value
+                guard ArtifactComments.isReady(artifact.id) else {
+                    browser?.rootView.pageNotice.show(ArtifactComments.notReadyMessage, kind: .problem)
+                    return
+                }
+                guard let browser else { return }
+                ArtifactDesignComments.send(again, of: artifact, pane: browser.agentPaneController)
+            }
+            return
         }
-        surface.canvas?.call("aereCanvas.openComment(id)", ["id": added.id.uuidString])
-        ArtifactDesignComments.send(added.id, of: artifact, pane: browser.agentPaneController)
+        guard let place = ArtifactDesignPlace(comment), let text = comment["text"] as? String, let version else { return }
+        Task { @MainActor [weak self, weak browser] in
+            switch await ArtifactDesignComments.addLoaded(place, text, to: artifact, version: version) {
+            case .added(let added):
+                if self?.artifactID == artifact.id {
+                    self?.surface.canvas?.call("aereCanvas.openComment(id)", ["id": added.id.uuidString])
+                }
+                if let browser { ArtifactDesignComments.send(added.id, of: artifact, pane: browser.agentPaneController) }
+            case .full:
+                browser?.rootView.pageNotice.show("A design holds \(ArtifactComments.most) comments at most. Resolve some first.", kind: .problem)
+            case .empty:
+                break
+            case .notLoaded:
+                browser?.rootView.pageNotice.show(ArtifactComments.notReadyMessage, kind: .problem)
+            }
+        }
     }
 
     /// The canvas shows them as pins.

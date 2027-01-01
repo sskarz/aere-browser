@@ -1134,6 +1134,24 @@ final class ArtifactToolsUnitTests: AereUnitTestCase {
         XCTAssertEqual(ArtifactComments.comment(legA.id, of: doc.id)?.state, .done)
         XCTAssertEqual(ArtifactComments.comment(legB.id, of: doc.id)?.state, .sent)
 
+        // Retrying #10 from chatA must report alreadyResolved and leave chatB's open row untouched.
+        let retriedA = ArtifactComments.resolve([10], of: doc.id, by: chatA.projectKey)
+        XCTAssertEqual(retriedA.resolved, [])
+        XCTAssertEqual(retriedA.alreadyResolved, [10])
+        XCTAssertEqual(ArtifactComments.comment(legB.id, of: doc.id)?.state, .sent)
+
+        // An unrelated caller still sees ambiguity while chatB's row remains open.
+        let otherCaller = ArtifactComments.resolve([10], of: doc.id, by: UUID())
+        XCTAssertEqual(otherCaller.ambiguous, [10])
+        XCTAssertEqual(ArtifactComments.comment(legB.id, of: doc.id)?.state, .sent)
+
+        // chatB can still resolve its own #10 cleanly; retrying reports alreadyResolved for everyone.
+        let narrowedB = ArtifactComments.resolve([10], of: doc.id, by: chatB.projectKey)
+        XCTAssertEqual(narrowedB.resolved, [10])
+        XCTAssertEqual(ArtifactComments.comment(legB.id, of: doc.id)?.state, .done)
+        XCTAssertEqual(ArtifactComments.resolve([10], of: doc.id, by: chatB.projectKey).alreadyResolved, [10])
+        XCTAssertEqual(ArtifactComments.resolve([10], of: doc.id, by: UUID()).alreadyResolved, [10])
+
         let dup1 = try XCTUnwrap(ArtifactComments.add(anchor, body: "Dup 1", to: doc.id, version: 1))
         let dup2 = try XCTUnwrap(ArtifactComments.add(anchor, body: "Dup 2", to: doc.id, version: 1))
         ArtifactComments.change(dup1.id, of: doc.id) { $0.state = .sent; $0.anchor.number = 11; $0.anchor.to = chatA.projectKey }
@@ -1178,16 +1196,23 @@ final class ArtifactToolsUnitTests: AereUnitTestCase {
         _ = ArtifactComments.resolve([1, 2], of: design.id, by: chat.projectKey)
         store.close()
 
-        // Simulate relaunch: clear memory and reload from SQLite.
+        // Simulate relaunch: clear memory and reload from SQLite without pre-warming comments.
         AereArtifacts.resetForTests()
         let fresh = try await AereStore.open(at: file).0
         defer { fresh.close() }
         AereArtifacts.load(from: fresh)
         await AereArtifacts.waitUntilLoaded()
         let reloaded = try XCTUnwrap(AereArtifacts.artifact(named: "a1", projectID: nil, profileID: profile))
-        await ArtifactComments.load(reloaded.id)?.value
+        XCTAssertFalse(ArtifactComments.isReady(reloaded.id))
 
-        let third = try XCTUnwrap(ArtifactDesignComments.add(place, "Three", to: reloaded, version: 1))
+        // Unhydrated send refuses to allocate before persisted rows load.
+        let target = ArtifactCommentTarget(key: chat.projectKey, label: "chat", agent: "Codex", place: .live)
+        XCTAssertEqual(ArtifactCommentSending.post(reloaded.id, to: target, chat), .kept(why: ArtifactComments.notReadyMessage))
+
+        // addLoaded hydrates automatically before allocating, so it never reuses persisted #1 or #2.
+        let added = await ArtifactDesignComments.addLoaded(place, "Three", to: reloaded, version: 1)
+        guard case .added(let third) = added else { return XCTFail("Expected .added, got \(added)") }
+        XCTAssertTrue(ArtifactComments.isReady(reloaded.id))
         XCTAssertEqual(third.anchor.number, 3, "must not reuse persisted done numbers #1 or #2 after relaunch")
 
         let stale = await run("update_artifact", chat, "chat", [
@@ -1198,6 +1223,14 @@ final class ArtifactToolsUnitTests: AereUnitTestCase {
         XCTAssertFalse(stale.isError, stale.text)
         XCTAssertTrue(stale.text.contains("Already resolved: 1."), stale.text)
         XCTAssertEqual(ArtifactComments.comment(third.id, of: reloaded.id)?.state, .draft)
+
+        // Failed store read keeps isReady false and refuses allocation instead of restarting at #1.
+        fresh.close()
+        ArtifactComments.resetForTests()
+        XCTAssertFalse(ArtifactComments.isReady(reloaded.id))
+        let blocked = await ArtifactDesignComments.addLoaded(place, "Blocked", to: reloaded, version: 1)
+        XCTAssertEqual(blocked, .notLoaded)
+        XCTAssertTrue(ArtifactComments.open(reloaded.id).isEmpty)
     }
 
     func testResolveCommentsRespectsProjectIsolation() async throws {
