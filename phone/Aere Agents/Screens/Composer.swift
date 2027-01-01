@@ -14,7 +14,7 @@ import SwiftUI
 struct Composer: View {
     /// `.new` or `.thread`.
     var box = MessageBox.new
-    @FocusState private var isFocused: Bool
+    @State private var isFocused = false
     private let app = AppModel.shared
     @Environment(\.dynamicTypeSize) private var textSize
     @Environment(\.verticalSizeClass) private var height
@@ -30,16 +30,18 @@ struct Composer: View {
         let isTight = height == .compact && isOverKeyboard && app.hasFiles(in: box)
         let maySend = !app[box].isEmpty && to != nil && app.coming[box]?.isEmpty != false
         let sendIt: () -> Void = { withAnimation(.fade) { if let thread { app.startThread(on: thread.mac, of: thread.project) } else { app.sendMessage() } } }
+        let lines = 1...(isTight ? 1 : height == .compact ? 2 : 6)
+        let keys: (BoxKey) -> Bool = { app.press($0, in: box, setup: app.setup, open: { app.setup = $0 }) { if maySend { sendIt() } } }
+        let pasted: ([PickedFile]) -> Void = { app.paste($0, in: box, on: link) }
         VStack(alignment: .leading, spacing: 5) {
             InkBar {
                 VStack(alignment: .leading, spacing: 0) {
                     FileTiles(box: box)
-                    TextField(hint, text: $app[box].text, prompt: Text(hint).foregroundStyle(Color.inkSoft), axis: .vertical).lineLimit(1...(isTight ? 1 : height == .compact ? 2 : 6)).focused($isFocused).accessibilityLabel("Message")
-                        .realKeys($isFocused, stays: { app.goesOnWriting(in: box, setup: app.setup) }) { app.press($0, in: box, setup: app.setup, open: { app.setup = $0 }) { if maySend { sendIt() } } }
+                    ComposerField(text: $app[box].text, placeholder: hint, accessibilityLabel: "Message", lineLimit: lines, isFocused: isFocused, showsCommands: app.setup == .commands, staysWriting: { app.goesOnWriting(in: box, setup: app.setup) }, onFocus: { isFocused = $0 }, onKey: keys, onPasteImages: pasted)
                         // Made anew for another size of letters: it kept the height it had for larger ones.
                         .id(textSize)
                         .padding(.horizontal, 17).padding(.top, isTight ? 6 : 14).padding(.bottom, isTight ? 0 : 6).frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(.rect).onTapGesture { isFocused = true }
+                        .background { Color.clear.contentShape(.rect).onTapGesture { isFocused = true } }
                     HStack(alignment: .bottom, spacing: 0) {
                         if hasAdd { AddButton(setup: $app.setup, height: 48).transition(.opacity) }
                         SetupChips(name: to == nil ? looks ? "" : link.map(app.isWithoutAgents) == true ? "Sign in on your Mac" : "Pick an agent" : app.isSignedOut(to) ? "Sign in to \(app.name(of: to))" : app.name(of: to), options: options, setup: $app.setup) { if let to { WhoMark(to: to) } else if looks { LoopMark(side: 17) } }

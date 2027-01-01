@@ -191,7 +191,7 @@ nonisolated struct NotTaken: Error {
 
 /// As the person picked it.
 nonisolated enum PickedFile: Sendable {
-    case photo(PhotosPickerItem), file(URL), shot(UIImage)
+    case photo(PhotosPickerItem), file(URL), shot(UIImage), pasted(Data, ending: String)
 
     @concurrent func copy(as id: UUID, in copies: PhoneFiles) async -> Result<PhoneFile, NotTaken> {
         var name: String?
@@ -206,6 +206,14 @@ nonisolated enum PickedFile: Sendable {
             case .shot(let image):
                 guard let data = image.jpegData(compressionQuality: 0.95), let source = CGImageSourceCreateWithData(data as CFData, nil) else { throw PhoneFiles.Problem.unreadable }
                 return .success(try PhotoMaker.photo(source, name: "Photo", as: id, in: copies))
+            case .pasted(let data, let ending):
+                let folder = FileManager.default.temporaryDirectory.appending(path: "pasted-\(UUID())", directoryHint: .isDirectory)
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                defer { try? FileManager.default.removeItem(at: folder) }
+                let file = folder.appending(path: "Pasted Photo.\(ending)")
+                try data.write(to: file)
+                if let new = try await PhotoMaker.shared.photo(file, as: id, in: copies) { return .success(new) }
+                return .success(try await Self.whole(file, as: id, in: copies))
             case .file(let file):
                 name = file.lastPathComponent
                 let isOpen = file.startAccessingSecurityScopedResource()
@@ -375,6 +383,11 @@ private struct FileTile: View {
         }
         .buttonStyle(.press)
         .disabled(file == nil)
+        .holds {
+            guard let file, AgentMediaType(fileName: file.name)?.kind == .picture else { return [] }
+            let url = copies.url(of: file)
+            return [HoldAct(name: "Copy Image", icon: .copy, ticks: true) { Task { ImageCopy.copy(from: url) } }]
+        }
         .accessibilityLabel(file?.name ?? "Loading")
         .accessibilityHint("Shows it")
         .overlay(alignment: .topTrailing) {
@@ -457,6 +470,11 @@ struct SentPictures: View {
                     .contentShape(.rect(cornerRadius: 12))
                 }
                 .buttonStyle(.pressRow)
+                .holds {
+                    guard AgentMediaType(fileName: file.name)?.kind == .picture else { return [] }
+                    let url = copies.url(of: file)
+                    return [HoldAct(name: "Copy Image", icon: .copy, ticks: true) { Task { ImageCopy.copy(from: url) } }]
+                }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(file.name)
                 .accessibilityHint("Opens it")
