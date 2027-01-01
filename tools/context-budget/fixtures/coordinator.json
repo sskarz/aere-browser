@@ -144,7 +144,7 @@
             "type" : "string"
           },
           "title" : {
-            "description" : "A short name (default: from the task).",
+            "description" : "A short, plain 2–5 word name (default: from the task).",
             "maxLength" : 60,
             "type" : "string"
           },
@@ -460,6 +460,13 @@
           "path" : {
             "type" : "string"
           },
+          "resolve_comments" : {
+            "description" : "Comment #s addressed.",
+            "items" : {
+              "type" : "integer"
+            },
+            "type" : "array"
+          },
           "summary" : {
             "type" : "string"
           },
@@ -512,6 +519,13 @@
           },
           "note" : {
             "type" : "string"
+          },
+          "resolve_comments" : {
+            "description" : "Comment #s addressed.",
+            "items" : {
+              "type" : "integer"
+            },
+            "type" : "array"
           }
         },
         "required" : [

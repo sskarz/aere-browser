@@ -63,9 +63,13 @@ enum AgentPaneMarkdownStyle {
                 runFont = NSFont.monospacedSystemFont(ofSize: font.pointSize - style.sized(1.5), weight: traits.contains(.bold) ? .semibold : .regular)
                 attributes[.backgroundColor] = AereTheme.Swatch.inkFaint.nsColor.withAlphaComponent(0.35)
                 attributes[AgentPaneInlineLinks.codeKey] = true
-            } else if !traits.isEmpty {
+            }
+            if !traits.isEmpty {
                 let descriptor = runFont.fontDescriptor.withSymbolicTraits(runFont.fontDescriptor.symbolicTraits.union(traits))
                 runFont = NSFont(descriptor: descriptor, size: runFont.pointSize) ?? runFont
+            }
+            if traits.contains(.italic), !runFont.fontDescriptor.symbolicTraits.contains(.italic) {
+                attributes[.obliqueness] = 0.2
             }
             if intent.contains(.strikethrough) {
                 attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue

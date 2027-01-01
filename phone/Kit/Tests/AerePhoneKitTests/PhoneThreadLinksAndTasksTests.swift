@@ -35,7 +35,7 @@ final class PhoneThreadLinksAndTasksTests: XCTestCase {
     #if canImport(Darwin)
     private func parsed(_ markdown: String) -> (AttributedString, [Range<AttributedString.Index>]) {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace, failurePolicy: .returnPartiallyParsedIfPossible)
-        let line = (try? AttributedString(markdown: markdown, options: options)) ?? AttributedString(markdown)
+        let line = (try? AttributedString(markdown: PhoneText.markdown(markdown), options: options)) ?? AttributedString(markdown)
         let code = line.runs.filter { $0.inlinePresentationIntent?.contains(.code) == true }.map(\.range)
         return (line, code)
     }

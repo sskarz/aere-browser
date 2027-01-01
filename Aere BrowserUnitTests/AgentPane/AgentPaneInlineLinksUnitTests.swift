@@ -169,7 +169,8 @@ final class AgentPaneInlineLinksUnitTests: AereUnitTestCase {
         XCTAssertTrue(boldFont.fontDescriptor.symbolicTraits.contains(.bold))
         let italicAt = ns.range(of: "italic").location
         let italicFont = try XCTUnwrap(text.attribute(.font, at: italicAt, effectiveRange: nil) as? NSFont)
-        XCTAssertTrue(italicFont.fontDescriptor.symbolicTraits.contains(.italic))
+        let italicSlant = (text.attribute(.obliqueness, at: italicAt, effectiveRange: nil) as? NSNumber)?.doubleValue ?? 0
+        XCTAssertTrue(italicFont.fontDescriptor.symbolicTraits.contains(.italic) || italicSlant > 0)
         let strikeAt = ns.range(of: "gone").location
         XCTAssertEqual(text.attribute(.strikethroughStyle, at: strikeAt, effectiveRange: nil) as? Int, NSUnderlineStyle.single.rawValue)
         let linkAt = ns.range(of: "Homepage mockup").location

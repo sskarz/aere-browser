@@ -279,7 +279,7 @@ final class ProjectNoteLineUnitTests: AereUnitTestCase {
         entries += [reported("t1", "A long report"), told("t1"), said("Good.")]
         transcript.apply(entries, changed: [3, 4, 5])
         XCTAssertEqual(transcript.rows[3].frame.minY, rows[1].frame.maxY + 4)
-        XCTAssertEqual(transcript.rows[5].frame.minY, transcript.rows[3].frame.maxY + 8)
+        XCTAssertEqual(transcript.rows[5].frame.minY, transcript.rows[3].frame.maxY + 10)
         XCTAssertEqual(arrived, [["t2"], ["t1"]])
         XCTAssertTrue(transcript.cardRows.isEmpty)
         // Each name opens its own thread.
@@ -313,20 +313,20 @@ final class ProjectNoteLineUnitTests: AereUnitTestCase {
         func gap(_ index: Int) -> CGFloat { rows[index].frame.minY - rows[index - 1].frame.maxY }
         XCTAssertEqual(rows[0].frame.minY, 36)
         XCTAssertEqual(gap(1), 36, "from the person's message to the answer")
-        XCTAssertEqual(gap(2), 8, "the answer's grey line is part of it")
+        XCTAssertEqual(gap(2), 10, "the answer's grey line is part of it")
         XCTAssertEqual(gap(3), 36, "and to the next exchange")
-        XCTAssertEqual(gap(4), 8, "\"Stopped.\" stands under the message it stopped")
+        XCTAssertEqual(gap(4), 12, "\"Stopped.\" stands under the message it stopped")
         XCTAssertEqual((rows[4] as? AgentPaneNoticeRow)?.isUnderMessage, true)
         let saved = page([person("Go"), entry(.notice(text: "Earlier: Read a file", isProblem: false)), said("Good.")]).rows
         XCTAssertEqual((saved[1] as? AgentPaneNoticeRow)?.isUnderMessage, false, "a saved chat's steps belong to the answer")
         XCTAssertEqual(saved[1].frame.minY - saved[0].frame.maxY, 36)
-        XCTAssertEqual(saved[2].frame.minY - saved[1].frame.maxY, 8)
+        XCTAssertEqual(saved[2].frame.minY - saved[1].frame.maxY, 10)
         let inPanel = page([person("Go"), said("Good.")], width: 440, kind: .panel).rows
         XCTAssertEqual(inPanel[1].frame.minY - inPanel[0].frame.maxY, 30)
         let beside = page([person("Go"), worked(2), said("Good."), person("Next")], width: 380, kind: .side).rows
         XCTAssertEqual(beside[0].frame.minY, 20)
         XCTAssertEqual(beside[1].frame.minY - beside[0].frame.maxY, 28, "beside a web page the same, a little closer")
-        XCTAssertEqual(beside[2].frame.minY - beside[1].frame.maxY, 8)
+        XCTAssertEqual(beside[2].frame.minY - beside[1].frame.maxY, 10)
         XCTAssertEqual(beside[3].frame.minY - beside[2].frame.maxY, 28)
     }
 
@@ -338,7 +338,7 @@ final class ProjectNoteLineUnitTests: AereUnitTestCase {
         XCTAssertEqual(note.stepsButton.accessibilityLabel(), "3 steps")
         XCTAssertEqual(note.stepsButton.accessibilityIdentifier(), "aere.agentPane.activity.\(rows[1].entry.id)")
         XCTAssertEqual(rows[1].frame.height, 0, "folded steps take no room")
-        XCTAssertEqual(rows[4].frame.minY - note.frame.maxY, 8, "one grey line over the answer")
+        XCTAssertEqual(rows[4].frame.minY - note.frame.maxY, 10, "one grey line over the answer")
 
         note.stepsButton.performClick(nil)
         transcript.layoutSubtreeIfNeeded()
