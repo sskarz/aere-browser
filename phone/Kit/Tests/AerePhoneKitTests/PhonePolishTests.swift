@@ -697,12 +697,57 @@ final class PhonePolishTests: XCTestCase {
             PhoneTopBarLayout.sideCamera(from: edgeTouching, in: duoOpenLand),
             PhoneTopBarLayout.CornerRegion(minY: 12, maxY: 40, width: 93, isLeading: true)
         )
-        // Overlapping camera inside the leading status corner MUST be excluded.
-        let overlapping = [
+        // A camera cutout overlapping a *flush* corner (closed iPhone Duo: status row and camera share the corner) is still the camera,
+        // because no separate flush status glyph is being passed off as one there.
+        let overlappingFlush = [
             CGRect(x: 0, y: 0, width: 65, height: 60),
             CGRect(x: 64, y: 12, width: 28, height: 28),
         ]
-        XCTAssertNil(PhoneTopBarLayout.sideCamera(from: overlapping, in: duoOpenLand))
+        XCTAssertEqual(
+            PhoneTopBarLayout.sideCamera(from: overlappingFlush, in: duoOpenLand),
+            PhoneTopBarLayout.CornerRegion(minY: 12, maxY: 40, width: 92, isLeading: true)
+        )
+        // A small glyph overlapping a *tight* status cluster (Wi-Fi ring without a flush corner) must still be excluded as camera.
+        let overlappingTight = [
+            CGRect(x: 0, y: 20, width: 65, height: 40),
+            CGRect(x: 64, y: 24, width: 28, height: 28),
+        ]
+        XCTAssertEqual(
+            PhoneTopBarLayout.cornerRegion(from: overlappingTight, in: duoOpenLand),
+            PhoneTopBarLayout.CornerRegion(minY: 20, maxY: 60, width: 92, isLeading: true)
+        )
+        XCTAssertNil(PhoneTopBarLayout.sideCamera(from: overlappingTight, in: duoOpenLand))
+    }
+
+    func testClosedDuoCoverCameraIsNotSwallowedByStatusClustering() {
+        let cover = CGSize(width: 466, height: 678)
+        // Closed iPhone Duo cover without the side strip: clock + Wi-Fi ring sit in the top-right status row ending left of the
+        // 84 pt camera strip, and the isolated camera cutout sits in the right corner.
+        let statusAndCamera = [
+            CGRect(x: 293, y: 33, width: 34, height: 24),
+            CGRect(x: 342, y: 28, width: 40, height: 40),
+            CGRect(x: 430, y: 20, width: 34, height: 34),
+        ]
+        // The status row is not edge-anchored (its right edge is 84 pt from the bezel) and the camera alone is too narrow to be a corner.
+        XCTAssertNil(PhoneTopBarLayout.cornerRegion(from: statusAndCamera, in: cover))
+        let camera = PhoneTopBarLayout.sideCamera(from: statusAndCamera, in: cover)
+        XCTAssertEqual(camera, PhoneTopBarLayout.CornerRegion(minY: 20, maxY: 54, width: 36, isLeading: false))
+        XCTAssertEqual(camera?.centerY, 37)
+
+        // Same posture with a flush corner region (status safe area) overlapping the camera cutout: the camera must still be found
+        // so the browser keeps the page edge-to-edge and shifts header icons beside it instead of pushing the page below the status bar.
+        let flushWithCamera = [
+            CGRect(x: 286, y: 0, width: 180, height: 83),
+            CGRect(x: 430, y: 20, width: 34, height: 34),
+        ]
+        XCTAssertEqual(
+            PhoneTopBarLayout.cornerRegion(from: flushWithCamera, in: cover),
+            PhoneTopBarLayout.CornerRegion(minY: 0, maxY: 83, width: 180, isLeading: false)
+        )
+        XCTAssertEqual(
+            PhoneTopBarLayout.sideCamera(from: flushWithCamera, in: cover),
+            PhoneTopBarLayout.CornerRegion(minY: 20, maxY: 54, width: 36, isLeading: false)
+        )
     }
 
     func testTopBarLayoutPosturesMeasuredStripAndBelowCases() {
