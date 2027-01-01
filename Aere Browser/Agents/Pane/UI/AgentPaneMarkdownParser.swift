@@ -551,8 +551,8 @@ nonisolated enum AgentPaneMarkdownAddress: Equatable {
             var next = close + 1
             func skipSpaces() { while next < stop, all[next] == " " { next += 1 } }
             skipSpaces()
-            // (A title.)
-            if next < stop, all[next] == "\"" || all[next] == "'" {
+            // (A title needs separating whitespace before its opener.)
+            if next > close + 1, next < stop, all[next] == "\"" || all[next] == "'" {
                 guard let end = all[(next + 1)..<stop].firstIndex(of: all[next]) else { return stop < all.count ? .broken : .coming }
                 next = end + 1
                 skipSpaces()
@@ -643,29 +643,38 @@ nonisolated enum AgentPaneMarkdownAddress: Equatable {
     }
 
     /// Reads a Markdown inline link destination (angle-bracketed or bare, with optional `"..."`, `'...'`, or `(...)` title).
+    /// Requires at least one space, tab, or single line ending between the destination and a title opener.
     private static func destination(in all: [Character], at openParen: Int) -> (address: String, end: Int)? {
-        if case .whole(let address, let end) = read(all, at: openParen) { return (address, end) }
         guard openParen < all.count, all[openParen] == "(" else { return nil }
         let stop = min(all.count, openParen + longest)
         var next = openParen + 1
-        func skipSpaces() { while next < stop, all[next] == " " || all[next] == "\t" { next += 1 } }
-        skipSpaces()
-        guard next < stop else { return nil }
-        let start = next
-        if all[next] == "<" {
-            guard let close = all[(next + 1)..<stop].firstIndex(where: { "<>\n".contains($0) }),
-                  all[close] == ">", close > next + 1 else { return nil }
-            let address = String(all[(next + 1)..<close])
-            next = close + 1
-            skipSpaces()
-            if let after = skipTitle(all, at: next, stop: stop) { next = after; skipSpaces() }
-            return next < stop && all[next] == ")" ? (address, next + 1) : nil
+        @discardableResult func skipSep() -> Bool {
+            let start = next
+            while next < stop, all[next] == " " || all[next] == "\t" { next += 1 }
+            if next < stop, all[next] == "\r\n" || all[next] == "\n" {
+                next += 1
+                while next < stop, all[next] == " " || all[next] == "\t" { next += 1 }
+            }
+            return next > start
         }
-        while next < stop, !all[next].isWhitespace, all[next] != ")" { next += 1 }
-        guard next > start else { return nil }
-        let address = String(all[start..<next])
-        skipSpaces()
-        if let after = skipTitle(all, at: next, stop: stop) { next = after; skipSpaces() }
+        skipSep()
+        guard next < stop else { return nil }
+        let address: String
+        if all[next] == "<" {
+            guard let close = all[(next + 1)..<stop].firstIndex(where: { "<>\n\r\n".contains($0) }),
+                  all[close] == ">", close > next + 1 else { return nil }
+            address = String(all[(next + 1)..<close])
+            next = close + 1
+        } else {
+            let start = next
+            while next < stop, !all[next].isWhitespace, all[next] != ")" { next += 1 }
+            guard next > start else { return nil }
+            address = String(all[start..<next])
+        }
+        if skipSep(), let after = skipTitle(all, at: next, stop: stop) {
+            next = after
+            skipSep()
+        }
         return next < stop && all[next] == ")" ? (address, next + 1) : nil
     }
 

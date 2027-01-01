@@ -340,7 +340,9 @@ final class PhoneArtifactLinksTests: XCTestCase {
         for source in [
             "[`a23`](<artifact:a23>)",
             "[`a23`](<artifact:a23> \"Title\")",
+            "[`a23`](<artifact:a23>\n\"Title\")",
             "[`a23`](artifact:a23 \"Title\")",
+            "[`a23`](artifact:a23\n\"Title\")",
             "[`a23`](artifact:a23 'Title')",
             "[`a23`](artifact:a23 (Title))",
             "[`a23`](<#a23>)",
@@ -352,6 +354,10 @@ final class PhoneArtifactLinksTests: XCTestCase {
                 .map { String(line[$0.range].characters) }
             XCTAssertEqual(codeSpans, ["a23"], source)
         }
+
+        // Missing separator between <artifact:a23> and a title opener is not treated as a valid titled destination.
+        let unseparated = "[`a23`](<artifact:a23>\"Title\")"
+        XCTAssertEqual(PhoneText.markdown(unseparated), unseparated)
 
         let web = refs.linked(parsed("[`a23`](<https://example.com>)"))
         XCTAssertEqual(collectedLinks(web).map(\.1), ["https://example.com"])
