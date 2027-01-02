@@ -722,7 +722,7 @@ extension AgentPaneUnitTests {
         XCTAssertEqual(recording.notes.count, countBeforeMute)
     }
 
-    func testNotifyPersonSendsDirectlyToMacAndPhoneWithoutApprovalCard() async {
+    func testNotifyPersonSendsDirectlyToMacAndPhoneWithoutApprovalCard() async throws {
         @MainActor final class RecordingCarrier: RemoteAlertCarrier {
             var sent: [(id: String, post: RemoteAlertPost)] = []
             func account() async -> Result<String, RemoteAlertProblem> { .success("acct") }
@@ -738,6 +738,20 @@ extension AgentPaneUnitTests {
         let prevAgents = AereSettings.shared.agentsEnabled
         let recording = RecordingAgentAttentionSystem()
         let carrier = RecordingCarrier()
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("aere-notify-direct-\(UUID().uuidString)", isDirectory: true)
+            .standardizedFileURL
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        let opened = try await AereStore.open(at: tempDir.appendingPathComponent("aere.sqlite"))
+        let workspace = Workspace(store: opened.0, snapshot: opened.1, engine: FakeTabEngine(),
+                                  hibernationThreshold: 1800, archiveThreshold: 43200)
+        let windowController = BrowserWindowController(workspace: workspace, options: .current, wakesSelection: false)
+        let pane = windowController.agentPaneController
+        let project = AereProjects.create(name: "Notify Direct Test",
+                                          icon: .stamp(ProjectStamp.allCases[0], ProjectStampColor.allCases[0]),
+                                          folders: [AereProject.Folder(path: tempDir.path, mode: .inPlace, isGit: false)],
+                                          coordinator: .claude,
+                                          profileID: workspace.defaultSpace.profileID)
         AgentAttentionSignals.system = recording
         RemoteHostAlerts.shared.carrier = carrier
         RemoteHostAlerts.shared.setIdentityForTests(RemoteIdentity())
@@ -747,17 +761,34 @@ extension AgentPaneUnitTests {
                                                           kind: RemoteDeviceKind.phone.rawValue, alerts: true)])
         ProjectMCPTools.NotifyGuard.resetForTests()
         defer {
+            for existing in pane.chats { pane.closeChat(existing, ask: false, reselect: false) }
+            windowController.close()
+            workspace.shutdown()
+            opened.0.close()
+            ProjectCoordinator.forget(project.id)
+            AereProjects.delete(project.id)
+            try? FileManager.default.removeItem(at: tempDir)
             AgentAttentionSignals.system = prevSystem
             RemoteHostAlerts.shared.carrier = prevCarrier
             RemoteHostAlerts.shared.setIdentityForTests(nil)
             RemoteHost.shared.setSharing(prevSharing)
             RemoteHost.shared.setDevices(prevDevices)
             AereSettings.shared.setAgentsEnabled(prevAgents)
+            RemoteHostAlerts.shared.resetForTests()
             ProjectMCPTools.NotifyGuard.resetForTests()
         }
 
-        let choice = AgentPaneAgentChoice(kind: .claude, displayName: "Claude Code", isAvailable: true, unavailableReason: nil, models: [])
-        let chat = AgentPaneChat(choice: choice, workplace: .sameFolder(FileManager.default.temporaryDirectory), isProjectChat: false)
+        let choice = AgentPaneAgentChoice(kind: .claude, displayName: "Claude Code", isAvailable: false, unavailableReason: nil, models: [])
+        let chat = try XCTUnwrap(pane.startChat(
+            choice,
+            workplace: .sameFolder(tempDir),
+            project: AgentProjectStart(spaceID: project.id, isCoordinator: false),
+            shows: false,
+            startsWhenWritten: true
+        ))
+        guard case .live(let found) = RemoteHostChats.find(chat.projectKey), found === chat else {
+            return XCTFail("expected live project chat to be visible to RemoteHostChats.find")
+        }
 
         let result = await ProjectMCPTools.notifyPerson(from: chat, arguments: ["title": "CI\u{202E}!", "message": "Deploy\ndone"])
         XCTAssertNil(result["isError"])
@@ -765,18 +796,16 @@ extension AgentPaneUnitTests {
         XCTAssertEqual(recording.notes.count, 1)
         XCTAssertEqual(recording.notes[0].title, "CI!")
         XCTAssertEqual(recording.notes[0].body, "Deploy done")
+        XCTAssertEqual(carrier.sent.count, 1, "ProjectMCPTools.notifyPerson itself must forward directly to opted-in iPhone(s)")
+        let responseText = ((result["content"] as? [[String: Any]])?.first?["text"] as? String) ?? ""
+        XCTAssertEqual(responseText, "Notification sent to this Mac and connected iPhone(s).")
 
-        // Visible live chats also forward directly to opted-in iPhone(s) without an approval card.
-        let forwarded = await RemoteHostAlerts.shared.sendPersonNotification(for: chat, title: "CI!", message: "Deploy done", isChatVisible: { true })
-        XCTAssertTrue(forwarded)
-        XCTAssertEqual(carrier.sent.count, 1)
-
-        // Closed chat still refuses delivery.
-        let closedChat = AgentPaneChat(choice: choice, workplace: .sameFolder(FileManager.default.temporaryDirectory), isProjectChat: false)
-        closedChat.close()
-        let closedResult = await ProjectMCPTools.notifyPerson(from: closedChat, arguments: ["message": "After close"])
+        // Closed chat still refuses delivery on both Mac and iPhone.
+        pane.closeChat(chat, ask: false, reselect: false)
+        let closedResult = await ProjectMCPTools.notifyPerson(from: chat, arguments: ["message": "After close"])
         XCTAssertEqual(closedResult["isError"] as? Bool, true)
         XCTAssertEqual(recording.notes.count, 1)
+        XCTAssertEqual(carrier.sent.count, 1)
     }
 
     // Finding 5 (P2): Eligibility revoked while queued prevents iPhone alert send.
