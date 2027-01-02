@@ -128,58 +128,262 @@ struct ArtifactCard: View {
     }
 }
 
-/// Those of every project on every Mac, and of the chats outside projects.
+/// Those of every project on every Mac, and of the chats outside projects: the Quiet Ink Index (`a28`, Option C),
+/// newest first across machines, with one machine/kind chip strip and light recency groups.
 struct ArtifactsScreen: View {
     @State private var words = ""
-    @State private var folded: Set<String> = []
+    @State private var filter: PhoneArtifactFilter = .all
     private let app = AppModel.shared
     @Environment(\.accessibilityReduceMotion) private var isCalm
-    @Environment(\.dynamicTypeSize) private var textSize
 
-    private struct Group: Identifiable {
-        let link: PhoneLink
-        let project: UUID
-        let name: String
-        let items: [RemoteArtifactItem]
-        var id: String { "\(link.id) \(project)" }
-    }
-
-    private func groups(of link: PhoneLink, _ wanted: String) -> [Group] {
-        (link.projects.map { ($0.id, $0.name) } + [(RemoteWire.noProject, "Chats")]).compactMap { project, name in
-            let items = link.artifacts(of: project).filter { $0.fits(wanted) }
-            return items.isEmpty ? nil : Group(link: link, project: project, name: name, items: items)
+    private func entries(of links: [PhoneLink], wanted: String) -> [PhoneArtifactEntry] {
+        links.flatMap { link in
+            (link.projects.map { ($0.id, $0.name) } + [(RemoteWire.noProject, "Chats")]).flatMap { project, name in
+                link.artifacts(of: project).filter { $0.fits(wanted) }.map { item in
+                    PhoneArtifactEntry(item: item, machineID: link.id, machineName: link.name, isOnline: link.isOn, projectID: project, projectName: name)
+                }
+            }
         }
     }
 
+    private func makeChips(machines: [PhoneArtifactMachine], kinds: [PhoneArtifactKind]) -> [ArtifactChip] {
+        [ArtifactChip(filter: .all, title: "All", mark: .none)]
+            + machines.map { ArtifactChip(filter: .machine($0.id), title: $0.name, mark: $0.isOnline ? .online : .away) }
+            + kinds.map { ArtifactChip(filter: .kind($0), title: $0.title, mark: .none) }
+    }
+
     var body: some View {
-        let links = app.shown.links, wanted = words.trimmingCharacters(in: .whitespaces), all = links.map { ($0, groups(of: $0, wanted)) }
+        let links = app.shown.links, wanted = words.trimmingCharacters(in: .whitespaces)
+        let all = entries(of: links, wanted: ""), found = wanted.isEmpty ? all : entries(of: links, wanted: wanted)
+        let machines = PhoneArtifactIndex.orderedMachines(links.map { PhoneArtifactMachine(id: $0.id, name: $0.name, isOnline: $0.isOn) })
+        let chipItems = makeChips(machines: machines, kinds: PhoneArtifactIndex.kinds(in: all))
+        let active = chipItems.contains { $0.filter == filter } ? filter : .all
+        let showing = PhoneArtifactIndex.filter(found, by: active), sections = PhoneArtifactIndex.sections(showing, now: Date())
         ListPage(title: "Artifacts") {
             VStack(alignment: .leading, spacing: 0) {
                 if app.searchesPage { PageSearch(name: "Search artifacts", words: $words).transition(.opacity.combined(with: .offset(y: isCalm ? 0 : -10))) }
                 ForEach(links) { MacTrouble(link: $0, isInUse: links.count == 1) }
-                ForEach(all, id: \.0.id) { link, groups in
-                    if links.count > 1, !groups.isEmpty || (link.isFresh && !link.listsArtifacts) { MacHeading(link: link) }
-                    ForEach(groups) { group($0, isLooking: !wanted.isEmpty) }
+                ArtifactFilterStrip(chips: chipItems, picked: active) { filter = $0 }
+                ForEach(links) { link in
                     if link.isFresh, !link.listsArtifacts { Text("Update Aere on \(link.name) to see its artifacts.").font(.subheadline).soft().padding(.horizontal, 6).padding(.bottom, 8) }
                 }
-                if all.allSatisfy(\.1.isEmpty), links.contains(where: \.listsArtifacts) { Text(wanted.isEmpty ? "No artifacts yet" : "Nothing found").font(.subheadline).soft().padding(.leading, 6) }
+                if sections.isEmpty, links.contains(where: \.listsArtifacts) {
+                    Text(wanted.isEmpty && active == .all ? "No artifacts yet" : "Nothing found").font(.subheadline).soft().padding(.leading, 6)
+                } else {
+                    ForEach(sections) { section in ArtifactIndexSection(title: section.recency.title, entries: section.entries, links: links) }
+                }
             }
-            .motion(value: all.map { $0.1.map { "\($0.id)\($0.items.map(\.id))" } })
+            .motion(value: showing.map(\.id))
             .animation(Feel.quiet.moving(isCalm) ?? .fade, value: app.searchesPage)
         }
         .onChange(of: app.searchesPage) { if !app.searchesPage { words = "" } }
     }
+}
 
-    @ViewBuilder private func group(_ group: Group, isLooking: Bool) -> some View {
-        let isOpen = isLooking || !folded.contains(group.id)
-        FoldHeading(title: "\(group.name) \u{00B7} \(group.items.count)", isOpen: Binding { isOpen } set: { if $0 { folded.remove(group.id) } else { folded.insert(group.id) } }).padding(.leading, 6)
-        if isOpen {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: textSize.isAccessibilitySize ? 240 : 148), spacing: 12, alignment: .top)], alignment: .leading, spacing: 12) {
-                ForEach(group.items) { ArtifactCard(link: group.link, project: group.project, item: $0).transition(.opacity) }
+private struct ArtifactChip: Identifiable {
+    enum Mark { case none, online, away }
+
+    let filter: PhoneArtifactFilter
+    let title: String
+    let mark: Mark
+    var id: PhoneArtifactFilter { filter }
+}
+
+/// The horizontal strip of filter chips: All, each Mac (online first), then the kinds present.
+private struct ArtifactFilterStrip: View {
+    let chips: [ArtifactChip]
+    let picked: PhoneArtifactFilter
+    let pick: (PhoneArtifactFilter) -> Void
+    @Environment(\.accessibilityReduceMotion) private var isCalm
+
+    var body: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 6) {
+                ForEach(chips) { chip in
+                    let isOn = chip.filter == picked
+                    Button { withAnimation(Feel.quiet.moving(isCalm) ?? .fade) { pick(chip.filter) } } label: {
+                        HStack(spacing: 5) {
+                            if chip.mark != .none { Circle().fill(dotColor(chip.mark, isOn: isOn)).frame(width: 6.5, height: 6.5) }
+                            Text(verbatim: chip.title).font(.system(.footnote, design: .rounded, weight: .bold)).lineLimit(1)
+                        }
+                        .foregroundStyle(isOn ? Color.card : Color.inkSoft)
+                        .padding(.horizontal, 10)
+                        .frame(minHeight: 31)
+                        .background(isOn ? Color.ink : Color.card, in: Capsule())
+                        .overlay { Capsule().strokeBorder(isOn ? Color.ink : Color.line, lineWidth: 1.8) }
+                        .padding(.vertical, 6)
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.press)
+                    .accessibilityLabel(accessibilityLabel(chip))
+                    .accessibilityAddTraits(isOn ? .isSelected : [])
+                }
             }
-            .padding(.horizontal, 6)
-            .padding(.bottom, 14)
-            .transition(.opacity)
+            .padding(.horizontal, 2)
+        }
+        .scrollIndicators(.hidden)
+        .accessibilityLabel("Filter artifacts")
+        .padding(.bottom, 8)
+    }
+
+    private func dotColor(_ mark: ArtifactChip.Mark, isOn: Bool) -> Color {
+        switch mark {
+        case .online: return isOn ? Color.good.mix(with: .card, by: 0.45) : Color.good
+        case .away: return isOn ? Color.card.opacity(0.55) : Color.inkSoft.opacity(0.55)
+        case .none: return .clear
+        }
+    }
+
+    private func accessibilityLabel(_ chip: ArtifactChip) -> String {
+        switch chip.mark {
+        case .online: "\(chip.title), Online"
+        case .away: "\(chip.title), Away"
+        case .none: chip.title
+        }
+    }
+}
+
+/// A serif italic recency heading with a hairline, and its single-column rows.
+private struct ArtifactIndexSection: View {
+    let title: String
+    let entries: [PhoneArtifactEntry]
+    let links: [PhoneLink]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 8) {
+                Text(verbatim: title).font(.system(.subheadline, design: .serif, weight: .bold).italic()).foregroundStyle(Color.inkSoft)
+                Rectangle().fill(Color.line).frame(height: 1.2).frame(maxWidth: .infinity)
+            }
+            .padding(.horizontal, 2)
+            .padding(.top, 2)
+            .padding(.bottom, 4)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+            ForEach(entries) { entry in
+                if let link = links.first(where: { $0.id == entry.machineID }) {
+                    ArtifactIndexRow(link: link, entry: entry).transition(.opacity)
+                }
+            }
+        }
+        .padding(.bottom, 10)
+    }
+}
+
+/// One artifact in the Quiet Ink Index: a 48pt thumbnail (cached picture or crisp kind mark), readable title, and one quiet meta line.
+private struct ArtifactIndexRow: View {
+    let link: PhoneLink
+    let entry: PhoneArtifactEntry
+    @State private var picture: UIImage?
+    private let app = AppModel.shared
+    @Environment(\.dynamicTypeSize) private var textSize
+    @ScaledMetric(relativeTo: .subheadline) private var thumb: CGFloat = 48
+
+    var body: some View {
+        let item = entry.item, project = entry.projectID
+        let one = link.artifacts.item(item.id, in: project), isNew = link.thread(item.chat)?.isUnseen == true
+        Group {
+            // (A field in a button would press it.)
+            if app.naming == Naming(chat: item.id, place: .artifacts) {
+                row(item, isNew: isNew) { NameField(name: item.title) { app.rename(artifact: item.id, of: project, $0, on: link) } }
+            } else {
+                Button { app.open(artifact: item.id, in: project, of: project, on: link.id) } label: {
+                    row(item, isNew: isNew) { Text(verbatim: item.title).lineLimit(textSize.isAccessibilitySize ? 3 : 2).fixedSize(horizontal: false, vertical: true) }
+                }
+                .buttonStyle(.pressRow)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(item.title)
+                .accessibilityValue([isNew ? "New" : nil, item.isPinned ? "Pinned" : nil, entry.projectName, entry.machineName, entry.isOnline ? "Online" : "Away", PhoneText.ago(item.changed)].compactMap { $0 }.joined(separator: ", "))
+                .accessibilityAddTraits(.isButton)
+            }
+        }
+        .holds { app.acts(for: item, of: project, on: link, in: .artifacts) }
+        .task(id: "\(ObjectIdentifier(one)) \(link.isOn) \(item.version) \(item.picture)") {
+            one.syncListItem(item)
+            if item.picture == 0 {
+                picture = nil
+                if one.about == nil, link.isOn { await one.look() }
+            } else if link.isOn, one.about == nil || one.pictureStamp != item.picture {
+                await one.look()
+            }
+        }
+        .onChange(of: one.about?.picture, initial: true) { old, new in
+            let new = item.picture == 0 ? nil : new.flatMap(UIImage.init(data:))
+            // (One that is known is there from the start.)
+            if picture == nil, old == one.about?.picture { picture = new } else { withAnimation(.fade) { picture = new } }
+        }
+    }
+
+    private func row(_ item: RemoteArtifactItem, isNew: Bool, @ViewBuilder _ name: () -> some View) -> some View {
+        HStack(spacing: 11) {
+            thumbnail(item, isNew: isNew)
+            VStack(alignment: .leading, spacing: 2.5) {
+                name().font(.system(.subheadline, design: .rounded, weight: .bold)).foregroundStyle(Color.ink).multilineTextAlignment(.leading)
+                HStack(spacing: 4) {
+                    Circle().fill(entry.isOnline ? Color.good : Color.inkSoft.opacity(0.55)).frame(width: 6, height: 6)
+                    Text(verbatim: "\(entry.projectName) \u{00B7} \(entry.machineName)").font(.system(.caption, design: .rounded, weight: .semibold)).foregroundStyle(Color.inkSoft).lineLimit(1)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .trailing, spacing: 3) {
+                if item.isPinned { PenMark(.pin, side: 12, weight: 2.5).foregroundStyle(Color.signal) }
+                TimelineView(.everyMinute) { _ in
+                    Text(verbatim: PhoneText.ago(item.changed)).font(.system(.caption2, design: .rounded, weight: .bold)).foregroundStyle(Color.inkSoft.opacity(0.7)).monospacedDigit()
+                }
+            }
+            .padding(.top, 1)
+        }
+        .padding(.vertical, 7)
+        .padding(.horizontal, 6)
+        .contentShape(.rect)
+    }
+
+    private func thumbnail(_ item: RemoteArtifactItem, isNew: Bool) -> some View {
+        let kind = PhoneArtifactKind(item.kind), shape = RoundedRectangle(cornerRadius: thumb * 0.25, style: .continuous)
+        return ZStack {
+            shape.fill(kind.tint.opacity(0.16))
+            if let picture {
+                Image(uiImage: picture).resizable().scaledToFill().frame(width: thumb, height: thumb).clipped().transition(.opacity)
+            } else {
+                PenMark(kind.icon, side: 21, weight: 2).foregroundStyle(kind.tint).transition(.opacity)
+            }
+        }
+        .frame(width: thumb, height: thumb)
+        .clipShape(shape)
+        .overlay { shape.strokeBorder(isNew ? Color.ink : Color.line, lineWidth: 1.6) }
+        .overlay(alignment: .topLeading) {
+            if isNew {
+                ZStack {
+                    Circle().fill(Color.card).frame(width: 10.5, height: 10.5)
+                    Circle().fill(Color.signal).frame(width: 7, height: 7)
+                }
+                .padding(4)
+                .transition(.scale.combined(with: .opacity))
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+private extension PhoneArtifactKind {
+    var icon: PenIcon {
+        switch self {
+        case .design: .grid
+        case .doc: .note
+        case .slides: .one
+        case .diagram: .twig
+        case .image: .picture
+        case .other: .file
+        }
+    }
+
+    var tint: Color {
+        switch self {
+        case .design: Color.stampBlue
+        case .doc: Color.stampOchre
+        case .slides, .diagram: Color.stampMoss
+        case .image: Color.stampPlum
+        case .other: Color.inkSoft
         }
     }
 }
