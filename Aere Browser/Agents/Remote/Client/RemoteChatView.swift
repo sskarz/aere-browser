@@ -1489,9 +1489,13 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
         press { id, chat in .queue(id: id, chat: chat, item: entry.item.id, text: entry.text, .sendNow) }
     }
 
+    static let conflictingReplyEdit = "Finish or clear your current reply before editing another reply."
+
     /// Applies a completed queue take-back (stripping any trusted wire reply envelope and preserving structured reply
     /// metadata) to either the visible composer (if the originating machine & chat are still shown) or the originating
-    /// chat's offscreen draft without stealing focus from another chat.
+    /// chat's offscreen draft without stealing focus from another chat. If the destination gained a conflicting reply
+    /// target while take-back was in flight, preserves both explicit targets (`reply = nil`) instead of misattributing
+    /// the taken-back text to the other reply.
     static func applyTakenBackQueueItem(
         _ rawText: String,
         reply: AgentMessageReply?,
@@ -1510,11 +1514,26 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
         }
         let text = AgentMessageReply.displayText(from: rawText, replyTo: safeReply)
         if sameLink, currentPlace?.machine == originMachine, currentPlace?.chat == originChat {
+            if let safeReply, let existingReply = currentReply, safeReply.conflicts(with: existingReply) {
+                let merged = AgentMessageReply.mergedConflictingDraft(
+                    takenBody: text, takenReply: safeReply,
+                    existingBody: currentText, existingReply: existingReply
+                )
+                return (merged, nil, true)
+            }
             let next = currentText.isEmpty ? text : text + "\n" + currentText
             return (next, currentReply ?? safeReply, true)
         }
         let key = draftKey(machine: originMachine, id: originChat)
         let existing = drafts[key] ?? ""
+        if let safeReply, let existingReply = replyDrafts[key], safeReply.conflicts(with: existingReply) {
+            drafts[key] = AgentMessageReply.mergedConflictingDraft(
+                takenBody: text, takenReply: safeReply,
+                existingBody: existing, existingReply: existingReply
+            )
+            replyDrafts[key] = nil
+            return (nil, nil, false)
+        }
         drafts[key] = existing.isEmpty ? text : text + "\n" + existing
         if let safeReply, replyDrafts[key] == nil { replyDrafts[key] = safeReply }
         return (nil, nil, false)
@@ -1550,6 +1569,11 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
         let isLossy = entry.item.hasMore == true || entry.text.hasSuffix(RemoteWire.clippedSuffix)
         guard !isLossy else {
             NSSound.beep()
+            return
+        }
+        guard entry.replyTo?.conflicts(with: composerCard.replyTo) != true else {
+            NSSound.beep()
+            onNotice?(Self.conflictingReplyEdit)
             return
         }
         originLink.press({ id in .queue(id: id, chat: originChat, item: entry.item.id, text: entry.text, .takeBack) }) { [weak self] problem in

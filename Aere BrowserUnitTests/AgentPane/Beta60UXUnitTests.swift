@@ -852,8 +852,9 @@ final class Beta60UXUnitTests: AereUnitTestCase {
         XCTAssertEqual(activePlainDraft.updatedCurrentText, "Yes publish beta\nAlso check notes")
         XCTAssertEqual(activePlainDraft.updatedCurrentReply, replyA)
 
-        // 3. Active composer with existing reply draft: keeps existing reply target while prepending clean body.
-        let activeReplyDraft = RemoteChatView.applyTakenBackQueueItem(
+        // 3. Active composer with conflicting reply target B: never silently attributes A's words to B;
+        // clears the single replyTo slot and preserves both explicit reply targets.
+        let activeConflict = RemoteChatView.applyTakenBackQueueItem(
             wireReplyA,
             reply: replyA,
             originMachine: machine,
@@ -865,8 +866,30 @@ final class Beta60UXUnitTests: AereUnitTestCase {
             drafts: &drafts,
             replyDrafts: &replyDrafts
         )
-        XCTAssertEqual(activeReplyDraft.updatedCurrentText, "Yes publish beta\nMy other reply")
-        XCTAssertEqual(activeReplyDraft.updatedCurrentReply, replyB)
+        XCTAssertNil(activeConflict.updatedCurrentReply, "must not attach A's words to B's reply target")
+        XCTAssertEqual(
+            activeConflict.updatedCurrentText,
+            AgentMessageReply.mergedConflictingDraft(
+                takenBody: "Yes publish beta", takenReply: replyA,
+                existingBody: "My other reply", existingReply: replyB
+            )
+        )
+
+        // 3b. Active composer already replying to the SAME target A: merges cleanly under replyA.
+        let activeSameTarget = RemoteChatView.applyTakenBackQueueItem(
+            wireReplyA,
+            reply: replyA,
+            originMachine: machine,
+            originChat: originChat,
+            sameLink: true,
+            currentPlace: originPlace,
+            currentText: "And ship it",
+            currentReply: replyA,
+            drafts: &drafts,
+            replyDrafts: &replyDrafts
+        )
+        XCTAssertEqual(activeSameTarget.updatedCurrentText, "Yes publish beta\nAnd ship it")
+        XCTAssertEqual(activeSameTarget.updatedCurrentReply, replyA)
 
         // 4. Switched to another chat before take-back completes: restores BOTH stripped text AND replyDrafts[key] without stealing focus.
         let originKey = RemoteChatView.draftKey(machine: machine, id: originChat)
@@ -889,9 +912,11 @@ final class Beta60UXUnitTests: AereUnitTestCase {
         XCTAssertEqual(drafts[originKey], "Yes publish beta\nDraft already waiting")
         XCTAssertEqual(replyDrafts[originKey], replyA)
 
-        // 5. Switched to another Mac while originating chat already has a saved replyDraft: preserves existing replyDrafts[key].
+        // 5. Switched to another Mac while originating chat already has a conflicting replyDraft B:
+        // clears replyDrafts[key] and preserves both explicit reply targets instead of attaching A to B.
+        drafts[originKey] = "Draft for B"
         replyDrafts[originKey] = replyB
-        let switchedMac = RemoteChatView.applyTakenBackQueueItem(
+        let switchedMacConflict = RemoteChatView.applyTakenBackQueueItem(
             wireReplyA,
             reply: replyA,
             originMachine: machine,
@@ -903,16 +928,28 @@ final class Beta60UXUnitTests: AereUnitTestCase {
             drafts: &drafts,
             replyDrafts: &replyDrafts
         )
-        XCTAssertFalse(switchedMac.shouldFocus)
-        XCTAssertEqual(replyDrafts[originKey], replyB)
+        XCTAssertFalse(switchedMacConflict.shouldFocus)
+        XCTAssertNil(replyDrafts[originKey], "must not keep B as the sole target for A's words")
+        XCTAssertEqual(
+            drafts[originKey],
+            AgentMessageReply.mergedConflictingDraft(
+                takenBody: "Yes publish beta", takenReply: replyA,
+                existingBody: "Draft for B", existingReply: replyB
+            )
+        )
 
-        // 6. Local Mac `AgentPaneChat.editQueued` on a host-confirmed afar reply strips wire envelope and restores replyTo.
+        // 6. Local Mac `AgentPaneChat.editQueued` refuses when composer already replies to a conflicting target B
+        // (keeping queued item A intact), and strips wire envelope + restores replyA once unconflicted.
         let choice = AgentPaneAgentChoice(kind: .antigravity, displayName: "Antigravity", isAvailable: true, unavailableReason: nil, models: [])
         let localChat = AgentPaneChat(choice: choice, workplace: .sameFolder(FileManager.default.temporaryDirectory), isProjectChat: false)
         addTeardownBlock { MainActor.assumeIsolated { localChat.close() } }
         XCTAssertTrue(localChat.queue(wireReplyA, delivery: .afterTurn, takesFiles: false, afar: [], replyTo: replyA))
         let itemID = try XCTUnwrap(localChat.personQueue.items.first?.id)
-        XCTAssertTrue(localChat.editQueued(itemID))
+        XCTAssertFalse(localChat.editQueued(itemID, existingReply: replyB), "must refuse conflicting reply target B")
+        XCTAssertEqual(localChat.personQueue.count, 1, "queued reply A stays intact on conflict")
+        XCTAssertNil(localChat.draftToRestore)
+
+        XCTAssertTrue(localChat.editQueued(itemID, existingReply: nil))
         let restored = try XCTUnwrap(localChat.takeDraftToRestore())
         XCTAssertEqual(restored.text, "Yes publish beta")
         XCTAssertEqual(restored.replyTo, replyA)

@@ -394,36 +394,51 @@ final class PhoneFilesTests: XCTestCase {
         XCTAssertTrue(mac.requests.contains { if case .queue(_, chat, 7, wireReplyA, .takeBack) = $0 { true } else { false } },
                       "wire takeBack request still carries exact raw waiting text for host verification")
 
-        // 3. Accepted take-back when composer already has its own reply target preserves the existing reply target.
+        // 3. Conflicting reply target (composer replies to B, queued item replies to A): refuses BEFORE sending
+        // `.takeBack`, keeps queued reply A intact, and never merges A's words under B's reply target.
         await say([wireReplyA], [RemoteHeld(id: 8)], [replyA])
-        let waitingAgain = try XCTUnwrap(link.chats[chat].flatMap { link.waiting(in: $0).first })
+        let waitingConflict = try XCTUnwrap(link.chats[chat].flatMap { link.waiting(in: $0).first })
         link.setDraft("Another reply", project: project, chat: chat)
         link.setDraftReply(replyB, project: project, chat: chat)
-        let acceptedWithExistingReply = await takeBack(waitingAgain)
-        XCTAssertNil(acceptedWithExistingReply)
-        XCTAssertEqual(link.draft(project: project, chat: chat), "Yes publish beta\n\nAnother reply")
+        let requestsBeforeConflict = mac.requests.count
+        let conflictError = await takeBack(waitingConflict)
+        XCTAssertEqual(conflictError, PhoneLink.conflictingReplyEdit)
+        XCTAssertEqual(mac.requests.count, requestsBeforeConflict, "must not send .takeBack when reply targets conflict")
+        XCTAssertEqual(link.draft(project: project, chat: chat), "Another reply")
         XCTAssertEqual(link.draftReply(project: project, chat: chat), replyB)
+        XCTAssertEqual(link.chats[chat].flatMap { link.waiting(in: $0).map(\.id) }, [8], "queued reply A stays intact")
 
-        // 4. Rejected take-back when composer had its own reply target rolls back cleanly to existing replyB.
-        await say([wireReplyA], [RemoteHeld(id: 9)], [replyA])
-        let waitingThird = try XCTUnwrap(link.chats[chat].flatMap { link.waiting(in: $0).first })
+        // 4. Same reply target (composer already replies to A): merges cleanly under A, and rolls back cleanly on rejection.
         link.setDraft("Keep mine", project: project, chat: chat)
-        link.setDraftReply(replyB, project: project, chat: chat)
+        link.setDraftReply(replyA, project: project, chat: chat)
         mac[\.refusal] = "Too late."
-        let rejectedWithReply = await takeBack(waitingThird)
-        XCTAssertEqual(rejectedWithReply, "Too late.")
+        let rejectedSameTarget = await takeBack(waitingConflict)
+        XCTAssertEqual(rejectedSameTarget, "Too late.")
         XCTAssertEqual(link.draft(project: project, chat: chat), "Keep mine")
-        XCTAssertEqual(link.draftReply(project: project, chat: chat), replyB)
+        XCTAssertEqual(link.draftReply(project: project, chat: chat), replyA)
         mac[\.refusal] = nil
 
-        // 5. Editing a failed local `Outgoing` reply strips the wire envelope and restores structured draftReply.
-        link.setDraft("", project: project, chat: chat)
-        link.setDraftReply(nil, project: project, chat: chat)
+        let acceptedSameTarget = await takeBack(waitingConflict)
+        XCTAssertNil(acceptedSameTarget)
+        XCTAssertEqual(link.draft(project: project, chat: chat), "Yes publish beta\n\nKeep mine")
+        XCTAssertEqual(link.draftReply(project: project, chat: chat), replyA)
+
+        // 5. Editing a failed local `Outgoing` reply refuses on conflicting reply target B, and succeeds once cleared.
+        link.setDraft("Draft for B", project: project, chat: chat)
+        link.setDraftReply(replyB, project: project, chat: chat)
         mac[\.refusal] = "Try again."
         link.send("Retry this reply", project: project, chat: chat, replyTo: replyA)
         await wait("problem") { link.outgoing.first?.problem != nil }
         let failedID = try XCTUnwrap(link.outgoing.first?.id)
         link.edit(failedID)
+        XCTAssertEqual(link.outgoing.map(\.id), [failedID], "conflicting reply keeps outgoing item intact")
+        XCTAssertEqual(link.draft(project: project, chat: chat), "Draft for B")
+        XCTAssertEqual(link.draftReply(project: project, chat: chat), replyB)
+
+        link.setDraft("", project: project, chat: chat)
+        link.setDraftReply(nil, project: project, chat: chat)
+        link.edit(failedID)
+        XCTAssertTrue(link.outgoing.isEmpty)
         XCTAssertEqual(link.draft(project: project, chat: chat), "Retry this reply")
         XCTAssertEqual(link.draftReply(project: project, chat: chat), replyA)
         mac[\.refusal] = nil

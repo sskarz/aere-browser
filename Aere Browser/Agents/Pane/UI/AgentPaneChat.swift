@@ -1380,13 +1380,26 @@ final class AgentPaneChat {
         ProjectCoordinator.persist(self)
     }
 
+    /// True when taking back `messages` would merge two different reply targets into one composer draft.
+    private static func hasReplyConflict(_ messages: [AgentPaneQueuedMessage], with existing: AgentMessageReply?) -> Bool {
+        var active = existing
+        for message in messages {
+            guard let next = message.replyTo?.sanitized(), !next.excerpt.isEmpty else { continue }
+            if next.conflicts(with: active) { return true }
+            active = active ?? next
+        }
+        return false
+    }
+
     /// Takes queued messages back into the box (the harness's ↑ / ⌥↑ / ⌃U): every held one, or the last. Messages the
-    /// agent already has stay. Returns how many came back.
+    /// agent already has stay. Returns how many came back (0 if files don't fit or a reply target conflicts with `existingReply`).
     @discardableResult
-    func takeBackQueued(all: Bool? = nil) -> Int {
+    func takeBackQueued(all: Bool? = nil, existingReply: AgentMessageReply? = nil) -> Int {
         let takesAll = all ?? queueStyle.takeBackTakesAll
-        // (Review) The box holds 10 files: a take back that would go over leaves them queued (said by a beep).
-        guard fitsInTheBox(personQueue.peekTakeBack(all: takesAll)) else { return 0 }
+        let peek = personQueue.peekTakeBack(all: takesAll)
+        // (Review) Keep queued replies intact when their reply target conflicts with the current composer reply or another queued reply.
+        guard !Self.hasReplyConflict(peek, with: existingReply ?? draftToRestore?.replyTo),
+              fitsInTheBox(peek) else { return 0 }
         let taken = personQueue.takeBack(all: takesAll)
         guard !taken.isEmpty else { return 0 }
         restoreToBox(taken)
@@ -1408,16 +1421,27 @@ final class AgentPaneChat {
             guard let safe = message.replyTo?.sanitized(), !safe.excerpt.isEmpty else { return nil }
             return safe
         }.first
-        draftToRestore = (AgentPaneMessageQueue.draft(taken, before: before?.text ?? "", typedLast: false),
-                          (before?.files ?? []) + taken.flatMap(\.files),
-                          before?.replyTo ?? takenReply)
+        if let takenReply, let existingReply = before?.replyTo, takenReply.conflicts(with: existingReply) {
+            let takenText = AgentPaneMessageQueue.draft(taken, before: "", typedLast: false)
+            let merged = AgentMessageReply.mergedConflictingDraft(
+                takenBody: takenText, takenReply: takenReply,
+                existingBody: before?.text ?? "", existingReply: existingReply
+            )
+            draftToRestore = (merged, (before?.files ?? []) + taken.flatMap(\.files), nil)
+        } else {
+            draftToRestore = (AgentPaneMessageQueue.draft(taken, before: before?.text ?? "", typedLast: false),
+                              (before?.files ?? []) + taken.flatMap(\.files),
+                              before?.replyTo ?? takenReply)
+        }
         askAgain(taken)
     }
 
-    /// Takes one queued message back into the box (its row's Edit).
+    /// Takes one queued message back into the box (its row's Edit). Refuses if its reply target conflicts with `existingReply`.
     @discardableResult
-    func editQueued(_ id: Int) -> Bool {
-        guard let message = personQueue.items.first(where: { $0.id == id }), fitsInTheBox([message]),
+    func editQueued(_ id: Int, existingReply: AgentMessageReply? = nil) -> Bool {
+        guard let message = personQueue.items.first(where: { $0.id == id }),
+              !Self.hasReplyConflict([message], with: existingReply ?? draftToRestore?.replyTo),
+              fitsInTheBox([message]),
               personQueue.remove(id) != nil else { return false }
         restoreToBox([message])
         onChange?(.queue)

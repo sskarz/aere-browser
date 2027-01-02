@@ -984,7 +984,7 @@ final class AgentPaneController {
         pane.composer.onQueueKey = { [weak self] key in self?.queueKeyPressed(key) ?? false }
         pane.queueView.onSendNow = { [weak self] id in self?.chat?.sendQueuedNow(id) }
         pane.queueView.onEdit = { [weak self] id in
-            if self?.chat?.editQueued(id) == false { NSSound.beep() }
+            if self?.chat?.editQueued(id, existingReply: self?.view?.composerCard.replyTo) == false { NSSound.beep() }
         }
         pane.queueView.onRemove = { [weak self] id in self?.chat?.removeQueued(id) }
         pane.queueView.onJumpToMessage = { [weak self] id in self?.view?.transcript.scrollToAndHighlight(messageID: id) }
@@ -2695,13 +2695,23 @@ final class AgentPaneController {
         if let restored = chat.takeDraftToRestore() {
             // One per line, before what is typed (Claude Code's ↑, Codex's restore), the caret at the end.
             let typed = pane.composer.string
-            let text = typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? restored.text : restored.text + "\n" + typed
+            let text: String
+            if let restoredReply = restored.replyTo, let existingReply = pane.composerCard.replyTo,
+               restoredReply.conflicts(with: existingReply) {
+                text = AgentMessageReply.mergedConflictingDraft(
+                    takenBody: restored.text, takenReply: restoredReply,
+                    existingBody: typed, existingReply: existingReply
+                )
+                pane.composerCard.replyTo = nil
+            } else {
+                text = typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? restored.text : restored.text + "\n" + typed
+                if pane.composerCard.replyTo == nil, let reply = restored.replyTo {
+                    pane.composerCard.replyTo = reply
+                }
+            }
             pane.composer.string = text
             pane.composer.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
             pane.composer.needsDisplay = true
-            if pane.composerCard.replyTo == nil, let reply = restored.replyTo {
-                pane.composerCard.replyTo = reply
-            }
             chat.putBackIntoBox(restored.files)
             pane.composerDidChange()
             refreshChips()
@@ -2721,8 +2731,8 @@ final class AgentPaneController {
         let typed = pane.composer.string.trimmingCharacters(in: .whitespacesAndNewlines)
         // Take back: ↑ on the first line (Claude Code, Antigravity, Copilot), ⌥↑ (Codex), ⌃U (OpenCode).
         if key == style.takeBackKey, !chat.personQueue.held.isEmpty {
-            if chat.takeBackQueued() > 0 { return true }
-            NSSound.beep()  // the box can't hold their files
+            if chat.takeBackQueued(existingReply: pane.composerCard.replyTo) > 0 { return true }
+            NSSound.beep()  // the box can't hold their files or a reply target conflicts with the current draft
             return true
         }
         // Send what is queued now (Claude Code's ⌃Return): the draft is queued behind them first.

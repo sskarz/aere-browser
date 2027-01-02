@@ -2121,6 +2121,8 @@ public final class PhoneLink: Identifiable {
     /// It can be changed here: all that goes with it is here too.
     public func mayTakeBack(_ waiting: Waiting, as message: UUID? = nil) -> Bool { waiting.held != nil && (waiting.held?.hasMore != true || message != nil) }
 
+    public static let conflictingReplyEdit = "Finish or clear your current reply before editing another reply."
+
     /// `message`: it is on the page as this one. Taken back it is in the box at once, so that it is never nowhere. `answer`: why that Mac
     /// didn't do it.
     public func change(_ waiting: Waiting, in chat: RemoteChat, _ edit: RemoteQueueEdit, as message: UUID? = nil, answer: @escaping (String?) -> Void) {
@@ -2130,13 +2132,16 @@ public final class PhoneLink: Identifiable {
         let with = draftFiles(project: chat.project, chat: chat.id)
         let existingReply = draftReply(project: chat.project, chat: chat.id)
         var put: (words: String, files: [PhoneFile], reply: AgentMessageReply?)?
-        if edit != .sendNow { takenFromLine[chat.id, default: []].insert(held.id) }
         if edit == .takeBack {
-            let mine = old?.files ?? []
             let takenReply: AgentMessageReply? = (old?.replyTo ?? waiting.replyTo).flatMap {
                 let safe = $0.sanitized()
                 return safe.excerpt.isEmpty ? nil : safe
             }
+            if takenReply?.conflicts(with: existingReply) == true {
+                answer(Self.conflictingReplyEdit)
+                return
+            }
+            let mine = old?.files ?? []
             let rawText = old?.text ?? waiting.text
             let text = AgentMessageReply.displayText(from: rawText, replyTo: takenReply)
             let said = mine.isEmpty || text != RemoteWire.filesOnly(mine.count) ? [text] : []
@@ -2144,11 +2149,14 @@ public final class PhoneLink: Identifiable {
             let newFiles = mine + with
             let newReply = existingReply ?? takenReply
             put = (newWords, newFiles, newReply)
+            takenFromLine[chat.id, default: []].insert(held.id)
             takingBack[chat.id, default: 0] += 1
             setDraft(newWords, project: chat.project, chat: chat.id)
             setDraftFiles(newFiles, project: chat.project, chat: chat.id)
             setDraftReply(newReply, project: chat.project, chat: chat.id)
             outgoing.removeAll { $0.id == message }
+        } else if edit != .sendNow {
+            takenFromLine[chat.id, default: []].insert(held.id)
         }
         press({ .queue(id: $0, chat: chat.id, item: held.id, text: waiting.text, edit) }) { [weak self] problem in
             guard let self else { return }
@@ -2224,11 +2232,13 @@ public final class PhoneLink: Identifiable {
             let safe = $0.sanitized()
             return safe.excerpt.isEmpty ? nil : safe
         }
+        let existingReply = draftReply(project: old.project, chat: old.chat)
+        guard takenReply?.conflicts(with: existingReply) != true else { return }
         let cleanText = AgentMessageReply.displayText(from: old.text, replyTo: takenReply)
         let said = mine.isEmpty || cleanText != RemoteWire.filesOnly(mine.count) ? [cleanText] : []
         setDraft((said + [draft(project: old.project, chat: old.chat)].filter { !$0.isEmpty }).joined(separator: "\n\n"), project: old.project, chat: old.chat)
         setDraftFiles(mine + draftFiles(project: old.project, chat: old.chat), project: old.project, chat: old.chat)
-        if draftReply(project: old.project, chat: old.chat) == nil, let takenReply {
+        if existingReply == nil, let takenReply {
             setDraftReply(takenReply, project: old.project, chat: old.chat)
         }
         outgoing.removeAll { $0.id == message }

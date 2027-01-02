@@ -597,6 +597,29 @@ nonisolated public struct AgentMessageReply: Codable, Equatable, Sendable {
     /// Returns a clipped copy guaranteed to fit within wire limits.
     public func fitted() -> AgentMessageReply { sanitized() }
 
+    /// True when `other` names a different reply target than `self`, so merging both bodies under one
+    /// structured `replyTo` slot would silently misattribute one message's words to the other's target.
+    public func conflicts(with other: AgentMessageReply?) -> Bool {
+        let a = sanitized()
+        guard !a.excerpt.isEmpty, let other else { return false }
+        let b = other.sanitized()
+        guard !b.excerpt.isEmpty else { return false }
+        return a != b
+    }
+
+    /// Combines two messages that target different replies without dropping either target or attributing one's words
+    /// to the other's reply (used only if an async restore finishes after the composer already started another reply).
+    public static func mergedConflictingDraft(
+        takenBody: String,
+        takenReply: AgentMessageReply,
+        existingBody: String,
+        existingReply: AgentMessageReply
+    ) -> String {
+        let first = takenReply.formattedMessage(takenBody)
+        let second = existingReply.formattedMessage(existingBody)
+        return [first, second].filter { !$0.isEmpty }.joined(separator: "\n\n")
+    }
+
     /// Roughly how many UTF-8 bytes this metadata adds on the wire.
     public var roughBytes: Int {
         24 + speaker.utf8.count + excerpt.utf8.count
