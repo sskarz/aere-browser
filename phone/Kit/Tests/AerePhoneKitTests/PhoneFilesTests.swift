@@ -355,13 +355,17 @@ final class PhoneFilesTests: XCTestCase {
         var state = try XCTUnwrap(link.chats[chat]?.state), revision = 1
         func say(_ waiting: [String], _ held: [RemoteHeld?], _ replies: [AgentMessageReply?]?) async {
             revision += 1
-            var change = RemoteChatChange(chat: chat, revision: revision)
+            let targetRevision = revision
+            var change = RemoteChatChange(chat: chat, revision: targetRevision)
             state.waiting = waiting
             state.held = held
             state.waitingReplies = replies
             change.state = state
             mac.send(.changed(change))
-            await wait("said") { link.chats[chat]?.state.waiting == waiting }
+            await wait("said") {
+                guard let current = link.chats[chat] else { return false }
+                return current.revision == targetRevision && current.state.waiting == waiting && current.state.held == held
+            }
         }
         func takeBack(_ one: PhoneLink.Waiting, as message: UUID? = nil) async -> String? {
             guard let there = link.chats[chat] else { return "gone" }
