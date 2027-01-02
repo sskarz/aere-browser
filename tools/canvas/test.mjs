@@ -392,6 +392,75 @@ test('CRUD: text, note, box and frame delete from visible bars, with undo and re
   assert.equal((await lab.picked()).name, 'Phone');
 });
 
+test('note quick bar edits the note as it is now after undo', async (lab) => {
+  const note = lab.page.locator('.note[data-note="n1"]');
+  await note.click();
+  await lab.settle();
+  await lab.press('delete');
+  await lab.press('undo');
+  assert.equal(await lab.js(() => canvas.design.notes.length), 1);
+  await lab.press('panel');
+  const words = lab.page.locator('.panel [data-id="words"]');
+  await words.fill('Updated text');
+  await words.blur();
+  await lab.settle();
+  await lab.press('panel.close');
+  assert.equal(await lab.js(() => canvas.design.notes[0].text), 'Updated text');
+  await lab.press('note.type');
+  assert.equal(await lab.page.locator('.note textarea').inputValue(), 'Updated text');
+  await lab.key('Escape');
+  assert.equal(await lab.js(() => canvas.design.notes[0].text), 'Updated text');
+});
+
+test('deleting the only frame keeps undo in the dock', async (lab) => {
+  const solo = { files: { 'page.html': files['page.html'] }, design: JSON.stringify({ frames: [{ id: 'solo', name: 'Solo', file: 'page.html', x: 0, y: 0, width: 1000, height: 640 }] }) };
+  await lab.js((state) => aereCanvas.load(state), solo);
+  await lab.settle();
+  await lab.page.locator('.nm[data-frame="solo"] b').click();
+  await lab.settle();
+  await lab.press('delete');
+  assert.equal(await lab.js(() => canvas.design.frames.length), 0);
+  assert.equal(await lab.js(() => document.querySelector('.bottom-dock').hidden), false);
+  assert.equal(await lab.page.locator('[data-id="undo"]').isVisible(), true);
+  assert.equal(await lab.page.locator('[data-id="undo"]').isDisabled(), false);
+  assert.equal(await lab.js(() => document.querySelector('.zoom-pill').hidden), true);
+  assert.equal(await lab.page.locator('[data-id="tool.pen"]').isVisible(), false);
+  await lab.press('undo');
+  assert.equal(await lab.js(() => canvas.design.frames.length), 1);
+  assert.equal(await lab.page.locator('[data-id="tool.pen"]').isVisible(), true);
+});
+
+test('a selected frame keeps its bar on screen when scrolled', async (lab) => {
+  await lab.page.locator('.nm[data-frame="page"] b').click();
+  await lab.settle();
+  assert.equal(await lab.page.locator('.quick [data-id="delete"]').isVisible(), true);
+  await lab.js(() => canvas.setView(100, -400, 1));
+  await lab.settle();
+  await lab.settle();
+  const r = await lab.page.locator('.quick').boundingBox();
+  assert.ok(r && r.y >= 8 - 0.5 && r.y + r.height <= 800, `quick on screen: ${JSON.stringify(r)}`);
+});
+
+test('dock and zoom pill never overlap in narrow panes', async (lab) => {
+  const measure = () => lab.js(() => {
+    const dock = document.querySelector('.bottom-dock'), zoom = document.querySelector('.zoom-pill'), a = dock.getBoundingClientRect(), b = zoom.getBoundingClientRect();
+    return { gap: b.left - a.right, scroll: dock.scrollWidth - dock.clientWidth, hidden: dock.hidden, zoomHidden: zoom.hidden };
+  });
+  for (const width of [560, 520, 420]) {
+    await lab.page.setViewportSize({ width, height: 800 });
+    await lab.settle();
+    await lab.settle();
+    const m = await measure();
+    assert.equal(m.hidden, false, `dock visible at ${width}`);
+    assert.equal(m.zoomHidden, false, `zoom visible at ${width}`);
+    assert.ok(m.gap >= 0, `gap ${m.gap} at ${width}: ${JSON.stringify(m)}`);
+  }
+  await lab.page.setViewportSize({ width: 520, height: 800 });
+  await lab.settle();
+  await lab.settle();
+  assert.ok((await measure()).scroll <= 1, 'dock fits at 520');
+});
+
 test('wheel and pinch keep the point under the pointer', async (lab) => {
   const at = await lab.at('page', '.gift');
   await lab.page.mouse.move(...at);
@@ -916,6 +985,63 @@ test('on a phone: text, note, box and frame can be edited, moved, deleted and un
   assert.ok(!(await lab.file('page.html')).includes('Fresh text'));
   await lab.press('undo');
   assert.ok((await lab.file('page.html')).includes('Fresh text'));
+}, { phone: true });
+
+test('on a phone: deleting the only frame keeps undo in the dock, and a pen stroke opens its sheet', async (lab) => {
+  const solo = { files: { 'page.html': files['page.html'] }, design: JSON.stringify({ frames: [{ id: 'solo', name: 'Solo', file: 'page.html', x: 0, y: 0, width: 1000, height: 640 }] }) };
+  await lab.js((state) => aereCanvas.load(state), solo);
+  await lab.settle();
+  const name = await lab.page.locator('.nm[data-frame="solo"] b').boundingBox();
+  await lab.page.touchscreen.tap(name.x + name.width / 2, name.y + name.height / 2);
+  await lab.settle();
+  assert.equal(await lab.js(() => canvas.pick?.kind), 'frame');
+  await lab.press('sheet.remove');
+  assert.equal(await lab.js(() => canvas.design.frames.length), 0);
+  assert.equal(await lab.js(() => document.querySelector('.bottom-dock').hidden), false);
+  assert.equal(await lab.page.locator('[data-id="undo"]').isVisible(), true);
+  assert.equal(await lab.page.locator('[data-id="undo"]').isDisabled(), false);
+  assert.equal(await lab.js(() => document.querySelector('.zoom-pill').hidden), true);
+  assert.equal(await lab.page.locator('.sheet').count(), 0);
+  await lab.press('undo');
+  assert.equal(await lab.js(() => canvas.design.frames.length), 1);
+  assert.equal(await lab.js(() => canvas.pick?.kind), 'frame');
+
+  const lined = JSON.parse(design);
+  lined.lines = [{ id: 'stroke', points: [100, 700, 280, 740, 460, 700] }];
+  await lab.js(([files, design]) => aereCanvas.load({ files, design }), [files, JSON.stringify(lined)]);
+  await lab.settle();
+  const pt = await lab.js(() => {
+    const path = document.querySelector('.lines path[data-id="stroke"]');
+    const at = path.getPointAtLength(path.getTotalLength() / 2), p = new DOMPoint(at.x, at.y).matrixTransform(path.getScreenCTM());
+    return [p.x, p.y];
+  });
+  await lab.page.touchscreen.tap(pt[0], pt[1]);
+  await lab.settle();
+  assert.equal(await lab.js(() => canvas.pick?.kind), 'line');
+  assert.equal(await lab.page.locator('.sheet').isVisible(), true);
+  assert.equal(await lab.page.locator('.sheet .sht b').innerText(), 'Line');
+  assert.equal(await lab.page.locator('.sheet [data-id="sheet.remove"]').isVisible(), true);
+  await lab.press('sheet.remove');
+  assert.equal(await lab.js(() => canvas.design.lines.length), 0);
+  await lab.press('undo');
+  assert.equal(await lab.js(() => canvas.design.lines.length), 1);
+  assert.equal(await lab.js(() => canvas.pick?.kind), 'line');
+}, { phone: true });
+
+test('on a phone: dock and zoom pill never overlap at 375, closed Duo 382 and 393', async (lab) => {
+  for (const [width, height] of [[375, 667], [382, 678], [393, 852]]) {
+    await lab.page.setViewportSize({ width, height });
+    await lab.settle();
+    await lab.settle();
+    const m = await lab.js(() => {
+      const dock = document.querySelector('.bottom-dock'), zoom = document.querySelector('.zoom-pill'), a = dock.getBoundingClientRect(), b = zoom.getBoundingClientRect();
+      return { gap: b.left - a.right, scroll: dock.scrollWidth - dock.clientWidth, hidden: dock.hidden, zoomHidden: zoom.hidden };
+    });
+    assert.equal(m.hidden, false, `dock visible at ${width}`);
+    assert.equal(m.zoomHidden, false, `zoom visible at ${width}`);
+    assert.ok(m.gap >= 0, `gap ${m.gap} at ${width}: ${JSON.stringify(m)}`);
+    assert.ok(m.scroll <= 1, `no dock scroll at ${width}: ${JSON.stringify(m)}`);
+  }
 }, { phone: true });
 
 // MARK: What the person is in the middle of stays theirs

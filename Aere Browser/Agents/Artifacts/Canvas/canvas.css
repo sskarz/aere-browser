@@ -111,7 +111,8 @@ button { cursor: default; -webkit-tap-highlight-color: transparent; }
   max-width: calc(100% - 28px); overflow-x: auto; scrollbar-width: none;
   animation: rise .2s ease-out;
 }
-.phone .bottom-dock { max-width: calc(100% - 96px); }
+.phone .bottom-dock { max-width: calc(100% - 126px); }
+.cv.tight-dock .bottom-dock { left: max(12px, env(safe-area-inset-left, 0px)); transform: none; max-width: calc(100% - 126px); }
 .zoom-pill {
   right: max(14px, env(safe-area-inset-right, 0px));
   bottom: calc(max(14px, env(safe-area-inset-bottom, 0px), var(--below, 0px)));
@@ -133,16 +134,21 @@ button { cursor: default; -webkit-tap-highlight-color: transparent; }
 .tool-btn .ic svg, .hist-btn .ic svg { display: block; width: 100%; height: 100%; }
 .tool-btn .ic svg path, .hist-btn .ic svg path { stroke-width: 1.75; }
 .tool-btn:disabled, .hist-btn:disabled, .ib:disabled { opacity: .32; cursor: default; }
-.tool-btn:disabled:hover, .hist-btn:disabled:hover, .ib:disabled:hover { background: none; color: var(--ink2); }
+.tool-btn:disabled:hover, .hist-btn:disabled:hover { background: none; color: var(--ink2); }
+.ib:disabled:hover { background: none; }
 .tool-btn:disabled:active, .hist-btn:disabled:active { transform: none; }
 .ib.danger:hover { background: color-mix(in srgb, var(--red) 14%, transparent); color: var(--red); }
 .tool-btn .t-badge { position: absolute; top: 1px; right: 1px; min-width: 15px; height: 15px; padding: 0 4px; border-radius: 99px; background: var(--red); color: #fff; font: 800 10px/15px var(--aere-font, -apple-system, system-ui, sans-serif); text-align: center; }
 .phone .bottom-dock { height: 42px; padding: 3px 4px; border-radius: 13px; gap: 1px; bottom: calc(max(14px, env(safe-area-inset-bottom, 0px), var(--below, 0px)) + 4px); }
-.phone .tool-btn, .phone .hist-btn { width: 32px; height: 34px; }
+.phone .tool-btn, .phone .hist-btn { width: 30px; height: 34px; }
 .bottom-dock .sep { margin: 0 2px; height: 18px; }
-.phone .zoom-pill { height: 42px; padding: 0 11px; border-radius: 13px; font-size: 13px; bottom: calc(max(14px, env(safe-area-inset-bottom, 0px), var(--below, 0px)) + 4px); }
+.phone .zoom-pill { height: 42px; padding: 0 9px; border-radius: 13px; font-size: 13px; gap: 5px; bottom: calc(max(14px, env(safe-area-inset-bottom, 0px), var(--below, 0px)) + 4px); }
 @media (max-width: 500px) {
   .phone .bottom-dock { left: max(12px, env(safe-area-inset-left, 0px)); transform: none; }
+}
+@media (max-width: 390px) {
+  .phone .bottom-dock { padding: 3px; }
+  .phone .tool-btn, .phone .hist-btn { width: 28px; }
 }
 
 .quick { position: absolute; z-index: 4; display: flex; align-items: center; gap: 3px; height: 42px; padding: 0 6px; border-radius: 13px; background: var(--card); box-shadow: 0 0 0 1.6px var(--ink), 0 12px 26px -12px rgba(0, 0, 0, .45); animation: pop .14s ease-out; white-space: nowrap; }
