@@ -264,10 +264,15 @@ nonisolated public enum CoordinatorRelay {
         public var countBadge: String { "\(count)\u{00D7}" }
 
         public var previewText: String {
-            let trimmed = latest.detail.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).joined(separator: " ")
+            let trimmed = AgentMessageReply.stripMarkdown(latest.detail)
+                .split(whereSeparator: { $0.isWhitespace || $0.isNewline })
+                .joined(separator: " ")
             if !trimmed.isEmpty { return trimmed }
-            if !latest.foldedReplies.isEmpty {
-                return latest.foldedReplies.last?.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).joined(separator: " ") ?? latest.lineText
+            if let lastReply = latest.foldedReplies.last {
+                let stripped = AgentMessageReply.stripMarkdown(lastReply)
+                    .split(whereSeparator: { $0.isWhitespace || $0.isNewline })
+                    .joined(separator: " ")
+                if !stripped.isEmpty { return stripped }
             }
             if !latest.meta.isEmpty { return latest.meta }
             return latest.lineText

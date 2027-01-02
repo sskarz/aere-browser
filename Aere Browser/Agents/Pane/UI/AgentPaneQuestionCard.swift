@@ -64,6 +64,7 @@ final class AgentPaneQuestionCard: AgentPanePermissionCard {
     private let topicLabel = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 12.5), swatch: .inkSecondary, selectable: false)
     let positionLabel = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 12, weight: .medium), swatch: .inkSecondary, selectable: false)
     let questionLabel = AgentPaneRowView.label("", font: AereTheme.nsTitleFont(size: 17, weight: .bold), selectable: false)
+    private let rawQuestionText: String
     let moreButton = AgentQuestionMoreButton(frame: .zero)
     private(set) var artifactRow: AgentQuestionArtifactRow?
     private(set) var threadFooter: AgentQuestionThreadFooter?
@@ -96,13 +97,14 @@ final class AgentPaneQuestionCard: AgentPanePermissionCard {
                                                                   isSecret: question.isSecret) : nil
         backButton = ScribbleIconButton(glyph: .back, identifier: "aere.agentPane.question.back", label: "Previous question")
         forwardButton = ScribbleIconButton(glyph: .forward, identifier: "aere.agentPane.question.forward", label: "Next question")
-        super.init(request: request, agentName: agentName)
-        focusRingType = .none
-        let source = question.source.map { AgentAttentionCaption.singleLine($0, limit: 60) }
         // Keep the full compacted question text for display/measurement so `More…` reveals everything,
         // including on standalone questions with no thread footer. Cap only the VoiceOver summary label.
         let fullText = AgentQuestionText.compact(AgentAttentionCaption.withoutMarks(question.text))
-        let summaryText = AgentQuestionText.singleLine(String(fullText.prefix(1_200)))
+        rawQuestionText = fullText
+        super.init(request: request, agentName: agentName)
+        focusRingType = .none
+        let source = question.source.map { AgentAttentionCaption.singleLine($0, limit: 60) }
+        let summaryText = AgentQuestionText.singleLine(String(AgentMessageReply.stripMarkdown(fullText).prefix(1_200)))
         var title = "\(source.map { "\($0) (a tool \(agentName) uses)" } ?? agentName) asks: \(summaryText)"
         if let position = question.position { title += " (\(position.index + 1) of \(position.count))" }
         ScribbleLabels.identify(self, "aere.agentPane.permissionCard", label: title)
@@ -118,7 +120,8 @@ final class AgentPaneQuestionCard: AgentPanePermissionCard {
             label.lineBreakMode = .byTruncatingTail
         }
         positionLabel.alignment = .center
-        questionLabel.stringValue = fullText
+        questionLabel.allowsEditingTextAttributes = true
+        questionLabel.attributedStringValue = AgentPaneMarkdownStyle.inline(fullText, font: AereTheme.nsTitleFont(size: 17, weight: .bold), color: .ink)
         questionLabel.lineBreakMode = .byWordWrapping
         moreButton.target = self
         moreButton.action = #selector(morePressed)
@@ -485,7 +488,7 @@ final class AgentPaneQuestionCard: AgentPanePermissionCard {
         askerLabel.font = AereTheme.nsBodyFont(size: style.sized(12.5), weight: .semibold)
         topicLabel.font = AereTheme.nsBodyFont(size: style.sized(12.5))
         positionLabel.font = AereTheme.nsBodyFont(size: style.sized(12), weight: .medium)
-        questionLabel.font = AereTheme.nsTitleFont(size: style.sized(17), weight: .bold)
+        questionLabel.attributedStringValue = AgentPaneMarkdownStyle.inline(rawQuestionText, font: AereTheme.nsTitleFont(size: style.sized(17), weight: .bold), color: .ink, style: style)
         moreButton.scale = style.scale
         artifactRow?.scale = style.scale
         threadFooter?.scale = style.scale

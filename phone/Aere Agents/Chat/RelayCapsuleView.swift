@@ -313,7 +313,7 @@ private struct RelayDrawerSheet: View {
                                 .lineLimit(isOpen ? nil : 2)
                                 .multilineTextAlignment(.leading)
                             if !handoff.detail.isEmpty, !isOpen {
-                                Text(verbatim: handoff.detail)
+                                Text(verbatim: PhoneText.plainPreview(handoff.detail))
                                     .font(.caption2)
                                     .foregroundStyle(Color.inkSoft)
                                     .lineLimit(1)
@@ -358,21 +358,17 @@ private struct RelayDrawerSheet: View {
             if isOpen {
                 VStack(alignment: .leading, spacing: 6) {
                     if !handoff.detail.isEmpty {
-                        Text(verbatim: handoff.detail)
+                        BlocksView(text: handoff.detail)
                             .font(.subheadline)
                             .foregroundStyle(Color.ink)
-                            .textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
                     }
                     if !entrySteps.isEmpty {
                         StepsView(steps: entrySteps, media: media)
                     } else if ownsEntrySteps {
                         ForEach(Array(handoff.foldedReplies.enumerated()), id: \.offset) { _, reply in
-                            Text(verbatim: reply)
+                            BlocksView(text: reply)
                                 .font(.footnote)
                                 .foregroundStyle(Color.inkSoft)
-                                .textSelection(.enabled)
-                                .fixedSize(horizontal: false, vertical: true)
                         }
                     }
                 }
@@ -392,21 +388,17 @@ private struct RelayDrawerSheet: View {
                 .font(.caption.weight(.bold))
                 .foregroundStyle(Color.ink)
             if !handoff.detail.isEmpty {
-                Text(verbatim: handoff.detail)
+                BlocksView(text: handoff.detail)
                     .font(.footnote)
                     .foregroundStyle(Color.inkSoft)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
             }
             if !entrySteps.isEmpty {
                 StepsView(steps: entrySteps, media: media)
             } else if showsEntrySteps {
                 ForEach(Array(handoff.foldedReplies.enumerated()), id: \.offset) { _, reply in
-                    Text(verbatim: reply)
+                    BlocksView(text: reply)
                         .font(.footnote)
                         .foregroundStyle(Color.inkSoft)
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }

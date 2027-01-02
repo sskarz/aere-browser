@@ -135,8 +135,13 @@ final class ProjectInstructionsSheetView: ProjectContextItemView {
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
         func show(_ text: String) {
-            words.stringValue = text.isEmpty ? "What every chat here should know" : text
-            words.textColor = (text.isEmpty ? AereTheme.Swatch.inkFaint : .inkSecondary).nsColor
+            if text.isEmpty {
+                words.stringValue = "What every chat here should know"
+                words.textColor = AereTheme.Swatch.inkFaint.nsColor
+            } else {
+                words.allowsEditingTextAttributes = true
+                words.attributedStringValue = AgentPaneMarkdownStyle.attributed(text, fontSize: 13, color: .inkSecondary)
+            }
         }
 
         override func layout() {

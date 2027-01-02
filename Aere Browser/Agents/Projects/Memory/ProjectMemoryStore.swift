@@ -26,6 +26,7 @@
 //  folder (0700, files 0600). Nothing here is ever put into an agent's prompt: agents read the memory with a tool call.
 //
 
+import AereAgentKit
 import CryptoKit
 import Foundation
 
@@ -308,7 +309,9 @@ nonisolated enum ProjectMemoryStore {
         let modified = (try? root.appendingPathComponent(name).resourceValues(forKeys: [.contentModificationDateKey]))?
             .contentModificationDate
         let signed = meta.flatMap { $0.digest == digest(text) ? $0 : nil }
-        return Note(file: name, name: front?.name ?? String(name.dropLast(3)), description: front?.description ?? "",
+        let rawDescription = front?.description ?? ""
+        let description = rawDescription.isEmpty ? "" : previewDescription(rawDescription, body: body(of: text))
+        return Note(file: name, name: front?.name ?? String(name.dropLast(3)), description: description,
                     isRule: meta?.isRule ?? false, bytes: text.utf8.count, by: signed?.by,
                     at: signed?.at ?? modified ?? Date.distantPast)
     }
@@ -806,16 +809,38 @@ nonisolated enum ProjectMemoryStore {
         return write(file, text: String(decoding: data, as: UTF8.self), in: root, now: now)
     }
 
-    /// What a note starts with, without the marks of a heading or a list: its line in the index when nobody wrote one.
+    /// What a note starts with, without Markdown marks: its line in the index when nobody wrote one.
     static func startLine(of text: String, limit: Int = maxDescriptionCharacters) -> String {
-        let marks = CharacterSet(charactersIn: "#-*> \t")
-        guard let first = text.split(whereSeparator: \.isNewline).first(where: { !$0.trimmingCharacters(in: marks).isEmpty }) else {
-            return AgentAttentionCaption.singleLine(text, limit: limit)
-        }
-        // (Review) Only marks before the words: "-18 °C" and "C#" say something.
-        var line = first.replacing(#/^\s*(?:(?:#{1,6}|[\-*>])\s+)+/#, with: "").trimmingCharacters(in: .whitespaces)
-        if line.count > 4, line.hasPrefix("**"), line.hasSuffix("**") { line = String(line.dropFirst(2).dropLast(2)) }
+        let line = AgentMessageReply.firstPlainLine(text)
         return AgentAttentionCaption.singleLine(line, limit: limit)
+    }
+
+    /// One-line plain preview for a note's front-matter `description` using its `body` context.
+    /// Descriptions already derived from `body` via `startLine(of:)` (including literal fenced-code lines such as
+    /// `+ added line` or `# shell comment`) stay intact; custom Markdown in `description` is normalized once.
+    static func previewDescription(_ description: String, body: String) -> String {
+        guard !description.isEmpty else { return "" }
+        guard mayContainMarkdown(description) else { return description }
+        if isStartLine(description, of: body) { return description }
+        let stripped = AgentMessageReply.stripMarkdown(description)
+        let line = stripped.isEmpty ? description : stripped
+        return AgentAttentionCaption.singleLine(line, limit: maxDescriptionCharacters)
+    }
+
+    private static func mayContainMarkdown(_ text: String) -> Bool {
+        for ch in text {
+            if ch == "*" || ch == "`" || ch == "_" || ch == "~" || ch == "[" || ch == "]"
+                || ch == "#" || ch == ">" || ch == "-" || ch == "+" || ch == "|" || ch == "\\"
+                || ch == "\n" || ch == "\r" {
+                return true
+            }
+        }
+        let trimmed = text.drop(while: { $0 == " " || $0 == "\t" })
+        let digits = trimmed.prefix(while: \.isNumber)
+        if !digits.isEmpty, let next = trimmed.dropFirst(digits.count).first, next == "." || next == ")" {
+            return true
+        }
+        return false
     }
 
     /// Whether a note's line in the index is only what its text starts with: nobody wrote one.

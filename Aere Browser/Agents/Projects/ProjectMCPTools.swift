@@ -1270,12 +1270,16 @@ enum ProjectMCPTools {
         guard let rawMessage = arguments["message"] as? String else {
             return error("notify_person needs message.")
         }
-        let message = sanitizeNotificationText(rawMessage, limit: maxNotifyMessageCharacters, maxUTF8Bytes: maxNotifyMessageUTF8Bytes)
+        let strippedMessage = AgentMessageReply.stripMarkdown(rawMessage)
+        let message = sanitizeNotificationText(strippedMessage.isEmpty ? rawMessage : strippedMessage,
+                                               limit: maxNotifyMessageCharacters, maxUTF8Bytes: maxNotifyMessageUTF8Bytes)
         guard !message.isEmpty else {
             return error("notify_person needs a non-empty message.")
         }
         let rawTitle = (arguments["title"] as? String) ?? ""
-        let sanitizedTitle = sanitizeNotificationText(rawTitle, limit: maxNotifyTitleCharacters, maxUTF8Bytes: maxNotifyTitleUTF8Bytes)
+        let strippedTitle = AgentMessageReply.stripMarkdown(rawTitle)
+        let sanitizedTitle = sanitizeNotificationText(strippedTitle.isEmpty ? rawTitle : strippedTitle,
+                                                      limit: maxNotifyTitleCharacters, maxUTF8Bytes: maxNotifyTitleUTF8Bytes)
         let fallbackTitle = sanitizeNotificationText(ProjectSpaces.title(of: chat), limit: maxNotifyTitleCharacters, maxUTF8Bytes: maxNotifyTitleUTF8Bytes)
         let title = !sanitizedTitle.isEmpty ? sanitizedTitle : (!fallbackTitle.isEmpty ? fallbackTitle : chat.choice.displayName)
         guard chat.phase != .closed else {

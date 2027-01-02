@@ -298,7 +298,8 @@ private final class AwayBulletRowView: FlippedDrawnView {
         if !bullet.label.isEmpty {
             attr.append(NSAttributedString(string: " \u{00B7} \(bullet.label)", attributes: [.font: boldFont, .foregroundColor: AereTheme.Swatch.inkSecondary.nsColor]))
         }
-        attr.append(NSAttributedString(string: " \u{2014} \(bullet.detail)", attributes: [.font: bodyFont, .foregroundColor: AereTheme.Swatch.inkSecondary.nsColor]))
+        let cleanDetail = AgentMessageReply.stripMarkdown(bullet.detail)
+        attr.append(NSAttributedString(string: " \u{2014} \(cleanDetail)", attributes: [.font: bodyFont, .foregroundColor: AereTheme.Swatch.inkSecondary.nsColor]))
         textLabel.attributedStringValue = attr
         textLabel.maximumNumberOfLines = 2
         textLabel.lineBreakMode = .byTruncatingTail

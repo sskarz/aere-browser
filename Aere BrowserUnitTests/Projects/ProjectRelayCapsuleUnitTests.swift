@@ -249,4 +249,28 @@ final class ProjectRelayCapsuleUnitTests: AereUnitTestCase {
         XCTAssertTrue(desk.relayDrawer.isHidden)
         XCTAssertNil(desk.relayDrawerKey)
     }
+
+    func testExpandedRelayDetailsRenderMarkdownWithoutRawDelimiters() throws {
+        let transcript = makeCoordinatorTranscript()
+        let entries = [
+            person("Status"),
+            reported("t1", "**Beta 62** (`v1.0.0`) ready — see [PR 581](https://example.com/581)"),
+            asked("t2", "Verify `NotesScreen`"),
+        ]
+        transcript.reload(entries)
+        transcript.layoutSubtreeIfNeeded()
+
+        let capsule = try XCTUnwrap(transcript.relayCapsuleRows.first)
+        capsule.toggleButton.performClick(nil)
+        transcript.layoutSubtreeIfNeeded()
+        capsule.rowButtons.forEach { $0.performClick(nil) }
+        transcript.layoutSubtreeIfNeeded()
+
+        let details = capsule.detailLabels.map(\.stringValue).joined(separator: "\n")
+        XCTAssertTrue(details.contains("Beta 62"))
+        XCTAssertTrue(details.contains("v1.0.0"))
+        XCTAssertTrue(details.contains("PR 581"))
+        XCTAssertFalse(details.contains("**"))
+        XCTAssertFalse(details.contains("`"))
+    }
 }

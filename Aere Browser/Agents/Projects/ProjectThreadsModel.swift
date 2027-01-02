@@ -197,22 +197,10 @@ struct ProjectThreadsModel: Equatable {
     }
 
     /// (Play-test) One line of an agent's Markdown as plain words: "Created [README.md](file:///…)" reads "Created
-    /// README.md"; a heading's "#", list marks, `code` ticks and **bold** stars go.
+    /// README.md"; headings, list marks, `code` ticks, **bold**, *italic* and ~~strike~~ marks go.
     nonisolated static func plainText(_ line: String) -> String {
-        var text = line
-        if let links = linkPattern {
-            text = links.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "$1")
-        }
-        if let marks = markPattern {
-            text = marks.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: "")
-        }
-        text = text.replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "__", with: "").replacingOccurrences(of: "`", with: "")
-        return text
+        AgentMessageReply.stripMarkdown(line)
     }
-
-    /// (Perf) Compiled once: `plainText` runs for every thread row on every refresh of the threads panel.
-    private nonisolated static let linkPattern = try? NSRegularExpression(pattern: #"!?\[([^\]]*)\]\([^)]*\)"#)
-    private nonisolated static let markPattern = try? NSRegularExpression(pattern: #"^\s*(#{1,6}\s+|[-*+]\s+|>\s*)"#)
 
     /// What a working thread does now: its running/open tool ("Running npm test") from the current turn (including
     /// tools placed above later reply text and background work). Nil during `.starting` / `.waiting` or when thinking

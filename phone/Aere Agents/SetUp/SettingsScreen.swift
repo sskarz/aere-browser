@@ -24,7 +24,7 @@ enum SettingsPage: Hashable {
     case plugins(mac: UUID)
     case notes(mac: UUID)
     /// `by`: who wrote it. Nil: a new one.
-    case note(mac: UUID, PhoneNoteDraft, by: String?)
+    case note(mac: UUID, PhoneNoteDraft, by: String?, mode: NoteScreen.Mode = .reading)
 }
 
 struct SettingsScreen: View {
@@ -98,7 +98,7 @@ struct SettingsScreen: View {
         case .option(let mac, let kind, let option): there(mac) { AgentOptionScreen(link: $0, kind: kind, option: option) }
         case .plugins(let mac): there(mac) { PluginsScreen(link: $0) }
         case .notes(let mac): there(mac) { NotesScreen(link: $0, deleted: deleted, pages: $pages) }
-        case .note(let mac, let draft, let by): there(mac) { NoteScreen(link: $0, deleted: deleted, draft: draft, by: by) }
+        case .note(let mac, let draft, let by, let mode): there(mac) { NoteScreen(link: $0, deleted: deleted, draft: draft, by: by, mode: mode) }
         }
     }
 
