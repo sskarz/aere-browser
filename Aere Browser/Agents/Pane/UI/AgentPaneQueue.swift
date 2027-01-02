@@ -307,9 +307,9 @@ struct AgentPaneMessageQueue: Equatable {
     }
 
     /// The text taken-back messages put in the box: one per line, before what is typed there (`typedLast`), or after
-    /// what already waits to go back (`typedLast` false: `typed` is that earlier text).
+    /// what already waits to go back (`typedLast` false: `typed` is that earlier text). Strips trusted remote reply wire envelopes.
     static func draft(_ taken: [AgentPaneQueuedMessage], before typed: String, typedLast: Bool = true) -> String {
-        let mine = taken.map(\.text)
+        let mine = taken.map { $0.isFromAfar ? AgentMessageReply.displayText(from: $0.text, replyTo: $0.replyTo) : $0.text }
         let lines = typed.isEmpty ? mine : (typedLast ? mine + [typed] : [typed] + mine)
         return lines.joined(separator: "\n")
     }

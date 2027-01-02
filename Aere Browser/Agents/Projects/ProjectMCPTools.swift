@@ -641,8 +641,7 @@ enum ProjectMCPTools {
         case .failure(let why): return error(why.text)
         case .success(let started):
             let first = started.forwarded
-                ? "It got the person's latest message, word for word, as theirs" + (task.isEmpty ? "." : ", and your task with it as a note. "
-                    + Self.noteCaveat)
+                ? "It got the person's latest message, word for word, as theirs" + (task.isEmpty ? "." : ", and your task with it as a note.")
                 : "Your task is its first message."
             let warnings = started.warnings.map { $0 + " " }.joined()
             let overrides = [started.confirmedModel.map { "model: \($0)" }, started.confirmedEffort.map { "effort: \($0)" }].compactMap { $0 }
@@ -1138,13 +1137,8 @@ enum ProjectMCPTools {
                                             : .asked(thread: thread.projectKey, name: name, text: AgentAttentionCaption.singleLine(message, limit: 300))))
         }
         ProjectSpaces.changed()
-        let caveat = forward?.forward.note != nil ? " " + Self.noteCaveat : ""
-        return text((busy ? "Thread \(label) is busy; your message waits and goes when its turn ends." : "Sent to thread \(label).") + caveat)
+        return text(busy ? "Thread \(label) is busy; your message waits and goes when its turn ends." : "Sent to thread \(label).")
     }
-
-    /// (Review) What a note costs: the person never sees it, so the thread doesn't act on their trust after it.
-    static let noteCaveat = "Only its agent reads the note, so the person's saved permission rules and Always allow don't apply "
-        + "to what it does next; leave the note out when their words are enough."
 
 
     private static func askCoordinator(from thread: AgentPaneChat, in space: UUID, _ arguments: [String: Any]) async -> [String: Any] {

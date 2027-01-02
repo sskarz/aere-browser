@@ -759,4 +759,93 @@ final class RemoteHostUnitTests: XCTestCase {
         noOnce.options = [.init(id: "no", name: "Deny", kind: "reject_once")]
         XCTAssertFalse(RemoteChatView.offersAlwaysInProject(for: noOnce, request: RemoteIn.ask(noOnce)))
     }
+
+    @MainActor
+    func testAlwaysAllowOfferedEndToEndForCoordinatorAndAgentInitiatedPermissions() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("aere-always-agent-turn-\(UUID().uuidString)", isDirectory: true)
+            .standardizedFileURL
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        let project = AereProjects.create(name: "Agent Turn Always Test",
+                                          icon: .stamp(ProjectStamp.allCases[0], ProjectStampColor.allCases[0]),
+                                          folders: [AereProject.Folder(path: tempDir.path, mode: .inPlace, isGit: false)],
+                                          coordinator: .antigravity,
+                                          profileID: UUID())
+        addTeardownBlock {
+            try? FileManager.default.removeItem(at: tempDir)
+            MainActor.assumeIsolated {
+                ProjectCoordinator.forget(project.id)
+                AereProjects.delete(project.id)
+            }
+        }
+
+        let choice = AgentPaneAgentChoice(kind: .antigravity, displayName: "Antigravity", isAvailable: true, unavailableReason: nil, models: [])
+        let thread = AgentPaneChat(choice: choice, workplace: .sameFolder(tempDir), isProjectChat: true)
+        thread.projectSpaceID = project.id
+        thread.startedByCoordinator = true
+        let client = StubPermissionClient()
+        thread.becomeReadyForTests(client)
+        // Coordinator starts the thread — latest message is NOT the person's.
+        XCTAssertTrue(thread.deliver("Fix the build", from: "the coordinator"))
+        let deadline = Date().addingTimeInterval(2)
+        while thread.phase != .running && Date() < deadline { await Task.yield() }
+        XCTAssertEqual(thread.phase, .running)
+        XCTAssertFalse(thread.latestMessageIsThePersons)
+        addTeardownBlock { MainActor.assumeIsolated { thread.close() } }
+
+        let options: [AgentChatPermissionRequest.Option] = [
+            .init(id: "allow", name: "Allow", kind: "allow_once"),
+            .init(id: "always", name: "Always allow", kind: "allow_always"),
+            .init(id: "deny", name: "Deny", kind: "reject_once"),
+        ]
+        let readReq = AgentChatPermissionRequest(
+            id: "coord-read-1",
+            toolCall: AgentChatToolCall(id: "cr-1", title: "read", kind: "read", status: .pending, paths: [tempDir.appendingPathComponent("a.swift").path]),
+            options: options
+        )
+        let cmdReq = AgentChatPermissionRequest(
+            id: "coord-cmd-1",
+            toolCall: AgentChatToolCall(id: "cc-1", title: "swift test", kind: "execute", status: .pending, detail: #"{"CommandLine":"swift test"}"#),
+            options: options
+        )
+
+        // Normal project permissions offer Always allow across Mac local, remote host, and Mac remote even on coordinator-initiated turns.
+        XCTAssertTrue(ProjectCoordinator.offersAlwaysInProject(readReq, in: thread))
+        XCTAssertTrue(RemoteHostActions.mayOfferAlwaysInProject(readReq, in: thread))
+        let wireRead = RemoteOut.ask(readReq, offersAlways: RemoteHostActions.mayOfferAlwaysInProject(readReq, in: thread))
+        XCTAssertEqual(wireRead.offersAlways, true)
+        XCTAssertTrue(RemoteChatView.offersAlwaysInProject(for: wireRead, request: RemoteIn.ask(wireRead)))
+
+        thread.handle(.permissionRequest(cmdReq))
+        XCTAssertEqual(thread.pendingPermission?.id, "coord-cmd-1")
+        XCTAssertTrue(ProjectCoordinator.offersAlwaysInProject(cmdReq, in: thread))
+        XCTAssertTrue(RemoteHostActions.mayOfferAlwaysInProject(cmdReq, in: thread))
+        XCTAssertNil(RemoteHostActions.answerAlwaysInProject(requestID: "coord-cmd-1", in: thread, isPhone: true))
+        await Task.yield()
+        XCTAssertNil(thread.pendingPermission)
+        XCTAssertEqual(client.recorded.first?.0, "coord-cmd-1")
+        XCTAssertEqual(client.recorded.first?.1, .selected(optionID: "allow"))
+        XCTAssertEqual(ProjectCoordinator.standingAnswer(for: cmdReq, in: thread), "allow",
+                       "saved project rule must auto-approve subsequent calls on the coordinator-initiated thread")
+
+        // Coordinator woken by a thread update (`!latestMessageIsThePersons`) shares the same parity.
+        let coord = AgentPaneChat(choice: choice, workplace: .sameFolder(tempDir), isProjectChat: true)
+        coord.projectSpaceID = project.id
+        coord.isCoordinator = true
+        coord.restoredEntries = [(kind: .user(text: "Done", context: nil), from: "t1", note: nil, typed: nil, folds: false, replyTo: nil)]
+        coord.showSavedEntries(drawn: false)
+        XCTAssertFalse(coord.latestMessageIsThePersons)
+        XCTAssertTrue(ProjectCoordinator.offersAlwaysInProject(readReq, in: coord))
+        XCTAssertTrue(RemoteHostActions.mayOfferAlwaysInProject(readReq, in: coord))
+        XCTAssertEqual(ProjectCoordinator.standingAnswer(for: cmdReq, in: coord), "allow")
+
+        // Genuine safety guards remain intact: cut payloads and temporary one-tab lends still withhold Always allow.
+        var cutRead = readReq
+        cutRead.toolCall.isInputCut = true
+        XCTAssertFalse(ProjectCoordinator.offersAlwaysInProject(cutRead, in: thread))
+        XCTAssertFalse(RemoteHostActions.mayOfferAlwaysInProject(cutRead, in: thread))
+        let lentCard = AgentGrantCardView(question: .open(origin: "https://example.com"), agentName: "Antigravity", offersAlways: false)
+        XCTAssertFalse(lentCard.subviews.contains { $0.identifier?.rawValue == "aere.agentGrant.always" },
+                       "temporary one-tab lend must not offer Always allow")
+    }
 }

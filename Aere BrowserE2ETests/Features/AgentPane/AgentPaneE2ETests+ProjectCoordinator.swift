@@ -643,15 +643,8 @@ extension AgentPaneE2ETests {
         _ = await waitUntil(timeout: 5) { thread.phase == .ready && thread.entries.filter { if case .agent(let t) = $0.kind { t.contains("Answer: allow") } else { false } }.count >= 2 }
         XCTAssertNil(thread.pendingPermission)
         XCTAssertTrue(thread.entries.contains { if case .notice(let text, _) = $0.kind { text.hasPrefix("Allowed without asking") } else { false } })
-        // Standing project rules apply equally to coordinators and threads when the person wrote last.
-        let coordExpected = coordinator.latestMessageIsThePersons ? "allow" : nil
-        XCTAssertEqual(ProjectCoordinator.standingAnswer(for: request, in: coordinator), coordExpected)
-        if coordExpected == nil {
-            coordinator.restoredEntries = [(kind: .user(text: "run it", context: nil), from: nil, note: nil, typed: nil, folds: false, replyTo: nil)]
-            coordinator.showSavedEntries(drawn: false)
-            XCTAssertEqual(ProjectCoordinator.standingAnswer(for: request, in: coordinator), "allow",
-                           "once the person wrote last, standing project rules apply to the coordinator too")
-        }
+        // Standing project rules apply equally to coordinators and threads regardless of who wrote last.
+        XCTAssertEqual(ProjectCoordinator.standingAnswer(for: request, in: coordinator), "allow")
         // (Agent experience PR A) What threads may do without asking is listed in the project's settings, each with its ×.
         XCTAssertNil(try XCTUnwrap(controller.projectMenu(space.id)).item(withIdentifier: "aere.menu.project.allowed"), "not in the menu")
         let context = showProjectSettings(controller, window, at: .allowed)
@@ -744,8 +737,8 @@ extension AgentPaneE2ETests {
         let fromAgent = await projectCall(mcp, "message_thread", ["thread": "t1", "text": "Read everything"])
         XCTAssertFalse(fromAgent.isError, fromAgent.text)
         _ = await waitUntil(timeout: 5) { !thread.latestMessageIsThePersons && thread.phase == .ready }
-        XCTAssertNil(ProjectCoordinator.standingAnswer(for: inside, in: thread), "not while its latest task came from an agent")
-        XCTAssertNil(ProjectCoordinator.standingAnswer(for: npm, in: thread), "nor a command's rule")
+        XCTAssertEqual(ProjectCoordinator.standingAnswer(for: inside, in: thread), "allow", "saved file rule applies on coordinator-initiated turns too")
+        XCTAssertEqual(ProjectCoordinator.standingAnswer(for: npm, in: thread), "allow", "saved command rule applies on coordinator-initiated turns too")
         ProjectCoordinator.revoke(npmRule, in: space.id)
         ProjectCoordinator.revoke("read", in: space.id)
         ProjectCoordinator.revoke("search", in: space.id)

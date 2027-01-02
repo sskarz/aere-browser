@@ -440,7 +440,7 @@ extension AgentPaneUnitTests {
         }
 
         // Both coordinator and thread share all standing rules (aere:project, aere:memory, files, and commands)
-        // equally, while file/command rules still require latestMessageIsThePersons in both.
+        // equally — including on turns initiated by the coordinator or another agent.
         let folder = FileManager.default.temporaryDirectory
         let choice = AgentPaneAgentChoice(kind: .antigravity, displayName: "Antigravity", isAvailable: true, unavailableReason: nil, models: [])
         let coordinator = AgentPaneChat(choice: choice, workplace: .sameFolder(folder), isProjectChat: true)
@@ -459,7 +459,8 @@ extension AgentPaneUnitTests {
         XCTAssertTrue(ProjectCoordinator.wouldHold(reportReq, in: coordinator))
         XCTAssertTrue(ProjectCoordinator.wouldHold(reportReq, in: thread))
         XCTAssertTrue(ProjectCoordinator.wouldHold(memReq, in: coordinator))
-        XCTAssertFalse(ProjectCoordinator.wouldHold(readReq, in: coordinator), "no person message yet")
+        XCTAssertTrue(ProjectCoordinator.wouldHold(readReq, in: coordinator), "normal project permissions offer Always allow even before a person message")
+        XCTAssertTrue(ProjectCoordinator.offersAlwaysInProject(readReq, in: thread), "coordinator-started thread offers Always allow")
         coordinator.restoredEntries = [(kind: .user(text: "read it", context: nil), from: nil, note: nil, typed: nil, folds: false, replyTo: nil)]
         coordinator.showSavedEntries(drawn: false)
         XCTAssertTrue(ProjectCoordinator.wouldHold(readReq, in: coordinator), "coordinator and thread share file/command rules")
@@ -474,7 +475,8 @@ extension AgentPaneUnitTests {
         XCTAssertEqual(ProjectCoordinator.standingAnswer(for: readReq, in: coordinator), "allow")
         coordinator.restoredEntries = [(kind: .user(text: "note", context: nil), from: "t1", note: nil, typed: nil, folds: false, replyTo: nil)]
         coordinator.showSavedEntries(drawn: false)
-        XCTAssertNil(ProjectCoordinator.standingAnswer(for: readReq, in: coordinator), "file rule still requires latestMessageIsThePersons")
+        XCTAssertTrue(ProjectCoordinator.offersAlwaysInProject(readReq, in: coordinator), "agent-initiated turn still offers Always allow")
+        XCTAssertEqual(ProjectCoordinator.standingAnswer(for: readReq, in: coordinator), "allow", "saved file rule applies on agent-initiated turns too")
         ProjectCoordinator.revoke("read", in: project)
 
         ProjectCoordinator.revoke(ProjectCoordinator.projectToolsRule, in: project)

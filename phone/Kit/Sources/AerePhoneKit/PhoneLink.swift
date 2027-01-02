@@ -165,6 +165,8 @@ public final class PhoneLink: Identifiable {
     private var drafts: [String: String] { didSet { onKeep?() } }
     /// The files that go with it.
     private var draftFiles: [String: [PhoneFile]] { didSet { onKeep?() } }
+    /// Optional structured reply target attached to each chat's composer draft.
+    private var draftReplies: [String: AgentMessageReply] = [:]
     /// The same for questions. Not kept with the app closed: some are secrets.
     @ObservationIgnored private var answers: [UUID: [String: Answers]] = [:]
     /// Those of one form, by question, so that going back and on again loses none.
@@ -514,6 +516,7 @@ public final class PhoneLink: Identifiable {
         old.stopUploads()
         drafts = old.drafts
         draftFiles = old.draftFiles
+        draftReplies = old.draftReplies
         let waiting = old.outgoing.filter { $0.waits == true && $0.problem == nil }
         outgoing = old.undelivered + waiting + outgoing
         queue += waiting.map(\.id)
@@ -1314,6 +1317,7 @@ public final class PhoneLink: Identifiable {
         if what == .delete {
             media.forget(chat)
             drafts[chat.uuidString] = nil
+            draftReplies[chat.uuidString] = nil
             if let written = draftFiles.removeValue(forKey: chat.uuidString) { files.remove(written) }
             letGo { $0.chat == chat }
         }
@@ -2023,8 +2027,12 @@ public final class PhoneLink: Identifiable {
         let project = RemoteWire.noProject
         setDraft([draft(project: project, chat: chat), draft(project: project, chat: before)].filter { !$0.isEmpty }.joined(separator: "\n\n"), project: project, chat: before)
         setDraftFiles(draftFiles(project: project, chat: chat) + draftFiles(project: project, chat: before), project: project, chat: before)
+        if draftReply(project: project, chat: before) == nil, let movingReply = draftReply(project: project, chat: chat) {
+            setDraftReply(movingReply, project: project, chat: before)
+        }
         setDraft("", project: project, chat: chat)
         setDraftFiles([], project: project, chat: chat)
+        setDraftReply(nil, project: project, chat: chat)
         unstarted[chat.uuidString] = nil
     }
 
@@ -2117,16 +2125,29 @@ public final class PhoneLink: Identifiable {
     /// didn't do it.
     public func change(_ waiting: Waiting, in chat: RemoteChat, _ edit: RemoteQueueEdit, as message: UUID? = nil, answer: @escaping (String?) -> Void) {
         guard let held = waiting.held else { return }
-        let old = message.flatMap { id in outgoing.first { $0.id == id } }, words = draft(project: chat.project, chat: chat.id), with = draftFiles(project: chat.project, chat: chat.id)
-        var put: (words: String, files: [PhoneFile])?
+        let old = message.flatMap { id in outgoing.first { $0.id == id } }
+        let words = draft(project: chat.project, chat: chat.id)
+        let with = draftFiles(project: chat.project, chat: chat.id)
+        let existingReply = draftReply(project: chat.project, chat: chat.id)
+        var put: (words: String, files: [PhoneFile], reply: AgentMessageReply?)?
         if edit != .sendNow { takenFromLine[chat.id, default: []].insert(held.id) }
         if edit == .takeBack {
-            let mine = old?.files ?? [], text = old?.text ?? waiting.text, said = mine.isEmpty || text != RemoteWire.filesOnly(mine.count) ? [text] : []
-            let new = ((said + [words]).filter { !$0.isEmpty }.joined(separator: "\n\n"), mine + with)
-            put = new
+            let mine = old?.files ?? []
+            let takenReply: AgentMessageReply? = (old?.replyTo ?? waiting.replyTo).flatMap {
+                let safe = $0.sanitized()
+                return safe.excerpt.isEmpty ? nil : safe
+            }
+            let rawText = old?.text ?? waiting.text
+            let text = AgentMessageReply.displayText(from: rawText, replyTo: takenReply)
+            let said = mine.isEmpty || text != RemoteWire.filesOnly(mine.count) ? [text] : []
+            let newWords = (said + [words]).filter { !$0.isEmpty }.joined(separator: "\n\n")
+            let newFiles = mine + with
+            let newReply = existingReply ?? takenReply
+            put = (newWords, newFiles, newReply)
             takingBack[chat.id, default: 0] += 1
-            setDraft(new.0, project: chat.project, chat: chat.id)
-            setDraftFiles(new.1, project: chat.project, chat: chat.id)
+            setDraft(newWords, project: chat.project, chat: chat.id)
+            setDraftFiles(newFiles, project: chat.project, chat: chat.id)
+            setDraftReply(newReply, project: chat.project, chat: chat.id)
             outgoing.removeAll { $0.id == message }
         }
         press({ .queue(id: $0, chat: chat.id, item: held.id, text: waiting.text, edit) }) { [weak self] problem in
@@ -2136,9 +2157,13 @@ public final class PhoneLink: Identifiable {
                 takenFromLine[chat.id]?.remove(held.id)
                 // The agent has it: it doesn't stay in the box as well, unless something was made of it. (Nor if nobody knows whether the
                 // press arrived: then it may be nowhere else.)
-                if let put, problem != unsure, draft(project: chat.project, chat: chat.id) == put.words, draftFiles(project: chat.project, chat: chat.id) == put.files {
+                if let put, problem != unsure,
+                   draft(project: chat.project, chat: chat.id) == put.words,
+                   draftFiles(project: chat.project, chat: chat.id) == put.files,
+                   draftReply(project: chat.project, chat: chat.id) == put.reply {
                     setDraft(words, project: chat.project, chat: chat.id)
                     setDraftFiles(with, project: chat.project, chat: chat.id)
+                    setDraftReply(existingReply, project: chat.project, chat: chat.id)
                     if let old, !outgoing.contains(where: { $0.id == old.id }) {
                         outgoing.append(old)
                         chats[chat.id].map(tidy)
@@ -2194,9 +2219,18 @@ public final class PhoneLink: Identifiable {
         guard var old = outgoing.first(where: { $0.id == message }), old.problem != nil || old.waits == true || progress(of: message) != nil else { return }
         // That Mac would refuse it for ever: it starts by itself.
         if let before = old.start?.setup?.goesOnFrom, !isThere(before) { old.start?.setup?.goesOnFrom = nil }
-        let mine = old.files ?? [], said = mine.isEmpty || old.text != RemoteWire.filesOnly(mine.count) ? [old.text] : []
+        let mine = old.files ?? []
+        let takenReply: AgentMessageReply? = old.replyTo.flatMap {
+            let safe = $0.sanitized()
+            return safe.excerpt.isEmpty ? nil : safe
+        }
+        let cleanText = AgentMessageReply.displayText(from: old.text, replyTo: takenReply)
+        let said = mine.isEmpty || cleanText != RemoteWire.filesOnly(mine.count) ? [cleanText] : []
         setDraft((said + [draft(project: old.project, chat: old.chat)].filter { !$0.isEmpty }).joined(separator: "\n\n"), project: old.project, chat: old.chat)
         setDraftFiles(mine + draftFiles(project: old.project, chat: old.chat), project: old.project, chat: old.chat)
+        if draftReply(project: old.project, chat: old.chat) == nil, let takenReply {
+            setDraftReply(takenReply, project: old.project, chat: old.chat)
+        }
         outgoing.removeAll { $0.id == message }
         lookAway()
         if !passOn(old), let chat = old.chat, old.startsChat == true { unstarted[chat.uuidString] = old.start ?? Start() }
@@ -2244,6 +2278,15 @@ public final class PhoneLink: Identifiable {
     public func setDraft(_ text: String, project: UUID, chat: UUID?) {
         let key = draftKey(project, chat), text = text.isEmpty ? nil : text
         if drafts[key] != text { drafts[key] = text }
+    }
+    public func draftReply(project: UUID, chat: UUID?) -> AgentMessageReply? { draftReplies[draftKey(project, chat)] }
+    public func setDraftReply(_ reply: AgentMessageReply?, project: UUID, chat: UUID?) {
+        let key = draftKey(project, chat)
+        let next: AgentMessageReply? = reply.flatMap {
+            let safe = $0.sanitized()
+            return safe.excerpt.isEmpty ? nil : safe
+        }
+        if draftReplies[key] != next { draftReplies[key] = next }
     }
 
     public func answer(to ask: RemoteAsk, in chat: UUID) -> Answer? {

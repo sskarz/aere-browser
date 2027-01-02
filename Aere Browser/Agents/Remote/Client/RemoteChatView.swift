@@ -1489,8 +1489,37 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
         press { id, chat in .queue(id: id, chat: chat, item: entry.item.id, text: entry.text, .sendNow) }
     }
 
-    /// Applies a completed queue take-back to either the visible composer (if the originating machine & chat are still shown)
-    /// or the originating chat's offscreen draft without stealing focus from another chat.
+    /// Applies a completed queue take-back (stripping any trusted wire reply envelope and preserving structured reply
+    /// metadata) to either the visible composer (if the originating machine & chat are still shown) or the originating
+    /// chat's offscreen draft without stealing focus from another chat.
+    static func applyTakenBackQueueItem(
+        _ rawText: String,
+        reply: AgentMessageReply?,
+        originMachine: UUID,
+        originChat: UUID,
+        sameLink: Bool,
+        currentPlace: Place?,
+        currentText: String,
+        currentReply: AgentMessageReply?,
+        drafts: inout [String: String],
+        replyDrafts: inout [String: AgentMessageReply]
+    ) -> (updatedCurrentText: String?, updatedCurrentReply: AgentMessageReply?, shouldFocus: Bool) {
+        let safeReply: AgentMessageReply? = reply.flatMap {
+            let safe = $0.sanitized()
+            return safe.excerpt.isEmpty ? nil : safe
+        }
+        let text = AgentMessageReply.displayText(from: rawText, replyTo: safeReply)
+        if sameLink, currentPlace?.machine == originMachine, currentPlace?.chat == originChat {
+            let next = currentText.isEmpty ? text : text + "\n" + currentText
+            return (next, currentReply ?? safeReply, true)
+        }
+        let key = draftKey(machine: originMachine, id: originChat)
+        let existing = drafts[key] ?? ""
+        drafts[key] = existing.isEmpty ? text : text + "\n" + existing
+        if let safeReply, replyDrafts[key] == nil { replyDrafts[key] = safeReply }
+        return (nil, nil, false)
+    }
+
     static func applyTakenBackQueueText(
         _ text: String,
         originMachine: UUID,
@@ -1500,14 +1529,20 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
         currentText: String,
         drafts: inout [String: String]
     ) -> (updatedCurrentText: String?, shouldFocus: Bool) {
-        if sameLink, currentPlace?.machine == originMachine, currentPlace?.chat == originChat {
-            let next = currentText.isEmpty ? text : text + "\n" + currentText
-            return (next, true)
-        }
-        let key = draftKey(machine: originMachine, id: originChat)
-        let existing = drafts[key] ?? ""
-        drafts[key] = existing.isEmpty ? text : text + "\n" + existing
-        return (nil, false)
+        var unusedReplies: [String: AgentMessageReply] = [:]
+        let result = applyTakenBackQueueItem(
+            text,
+            reply: nil,
+            originMachine: originMachine,
+            originChat: originChat,
+            sameLink: sameLink,
+            currentPlace: currentPlace,
+            currentText: currentText,
+            currentReply: nil,
+            drafts: &drafts,
+            replyDrafts: &unusedReplies
+        )
+        return (result.updatedCurrentText, result.shouldFocus)
     }
 
     private func editQueued(_ rowID: Int) {
@@ -1523,21 +1558,21 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
                 return
             }
             guard let self else { return }
-            let restoredBody = AgentMessageReply.displayText(from: entry.text, replyTo: entry.replyTo)
-            let result = Self.applyTakenBackQueueText(
-                restoredBody,
+            let result = Self.applyTakenBackQueueItem(
+                entry.text,
+                reply: entry.replyTo,
                 originMachine: origin.machine,
                 originChat: originChat,
                 sameLink: self.link === originLink,
                 currentPlace: self.place,
                 currentText: self.composerCard.textView.string,
-                drafts: &self.drafts
+                currentReply: self.composerCard.replyTo,
+                drafts: &self.drafts,
+                replyDrafts: &self.replyDrafts
             )
             if let updated = result.updatedCurrentText {
                 self.composerCard.textView.string = updated
-                if self.composerCard.replyTo == nil, let reply = entry.replyTo {
-                    self.composerCard.replyTo = reply
-                }
+                self.composerCard.replyTo = result.updatedCurrentReply
                 self.composerCard.textView.didChangeText()
                 self.composerCard.needsLayout = true
             }

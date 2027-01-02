@@ -141,11 +141,6 @@ final class AgentPaneCardRow: AgentPaneRowView {
             heading.stringValue = "\(answer ?? "Needs you") · \(thread)"
             // (2026-12-14) An Aere tool already reads as a sentence ("Wants to ask you something: …").
             body.stringValue = tool.hasPrefix("Wants to ") ? tool : "\(ProjectCoordinator.kindName(kind)): \(tool)"
-            // (2026-12-17) Why there's no Always allow, when only another agent's message came after the person's.
-            if answer == nil, !always, case .permission(let key, _, let requestID, _, _, _, _) = card.kind,
-               let why = ProjectCoordinator.alwaysWithheld(thread: key, requestID: requestID) {
-                body.stringValue += "\n" + why
-            }
             if answer == nil, kind == RemoteHostCard.planKind {
                 add("Read the plan", "view", primary: true)
             } else {

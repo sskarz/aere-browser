@@ -2699,6 +2699,9 @@ final class AgentPaneController {
             pane.composer.string = text
             pane.composer.setSelectedRange(NSRange(location: (text as NSString).length, length: 0))
             pane.composer.needsDisplay = true
+            if pane.composerCard.replyTo == nil, let reply = restored.replyTo {
+                pane.composerCard.replyTo = reply
+            }
             chat.putBackIntoBox(restored.files)
             pane.composerDidChange()
             refreshChips()

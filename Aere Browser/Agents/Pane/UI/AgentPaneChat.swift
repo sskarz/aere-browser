@@ -1197,8 +1197,8 @@ final class AgentPaneChat {
     private(set) var personQueue = AgentPaneMessageQueue()
     /// The rules of this chat's harness (read once per turn: Antigravity's setting can change between turns).
     private(set) var queueStyle: AgentPaneQueueStyle
-    /// Text and files that go back into the box (Codex's Esc puts what was queued there, unsent); the pane takes them.
-    private(set) var draftToRestore: (text: String, files: [AgentPaneAttachment])?
+    /// Text, files, and optional reply target that go back into the box (Codex's Esc / Edit puts what was queued there, unsent); the pane takes them.
+    private(set) var draftToRestore: (text: String, files: [AgentPaneAttachment], replyTo: AgentMessageReply?)?
     /// The queued messages go right after this stop, whatever the harness does after a plain Esc (⌃Return / Send now).
     private var sendsQueueAfterStop = false
     /// A step ended (a tool call finished) after a message was handed over: the agent reads it with that step's results.
@@ -1230,12 +1230,12 @@ final class AgentPaneChat {
     func suggestInBox(_ text: String) {
         // (Review) Asked twice: in the box once.
         if draftToRestore?.text.contains(text) == true { return }
-        draftToRestore = (draftToRestore.map { $0.text + "\n" + text } ?? text, draftToRestore?.files ?? [])
+        draftToRestore = (draftToRestore.map { $0.text + "\n" + text } ?? text, draftToRestore?.files ?? [], draftToRestore?.replyTo)
         onChange?(.queue)
     }
 
-    /// The pane takes the text and files to put back into the box.
-    func takeDraftToRestore() -> (text: String, files: [AgentPaneAttachment])? {
+    /// The pane takes the text, files, and optional reply target to put back into the box.
+    func takeDraftToRestore() -> (text: String, files: [AgentPaneAttachment], replyTo: AgentMessageReply?)? {
         defer { draftToRestore = nil }
         return draftToRestore
     }
@@ -1404,8 +1404,13 @@ final class AgentPaneChat {
     private func restoreToBox(_ taken: [AgentPaneQueuedMessage]) {
         guard !taken.isEmpty else { return }
         let before = draftToRestore
+        let takenReply: AgentMessageReply? = taken.compactMap { message in
+            guard let safe = message.replyTo?.sanitized(), !safe.excerpt.isEmpty else { return nil }
+            return safe
+        }.first
         draftToRestore = (AgentPaneMessageQueue.draft(taken, before: before?.text ?? "", typedLast: false),
-                          (before?.files ?? []) + taken.flatMap(\.files))
+                          (before?.files ?? []) + taken.flatMap(\.files),
+                          before?.replyTo ?? takenReply)
         askAgain(taken)
     }
 
@@ -4004,7 +4009,7 @@ final class AgentPaneChat {
         formMessages = formMessages.filter { openForms[$0.key] != nil }
         guard !unsent.isEmpty, phase != .closed else { return }
         let mine = unsent.filter { !$0.isFromAfar }.map(\.message.text)
-        if !mine.isEmpty { draftToRestore = (([draftToRestore?.text].compactMap { $0 } + mine).joined(separator: "\n\n"), draftToRestore?.files ?? []) }
+        if !mine.isEmpty { draftToRestore = (([draftToRestore?.text].compactMap { $0 } + mine).joined(separator: "\n\n"), draftToRestore?.files ?? [], draftToRestore?.replyTo) }
         for one in unsent where one.isFromAfar {
             appendEntry(.notice(text: "Your answer wasn't sent: \(AgentAttentionCaption.singleLine(one.message.text, limit: 1_200))", isProblem: true))
         }

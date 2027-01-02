@@ -133,8 +133,7 @@ struct ChatView: View {
     @State private var tail: CGFloat = 0
     /// The entries whose steps are open.
     @State private var openSteps: Set<Int> = []
-    /// (Beta 60, a6 Option A) Referenced message attached to the composer, jump request, and highlighted row.
-    @State private var replyTo: AgentMessageReply?
+    /// (Beta 60, a6 Option A) Jump request and highlighted row (composer reply target lives in `PhoneLink.draftReply`).
     @State private var jumpRequest: (id: Int, nonce: Int)?
     @State private var highlightedEntry: HighlightedEntry?
     @State private var highlightTask: Task<Void, Never>?
@@ -191,7 +190,7 @@ struct ChatView: View {
         .environment(\.unfolding, unfolding)
         .environment(\.openSteps, $openSteps)
         .environment(\.onReply) { reply in
-            withAnimation(Feel.quiet.moving(isCalm) ?? .fade) { replyTo = reply }
+            withAnimation(Feel.quiet.moving(isCalm) ?? .fade) { link.setDraftReply(reply, project: project, chat: chat) }
         }
         .environment(\.onJumpToMessage) { messageID in
             jumpRequest = (messageID, (jumpRequest?.nonce ?? 0) + 1)
@@ -200,7 +199,6 @@ struct ChatView: View {
         // (Another chat's entries have the same numbers.)
         .onChange(of: chat) {
             openSteps = []
-            replyTo = nil
             highlightedEntry = nil
             highlightTask?.cancel()
         }
@@ -418,15 +416,19 @@ struct ChatView: View {
                     get: { link.draft(project: project, chat: chat) },
                     set: { link.setDraft($0, project: project, chat: chat) }
                 )
-                WriteBox(link: link, box: box, chat: chat, placeholder: placeholder, hasRoomAbove: isAtEnd, setup: $setup, replyTo: $replyTo, draft: draftBinding) { send($0) }
+                let replyBinding = Binding<AgentMessageReply?>(
+                    get: { link.draftReply(project: project, chat: chat) },
+                    set: { link.setDraftReply($0, project: project, chat: chat) }
+                )
+                WriteBox(link: link, box: box, chat: chat, placeholder: placeholder, hasRoomAbove: isAtEnd, setup: $setup, replyTo: replyBinding, draft: draftBinding) { send($0) }
             }
         }
         .overlay(alignment: .top) { if setup == nil { jump.transition(.opacity) } }
     }
 
     private func send(_ text: String) {
-        let reply = replyTo
-        replyTo = nil
+        let reply = link.draftReply(project: project, chat: chat)
+        link.setDraftReply(nil, project: project, chat: chat)
         link.send(text, files: link.draftFiles(project: project, chat: chat), project: project, chat: chat, replyTo: reply)
         withAnimation(Feel.quiet.moving(isCalm) ?? .fade) { link.setDraftFiles([], project: project, chat: chat) }
     }
