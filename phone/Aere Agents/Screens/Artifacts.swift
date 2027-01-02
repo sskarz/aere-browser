@@ -222,7 +222,6 @@ private struct ArtifactFilterStrip: View {
             .padding(.horizontal, 2)
         }
         .scrollIndicators(.hidden)
-        .scrollClipDisabled()
         .accessibilityLabel("Filter artifacts")
         .padding(.bottom, 8)
     }
@@ -346,7 +345,7 @@ private struct ArtifactIndexRow: View {
             if let picture {
                 Image(uiImage: picture).resizable().scaledToFill().frame(width: thumb, height: thumb).clipped().transition(.opacity)
             } else {
-                PenMark(kind.icon, side: thumb * 0.44, weight: 2).foregroundStyle(kind.tint).transition(.opacity)
+                PenMark(kind.icon, side: 21, weight: 2).foregroundStyle(kind.tint).transition(.opacity)
             }
         }
         .frame(width: thumb, height: thumb)

@@ -35,6 +35,11 @@ final class PhoneArtifactIndexTests: XCTestCase {
         XCTAssertEqual(PhoneArtifactIndex.newestFirst([entry(low), entry(high)]).map(\.item.title), ["High", "Low"])
     }
 
+    func testSameArtifactIDOnTwoMachinesStaysDistinct() {
+        let shared = item("Shared", changed: 1_000)
+        XCTAssertNotEqual(entry(shared, machine: mini).id, entry(shared, machine: mbp, name: "MacBook Pro", isOnline: false).id)
+    }
+
     func testOnlineMachinesComeBeforeAwayOnesInOrder() {
         let awayOne = PhoneArtifactMachine(id: UUID(), name: "Away One", isOnline: false)
         let onlineOne = PhoneArtifactMachine(id: UUID(), name: "Online One", isOnline: true)

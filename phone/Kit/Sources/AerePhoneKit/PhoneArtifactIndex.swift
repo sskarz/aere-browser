@@ -52,7 +52,8 @@ public struct PhoneArtifactEntry: Identifiable, Equatable, Sendable {
     public let projectID: UUID
     public let projectName: String
 
-    public var id: UUID { item.id }
+    /// Composite so two Macs that ever shared an artifact ID stay distinct rows.
+    public var id: String { "\(machineID.uuidString) \(item.id.uuidString)" }
 
     public init(item: RemoteArtifactItem, machineID: UUID, machineName: String, isOnline: Bool, projectID: UUID, projectName: String) {
         (self.item, self.machineID, self.machineName, self.isOnline, self.projectID, self.projectName) = (item, machineID, machineName, isOnline, projectID, projectName)
