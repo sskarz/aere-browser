@@ -21,9 +21,42 @@ struct BlocksView: View {
     var media: ChatMedia?
     /// What pressing and holding any of its paragraphs offers (`holds`). Nil: iOS's own menu for text.
     var acts: (() -> [HoldAct])?
+    /// Set to false when embedded inside a tappable row button so text selection doesn't steal taps.
+    var isSelectable = true
 
     var body: some View {
-        if acts == nil { blocks.textSelection(.enabled) } else { blocks }
+        if isSelectable, acts == nil { blocks.textSelection(.enabled) } else { blocks }
+    }
+
+    enum InlineRole {
+        case body, subheadline, headline, caption, title, titleSerif
+
+        fileprivate var typography: InlineTypography {
+            switch self {
+            case .body: .body
+            case .subheadline: InlineTypography(textStyle: .subheadline, size: 15, isHeading: false)
+            case .headline: InlineTypography(textStyle: .headline, size: 17, isHeading: false)
+            case .caption: InlineTypography(textStyle: .caption1, size: 12, isHeading: false)
+            case .title: InlineTypography(textStyle: .title3, size: 18, isHeading: false)
+            case .titleSerif: InlineTypography(textStyle: .title3, size: 18, isHeading: true)
+            }
+        }
+    }
+
+    /// Parses inline Markdown (bold, italic, inline code pills, strikethrough, links) using Aere's native typography.
+    static func inlineMarkdown(_ text: String, role: InlineRole = .body) -> AttributedString {
+        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace, failurePolicy: .returnPartiallyParsedIfPossible)
+        var out = (try? AttributedString(markdown: PhoneText.markdown(text), options: options)) ?? AttributedString(text)
+        let typography = role.typography
+        for run in out.runs {
+            let intent = run.inlinePresentationIntent
+            if intent?.contains(.code) == true {
+                out[run.range].font = typography.code(bold: intent?.contains(.stronglyEmphasized) == true, italic: intent?.contains(.emphasized) == true)
+                out[run.range].backgroundColor = Color.codeBack
+                out[run.range].foregroundColor = Color.ink
+            }
+        }
+        return out
     }
 
     private var blocks: some View {

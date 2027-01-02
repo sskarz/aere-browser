@@ -230,6 +230,127 @@ enum AgentPaneMarkdownStyle {
         }
         return out
     }
+
+    /// Renders full Markdown (headings, paragraphs, lists, quotes, fenced code, tables, rules) as one `NSAttributedString`
+    /// for compact surfaces (`NSTextField` / preview sheets / handoff details) that don't host a full `AgentPaneMarkdownView`.
+    static func attributed(_ markdown: String, fontSize: CGFloat, color: AereTheme.Swatch = .ink,
+                           style: AgentPaneStyle = .side) -> NSAttributedString {
+        let blocks = AgentPaneMarkdownParser.parse(markdown)
+        let out = NSMutableAttributedString()
+        let bodyFont = AereTheme.nsBodyFont(size: fontSize)
+        let monoFont = NSFont.monospacedSystemFont(ofSize: max(10.5, fontSize - 1), weight: .regular)
+        let lineSpacing = max(2, fontSize * 0.22)
+        let paraSpacing = max(4, fontSize * 0.45)
+
+        func paraStyle(spacing: CGFloat = paraSpacing, head: CGFloat = 0, first: CGFloat? = nil, tab: CGFloat? = nil) -> NSParagraphStyle {
+            let p = NSMutableParagraphStyle()
+            p.lineSpacing = lineSpacing
+            p.paragraphSpacing = spacing
+            p.headIndent = head
+            p.firstLineHeadIndent = first ?? head
+            if let tab { p.tabStops = [NSTextTab(textAlignment: .left, location: tab)] }
+            p.lineBreakMode = .byWordWrapping
+            return p
+        }
+
+        func newline() {
+            if out.length > 0 { out.append(NSAttributedString(string: "\n")) }
+        }
+
+        for block in blocks {
+            switch block {
+            case .heading(let level, let text):
+                newline()
+                let size = level == 1 ? fontSize + 2 : level == 2 ? fontSize + 1 : fontSize
+                let line = inline(text, font: AereTheme.nsBodyFont(size: size, weight: .bold), color: color, style: style)
+                line.addAttribute(.paragraphStyle, value: paraStyle(spacing: paraSpacing * 0.7), range: NSRange(location: 0, length: line.length))
+                out.append(line)
+            case .paragraph(let text):
+                newline()
+                let line = inline(text, font: bodyFont, color: color, style: style)
+                line.addAttribute(.paragraphStyle, value: paraStyle(), range: NSRange(location: 0, length: line.length))
+                out.append(line)
+            case .quote(let text):
+                newline()
+                let line = NSMutableAttributedString(string: "\u{201C} ", attributes: [
+                    .font: AereTheme.nsBodyFont(size: fontSize, weight: .bold),
+                    .foregroundColor: AereTheme.Swatch.accent.nsColor,
+                ])
+                let italicFont = NSFont(descriptor: bodyFont.fontDescriptor.withSymbolicTraits(.italic), size: fontSize) ?? bodyFont
+                line.append(inline(text, font: italicFont, color: .inkSecondary, style: style))
+                line.addAttribute(.paragraphStyle, value: paraStyle(head: 12, first: 0, tab: 12), range: NSRange(location: 0, length: line.length))
+                out.append(line)
+            case .list(let items):
+                let numberFont = AereTheme.nsBodyFont(size: fontSize, weight: .semibold)
+                for (index, item) in items.enumerated() {
+                    newline()
+                    let indent = CGFloat(item.depth) * 14
+                    let marker: String
+                    if let checked = item.checked { marker = checked ? "\u{2611}" : "\u{2610}" }
+                    else if let number = item.number { marker = number }
+                    else { marker = item.depth == 0 ? "\u{2022}" : "\u{25E6}" }
+                    let markerWidth: CGFloat = item.number != nil ? 22 : 16
+                    let line = NSMutableAttributedString(string: marker + "\t", attributes: [
+                        .font: item.number != nil ? numberFont : bodyFont,
+                        .foregroundColor: color.nsColor,
+                    ])
+                    let itemBody = inline(item.text, font: bodyFont, color: item.checked == true ? .inkSecondary : color, style: style)
+                    if item.checked == true {
+                        itemBody.addAttribute(.strikethroughStyle, value: NSUnderlineStyle.single.rawValue,
+                                              range: NSRange(location: 0, length: itemBody.length))
+                    }
+                    line.append(itemBody)
+                    let isLast = index == items.count - 1
+                    line.addAttribute(.paragraphStyle,
+                                      value: paraStyle(spacing: isLast ? paraSpacing : max(2, paraSpacing * 0.4),
+                                                       head: indent + markerWidth, first: indent, tab: indent + markerWidth),
+                                      range: NSRange(location: 0, length: line.length))
+                    out.append(line)
+                }
+            case .code(_, let text):
+                newline()
+                let code = NSMutableAttributedString(string: text, attributes: [
+                    .font: monoFont,
+                    .foregroundColor: color.nsColor,
+                    .backgroundColor: AereTheme.Swatch.inkFaint.nsColor.withAlphaComponent(0.28),
+                    .paragraphStyle: paraStyle(head: 8, first: 8),
+                ])
+                out.append(code)
+            case .table(let header, let rows, _):
+                let headerFont = AereTheme.nsBodyFont(size: fontSize, weight: .semibold)
+                let sep = NSAttributedString(string: "  \u{00B7}  ", attributes: [.font: bodyFont, .foregroundColor: AereTheme.Swatch.inkFaint.nsColor])
+                if !header.isEmpty {
+                    newline()
+                    let rowLine = NSMutableAttributedString()
+                    for (i, cell) in header.enumerated() {
+                        if i > 0 { rowLine.append(sep) }
+                        rowLine.append(inline(cell, font: headerFont, color: color, style: style))
+                    }
+                    rowLine.addAttribute(.paragraphStyle, value: paraStyle(spacing: max(2, paraSpacing * 0.4)), range: NSRange(location: 0, length: rowLine.length))
+                    out.append(rowLine)
+                }
+                for (rIndex, row) in rows.enumerated() {
+                    newline()
+                    let rowLine = NSMutableAttributedString()
+                    for (i, cell) in row.enumerated() {
+                        if i > 0 { rowLine.append(sep) }
+                        rowLine.append(inline(cell, font: bodyFont, color: color, style: style))
+                    }
+                    let isLast = rIndex == rows.count - 1
+                    rowLine.addAttribute(.paragraphStyle, value: paraStyle(spacing: isLast ? paraSpacing : max(2, paraSpacing * 0.4)), range: NSRange(location: 0, length: rowLine.length))
+                    out.append(rowLine)
+                }
+            case .rule:
+                newline()
+                out.append(NSAttributedString(string: "\u{2500}\u{2500}\u{2500}", attributes: [
+                    .font: bodyFont,
+                    .foregroundColor: AereTheme.Swatch.inkFaint.nsColor,
+                    .paragraphStyle: paraStyle(),
+                ]))
+            }
+        }
+        return out
+    }
 }
 
 // MARK: - Syntax colouring (deliberately small: keywords, strings, comments, numbers)

@@ -66,6 +66,12 @@ public enum PhoneText {
     /// A line of an answer as `AttributedString(markdown:)` reads all of its links.
     public static func markdown(_ line: String) -> String { AgentPaneMarkdownAddress.spelledOut(line) }
 
+    /// Strips Markdown syntax to clean single-line plain text for list previews and snippets.
+    public static func plainPreview(_ text: String, limit: Int = 200) -> String {
+        let stripped = AgentMessageReply.stripMarkdown(text)
+        return RemoteNames.oneLine(visible(stripped), limit: limit)
+    }
+
     /// "t3" when that thread of the project sent the message, not the person.
     public static func thread(sending entry: RemoteEntry) -> String? { AereInlineRefs.threadLabel(from: entry.from) }
 

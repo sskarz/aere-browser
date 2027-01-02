@@ -569,7 +569,7 @@ private struct StepView: View {
             }
             .contentTransition(.opacity)
             .animation(.fade, value: tool.status)
-            if let words = opened.handedOn { Text(verbatim: words).foregroundStyle(Color.ink).textSelection(.enabled) }
+            if let words = opened.handedOn { BlocksView(text: words).foregroundStyle(Color.ink) }
             if let call = opened.call {
                 Text(verbatim: call).font(.system(.caption, design: .monospaced)).fontDesign(.monospaced).lineLimit(4).textSelection(.enabled)
             }

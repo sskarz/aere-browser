@@ -1300,7 +1300,7 @@ enum ProjectInbox {
         // (However often it says so until they are back.)
         guard problemNotes.insert(id).inserted else { return }
         AgentAttentionSignals.system.postNote(identifier: id, title: AgentAttentionCaption.singleLine("\(ProjectCoordinator.threadLabel(thread)) \(what)", limit: 60),
-                                              body: AgentAttentionCaption.singleLine(text, limit: 100))
+                                              body: AgentAttentionCaption.singleLine(AgentMessageReply.stripMarkdown(text), limit: 100))
     }
 
     private static func digestID(_ project: UUID) -> String { "aere.project.digest.\(project.uuidString)" }
@@ -1315,7 +1315,7 @@ enum ProjectInbox {
               let name = AereProjects.project(project)?.name else { return }
         digested[project] = news.count
         AgentAttentionSignals.system.postNote(identifier: digestID(project), title: AgentAttentionCaption.singleLine(name, limit: 60),
-                                              body: told.map { AgentAttentionCaption.singleLine(AgentAttentionCaption.withoutMarks($0), limit: 160) }
+                                              body: told.map { AgentAttentionCaption.singleLine(AgentMessageReply.stripMarkdown(AgentAttentionCaption.withoutMarks($0)), limit: 160) }
                                                   ?? "\(news.count) update\(news.count == 1 ? "" : "s") from its threads while you were away.")
     }
 

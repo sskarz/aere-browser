@@ -39,8 +39,9 @@ final class AgentPaneCardRow: AgentPaneRowView {
     private var clampState = AgentQuestionText.ClampState()
     private var isQuestionCard = false
     private(set) var buttons: [ScribbleNSButton] = []
-    /// A plan's rows: logo, title, task, and its Start button (or "Started t3").
-    private var planRows: [(logo: AgentBrandLogoView, title: NSTextField, task: NSTextField)] = []
+    /// A plan's rows: logo, title, task, raw task Markdown, and its Start button (or "Started t3").
+    private var planRows: [(logo: AgentBrandLogoView, title: NSTextField, task: NSTextField, rawTask: String)] = []
+    private var rawQuestionBody = ""
     private var card: AgentPaneCard? { if case .card(let card) = entry.kind { card } else { nil } }
     private var isNeedsYou = false
 
@@ -70,8 +71,13 @@ final class AgentPaneCardRow: AgentPaneRowView {
     private func setFonts() {
         heading.font = AereTheme.nsBodyFont(size: style.sized(12.5), weight: .semibold)
         // (Question card) A question that waits reads as on its own thread's card.
-        body.font = if isNeedsYou, case .question = card?.kind { AereTheme.nsTitleFont(size: style.sized(15), weight: .bold) }
-            else { AereTheme.nsBodyFont(size: style.tableSize) }
+        if isQuestionCard {
+            let font = isNeedsYou ? AereTheme.nsTitleFont(size: style.sized(15), weight: .bold) : AereTheme.nsBodyFont(size: style.tableSize)
+            body.allowsEditingTextAttributes = true
+            body.attributedStringValue = AgentPaneMarkdownStyle.inline(rawQuestionBody, font: font, color: .ink, style: style)
+        } else {
+            body.font = AereTheme.nsBodyFont(size: style.tableSize)
+        }
         for case let choice as AgentQuestionChoiceButton in buttons { choice.scale = style.scale }
         ownAnswer?.scale = style.scale
         moreButton?.scale = style.scale
@@ -79,7 +85,8 @@ final class AgentPaneCardRow: AgentPaneRowView {
         threadFooter?.scale = style.scale
         for row in planRows {
             row.title.font = AereTheme.nsBodyFont(size: style.tableSize, weight: .semibold)
-            row.task.font = AereTheme.nsBodyFont(size: style.noteSize)
+            row.task.allowsEditingTextAttributes = true
+            row.task.attributedStringValue = AgentPaneMarkdownStyle.attributed(row.rawTask, fontSize: style.noteSize, color: .inkSecondary, style: style)
         }
     }
 
@@ -168,6 +175,7 @@ final class AgentPaneCardRow: AgentPaneRowView {
             text += AgentQuestionText.compact(question.text)
             if let position = question.position { text += " (\(position.index + 1) of \(position.count))" }
             if question.multiSelect { text += "\nPick any of: " + question.options.map(\.shownLabel).joined(separator: ", ") }
+            rawQuestionBody = text
             body.stringValue = text
             body.lineBreakMode = .byWordWrapping
             let more = AgentQuestionMoreButton(frame: .zero)
@@ -247,11 +255,12 @@ final class AgentPaneCardRow: AgentPaneRowView {
                 title.maximumNumberOfLines = 1
                 title.lineBreakMode = .byTruncatingTail
                 // (Nightly SEC-C4) The whole task (at most `ProjectMCPTools.maxPlanTaskCharacters`): Start sends all of it.
-                let task = AgentPaneRowView.label(AgentAttentionCaption.singleLine(item.task), font: AereTheme.nsBodyFont(size: style.noteSize),
+                let rawTask = AgentAttentionCaption.singleLine(item.task)
+                let task = AgentPaneRowView.label(rawTask, font: AereTheme.nsBodyFont(size: style.noteSize),
                                                   swatch: .inkSecondary, selectable: false)
                 task.maximumNumberOfLines = 0
                 [rowLogo, title, task].forEach(addSubview)
-                planRows.append((rowLogo, title, task))
+                planRows.append((rowLogo, title, task, rawTask))
                 if let started = item.started {
                     add(started == "…" ? "Starting…" : "Started \(started)", "started.\(index)")
                     buttons.last?.isEnabled = false

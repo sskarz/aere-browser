@@ -1,4 +1,5 @@
 @testable import Aere_Browser
+import AppKit
 import Foundation
 import XCTest
 
@@ -353,5 +354,65 @@ final class ProjectMemoryUnitTests: AereUnitTestCase {
         XCTAssertTrue(ProjectMCPTools.coordinatorRole.contains("not your own memory files"))
         XCTAssertTrue(ProjectSkill.text.contains("## Project memory"))
         XCTAssertNotNil(AgentPanePermissionText.aereToolArguments["memory"])
+    }
+
+    func testStartLineStripsInlineMarkdownAndLinks() {
+        XCTAssertEqual(
+            ProjectMemoryStore.startLine(of: "- **Mac Beta 62 (`v1.0.0-beta.62`)** shipped — see [notes](https://example.com)"),
+            "Mac Beta 62 (v1.0.0-beta.62) shipped — see notes"
+        )
+        XCTAssertEqual(
+            ProjectMemoryStore.startLine(of: "## *Release* ~~old~~ `v2`"),
+            "Release old v2"
+        )
+        XCTAssertEqual(ProjectMemoryStore.startLine(of: "Plain text only"), "Plain text only")
+        XCTAssertEqual(ProjectMemoryStore.startLine(of: ""), "")
+    }
+
+    @MainActor
+    func testMemoryEditorCardReadsRenderedMarkdownAndSwitchesToRawEdit() {
+        let raw = """
+        # Open work
+
+        - **Mac Beta 62** (`v1.0.0-beta.62`) ready
+        - See [guide](https://example.com)
+        """
+        let existing = ProjectMemoryEditorCard(title: "Note", isIndex: false, name: "Open work", description: "**Beta** `62`", body: raw, isRule: false)
+        XCTAssertEqual(existing.mode, .reading)
+        XCTAssertFalse(existing.markdownView.renderedText.contains("**"))
+        XCTAssertFalse(existing.markdownView.renderedText.contains("`"))
+        XCTAssertTrue(existing.markdownView.renderedText.contains("Mac Beta 62"))
+        XCTAssertTrue(existing.markdownView.renderedText.contains("guide"))
+        XCTAssertEqual(existing.bodyBox.text, raw)
+
+        existing.editClicked()
+        XCTAssertEqual(existing.mode, .editing)
+        XCTAssertEqual(existing.bodyBox.text, raw)
+
+        let fresh = ProjectMemoryEditorCard(title: "New note", isIndex: false)
+        XCTAssertEqual(fresh.mode, .editing)
+    }
+
+    @MainActor
+    func testCompactAttributedMarkdownRendersAllBlocksWithoutRawSyntax() {
+        let sample = """
+        # Summary
+
+        - **Beta 62** (`v1.0.0`)
+        - [Link](https://example.com)
+
+        ```swift
+        let ok = true
+        ```
+        """
+        let rendered = AgentPaneMarkdownStyle.attributed(sample, fontSize: 13, color: .ink)
+        let plain = rendered.string
+        XCTAssertTrue(plain.contains("Summary"))
+        XCTAssertTrue(plain.contains("Beta 62"))
+        XCTAssertTrue(plain.contains("v1.0.0"))
+        XCTAssertTrue(plain.contains("Link"))
+        XCTAssertTrue(plain.contains("let ok = true"))
+        XCTAssertFalse(plain.contains("**"))
+        XCTAssertFalse(plain.contains("```"))
     }
 }

@@ -197,6 +197,7 @@ nonisolated public struct AgentMessageReply: Codable, Equatable, Sendable {
             line = stripLeadingBlockquote(line)
             line = stripATXHeading(line)
             line = stripListMarker(line)
+            line = stripLeadingBlockquote(line)
             // Strip inline Markdown in bounded linear passes; code spans and escapes stay protected from pipe flattening.
             line = stripInlineMarkdown(line, flattenTablePipes: isTableRow(line))
 

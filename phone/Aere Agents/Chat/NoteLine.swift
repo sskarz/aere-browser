@@ -159,7 +159,13 @@ struct NoteLine: View {
         return HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(verbatim: thread.shown).bold().foregroundStyle(Color.ink)
-                if !words.isEmpty { Text(verbatim: line.cutsWords ? Self.plain(words) : PhoneText.visible(words)).lineLimit(line.cutsWords ? 3 : nil) }
+                if !words.isEmpty {
+                    if line.cutsWords {
+                        Text(verbatim: PhoneText.plainPreview(words, limit: 400)).lineLimit(3)
+                    } else {
+                        BlocksView(text: PhoneText.visible(words), isSelectable: !opens)
+                    }
+                }
             }
             .multilineTextAlignment(.leading)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -168,14 +174,6 @@ struct NoteLine: View {
         .frame(minHeight: 44)
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
-    }
-
-    /// The beginning of a report without its marks for headings and bold words.
-    private static func plain(_ text: String) -> String {
-        let lines = text.prefix(1200).split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces).drop { "#>".contains($0) } }
-        let line = RemoteNames.oneLine(lines.joined(separator: " "), limit: 400)
-        // (Markdown can spell out a character that turns the text around.)
-        return PhoneText.visible((try? AttributedString(markdown: line, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))).map { String($0.characters) } ?? line)
     }
 
     // MARK: Its threads

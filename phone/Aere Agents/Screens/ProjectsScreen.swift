@@ -98,7 +98,8 @@ private struct ProjectRow: View {
     @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
-        let isLarge = textSize.isAccessibilitySize, needs = project.chats.contains { $0.group == "needsYou" }, line = project.newest
+        let isLarge = textSize.isAccessibilitySize, needs = project.chats.contains { $0.group == "needsYou" }
+        let rawLine = project.newest, line = needs ? rawLine : PhoneText.plainPreview(rawLine)
         HStack(spacing: 13) {
             ProjectMark(stored: project.icon, side: 38)
             VStack(alignment: .leading, spacing: 1) {

@@ -26,6 +26,7 @@
 //  folder (0700, files 0600). Nothing here is ever put into an agent's prompt: agents read the memory with a tool call.
 //
 
+import AereAgentKit
 import CryptoKit
 import Foundation
 
@@ -806,15 +807,14 @@ nonisolated enum ProjectMemoryStore {
         return write(file, text: String(decoding: data, as: UTF8.self), in: root, now: now)
     }
 
-    /// What a note starts with, without the marks of a heading or a list: its line in the index when nobody wrote one.
+    /// What a note starts with, without Markdown marks: its line in the index when nobody wrote one.
     static func startLine(of text: String, limit: Int = maxDescriptionCharacters) -> String {
         let marks = CharacterSet(charactersIn: "#-*> \t")
         guard let first = text.split(whereSeparator: \.isNewline).first(where: { !$0.trimmingCharacters(in: marks).isEmpty }) else {
             return AgentAttentionCaption.singleLine(text, limit: limit)
         }
-        // (Review) Only marks before the words: "-18 °C" and "C#" say something.
-        var line = first.replacing(#/^\s*(?:(?:#{1,6}|[\-*>])\s+)+/#, with: "").trimmingCharacters(in: .whitespaces)
-        if line.count > 4, line.hasPrefix("**"), line.hasSuffix("**") { line = String(line.dropFirst(2).dropLast(2)) }
+        let stripped = AgentMessageReply.stripMarkdown(String(first))
+        let line = stripped.isEmpty ? String(first) : stripped
         return AgentAttentionCaption.singleLine(line, limit: limit)
     }
 

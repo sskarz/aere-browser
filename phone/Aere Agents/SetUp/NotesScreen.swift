@@ -88,7 +88,7 @@ struct MemorySheet: View {
             NotesScreen(link: link, deleted: deleted, pages: $pages, project: project)
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }
                 .navigationDestination(for: SettingsPage.self) { page in
-                    if case .note(_, let draft, let by) = page { NoteScreen(link: link, deleted: deleted, draft: draft, by: by) }
+                    if case .note(_, let draft, let by, let mode) = page { NoteScreen(link: link, deleted: deleted, draft: draft, by: by, project: project, mode: mode) }
                 }
         }
     }
@@ -171,12 +171,19 @@ struct NotesScreen: View {
         } else { Button { begin(in: first.id) } label: { mark }.accessibilityLabel("New Note") }
     }
 
-    private func begin(in owner: UUID) { write(KeptNote.draft(for: owner, on: link.id) ?? PhoneNoteDraft(owner: owner)) }
-    private func write(_ draft: PhoneNoteDraft, by: String? = nil) { pages.append(.note(mac: link.id, draft, by: by)) }
+    private func begin(in owner: UUID) {
+        let kept = KeptNote.draft(for: owner, on: link.id) ?? PhoneNoteDraft(owner: owner)
+        open(kept, mode: .editing)
+    }
+    private func open(_ draft: PhoneNoteDraft, by: String? = nil, mode: NoteScreen.Mode = .reading) {
+        pages.append(.note(mac: link.id, draft, by: by, mode: mode))
+    }
 
     private func row(_ note: RemoteNote, of owner: UUID) -> some View {
-        let edit = { write(PhoneNoteDraft(owner: owner, file: note.file, name: note.name), by: note.by) }
-        return line(note.name, below: note.line, action: edit) {
+        let draft = PhoneNoteDraft(owner: owner, file: note.file, name: note.name)
+        let view = { open(draft, by: note.by, mode: .reading) }
+        let edit = { open(draft, by: note.by, mode: .editing) }
+        return line(note.name, below: PhoneText.plainPreview(note.line), action: view) {
             if let changed = note.changed { TimelineView(.everyMinute) { _ in Text(PhoneText.ago(changed)).font(.small).soft() } }
         }
         .padding(.horizontal, Self.margin)
@@ -193,7 +200,8 @@ struct NotesScreen: View {
     /// One that was written here and is on its way, or didn't get there.
     private func unsaved(_ draft: PhoneNoteDraft) -> some View {
         let isOnItsWay = draft.problem == nil
-        return line(draft.name.isEmpty ? draft.text : draft.name, below: draft.problem ?? draft.text, isProblem: !isOnItsWay) { write(draft) } end: {
+        let preview = PhoneText.plainPreview(draft.text)
+        return line(draft.name.isEmpty ? preview : draft.name, below: draft.problem ?? preview, isProblem: !isOnItsWay) { open(draft, mode: .reading) } end: {
             if isOnItsWay { LoopMark(side: 15).accessibilityLabel("Saving") } else { NeedDot() }
         }
         // Nobody knows yet what it is called there: written on now, it could end up there twice.
@@ -244,13 +252,18 @@ struct NotesScreen: View {
     }
 }
 
-/// One note. What was written is saved on the way out.
+/// One note. Renders Markdown when reading, edits raw Markdown when editing; changes save on Done and on the way out.
 struct NoteScreen: View {
+    enum Mode: Hashable { case reading, editing }
+
     let link: PhoneLink
     let deleted: DeletedNote
     let by: String?
+    /// Set for project memory notes so inline thread/artifact references resolve cleanly.
+    let project: UUID?
     private let start: PhoneNoteDraft
     @State private var draft: PhoneNoteDraft
+    @State private var mode: Mode
     /// As that Mac has it. Nil: its text isn't here yet.
     @State private var there: PhoneNoteDraft?
     @State private var problem: PhoneNoteText?
@@ -269,9 +282,10 @@ struct NoteScreen: View {
     @Environment(\.verticalSizeClass) private var height
     private enum Field { case name, text }
 
-    init(link: PhoneLink, deleted: DeletedNote, draft: PhoneNoteDraft, by: String?) {
-        (self.link, self.deleted, self.by, start) = (link, deleted, by, draft)
+    init(link: PhoneLink, deleted: DeletedNote, draft: PhoneNoteDraft, by: String?, project: UUID? = nil, mode: Mode = .reading) {
+        (self.link, self.deleted, self.by, self.project, start) = (link, deleted, by, project, draft)
         _draft = State(initialValue: draft)
+        _mode = State(initialValue: (draft.file == nil && draft.isEmpty) ? .editing : mode)
         _there = State(initialValue: Self.hasText(draft) ? draft : nil)
         _why = State(initialValue: draft.problem)
     }
@@ -280,15 +294,100 @@ struct NoteScreen: View {
     private static func hasText(_ draft: PhoneNoteDraft) -> Bool { draft.file == nil || draft.problem != nil }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if let why { Text(verbatim: why).font(.subheadline).foregroundStyle(Color.signal) }
-            if start.isInConflict {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 10) { choice }
-                    VStack(alignment: .leading, spacing: 10) { choice }
-                }
-                .padding(.vertical, 4)
+        Group {
+            if mode == .reading {
+                readingBody
+            } else {
+                editingBody
             }
+        }
+        .animation(.fade, value: mode)
+        .animation(.fade, value: there == nil)
+        .animation(.fade, value: problem)
+        // On its side, above a keyboard, the largest letters would leave no line of it to see.
+        .dynamicTypeSize(...(height == .compact && mode == .editing ? DynamicTypeSize.xxxLarge : .accessibility5))
+        .onPaper()
+        .navigationTitle("Note")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItemGroup(placement: .primaryAction) {
+                if mode == .editing {
+                    Button { finishEditing() } label: { PenMark(.check, side: 20, weight: 2.6).foregroundStyle(Color.ink).frame(width: 44, height: 44).contentShape(.rect) }.accessibilityLabel("Done")
+                } else if there != nil, mine == nil {
+                    Button { beginEditing() } label: { PenMark(.write, side: 20).foregroundStyle(Color.ink).frame(width: 44, height: 44).contentShape(.rect) }.accessibilityLabel("Edit")
+                }
+                if draft.file != nil, problem != .gone, !start.isInConflict { Button { delete() } label: { PenMark(.bin, side: 20).foregroundStyle(Color.ink).frame(width: 44, height: 44).contentShape(.rect) }.accessibilityLabel("Delete") }
+            }
+        }
+        // Read again once somebody asks for it, or that Mac is back.
+        .task(id: "\(tries) \(link.isOn)") { if there == nil, problem != .gone { await read() } }
+        // Once the page is there: the keyboard would come up in the middle of its way.
+        .task {
+            guard mode == .editing, there != nil else { return }
+            try? await Task.sleep(for: .milliseconds(450))
+            if focus == nil, mode == .editing, !Task.isCancelled { focus = start.file == nil && draft.name.isEmpty ? .name : .text }
+        }
+        // Back, or the whole sheet is put away.
+        .onDisappear { save() }
+        .onChange(of: phase) { if phase == .background { keep() } }
+    }
+
+    @ViewBuilder private var headerBanners: some View {
+        if let why { Text(verbatim: why).font(.subheadline).foregroundStyle(Color.signal) }
+        if start.isInConflict {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) { choice }
+                VStack(alignment: .leading, spacing: 10) { choice }
+            }
+            .padding(.vertical, 4)
+        }
+    }
+
+    private var readingBody: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                headerBanners
+                if !draft.name.isEmpty {
+                    Text(verbatim: draft.name)
+                        .font(.headline2)
+                        .fontDesign(.serif)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityAddTraits(.isHeader)
+                }
+                if there != nil {
+                    let trimmed = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if trimmed.isEmpty {
+                        Text("What agents should know")
+                            .soft()
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.top, 4)
+                            .contentShape(.rect)
+                            .onTapGesture { if mine == nil { beginEditing() } }
+                    } else if let project {
+                        BlocksView(text: draft.text).modifier(KnowsRefs(link: link, project: project))
+                    } else {
+                        BlocksView(text: draft.text)
+                    }
+                } else {
+                    loadingOrProblem
+                }
+                if let by {
+                    Text(verbatim: by)
+                        .font(.small)
+                        .soft()
+                        .padding(.top, 8)
+                }
+            }
+            .frame(maxWidth: 640, alignment: .leading)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 14)
+        }
+    }
+
+    private var editingBody: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            headerBanners
             TextField("Name", text: $draft.name, prompt: Text("Name").foregroundStyle(Color.inkSoft)).font(.headline2).fontDesign(.serif).focused($focus, equals: .name).submitLabel(.next).onSubmit { focus = .text }
                 .frame(minHeight: 44)
                 .disabled(there == nil || mine != nil)
@@ -297,47 +396,46 @@ struct NoteScreen: View {
                     // (iOS's own stands 5 points in.)
                     TextEditor(text: $draft.text).scrollContentBackground(.hidden).focused($focus, equals: .text).padding(.horizontal, -5).disabled(mine != nil).accessibilityLabel("Note")
                     if draft.text.isEmpty { Text("What agents should know").soft().padding(.top, 8).allowsHitTesting(false).accessibilityHidden(true) }
-                } else if let problem {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text(problem == .gone ? "It was deleted on \(link.name)." : "\(link.name) isn\u{2019}t answering").soft()
-                        if problem != .gone { Button("Try Again") { tries += 1 }.buttonStyle(.inkSmall) }
-                    }
-                    .padding(.top, 8)
-                    .transition(.inTurn)
-                } else { LoopMark(side: 26).frame(maxWidth: .infinity, minHeight: 120).accessibilityLabel("Loading").transition(.inTurn) }
+                } else {
+                    loadingOrProblem
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             if let by, focus == nil { Text(verbatim: by).font(.small).soft().transition(.opacity) }
         }
-        .animation(.fade, value: there == nil)
-        .animation(.fade, value: problem)
-        // On its side, above a keyboard, the largest letters would leave no line of it to see.
-        .dynamicTypeSize(...(height == .compact ? DynamicTypeSize.xxxLarge : .accessibility5))
         .frame(maxWidth: 640)
         .frame(maxWidth: .infinity)
         .padding(.horizontal, 20)
         .padding(.vertical, 10)
-        .onPaper()
-        .navigationTitle("Note")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItemGroup(placement: .primaryAction) {
-                // The page is all paper to write on: there is nothing beside it to tap. (Before the bin, which keeps its place: a second tap deletes nothing.)
-                if focus != nil { Button { Keyboard.putAway() } label: { PenMark(.check, side: 20, weight: 2.6).foregroundStyle(Color.ink).frame(width: 44, height: 44).contentShape(.rect) }.accessibilityLabel("Done") }
-                if draft.file != nil, problem != .gone, !start.isInConflict { Button { delete() } label: { PenMark(.bin, side: 20).foregroundStyle(Color.ink).frame(width: 44, height: 44).contentShape(.rect) }.accessibilityLabel("Delete") }
+    }
+
+    @ViewBuilder private var loadingOrProblem: some View {
+        if let problem {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(problem == .gone ? "It was deleted on \(link.name)." : "\(link.name) isn\u{2019}t answering").soft()
+                if problem != .gone { Button("Try Again") { tries += 1 }.buttonStyle(.inkSmall) }
             }
+            .padding(.top, 8)
+            .transition(.inTurn)
+        } else {
+            LoopMark(side: 26).frame(maxWidth: .infinity, minHeight: 120).accessibilityLabel("Loading").transition(.inTurn)
         }
-        // Read again once somebody asks for it, or that Mac is back.
-        .task(id: "\(tries) \(link.isOn)") { if there == nil, problem != .gone { await read() } }
-        // Once the page is there: the keyboard would come up in the middle of its way.
-        .task {
-            guard start.isEmpty, start.file == nil else { return }
-            try? await Task.sleep(for: .milliseconds(450))
-            if focus == nil, !Task.isCancelled { focus = .name }
+    }
+
+    private func beginEditing() {
+        guard there != nil, mine == nil else { return }
+        mode = .editing
+        focus = draft.name.isEmpty ? .name : .text
+    }
+
+    private func finishEditing() {
+        Keyboard.putAway()
+        focus = nil
+        if !start.isInConflict, draft.file != nil, let there, draft != there {
+            link.save(draft)
+            self.there = draft
         }
-        // Back, or the whole sheet is put away.
-        .onDisappear { save() }
-        .onChange(of: phase) { if phase == .background { keep() } }
+        mode = .reading
     }
 
     private func read() async {
@@ -348,6 +446,7 @@ struct NoteScreen: View {
             guard there == nil else { return }
             (draft.text, draft.was) = (text, text)
             there = draft
+            if mode == .editing, focus == nil { focus = .text }
         case let other: if !Task.isCancelled { problem = other }
         }
     }
@@ -371,6 +470,7 @@ struct NoteScreen: View {
     private func showOther() async {
         guard let file = draft.file else { return }
         Keyboard.putAway()
+        mode = .reading
         if let mine {
             (draft, self.mine) = (mine, nil)
             return

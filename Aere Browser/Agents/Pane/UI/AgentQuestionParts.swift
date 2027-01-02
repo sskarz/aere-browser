@@ -136,21 +136,28 @@ final class AgentQuestionChoiceButton: ScribbleNSButton {
         var height: CGFloat
     }
 
+    private func styledText(_ text: String, font: NSFont, swatch: AereTheme.Swatch) -> NSAttributedString {
+        var paneStyle = AgentPaneStyle.side
+        paneStyle.scale = scale
+        return AgentPaneMarkdownStyle.inline(text, font: font, color: swatch, style: paneStyle)
+    }
+
     /// Where the words stand from (0, 0) in a row `width` wide.
     private func words(width: CGFloat) -> Words {
         // At the right: the arrow of a choice one press picks.
         let room = max(40, width - AgentQuestionFace.textX - (key == .box ? 12 : 34))
-        func size(_ text: String, _ font: NSFont) -> NSSize {
-            let found = (text as NSString).boundingRect(with: NSSize(width: room, height: 2_000),
-                                                        options: [.usesLineFragmentOrigin, .usesFontLeading], attributes: [.font: font])
+        func size(_ attr: NSAttributedString) -> NSSize {
+            let found = attr.boundingRect(with: NSSize(width: room, height: 2_000),
+                                          options: [.usesLineFragmentOrigin, .usesFontLeading])
             return NSSize(width: min(room, ceil(found.width) + 1), height: ceil(found.height))
         }
-        let labelFont = labelFont, tagWidth = tagWidth, tagHeight = tagHeight
-        let label = size(title, labelFont)
+        let labelAttr = styledText(title, font: labelFont, swatch: .ink)
+        let tagWidth = tagWidth, tagHeight = tagHeight
+        let label = size(labelAttr)
         var words = Words(label: NSRect(origin: .zero, size: label), height: label.height)
         if isRecommended {
             // Beside a one-line label when it fits, else under it.
-            let oneLine = ceil((title as NSString).size(withAttributes: [.font: labelFont]).width) + 1
+            let oneLine = ceil(labelAttr.size().width) + 1
             if oneLine + 8 + tagWidth <= room {
                 words.tag = NSRect(x: oneLine + 7, y: floor((label.height - tagHeight) / 2), width: tagWidth, height: tagHeight)
             } else {
@@ -159,7 +166,7 @@ final class AgentQuestionChoiceButton: ScribbleNSButton {
             }
         }
         if !detail.isEmpty {
-            let below = size(detail, detailFont)
+            let below = size(styledText(detail, font: detailFont, swatch: .inkSecondary))
             words.detail = NSRect(x: 0, y: words.height + 1, width: room, height: below.height)
             words.height += below.height + 1
         }
@@ -196,8 +203,12 @@ final class AgentQuestionChoiceButton: ScribbleNSButton {
             (text as NSString).draw(with: rect.offsetBy(dx: origin.x, dy: origin.y), options: [.usesLineFragmentOrigin, .usesFontLeading],
                                     attributes: [.font: font, .foregroundColor: swatch.resolved(dark: dark)])
         }
-        write(title, labelFont, .ink, in: words.label)
-        if let rect = words.detail { write(detail, detailFont, .inkSecondary, in: rect) }
+        func writeMarkdown(_ text: String, _ font: NSFont, _ swatch: AereTheme.Swatch, in rect: NSRect) {
+            styledText(text, font: font, swatch: swatch).draw(with: rect.offsetBy(dx: origin.x, dy: origin.y),
+                                                              options: [.usesLineFragmentOrigin, .usesFontLeading])
+        }
+        writeMarkdown(title, labelFont, .ink, in: words.label)
+        if let rect = words.detail { writeMarkdown(detail, detailFont, .inkSecondary, in: rect) }
         if let rect = words.tag {
             let pill = rect.offsetBy(dx: origin.x, dy: origin.y)
             ctx.addPath(CGPath(roundedRect: pill, cornerWidth: pill.height / 2, cornerHeight: pill.height / 2, transform: nil))

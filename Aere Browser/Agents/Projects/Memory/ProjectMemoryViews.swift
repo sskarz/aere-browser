@@ -14,6 +14,7 @@
 //    secret, too long) shows under it.
 //
 
+import AereAgentKit
 import AppKit
 import Foundation
 import SwiftUI
@@ -61,14 +62,15 @@ final class ProjectMemoryRowView: KeyedItemView {
     func apply(_ item: ProjectContextView.MemoryItem) {
         cachedActions = nil
         self.item = item
+        let cleanDetail = item.isIndex ? item.detail : AgentMessageReply.stripMarkdown(item.detail)
         nameLabel.stringValue = item.isRule ? "\(item.name) · Rule" : item.name
-        detailLabel.stringValue = item.detail
+        detailLabel.stringValue = cleanDetail
         lineLabel.stringValue = item.line
         deleteButton.isHidden = item.isIndex || !hovering
         setAccessibilityLabel(item.name)
         // (The line already starts "Your rule" for the person's own rule: say it once.)
         let rule = item.isRule && !item.line.hasPrefix("Your rule") ? "Your rule" : nil
-        setAccessibilityValue([rule, item.detail, item.line].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", "))
+        setAccessibilityValue([rule, cleanDetail, item.line].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", "))
         toolTip = item.isIndex ? "MEMORY.md: the index agents read first" : item.file
         needsLayout = true
         needsDisplay = true
@@ -186,8 +188,10 @@ final class ProjectMemoryRowView: KeyedItemView {
     }
 }
 
-/// Writes or changes a note (or the index) as the person.
+/// Reads (rendered Markdown) or edits (raw Markdown) a note or the index as the person.
 final class ProjectMemoryEditorCard: OverlayCardView {
+    enum Mode: Equatable { case reading, editing }
+
     struct Result: Equatable {
         var name: String
         var description: String
@@ -200,9 +204,15 @@ final class ProjectMemoryEditorCard: OverlayCardView {
     let bodyBox = ScribbleCodeBox(identifier: "aere.memoryEditor.body", placeholder: "What agents should know")
     let ruleToggle = ScribbleToggle(identifier: "aere.memoryEditor.rule", label: "This is my rule")
     private let ruleLabel = ScribbleLabels.body("This is my rule: agents follow it, and only I can remove it", size: 12)
+    private let readHeaderLabel = ScribbleLabels.body("", size: 16, swatch: .ink, weight: .semibold)
+    private let readSubtitleLabel = ScribbleLabels.body("", size: 12.5, swatch: .inkSecondary)
+    private let markdownScroll = NSScrollView()
+    let markdownView = AgentPaneMarkdownView(frame: .zero)
     let errorLabel = ScribbleLabels.body("", size: 11.5, swatch: .warningText)
+    private(set) var editButton: ScribbleNSButton!
     private(set) var saveButton: ScribbleNSButton!
     private(set) var cancelButton: ScribbleNSButton!
+    private(set) var mode: Mode = .editing
     /// The index: only its text.
     let isIndex: Bool
     var onSave: ((Result) -> Void)?
@@ -226,17 +236,68 @@ final class ProjectMemoryEditorCard: OverlayCardView {
         errorLabel.maximumNumberOfLines = 4
         errorLabel.cell?.wraps = true
         ruleLabel.setAccessibilityElement(false)
+
+        readHeaderLabel.maximumNumberOfLines = 2
+        readHeaderLabel.lineBreakMode = .byWordWrapping
+        readSubtitleLabel.maximumNumberOfLines = 2
+        readSubtitleLabel.lineBreakMode = .byWordWrapping
+        markdownView.style = .side
+        markdownScroll.drawsBackground = false
+        markdownScroll.hasVerticalScroller = true
+        markdownScroll.autohidesScrollers = true
+        markdownScroll.borderType = .noBorder
+        markdownScroll.scrollerStyle = .overlay
+        markdownScroll.documentView = markdownView
+
+        editButton = .make("Edit", identifier: "aere.memoryEditor.edit", style: .primary, target: self, action: #selector(editClicked))
         saveButton = .make("Save", identifier: "aere.memoryEditor.save", style: .primary, target: self, action: #selector(saveClicked))
         cancelButton = .make("Cancel", identifier: "aere.memoryEditor.cancel", target: self, action: #selector(cancelClicked))
         onSubmit = { [weak self] in self?.saveClicked() }
-        if isIndex {
-            [bodyBox, errorLabel, saveButton, cancelButton].forEach(addSubview)
-            focus(bodyBox.field)
-        } else {
-            [nameBox, descriptionBox, bodyBox, ruleToggle, ruleLabel, errorLabel, saveButton, cancelButton].forEach(addSubview)
-            focus(name.isEmpty ? nameBox.field : bodyBox.field)
-        }
+
+        let readViews: [NSView] = [readHeaderLabel, readSubtitleLabel, markdownScroll, editButton]
+        let editViews: [NSView] = isIndex
+            ? [bodyBox, errorLabel, saveButton, cancelButton]
+            : [nameBox, descriptionBox, bodyBox, ruleToggle, ruleLabel, errorLabel, saveButton, cancelButton]
+        (readViews + editViews).forEach(addSubview)
+
+        let hasContent = !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        setMode(hasContent ? .reading : .editing, focuses: true)
         opened = result
+    }
+
+    func setMode(_ newMode: Mode, focuses: Bool = true) {
+        mode = newMode
+        let isReading = newMode == .reading
+        if isReading {
+            let current = result
+            readHeaderLabel.stringValue = isIndex ? "MEMORY.md" : (current.isRule ? "\(current.name) \u{00B7} Rule" : current.name)
+            readSubtitleLabel.stringValue = isIndex ? "" : AgentMessageReply.stripMarkdown(current.description)
+            markdownView.show(current.body)
+        }
+        readHeaderLabel.isHidden = !isReading || readHeaderLabel.stringValue.isEmpty
+        readSubtitleLabel.isHidden = !isReading || readSubtitleLabel.stringValue.isEmpty
+        markdownScroll.isHidden = !isReading
+        editButton.isHidden = !isReading
+
+        nameBox.isHidden = isReading || isIndex
+        descriptionBox.isHidden = isReading || isIndex
+        bodyBox.isHidden = isReading
+        ruleToggle.isHidden = isReading || isIndex
+        ruleLabel.isHidden = isReading || isIndex
+        saveButton.isHidden = isReading
+        cancelButton.title = isReading ? "Done" : "Cancel"
+        cancelButton.setAccessibilityLabel(isReading ? "Done" : "Cancel")
+        cancelButton.invalidateIntrinsicContentSize()
+
+        if focuses, !isReading {
+            focus(isIndex ? bodyBox.field : (nameBox.field.stringValue.isEmpty ? nameBox.field : bodyBox.field))
+        }
+        superview?.needsLayout = true
+        needsLayout = true
+    }
+
+    @objc func editClicked() {
+        setMode(.editing, focuses: true)
     }
 
     /// Esc, or a click beside the card, with something written in it: the first one only says so.
@@ -252,7 +313,7 @@ final class ProjectMemoryEditorCard: OverlayCardView {
     /// ⌘Return saves, also from the text, where Return is a new line.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let isReturn = event.keyCode == 36 || event.keyCode == 76
-        guard isReturn, event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command, window?.isKeyWindow == true,
+        guard mode == .editing, isReturn, event.modifierFlags.intersection([.command, .option, .control, .shift]) == .command, window?.isKeyWindow == true,
               (superview as? OverlayView)?.isOutgoing != true else { return super.performKeyEquivalent(with: event) }
         saveClicked()
         return true
@@ -279,6 +340,15 @@ final class ProjectMemoryEditorCard: OverlayCardView {
     private var errorHeight: CGFloat { errorLabel.isHidden ? 0 : 58 }
 
     override func preferredSize(maxWidth: CGFloat) -> NSSize {
+        if mode == .reading {
+            let width = min(560, maxWidth)
+            let inner = max(120, width - 2 * Self.padding - AereTheme.shadowOffset - 2)
+            let headerH: CGFloat = readHeaderLabel.isHidden ? 0 : ceil(readHeaderLabel.sizeThatFits(NSSize(width: inner, height: 60)).height) + 4
+            let subH: CGFloat = readSubtitleLabel.isHidden ? 0 : ceil(readSubtitleLabel.sizeThatFits(NSSize(width: inner, height: 48)).height) + 8
+            let contentH = min(380, max(120, markdownView.height(forWidth: inner - 8) + 8))
+            let h = 16 + titleLabel.fittingSize.height + 14 + headerH + subH + contentH + 12 + errorHeight + 40 + Self.padding + AereTheme.shadowOffset + 2
+            return NSSize(width: width, height: h)
+        }
         let fields: CGFloat = isIndex ? 0 : 2 * 44 + 34
         let h = 16 + titleLabel.fittingSize.height + 14 + fields + 220 + 8 + errorHeight + 40 + Self.padding + AereTheme.shadowOffset + 2
         return NSSize(width: min(520, maxWidth), height: h)
@@ -288,6 +358,30 @@ final class ProjectMemoryEditorCard: OverlayCardView {
         super.layout()
         let r = contentRect
         var y = r.minY
+        if mode == .reading {
+            if !readHeaderLabel.isHidden {
+                let h = ceil(readHeaderLabel.sizeThatFits(NSSize(width: r.width, height: 60)).height)
+                readHeaderLabel.frame = NSRect(x: r.minX, y: y, width: r.width, height: h)
+                y += h + 4
+            }
+            if !readSubtitleLabel.isHidden {
+                let h = ceil(readSubtitleLabel.sizeThatFits(NSSize(width: r.width, height: 48)).height)
+                readSubtitleLabel.frame = NSRect(x: r.minX, y: y, width: r.width, height: h)
+                y += h + 8
+            }
+            let scrollH = max(80, r.maxY - y - errorHeight - 44)
+            markdownScroll.frame = NSRect(x: r.minX, y: y, width: r.width, height: scrollH)
+            let docWidth = max(60, r.width - 8)
+            let docHeight = max(scrollH, markdownView.height(forWidth: docWidth) + 8)
+            markdownView.frame = NSRect(x: 0, y: 0, width: docWidth, height: docHeight)
+            y += scrollH + 8
+            errorLabel.frame = NSRect(x: r.minX, y: y, width: r.width, height: errorHeight)
+            y += errorHeight
+            let edit = editButton.intrinsicContentSize, cancel = cancelButton.intrinsicContentSize
+            editButton.frame = NSRect(x: r.maxX - edit.width, y: y + 4, width: edit.width, height: edit.height)
+            cancelButton.frame = NSRect(x: r.maxX - edit.width - 8 - cancel.width, y: y + 4, width: cancel.width, height: cancel.height)
+            return
+        }
         if !isIndex {
             nameBox.frame = NSRect(x: r.minX, y: y, width: r.width, height: 38)
             y += 44

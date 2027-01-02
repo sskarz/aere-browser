@@ -468,9 +468,9 @@ private struct QuestionView: View {
                     .background(isOn ? Color.ink : .clear, in: .rect(cornerRadius: 9))
                     .overlay { RoundedRectangle(cornerRadius: 9).strokeBorder(isOn ? Color.ink : .line, lineWidth: 1.6) }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: choice.shownLabel).bold()
+                    Text(BlocksView.inlineMarkdown(choice.shownLabel)).bold()
                     let detail = [choice.isRecommended ? "Recommended." : nil, choice.detail].compactMap { $0 }.joined(separator: " ")
-                    if !detail.isEmpty { Text(verbatim: detail).font(.subheadline).soft() }
+                    if !detail.isEmpty { Text(BlocksView.inlineMarkdown(detail, role: .subheadline)).font(.subheadline).soft() }
                 }
                 .multilineTextAlignment(.leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -551,7 +551,7 @@ struct ClampedQuestionText: View {
     }
 
     var body: some View {
-        let base = Text(verbatim: text)
+        let base = Text(BlocksView.inlineMarkdown(text, role: fontDesign == .serif ? .titleSerif : .title))
             .font(font)
             .fontDesign(fontDesign)
             .fixedSize(horizontal: false, vertical: true)

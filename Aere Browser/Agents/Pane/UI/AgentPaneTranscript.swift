@@ -595,7 +595,9 @@ final class AgentPaneUserRow: AgentPaneRowView {
         let shown = isFolded ? fold?.shown ?? full : full
         // (Clicking into styled words keeps their line spacing.)
         text.allowsEditingTextAttributes = true
-        text.attributedStringValue = style.plain(shown)
+        text.attributedStringValue = isFromAgent
+            ? AgentPaneMarkdownStyle.attributed(shown, fontSize: style.bodySize, color: .ink, style: style)
+            : style.plain(shown)
         context.font = AereTheme.nsBodyFont(size: style.noteSize)
         moreButton.isHidden = !isLong
         if let fold {

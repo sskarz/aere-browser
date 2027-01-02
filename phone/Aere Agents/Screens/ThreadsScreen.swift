@@ -124,14 +124,11 @@ private struct ThreadRow: View {
     private let app = AppModel.shared
     @Environment(\.dynamicTypeSize) private var textSize
 
-    /// Where code begins or ends, with its language: the line comes without its breaks, so only a known one is told from the code.
-    private static let fence = /\s*```(\w*\n|(swift|tsx?|jsx?|json|html|css|python|py|sh|bash|zsh|diff|yaml|toml|sql|rust|go|ruby|java|kotlin|text)\s)?\s*/
-
-    /// An agent's last words, without the marks of code and bold ones. What it asks stays as it is: it may be a command.
+    /// An agent's last words, without Markdown marks. What it asks stays as it is: it may be a command.
     /// (Not all of a long answer: VoiceOver would read it to its end.)
     private var line: String {
         let line = String(thread.line.prefix(300))
-        return thread.group == "needsYou" ? line : line.replacing(Self.fence, with: " ").replacing("`", with: "").replacing(/\*\*(\S|\S.*?\S)\*\*/) { $0.1 }
+        return thread.group == "needsYou" ? line : PhoneText.plainPreview(line, limit: 300)
     }
 
     private var isLarge: Bool { textSize.isAccessibilitySize }
