@@ -222,8 +222,11 @@ enum RemoteHostChats {
     private static func state(of chat: AgentPaneChat) -> RemoteChatState {
         let status = ProjectSpaces.status(of: chat)
         let started = chat.turnStartedAt
-        let waiting = chat.personQueue.items.map(\.text) + chat.queuedMessages.filter { AgentPaneChat.isThePersons($0.from) }.map(\.text)
-            + chat.unsentFromAfar.map(\.text)
+        let personQueued = chat.queuedMessages.filter { AgentPaneChat.isThePersons($0.from) }
+        let waiting = chat.personQueue.items.map(\.text) + personQueued.map(\.text) + chat.unsentFromAfar.map(\.text)
+        let waitingReplies: [AgentMessageReply?] = chat.personQueue.items.map { $0.replyTo?.sanitized() }
+            + Array(repeating: nil, count: personQueued.count)
+            + chat.unsentFromAfar.map { $0.replyTo?.sanitized() }
         var closed: String?
         // A message starts it again (`RemoteHostActions.write`), as long as its agent is there.
         if case .failed(let why) = chat.phase, ProjectSpaces.controller(of: chat)?.canOpen(chat.choice.kind) != true { closed = why }
@@ -244,6 +247,7 @@ enum RemoteHostChats {
                 ? RemoteHeld(id: item.id, hasMore: isLossy ? true : nil, files: item.files.isEmpty ? nil : item.files.map(\.id)) : nil
         }
         if held.contains(where: { $0 != nil }) { state.held = held + Array(repeating: nil, count: waiting.count - held.count) }
+        if waitingReplies.contains(where: { $0 != nil }) { state.waitingReplies = waitingReplies }
         if chat.hasUnseenFinish || chat.turnProblem != nil { state.isUnseen = true }
         if chat.lastTurnWentWell { state.wentWell = true }
         state.steps = RemoteStep.all(chat.plan)

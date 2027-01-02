@@ -1009,8 +1009,8 @@ final class AgentPaneChat {
         return unsentFromAfar
     }
     /// The same, and those that still wait here: another chat goes on in this one's place.
-    func takeWaitingFromAfar() -> [AgentPaneAfar] { takeUnsentFromAfar() + setAside(personQueue.takeAll { $0.isFromAfar && $0.state == .held }.map { AgentPaneAfar($0.text, files: $0.files) }) }
-    private func setAside(_ messages: [AgentPaneAfar]) -> [AgentPaneAfar] { messages.map { AgentPaneAfar($0.text, files: attachments.setAside($0.files)) } }
+    func takeWaitingFromAfar() -> [AgentPaneAfar] { takeUnsentFromAfar() + setAside(personQueue.takeAll { $0.isFromAfar && $0.state == .held }.map { AgentPaneAfar($0.text, files: $0.files, replyTo: $0.replyTo) }) }
+    private func setAside(_ messages: [AgentPaneAfar]) -> [AgentPaneAfar] { messages.map { AgentPaneAfar($0.text, files: attachments.setAside($0.files), asked: $0.asked, replyTo: $0.replyTo) } }
     /// (iPhone, 2026-12-25) This chat goes on from one with another agent, and the person's next message was written with it: the note about
     /// that chat goes in the same turn, right before it.
     var openingNote: (text: String, from: String)?
@@ -1023,7 +1023,7 @@ final class AgentPaneChat {
 
     /// The chat can't go on: what was written there and waits is kept apart from what goes back into the box here.
     private func keepUnsentFromAfar() {
-        let messages = afarAfterWake + personQueue.takeAll { $0.isFromAfar }.map { AgentPaneAfar($0.text, files: $0.files) }
+        let messages = afarAfterWake + personQueue.takeAll { $0.isFromAfar }.map { AgentPaneAfar($0.text, files: $0.files, replyTo: $0.replyTo) }
         afarAfterWake = []
         holdFromAfar(setAside(messages))
     }
@@ -1197,8 +1197,8 @@ final class AgentPaneChat {
     private(set) var personQueue = AgentPaneMessageQueue()
     /// The rules of this chat's harness (read once per turn: Antigravity's setting can change between turns).
     private(set) var queueStyle: AgentPaneQueueStyle
-    /// Text and files that go back into the box (Codex's Esc puts what was queued there, unsent); the pane takes them.
-    private(set) var draftToRestore: (text: String, files: [AgentPaneAttachment])?
+    /// Text, files, and optional reply target that go back into the box (Codex's Esc / Edit puts what was queued there, unsent); the pane takes them.
+    private(set) var draftToRestore: (text: String, files: [AgentPaneAttachment], replyTo: AgentMessageReply?)?
     /// The queued messages go right after this stop, whatever the harness does after a plain Esc (⌃Return / Send now).
     private var sendsQueueAfterStop = false
     /// A step ended (a tool call finished) after a message was handed over: the agent reads it with that step's results.
@@ -1230,12 +1230,12 @@ final class AgentPaneChat {
     func suggestInBox(_ text: String) {
         // (Review) Asked twice: in the box once.
         if draftToRestore?.text.contains(text) == true { return }
-        draftToRestore = (draftToRestore.map { $0.text + "\n" + text } ?? text, draftToRestore?.files ?? [])
+        draftToRestore = (draftToRestore.map { $0.text + "\n" + text } ?? text, draftToRestore?.files ?? [], draftToRestore?.replyTo)
         onChange?(.queue)
     }
 
-    /// The pane takes the text and files to put back into the box.
-    func takeDraftToRestore() -> (text: String, files: [AgentPaneAttachment])? {
+    /// The pane takes the text, files, and optional reply target to put back into the box.
+    func takeDraftToRestore() -> (text: String, files: [AgentPaneAttachment], replyTo: AgentMessageReply?)? {
         defer { draftToRestore = nil }
         return draftToRestore
     }
@@ -1380,13 +1380,26 @@ final class AgentPaneChat {
         ProjectCoordinator.persist(self)
     }
 
+    /// True when taking back `messages` would merge two different reply targets into one composer draft.
+    private static func hasReplyConflict(_ messages: [AgentPaneQueuedMessage], with existing: AgentMessageReply?) -> Bool {
+        var active = existing
+        for message in messages {
+            guard let next = message.replyTo?.sanitized(), !next.excerpt.isEmpty else { continue }
+            if next.conflicts(with: active) { return true }
+            active = active ?? next
+        }
+        return false
+    }
+
     /// Takes queued messages back into the box (the harness's ↑ / ⌥↑ / ⌃U): every held one, or the last. Messages the
-    /// agent already has stay. Returns how many came back.
+    /// agent already has stay. Returns how many came back (0 if files don't fit or a reply target conflicts with `existingReply`).
     @discardableResult
-    func takeBackQueued(all: Bool? = nil) -> Int {
+    func takeBackQueued(all: Bool? = nil, existingReply: AgentMessageReply? = nil) -> Int {
         let takesAll = all ?? queueStyle.takeBackTakesAll
-        // (Review) The box holds 10 files: a take back that would go over leaves them queued (said by a beep).
-        guard fitsInTheBox(personQueue.peekTakeBack(all: takesAll)) else { return 0 }
+        let peek = personQueue.peekTakeBack(all: takesAll)
+        // (Review) Keep queued replies intact when their reply target conflicts with the current composer reply or another queued reply.
+        guard !Self.hasReplyConflict(peek, with: existingReply ?? draftToRestore?.replyTo),
+              fitsInTheBox(peek) else { return 0 }
         let taken = personQueue.takeBack(all: takesAll)
         guard !taken.isEmpty else { return 0 }
         restoreToBox(taken)
@@ -1404,15 +1417,31 @@ final class AgentPaneChat {
     private func restoreToBox(_ taken: [AgentPaneQueuedMessage]) {
         guard !taken.isEmpty else { return }
         let before = draftToRestore
-        draftToRestore = (AgentPaneMessageQueue.draft(taken, before: before?.text ?? "", typedLast: false),
-                          (before?.files ?? []) + taken.flatMap(\.files))
+        let takenReply: AgentMessageReply? = taken.compactMap { message in
+            guard let safe = message.replyTo?.sanitized(), !safe.excerpt.isEmpty else { return nil }
+            return safe
+        }.first
+        if let takenReply, let existingReply = before?.replyTo, takenReply.conflicts(with: existingReply) {
+            let takenText = AgentPaneMessageQueue.draft(taken, before: "", typedLast: false)
+            let merged = AgentMessageReply.mergedConflictingDraft(
+                takenBody: takenText, takenReply: takenReply,
+                existingBody: before?.text ?? "", existingReply: existingReply
+            )
+            draftToRestore = (merged, (before?.files ?? []) + taken.flatMap(\.files), nil)
+        } else {
+            draftToRestore = (AgentPaneMessageQueue.draft(taken, before: before?.text ?? "", typedLast: false),
+                              (before?.files ?? []) + taken.flatMap(\.files),
+                              before?.replyTo ?? takenReply)
+        }
         askAgain(taken)
     }
 
-    /// Takes one queued message back into the box (its row's Edit).
+    /// Takes one queued message back into the box (its row's Edit). Refuses if its reply target conflicts with `existingReply`.
     @discardableResult
-    func editQueued(_ id: Int) -> Bool {
-        guard let message = personQueue.items.first(where: { $0.id == id }), fitsInTheBox([message]),
+    func editQueued(_ id: Int, existingReply: AgentMessageReply? = nil) -> Bool {
+        guard let message = personQueue.items.first(where: { $0.id == id }),
+              !Self.hasReplyConflict([message], with: existingReply ?? draftToRestore?.replyTo),
+              fitsInTheBox([message]),
               personQueue.remove(id) != nil else { return false }
         restoreToBox([message])
         onChange?(.queue)
@@ -4004,7 +4033,7 @@ final class AgentPaneChat {
         formMessages = formMessages.filter { openForms[$0.key] != nil }
         guard !unsent.isEmpty, phase != .closed else { return }
         let mine = unsent.filter { !$0.isFromAfar }.map(\.message.text)
-        if !mine.isEmpty { draftToRestore = (([draftToRestore?.text].compactMap { $0 } + mine).joined(separator: "\n\n"), draftToRestore?.files ?? []) }
+        if !mine.isEmpty { draftToRestore = (([draftToRestore?.text].compactMap { $0 } + mine).joined(separator: "\n\n"), draftToRestore?.files ?? [], draftToRestore?.replyTo) }
         for one in unsent where one.isFromAfar {
             appendEntry(.notice(text: "Your answer wasn't sent: \(AgentAttentionCaption.singleLine(one.message.text, limit: 1_200))", isProblem: true))
         }
@@ -4144,7 +4173,6 @@ final class AgentPaneChat {
                 return
             }
             if let machine = machineAsks.removeValue(forKey: request.id) { return machine(kind ?? "reject_once") }
-            if let notify = notificationAsks.removeValue(forKey: request.id) { return notify(kind ?? "reject_once") }
             guard let question = request.question else { return }
             if let change = question.change {
                 // (The person's yes shows as the change's own line.)
@@ -4310,46 +4338,6 @@ final class AgentPaneChat {
     private func endMachineAsks() {
         let ended = machineAsks.values
         machineAsks = [:]
-        for done in ended { done(nil) }
-    }
-
-    // MARK: App-owned approval for `notify_person`
-
-    private var notificationAsks: [String: (String?) -> Void] = [:]
-
-    /// Enqueues an app-owned permission request for `notify_person`, bound to this chat and the final sanitized content.
-    /// Never added to `safeProjectTools` and never offers "Always allow".
-    func askToNotify(title: String, message: String, done: @escaping (String?) -> Void) -> String? {
-        guard permissionQueue.count < Self.maxQueuedPermissions, phase != .closed, !hasFailed else { return nil }
-        let id = "notify-\(UUID().uuidString.lowercased())"
-        let call = AgentChatToolCall(id: id, title: "Send notification: \(title)", kind: "other", status: .pending, detail: message)
-        let request = AgentChatPermissionRequest(id: id, toolCall: call, options: [
-            .init(id: "allow", name: "Send notification", kind: "allow_once"),
-            .init(id: "deny", name: "Don't send", kind: "reject_once"),
-        ])
-        notificationAsks[id] = done
-        localQuestions.insert(id)
-        permissionQueue.append(request)
-        if permissionQueue.count == 1 { onChange?(.permission) }
-        ProjectCoordinator.permissionsChanged(self)
-        ProjectSpaces.changed()
-        return id
-    }
-
-    func withdrawNotificationAsk(_ id: String) {
-        guard notificationAsks.removeValue(forKey: id) != nil else { return }
-        let shown = permissionQueue.first?.id
-        permissionQueue.removeAll { $0.id == id }
-        localQuestions.remove(id)
-        if permissionQueue.first?.id != shown { onChange?(.permission) }
-        ProjectCoordinator.noteAnswer(self, requestID: id, optionKind: "ended")
-        ProjectCoordinator.permissionsChanged(self)
-        ProjectSpaces.changed()
-    }
-
-    private func endNotificationAsks() {
-        let ended = notificationAsks.values
-        notificationAsks = [:]
         for done in ended { done(nil) }
     }
 
@@ -6143,7 +6131,6 @@ final class AgentPaneChat {
                 permissionQueue = []
                 (localQuestions, heldBack) = ([], [:])
                 endMachineAsks()
-                endNotificationAsks()
                 finishStartupOverrides(.refused("The chat failed before confirming its startup model/effort overrides."))
                 onChange?(.permission)
                 for request in waiting { ProjectCoordinator.noteAnswer(self, requestID: request.id, optionKind: "ended") }
@@ -7749,7 +7736,6 @@ final class AgentPaneChat {
         permissionQueue = []
         (localQuestions, heldBack) = ([], [:])
         endMachineAsks()
-        endNotificationAsks()
         finishStartupOverrides(.refused("The chat closed before confirming its startup model/effort overrides."))
         // (Another agent that took the chat over has its key, and works on.)
         if !ProjectSpaces.allChats.contains(where: { $0 !== self && $0.projectKey == projectKey && $0.phase != .closed }) { AgentMachineWork.shared.chatEnded(projectKey) }

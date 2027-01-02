@@ -618,33 +618,38 @@ nonisolated public struct AgentMessageReply: Codable, Equatable, Sendable {
     }
 
     /// Returns a sanitized copy (control/bidi/whitespace/size-only; strictly idempotent).
-    public func sanitized() -> AgentMessageReply {
-        AgentMessageReply(messageID: messageID, speaker: speaker, excerpt: excerpt)
-    }
+    public func sanitized() -> AgentMessageReply { AgentMessageReply(messageID: messageID, speaker: speaker, excerpt: excerpt) }
 
     /// Returns a clipped copy guaranteed to fit within wire limits.
     public func fitted() -> AgentMessageReply { sanitized() }
 
-    /// Roughly how many UTF-8 bytes this metadata adds on the wire.
-    public var roughBytes: Int {
-        24 + speaker.utf8.count + excerpt.utf8.count
+    /// True when `other` names a different reply target than `self`.
+    public func conflicts(with other: AgentMessageReply?) -> Bool {
+        let a = sanitized()
+        guard !a.excerpt.isEmpty, let b = other?.sanitized(), !b.excerpt.isEmpty else { return false }
+        return a != b
     }
+
+    /// Combines two messages targeting different replies without losing either target or misattributing words.
+    public static func mergedConflictingDraft(takenBody: String, takenReply: AgentMessageReply, existingBody: String, existingReply: AgentMessageReply) -> String {
+        [takenReply.formattedMessage(takenBody), existingReply.formattedMessage(existingBody)].filter { !$0.isEmpty }.joined(separator: "\n\n")
+    }
+
+    /// Roughly how many UTF-8 bytes this metadata adds on the wire.
+    public var roughBytes: Int { 24 + speaker.utf8.count + excerpt.utf8.count }
 
     /// Header prefix added to the quoted user message text sent to agents.
     public var quotePrefix: String {
         let safe = sanitized()
-        let header = safe.speaker.isEmpty ? "Replying to:" : "Replying to \(safe.speaker):"
-        return "\(header)\n> \(safe.excerpt)"
+        return (safe.speaker.isEmpty ? "Replying to:" : "Replying to \(safe.speaker):") + "\n> \(safe.excerpt)"
     }
 
     /// Formats the user message delivered to the agent as normal quoted message text (strictly idempotent on exact prefix).
     public func formattedMessage(_ body: String) -> String {
         let safe = sanitized()
-        let stripped = safe.stripExactQuotePrefix(from: body)
-        let trimmed = stripped.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = safe.stripExactQuotePrefix(from: body).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !safe.excerpt.isEmpty else { return trimmed }
-        if trimmed.isEmpty { return safe.quotePrefix }
-        return "\(safe.quotePrefix)\n\n\(trimmed)"
+        return trimmed.isEmpty ? safe.quotePrefix : "\(safe.quotePrefix)\n\n\(trimmed)"
     }
 
     /// Strips ONLY the exact `quotePrefix` header for the agent-facing send path (never runs display heuristics).

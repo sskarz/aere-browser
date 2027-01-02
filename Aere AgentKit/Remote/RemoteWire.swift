@@ -958,6 +958,8 @@ nonisolated public struct RemoteChatState: Codable, Equatable, Sendable {
     public var waiting: [String]
     /// For each of `waiting`: how it can be sent now, changed or taken away. Nil in it: it can't, the agent has it already. Nil: an older Aere's.
     public var held: [RemoteHeld?]?
+    /// Optional reply metadata parallel to `waiting` (nil entries for non-replies; nil from older hosts).
+    public var waitingReplies: [AgentMessageReply?]?
     /// The question on screen; `asksMore` more come after it.
     public var ask: RemoteAsk?
     public var asksMore: Int

@@ -66,8 +66,8 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
     let transcript = AgentPaneTranscriptView(frame: .zero)
     let composerCard = AgentPaneComposerView(frame: .zero)
     let queueView = AgentPaneQueueView(frame: .zero)
-    /// Maps held queue row IDs currently shown in `queueView` to their wire `(item, text)` payload.
-    private var waitingItems: [Int: (item: RemoteHeld, text: String)] = [:]
+    /// Maps held queue row IDs currently shown in `queueView` to their wire `(item, text, replyTo)` payload.
+    private var waitingItems: [Int: (item: RemoteHeld, text: String, replyTo: AgentMessageReply?)] = [:]
     /// Cue, over the box, as in a chat of this Mac's (not in a thread).
     let cue = CuePerchView()
     private var lastFinish: Date?
@@ -102,6 +102,7 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
     private var ticking: Timer?
     /// Sent, and that Mac hasn't said that it has it yet.
     private var sending: [(id: UUID, text: String)] = []
+    private var sendingReplies: [UUID: AgentMessageReply] = [:]
     /// The person did something with this chat in front, and the connection has held since: what ends now is seen. After a
     /// connection came back by itself nobody may be here.
     private var isAttended = false
@@ -188,6 +189,7 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
         queueView.onSendNow = { [weak self] id in self?.sendQueuedNow(id) }
         queueView.onEdit = { [weak self] id in self?.editQueued(id) }
         queueView.onRemove = { [weak self] id in self?.removeQueued(id) }
+        queueView.onJumpToMessage = { [weak self] id in self?.transcript.scrollToAndHighlight(messageID: id) }
         emptyLabel.alignment = .center
         transcript.onOpenLink = { [weak self] url in self?.openLink(url) }
         transcript.onPreviewFile = { [weak self] attachment, chip in self?.previewRemoteFile(attachment, from: chip) }
@@ -332,6 +334,7 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
                 pendingFiles = place.map(takeFileDraft) ?? []
                 composerCard.textView.undoManager?.removeAllActions(withTarget: composerCard.textView)
                 sending = []
+                sendingReplies = [:]
                 waitingItems = [:]
                 queueView.show([])
                 pendingNextAgent = nil
@@ -745,13 +748,18 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
         emptyLabel.isHidden = place == nil || shown != nil || !sending.isEmpty
         emptyLabel.stringValue = isGone ? closed ?? "" : place?.isNew == true && isOn ? "Write the first message. The chat starts on \(name) and works there." : place?.chat == nil && isOn ? "Write the first message. This project\u{2019}s coordinator starts on \(name) and works there."
             : isOn ? "Loading\u{2026}" : away.page
+        let availableEntryIDs = shown.map { Set($0.entries.map(\.id)) }
         if let state = shown?.state {
-            let built = Self.queueRows(for: state, sending: sending)
+            let built = Self.queueRows(for: state, sending: sending, sendingReplies: sendingReplies, availableEntryIDs: availableEntryIDs)
             waitingItems = built.held
             queueView.show(built.rows)
         } else {
             let sendingRows = sending.enumerated().map { offset, item in
-                AgentPaneQueueView.Row(id: -(10_000 + offset), tag: "Sending\u{2026}", text: item.text, files: 0, held: false)
+                let reply = sendingReplies[item.id]?.sanitized()
+                let effectiveReply = reply.flatMap { $0.excerpt.isEmpty ? nil : $0 }
+                let targetAvailable = effectiveReply.map { $0.isNavigable && (availableEntryIDs?.contains($0.messageID) ?? false) } ?? false
+                return AgentPaneQueueView.Row(id: -(10_000 + offset), tag: "Sending\u{2026}", text: item.text, files: 0, held: false,
+                                              replyTo: effectiveReply, isReplyTargetAvailable: targetAvailable)
             }
             waitingItems = [:]
             queueView.show(sendingRows)
@@ -1415,41 +1423,62 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
     // MARK: Queued messages (`AgentPaneQueueView` wired to `RemoteQueueEdit`)
 
     /// Builds `AgentPaneQueueView` rows and a lookup table for held items from a remote chat state.
-    static func queueRows(for state: RemoteChatState, sending: [(id: UUID, text: String)]) -> (rows: [AgentPaneQueueView.Row], held: [Int: (item: RemoteHeld, text: String)]) {
+    static func queueRows(
+        for state: RemoteChatState,
+        sending: [(id: UUID, text: String)],
+        sendingReplies: [UUID: AgentMessageReply] = [:],
+        availableEntryIDs: Set<Int>? = nil
+    ) -> (rows: [AgentPaneQueueView.Row], held: [Int: (item: RemoteHeld, text: String, replyTo: AgentMessageReply?)]) {
         var rows: [AgentPaneQueueView.Row] = []
-        var heldLookup: [Int: (item: RemoteHeld, text: String)] = [:]
+        var heldLookup: [Int: (item: RemoteHeld, text: String, replyTo: AgentMessageReply?)] = [:]
         for (index, text) in state.waiting.enumerated() {
             let held: RemoteHeld? = state.held.flatMap { $0.indices.contains(index) ? $0[index] : nil }
+            let rawReply: AgentMessageReply? = state.waitingReplies.flatMap { $0.indices.contains(index) ? $0[index]?.sanitized() : nil }
+            let resolved = AgentMessageReply.resolveForDisplay(text: text, replyTo: rawReply)
+            let targetAvailable = resolved.reply.map { reply in
+                reply.isNavigable && (availableEntryIDs?.contains(reply.messageID) ?? true)
+            } ?? false
             if let held {
                 let rowID = held.id
                 let isLossy = held.hasMore == true || text.hasSuffix(RemoteWire.clippedSuffix)
-                heldLookup[rowID] = (held, text)
+                heldLookup[rowID] = (held, text, resolved.reply)
                 rows.append(AgentPaneQueueView.Row(
                     id: rowID,
                     tag: "Queued",
-                    text: text,
+                    text: resolved.body,
                     files: held.files?.count ?? 0,
                     held: true,
-                    canEdit: !isLossy
+                    canEdit: !isLossy,
+                    replyTo: resolved.reply,
+                    isReplyTargetAvailable: targetAvailable
                 ))
             } else {
                 let tag = state.held != nil ? "Sent \u{00B7} \(state.agentName) reads it next" : "Queued"
                 rows.append(AgentPaneQueueView.Row(
                     id: -(index + 1),
                     tag: tag,
-                    text: text,
+                    text: resolved.body,
                     files: 0,
-                    held: false
+                    held: false,
+                    replyTo: resolved.reply,
+                    isReplyTargetAvailable: targetAvailable
                 ))
             }
         }
         for (offset, item) in sending.enumerated() {
+            let safeReply = sendingReplies[item.id]?.sanitized()
+            let effectiveReply = safeReply.flatMap { $0.excerpt.isEmpty ? nil : $0 }
+            let targetAvailable = effectiveReply.map { reply in
+                reply.isNavigable && (availableEntryIDs?.contains(reply.messageID) ?? true)
+            } ?? false
             rows.append(AgentPaneQueueView.Row(
                 id: -(10_000 + offset),
                 tag: "Sending\u{2026}",
                 text: item.text,
                 files: 0,
-                held: false
+                held: false,
+                replyTo: effectiveReply,
+                isReplyTargetAvailable: targetAvailable
             ))
         }
         return (rows, heldLookup)
@@ -1460,8 +1489,56 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
         press { id, chat in .queue(id: id, chat: chat, item: entry.item.id, text: entry.text, .sendNow) }
     }
 
-    /// Applies a completed queue take-back to either the visible composer (if the originating machine & chat are still shown)
-    /// or the originating chat's offscreen draft without stealing focus from another chat.
+    static let conflictingReplyEdit = "Finish or clear your current reply before editing another reply."
+
+    /// Applies a completed queue take-back (stripping any trusted wire reply envelope and preserving structured reply
+    /// metadata) to either the visible composer (if the originating machine & chat are still shown) or the originating
+    /// chat's offscreen draft without stealing focus from another chat. If the destination gained a conflicting reply
+    /// target while take-back was in flight, preserves both explicit targets (`reply = nil`) instead of misattributing
+    /// the taken-back text to the other reply.
+    static func applyTakenBackQueueItem(
+        _ rawText: String,
+        reply: AgentMessageReply?,
+        originMachine: UUID,
+        originChat: UUID,
+        sameLink: Bool,
+        currentPlace: Place?,
+        currentText: String,
+        currentReply: AgentMessageReply?,
+        drafts: inout [String: String],
+        replyDrafts: inout [String: AgentMessageReply]
+    ) -> (updatedCurrentText: String?, updatedCurrentReply: AgentMessageReply?, shouldFocus: Bool) {
+        let safeReply: AgentMessageReply? = reply.flatMap {
+            let safe = $0.sanitized()
+            return safe.excerpt.isEmpty ? nil : safe
+        }
+        let text = AgentMessageReply.displayText(from: rawText, replyTo: safeReply)
+        if sameLink, currentPlace?.machine == originMachine, currentPlace?.chat == originChat {
+            if let safeReply, let existingReply = currentReply, safeReply.conflicts(with: existingReply) {
+                let merged = AgentMessageReply.mergedConflictingDraft(
+                    takenBody: text, takenReply: safeReply,
+                    existingBody: currentText, existingReply: existingReply
+                )
+                return (merged, nil, true)
+            }
+            let next = currentText.isEmpty ? text : text + "\n" + currentText
+            return (next, currentReply ?? safeReply, true)
+        }
+        let key = draftKey(machine: originMachine, id: originChat)
+        let existing = drafts[key] ?? ""
+        if let safeReply, let existingReply = replyDrafts[key], safeReply.conflicts(with: existingReply) {
+            drafts[key] = AgentMessageReply.mergedConflictingDraft(
+                takenBody: text, takenReply: safeReply,
+                existingBody: existing, existingReply: existingReply
+            )
+            replyDrafts[key] = nil
+            return (nil, nil, false)
+        }
+        drafts[key] = existing.isEmpty ? text : text + "\n" + existing
+        if let safeReply, replyDrafts[key] == nil { replyDrafts[key] = safeReply }
+        return (nil, nil, false)
+    }
+
     static func applyTakenBackQueueText(
         _ text: String,
         originMachine: UUID,
@@ -1471,14 +1548,20 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
         currentText: String,
         drafts: inout [String: String]
     ) -> (updatedCurrentText: String?, shouldFocus: Bool) {
-        if sameLink, currentPlace?.machine == originMachine, currentPlace?.chat == originChat {
-            let next = currentText.isEmpty ? text : text + "\n" + currentText
-            return (next, true)
-        }
-        let key = draftKey(machine: originMachine, id: originChat)
-        let existing = drafts[key] ?? ""
-        drafts[key] = existing.isEmpty ? text : text + "\n" + existing
-        return (nil, false)
+        var unusedReplies: [String: AgentMessageReply] = [:]
+        let result = applyTakenBackQueueItem(
+            text,
+            reply: nil,
+            originMachine: originMachine,
+            originChat: originChat,
+            sameLink: sameLink,
+            currentPlace: currentPlace,
+            currentText: currentText,
+            currentReply: nil,
+            drafts: &drafts,
+            replyDrafts: &unusedReplies
+        )
+        return (result.updatedCurrentText, result.shouldFocus)
     }
 
     private func editQueued(_ rowID: Int) {
@@ -1488,23 +1571,32 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
             NSSound.beep()
             return
         }
+        guard entry.replyTo?.conflicts(with: composerCard.replyTo) != true else {
+            NSSound.beep()
+            onNotice?(Self.conflictingReplyEdit)
+            return
+        }
         originLink.press({ id in .queue(id: id, chat: originChat, item: entry.item.id, text: entry.text, .takeBack) }) { [weak self] problem in
             if let problem {
                 self?.onNotice?(problem)
                 return
             }
             guard let self else { return }
-            let result = Self.applyTakenBackQueueText(
+            let result = Self.applyTakenBackQueueItem(
                 entry.text,
+                reply: entry.replyTo,
                 originMachine: origin.machine,
                 originChat: originChat,
                 sameLink: self.link === originLink,
                 currentPlace: self.place,
                 currentText: self.composerCard.textView.string,
-                drafts: &self.drafts
+                currentReply: self.composerCard.replyTo,
+                drafts: &self.drafts,
+                replyDrafts: &self.replyDrafts
             )
             if let updated = result.updatedCurrentText {
                 self.composerCard.textView.string = updated
+                self.composerCard.replyTo = result.updatedCurrentReply
                 self.composerCard.textView.didChangeText()
                 self.composerCard.needsLayout = true
             }
@@ -1558,6 +1650,26 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
 
     // MARK: Questions
 
+    /// Eligibility check for exposing "Always allow in this project" on remote Mac-to-Mac permission cards.
+    /// Mirrors `PhoneAsk` safety guards: requires explicit host advertisement (`offersAlways == true`), complete
+    /// non-truncated payloads, non-plan/non-question/non-held/non-machine requests, an `allow_once` option, and no reserved ID collision.
+    static func offersAlwaysInProject(for ask: RemoteAsk, request: AgentChatPermissionRequest) -> Bool {
+        ask.offersAlways == true
+            && ask.question == nil
+            && request.question == nil
+            && ask.tool.plan == nil
+            && request.toolCall.plan == nil
+            && ask.tool.isCut != true
+            && !request.toolCall.isInputCut
+            && !request.toolCall.areChangesCut
+            && ask.isHeld != true
+            && !request.isHeld
+            && ask.machine == nil
+            && request.machine == nil
+            && !request.options.contains(where: { $0.id == RemoteAsk.alwaysInProjectID })
+            && request.options.contains(where: { $0.kind == "allow_once" })
+    }
+
     private func refreshCard() {
         guard let state = shown?.state, let ask = state.ask, isOn else { return setCard(nil) }
         // The same question keeps its card (draft, picks, expansion state); refresh only its linked artifact chip.
@@ -1603,8 +1715,14 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
             }
             new = asked
         } else {
-            new = AgentPanePermissionCard(request: request, agentName: state.agentName)
+            let offersAlways = Self.offersAlwaysInProject(for: ask, request: request)
+            new = AgentPanePermissionCard(request: request, agentName: state.agentName,
+                                          alwaysInProject: offersAlways ? "Always allow in this project" : nil)
             new.planView?.markdown.onOpenLink = { [weak self] url in self?.openLink(url) }
+            new.onAlwaysInProject = { [weak self] in
+                self?.cue.answered(yes: true)
+                self?.answer(id) { press, chat in .answer(id: press, chat: chat, request: id, option: RemoteAsk.alwaysInProjectID, words: nil) }
+            }
         }
         new.onAnswer = { [weak self] option in
             self?.cue.answered(yes: !request.refuses(option))
@@ -1680,6 +1798,7 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
         }
         let mine = UUID()
         sending.append((mine, baseText))
+        if let reply = reply?.sanitized() { sendingReplies[mine] = reply }
         composerCard.textView.string = ""
         composerCard.replyTo = nil
         composerCard.textView.didChangeText()
@@ -1723,6 +1842,7 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
                     self.restoreFailedSend(raw: raw, reply: reply, files: filesToSend, origin: place, sendID: mine)
                 } else {
                     self.sending.removeAll { $0.id == mine }
+                    self.sendingReplies[mine] = nil
                     self.refreshState()
                 }
             }
@@ -1834,7 +1954,10 @@ final class RemoteChatView: FlippedDrawnView, NSTextViewDelegate, @preconcurrenc
         origin: Place,
         sendID: UUID? = nil
     ) {
-        if let sendID { sending.removeAll { $0.id == sendID } }
+        if let sendID {
+            sending.removeAll { $0.id == sendID }
+            sendingReplies[sendID] = nil
+        }
         let restored = Self.restoreUnsent(
             raw: raw,
             reply: reply,

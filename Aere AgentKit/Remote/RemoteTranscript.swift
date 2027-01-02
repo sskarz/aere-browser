@@ -193,6 +193,10 @@ extension RemoteChatState {
         state.held = held.map { held in
             zip(waiting, held).prefix(20).map { text, one in one.map { RemoteHeld(id: $0.id, hasMore: $0.hasMore == true || RemoteWire.inLine(text) != text ? true : nil, files: $0.files) } }
         }
+        state.waitingReplies = waitingReplies.flatMap { replies in
+            let fitted = zip(waiting, replies).prefix(20).map { _, reply in reply?.fitted() }
+            return fitted.contains(where: { $0 != nil }) ? fitted : nil
+        }
         // What is asked is never cut: a permission is answered on what it shows. Its long output isn't part of the question.
         state.ask?.tool.output = ask?.tool.output.map { RemoteWire.clipped($0, to: RemoteWire.maxToolCharacters) }
         // Too long to send whole: then it can only be answered where all of it can be read.

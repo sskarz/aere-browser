@@ -307,9 +307,9 @@ struct AgentPaneMessageQueue: Equatable {
     }
 
     /// The text taken-back messages put in the box: one per line, before what is typed there (`typedLast`), or after
-    /// what already waits to go back (`typedLast` false: `typed` is that earlier text).
+    /// what already waits to go back (`typedLast` false: `typed` is that earlier text). Strips trusted remote reply wire envelopes.
     static func draft(_ taken: [AgentPaneQueuedMessage], before typed: String, typedLast: Bool = true) -> String {
-        let mine = taken.map(\.text)
+        let mine = taken.map { $0.isFromAfar ? AgentMessageReply.displayText(from: $0.text, replyTo: $0.replyTo) : $0.text }
         let lines = typed.isEmpty ? mine : (typedLast ? mine + [typed] : [typed] + mine)
         return lines.joined(separator: "\n")
     }
@@ -328,14 +328,21 @@ final class AgentPaneQueueView: FlippedDrawnView {
         var held: Bool
         /// False when the message has host-only context/files or was truncated and cannot be taken back into this box.
         var canEdit = true
+        /// Optional reply metadata rendered with the same Ink Tether (`a9`) view as sent replies.
+        var replyTo: AgentMessageReply? = nil
+        /// Whether the referenced entry is reachable in the transcript (`false` renders the trimmed tether state).
+        var isReplyTargetAvailable = true
     }
 
     private final class QueuedMessageRowView: NSView {
+        private let rowIndex: Int
+        private(set) var quoteChip: AgentPaneQuoteChipView?
         let badge = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 12), swatch: .inkSecondary, selectable: false)
         let text = AgentPaneRowView.label("", font: AereTheme.nsBodyFont(size: 13, weight: .medium), selectable: false)
         let sendNow = AgentPaneLinkButton(frame: .zero)
         let edit = AgentPaneLinkButton(frame: .zero)
         let remove = AgentPaneLinkButton(frame: .zero)
+        var onJumpToMessage: ((Int) -> Void)?
         var row: Row
         var style = AgentPaneStyle.side {
             didSet {
@@ -343,11 +350,14 @@ final class AgentPaneQueueView: FlippedDrawnView {
                 badge.font = AereTheme.nsBodyFont(size: style.sized(12))
                 text.font = AereTheme.nsBodyFont(size: style.sized(13), weight: .medium)
                 [sendNow, edit, remove].forEach { $0.textSize = style.sized(12.5) }
+                quoteChip?.style = style
                 needsLayout = true
             }
         }
+        private var tetherGap: CGFloat { style.room(CGFloat(AgentMessageReply.InkTetherLayout.bubbleGap)) }
 
         init(row: Row, index: Int) {
+            self.rowIndex = index
             self.row = row
             super.init(frame: .zero)
             for field in [badge, text] {
@@ -373,6 +383,28 @@ final class AgentPaneQueueView: FlippedDrawnView {
 
         func apply(_ row: Row) {
             self.row = row
+            let safeReply = row.replyTo?.sanitized()
+            let effectiveReply = safeReply.flatMap { $0.excerpt.isEmpty ? nil : $0 }
+            if quoteChip?.reply != effectiveReply {
+                quoteChip?.removeFromSuperview()
+                quoteChip = nil
+                if let reply = effectiveReply {
+                    let chip = AgentPaneQuoteChipView(reply: reply, identifier: "aere.agentPane.queue.\(rowIndex).quote")
+                    chip.style = style
+                    chip.alignsLeft = true
+                    chip.isTargetAvailable = row.isReplyTargetAvailable && reply.isNavigable
+                    if reply.isNavigable {
+                        chip.onPress = { [weak self] in self?.onJumpToMessage?(reply.messageID) }
+                    }
+                    addSubview(chip)
+                    quoteChip = chip
+                }
+            } else if let chip = quoteChip {
+                chip.style = style
+                chip.alignsLeft = true
+                chip.isTargetAvailable = row.isReplyTargetAvailable && chip.reply.isNavigable
+                chip.onPress = chip.reply.isNavigable ? { [weak self] in self?.onJumpToMessage?(chip.reply.messageID) } : nil
+            }
             badge.stringValue = row.tag
             let files = row.files == 0 ? "" : (row.files == 1 ? "  · 1 file" : "  · \(row.files) files")
             text.stringValue = AgentAttentionCaption.singleLine(row.text, limit: 300) + files
@@ -382,21 +414,33 @@ final class AgentPaneQueueView: FlippedDrawnView {
             needsLayout = true
         }
 
+        func preferredHeight(baseRowHeight: CGFloat) -> CGFloat {
+            guard let quoteChip else { return baseRowHeight }
+            return quoteChip.preferredHeight + tetherGap + baseRowHeight
+        }
+
         override func layout() {
             super.layout()
+            var y: CGFloat = 0
+            if let quoteChip {
+                let qw = min(bounds.width, quoteChip.preferredWidth(maxWidth: bounds.width))
+                let qh = quoteChip.preferredHeight
+                quoteChip.frame = NSRect(x: 0, y: 0, width: qw, height: qh)
+                y = qh + tetherGap
+            }
             let tagWidth = ceil((badge.stringValue as NSString).size(withAttributes: [.font: badge.font as Any]).width) + 6
-            badge.frame = NSRect(x: 0, y: style.room(6), width: tagWidth, height: style.room(16))
+            badge.frame = NSRect(x: 0, y: y + style.room(6), width: tagWidth, height: style.room(16))
             var right = bounds.width
             if row.held {
                 let visible: [AgentPaneLinkButton] = row.canEdit ? [remove, edit, sendNow] : [remove, sendNow]
                 for button in visible {
                     let w = button.textWidth + 4
                     right -= w
-                    button.frame = NSRect(x: right, y: style.room(4), width: w, height: style.room(20))
+                    button.frame = NSRect(x: right, y: y + style.room(4), width: w, height: style.room(20))
                     right -= 8
                 }
             }
-            text.frame = NSRect(x: tagWidth + 4, y: style.room(5), width: max(0, right - tagWidth - 8), height: style.room(18))
+            text.frame = NSRect(x: tagWidth + 4, y: y + style.room(5), width: max(0, right - tagWidth - 8), height: style.room(18))
         }
     }
 
@@ -405,6 +449,7 @@ final class AgentPaneQueueView: FlippedDrawnView {
     var onSendNow: ((Int) -> Void)?
     var onEdit: ((Int) -> Void)?
     var onRemove: ((Int) -> Void)?
+    var onJumpToMessage: ((Int) -> Void)?
     /// How the chat is drawn.
     var style = AgentPaneStyle.side {
         didSet {
@@ -431,6 +476,7 @@ final class AgentPaneQueueView: FlippedDrawnView {
             rowViews = rows.enumerated().map { index, row in
                 let view = QueuedMessageRowView(row: row, index: index)
                 view.style = style
+                view.onJumpToMessage = { [weak self] id in self?.onJumpToMessage?(id) }
                 view.sendNow.target = self
                 view.sendNow.action = #selector(sendNowPressed(_:))
                 view.edit.target = self
@@ -448,6 +494,14 @@ final class AgentPaneQueueView: FlippedDrawnView {
         superview?.needsLayout = true
     }
 
+    func quoteChip(at index: Int) -> AgentPaneQuoteChipView? {
+        rowViews.indices.contains(index) ? rowViews[index].quoteChip : nil
+    }
+
+    func displayedText(at index: Int) -> String? {
+        rowViews.indices.contains(index) ? rowViews[index].text.stringValue : nil
+    }
+
     private func id(of sender: NSView) -> Int? {
         rowViews.first { sender.isDescendant(of: $0) }?.row.id
     }
@@ -457,13 +511,19 @@ final class AgentPaneQueueView: FlippedDrawnView {
     @objc private func removePressed(_ sender: NSButton) { if let id = id(of: sender) { onRemove?(id) } }
 
     func height(forWidth width: CGFloat) -> CGFloat {
-        rows.isEmpty ? 0 : CGFloat(rows.count) * rowHeight + 10
+        guard !rows.isEmpty else { return 0 }
+        let total = rowViews.reduce(CGFloat(0)) { $0 + $1.preferredHeight(baseRowHeight: rowHeight) }
+        return total + 10
     }
 
     override func layout() {
         super.layout()
-        for (index, view) in rowViews.enumerated() {
-            view.frame = NSRect(x: Self.pad, y: 5 + CGFloat(index) * rowHeight, width: max(0, bounds.width - 2 * Self.pad), height: rowHeight)
+        var y: CGFloat = 5
+        let rowWidth = max(0, bounds.width - 2 * Self.pad)
+        for view in rowViews {
+            let h = view.preferredHeight(baseRowHeight: rowHeight)
+            view.frame = NSRect(x: Self.pad, y: y, width: rowWidth, height: h)
+            y += h
         }
     }
 
@@ -473,7 +533,8 @@ final class AgentPaneQueueView: FlippedDrawnView {
     }
 
     /// The rows for a chat's queue, in its harness's words.
-    static func rows(for queue: AgentPaneMessageQueue, style: AgentPaneQueueStyle, canSteer: Bool, agentName: String) -> [Row] {
+    static func rows(for queue: AgentPaneMessageQueue, style: AgentPaneQueueStyle, canSteer: Bool, agentName: String,
+                     availableEntryIDs: Set<Int>? = nil) -> [Row] {
         queue.items.map { item in
             let tag: String
             switch item.state {
@@ -482,7 +543,18 @@ final class AgentPaneQueueView: FlippedDrawnView {
             case .held:
                 tag = item.delivery == .intoTurn && canSteer ? style.intoTurnWord : (item.delivery == .intoTurn ? "After this turn" : style.afterTurnWord)
             }
-            return Row(id: item.id, tag: tag, text: item.text, files: item.files.count, held: item.state == .held)
+            let resolved: (reply: AgentMessageReply?, body: String)
+            if item.isFromAfar {
+                resolved = AgentMessageReply.resolveForDisplay(text: item.text, replyTo: item.replyTo)
+            } else {
+                let safe = item.replyTo?.sanitized()
+                resolved = (safe.flatMap { $0.excerpt.isEmpty ? nil : $0 }, item.text)
+            }
+            let targetAvailable = resolved.reply.map { reply in
+                reply.isNavigable && (availableEntryIDs?.contains(reply.messageID) ?? true)
+            } ?? false
+            return Row(id: item.id, tag: tag, text: resolved.body, files: item.files.count, held: item.state == .held,
+                       replyTo: resolved.reply, isReplyTargetAvailable: targetAvailable)
         }
     }
 }

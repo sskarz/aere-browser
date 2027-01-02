@@ -80,6 +80,7 @@ extension RemoteChatChange {
         if let state {
             bytes += 200 + (state.ask?.tool.roughBytes ?? 0)
             for text in state.waiting { bytes += text.utf8.count }
+            for reply in state.waitingReplies ?? [] { bytes += reply?.roughBytes ?? 0 }
         }
         return bytes
     }

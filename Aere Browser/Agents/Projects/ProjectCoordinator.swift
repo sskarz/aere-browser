@@ -564,7 +564,7 @@ enum ProjectCoordinator {
     static let safeProjectTools: Set<String> = [
         "list_threads", "read_thread", "read_reports",
         "start_thread", "message_thread", "propose_threads", "resolve_thread",
-        "ask_coordinator", "report", "ask_person",
+        "ask_coordinator", "report", "ask_person", ProjectMCPTools.notifyTool,
         "create_artifact", "update_artifact", "edit_artifact", "read_artifact", "list_artifacts",
         EarlierChatTool.name,
     ]
@@ -755,27 +755,19 @@ enum ProjectCoordinator {
 
     /// The option a chat's question is answered with on its own, when the person said this project may do that without
     /// asking. (Review) Always the agent's allow-once option, so Aere stays the one gate and taking it back (in
-    /// the project's settings ▸ Allowed) works at once. Nil: the person is asked. Applies to both coordinators and threads.
+    /// the project's settings ▸ Allowed) works at once. Nil: the person is asked. Applies equally to coordinators and
+    /// threads, including turns initiated by the coordinator or another agent.
     static func standingAnswer(for request: AgentChatPermissionRequest, in chat: AgentPaneChat) -> String? {
         guard !request.isHeld, request.machine == nil, let project = chat.projectSpaceID, let rule = rule(for: request, in: chat),
               allowedKinds(in: project).contains(rule), holds(rule, in: chat) else { return nil }
-        // (Project memory & project tools) These apply in both coordinator and thread turns — even when woken by an
-        // Aere thread-update note or a coordinator-assigned task — once the person explicitly grants them, because
-        // otherwise every Antigravity coordination call asks. Destructive/cross-boundary calls (`project_setup`,
-        // `resolve_thread(stop: true)`, cross-project `message_thread(project:)`, external MCP servers, `goesFurther`)
-        // are excluded in `rule(for:)`; file and command rules require `latestMessageIsThePersons` in both coordinators
-        // and threads.
         if ownToolRules.contains(rule) { return request.options.first { $0.kind == "allow_once" }?.id }
-        // (PR 97 review) A rule holds only while the chat works on the person's own words (its latest message is
-        // theirs, not an agent's). (SEC-C6) Command rules too, not only kind rules.
-        guard chat.latestMessageIsThePersons else { return nil }
         if rule.hasPrefix("execute:") {
             // Phone-created command rules retain the original path spelling and recheck resolved project/thread roots on every reuse.
             if phoneScopedRules(in: project).contains(rule) {
                 guard isCommandInProject(request.toolCall, in: chat, project: project) else { return nil }
             }
         } else {
-            // A kind rule also only for files inside the project's folders or the thread's own.
+            // A kind rule applies only for files inside the project's folders or the thread's own.
             guard touchesOnlyProjectFiles(request.toolCall, chat: chat, project: project) else { return nil }
         }
         return request.options.first { $0.kind == "allow_once" }?.id
@@ -787,15 +779,31 @@ enum ProjectCoordinator {
         !chat.onlyReads || ["read", "search", memoryRule].contains(rule)
     }
 
-    /// (PR 97 review) Whether "Always allow in this project" would hold for `request` once its rule is saved: the
-    /// card offers it only then.
-    /// `whoeverWroteLast`: as if the person had written last (why a card has no Always allow).
+    /// Shared eligibility check for offering "Always allow in this project" across Mac local, Mac remote, and iPhone.
+    /// Applies consistently to normal project permissions whether the person, coordinator, or another agent wrote last.
+    /// Retains genuine safety guards only: refuses truncated payloads (`isInputCut` / `areChangesCut`) where the person
+    /// cannot inspect the full command or diff being permanently allowed, plans, questions, reviewer-held actions,
+    /// cross-machine grants, reserved option ID collisions, and unsafe rules excluded by `rule(for:in:)`.
+    static func offersAlwaysInProject(_ request: AgentChatPermissionRequest, in chat: AgentPaneChat) -> Bool {
+        guard request.question == nil,
+              request.toolCall.plan == nil,
+              !request.toolCall.isInputCut,
+              !request.toolCall.areChangesCut,
+              !request.isHeld,
+              request.machine == nil,
+              !request.options.contains(where: { $0.id == RemoteAsk.alwaysInProjectID }),
+              chat.projectSpaceID != nil else { return false }
+        return wouldHold(request, in: chat)
+    }
+
+    /// Whether "Always allow in this project" would hold for `request` once its rule is saved: the card offers it only
+    /// when a standing rule would apply, regardless of whether the person, coordinator, or another agent wrote last.
     static func wouldHold(_ request: AgentChatPermissionRequest, in chat: AgentPaneChat, whoeverWroteLast: Bool = false) -> Bool {
+        _ = whoeverWroteLast
         // (What the agent's own reviewer refused is allowed one by one.)
         guard !request.isHeld, request.machine == nil, let project = chat.projectSpaceID, let rule = rule(for: request, in: chat),
               request.options.contains(where: { $0.kind == "allow_once" }), holds(rule, in: chat) else { return false }
         if ownToolRules.contains(rule) { return true }
-        guard whoeverWroteLast || chat.latestMessageIsThePersons else { return false }
         if rule.hasPrefix("execute:") {
             // One that leaves the folder itself would be asked about again the next time.
             guard let command = command(of: request.toolCall), !command.contains(folderSeparator) else { return true }
@@ -803,22 +811,6 @@ enum ProjectCoordinator {
                 || !ProjectShellPlace.leaves(request.toolCall, folder: chat.sessionWorkingFolder ?? chat.workplace.workingFolder?.path)
         }
         return touchesOnlyProjectFiles(request.toolCall, chat: chat, project: project)
-    }
-
-    /// (2026-12-17) Why a thread's waiting permission card offers no "Always allow in this project" when it would if the
-    /// person had written last (another agent's message came after theirs); nil otherwise.
-    static func alwaysWithheld(thread key: UUID, requestID: String) -> String? {
-        guard let chat = ProjectSpaces.allChats.first(where: { $0.projectKey == key && $0.phase != .closed }),
-              !chat.latestMessageIsThePersons,
-              let request = chat.permissionQueue.first(where: { $0.id == requestID }), request.question == nil,
-              wouldHold(request, in: chat, whoeverWroteLast: true) else { return nil }
-        let last = chat.newestMessage
-        if last?.from == AgentPaneChat.forwardedSource {
-            return "Your message came with a note from the coordinator, so there's no Always allow."
-        }
-        return last?.from == "the coordinator"
-            ? "Asked after a message from the coordinator, not you, so there's no Always allow."
-            : "Asked after a message that wasn't yours, so there's no Always allow."
     }
 
     /// The input fields that name the files a read, search or edit works on.

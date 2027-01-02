@@ -189,38 +189,32 @@ extension AgentPaneE2ETests {
         XCTAssertFalse(forwarded.isError, forwarded.text)
         _ = await waitUntil(timeout: 8) { thread.pendingPermission != nil && waitingCard() != nil }
         let card = try XCTUnwrap(waitingCard())
-        guard case .permission(let key, _, let requestID, _, _, let offersAlways, nil) = card.kind else { return XCTFail("a question card") }
-        XCTAssertTrue(offersAlways, "the person's own words, forwarded: a rule may be made on them")
-        XCTAssertNil(ProjectCoordinator.alwaysWithheld(thread: key, requestID: requestID))
+        guard case .permission(_, _, _, _, _, let offersAlways, nil) = card.kind else { return XCTFail("a question card") }
+        XCTAssertTrue(offersAlways, "the person's own words, forwarded: Always allow is offered")
         thread.answerPermission(requestID: thread.pendingPermission?.id, optionID: "reject")
         _ = await waitUntil(timeout: 8) { thread.phase == .ready && waitingCard() == nil }
 
-        // After a note from the coordinator alone: Allow once and Deny, and why.
+        // After a note from the coordinator alone: normal project permissions still offer Always allow.
         let note = await projectCall(mcp, "message_thread", ["thread": "t1", "text": "[ask] and the cache too"])
         XCTAssertFalse(note.isError, note.text)
         _ = await waitUntil(timeout: 8) { thread.pendingPermission != nil && waitingCard() != nil }
         let second = try XCTUnwrap(waitingCard())
-        guard case .permission(let key2, _, let requestID2, _, _, let offersAlways2, nil) = second.kind else { return XCTFail("a question card") }
-        XCTAssertFalse(offersAlways2)
-        XCTAssertEqual(ProjectCoordinator.alwaysWithheld(thread: key2, requestID: requestID2),
-                       "Asked after a message from the coordinator, not you, so there's no Always allow.")
+        guard case .permission(_, _, _, _, _, let offersAlways2, nil) = second.kind else { return XCTFail("a question card") }
+        XCTAssertTrue(offersAlways2, "coordinator-initiated normal permission still offers Always allow")
         thread.answerPermission(requestID: thread.pendingPermission?.id, optionID: "reject")
         _ = await waitUntil(timeout: 8) { thread.phase == .ready && waitingCard() == nil }
 
-        // The person's words with a note from the coordinator: the note isn't theirs, so no Always allow either.
+        // The person's words with a note from the coordinator: normal project permissions still offer Always allow.
         XCTAssertTrue(coordinator.send("[ask] the logs too", context: [], contextNames: nil))
         _ = await waitUntil(timeout: 8) { coordinator.pendingPermission != nil }
         coordinator.answerPermission(requestID: coordinator.pendingPermission?.id, optionID: "allow")
         _ = await waitUntil(timeout: 8) { coordinator.phase == .ready }
         let withNote = await projectCall(mcp, "message_thread", ["thread": "t1", "pass_on": "latest", "text": "Only the old logs."])
         XCTAssertFalse(withNote.isError, withNote.text)
-        XCTAssertTrue(withNote.text.contains("Always allow don't apply"), withNote.text)
         _ = await waitUntil(timeout: 8) { thread.pendingPermission != nil && waitingCard() != nil }
         let third = try XCTUnwrap(waitingCard())
-        guard case .permission(let key3, _, let requestID3, _, _, let offersAlways3, nil) = third.kind else { return XCTFail("a question card") }
-        XCTAssertFalse(offersAlways3)
-        XCTAssertEqual(ProjectCoordinator.alwaysWithheld(thread: key3, requestID: requestID3),
-                       "Your message came with a note from the coordinator, so there's no Always allow.")
+        guard case .permission(_, _, _, _, _, let offersAlways3, nil) = third.kind else { return XCTFail("a question card") }
+        XCTAssertTrue(offersAlways3, "forwarded message with coordinator note still offers Always allow")
         thread.answerPermission(requestID: thread.pendingPermission?.id, optionID: "reject")
         _ = await waitUntil(timeout: 8) { thread.phase == .ready }
         _ = rig

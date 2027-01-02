@@ -355,7 +355,7 @@ extension AgentPaneUnitTests {
         // Safe project tools map to aere:project; memory stays aere:memory.
         XCTAssertEqual(ProjectCoordinator.rule(for: mcpRequest("memory", #"{"command":"view","path":"/memories"}"#)), ProjectCoordinator.memoryRule)
         for tool in ["list_threads", "read_thread", "read_reports", "start_thread", "message_thread", "propose_threads",
-                     "resolve_thread", "ask_coordinator", "report", "ask_person",
+                     "resolve_thread", "ask_coordinator", "report", "ask_person", ProjectMCPTools.notifyTool,
                      "create_artifact", "update_artifact", "edit_artifact", "read_artifact", "list_artifacts", EarlierChatTool.name] {
             XCTAssertEqual(ProjectCoordinator.rule(for: mcpRequest(tool)), ProjectCoordinator.projectToolsRule, tool)
         }
@@ -440,7 +440,7 @@ extension AgentPaneUnitTests {
         }
 
         // Both coordinator and thread share all standing rules (aere:project, aere:memory, files, and commands)
-        // equally, while file/command rules still require latestMessageIsThePersons in both.
+        // equally — including on turns initiated by the coordinator or another agent.
         let folder = FileManager.default.temporaryDirectory
         let choice = AgentPaneAgentChoice(kind: .antigravity, displayName: "Antigravity", isAvailable: true, unavailableReason: nil, models: [])
         let coordinator = AgentPaneChat(choice: choice, workplace: .sameFolder(folder), isProjectChat: true)
@@ -459,7 +459,8 @@ extension AgentPaneUnitTests {
         XCTAssertTrue(ProjectCoordinator.wouldHold(reportReq, in: coordinator))
         XCTAssertTrue(ProjectCoordinator.wouldHold(reportReq, in: thread))
         XCTAssertTrue(ProjectCoordinator.wouldHold(memReq, in: coordinator))
-        XCTAssertFalse(ProjectCoordinator.wouldHold(readReq, in: coordinator), "no person message yet")
+        XCTAssertTrue(ProjectCoordinator.wouldHold(readReq, in: coordinator), "normal project permissions offer Always allow even before a person message")
+        XCTAssertTrue(ProjectCoordinator.offersAlwaysInProject(readReq, in: thread), "coordinator-started thread offers Always allow")
         coordinator.restoredEntries = [(kind: .user(text: "read it", context: nil), from: nil, note: nil, typed: nil, folds: false, replyTo: nil)]
         coordinator.showSavedEntries(drawn: false)
         XCTAssertTrue(ProjectCoordinator.wouldHold(readReq, in: coordinator), "coordinator and thread share file/command rules")
@@ -474,7 +475,8 @@ extension AgentPaneUnitTests {
         XCTAssertEqual(ProjectCoordinator.standingAnswer(for: readReq, in: coordinator), "allow")
         coordinator.restoredEntries = [(kind: .user(text: "note", context: nil), from: "t1", note: nil, typed: nil, folds: false, replyTo: nil)]
         coordinator.showSavedEntries(drawn: false)
-        XCTAssertNil(ProjectCoordinator.standingAnswer(for: readReq, in: coordinator), "file rule still requires latestMessageIsThePersons")
+        XCTAssertTrue(ProjectCoordinator.offersAlwaysInProject(readReq, in: coordinator), "agent-initiated turn still offers Always allow")
+        XCTAssertEqual(ProjectCoordinator.standingAnswer(for: readReq, in: coordinator), "allow", "saved file rule applies on agent-initiated turns too")
         ProjectCoordinator.revoke("read", in: project)
 
         ProjectCoordinator.revoke(ProjectCoordinator.projectToolsRule, in: project)
@@ -590,7 +592,7 @@ extension AgentPaneUnitTests {
 
     // MARK: notify_person
 
-    func testNotifyPersonRequiresPermissionAndIsNeverAutoAllowed() {
+    func testNotifyPersonIsSafeProjectToolAndRespectsStandingRules() {
         let project = UUID()
         defer {
             ProjectCoordinator.revoke(ProjectCoordinator.projectToolsRule, in: project)
@@ -599,10 +601,12 @@ extension AgentPaneUnitTests {
         ProjectCoordinator.allow(ProjectCoordinator.projectToolsRule, in: project)
         ProjectCoordinator.allow(ProjectCoordinator.memoryRule, in: project)
 
-        XCTAssertFalse(ProjectCoordinator.safeProjectTools.contains(ProjectMCPTools.notifyTool))
+        XCTAssertTrue(ProjectCoordinator.safeProjectTools.contains(ProjectMCPTools.notifyTool))
         XCTAssertTrue(ProjectMCPTools.handles(ProjectMCPTools.notifyTool))
         XCTAssertTrue(ProjectMCPTools.coordinatorTools.contains(ProjectMCPTools.notifyTool))
         XCTAssertTrue(ProjectMCPTools.threadTools.contains(ProjectMCPTools.notifyTool))
+        XCTAssertTrue(ProjectSkill.text.contains("rate-limited; respects project mute"))
+        XCTAssertFalse(ProjectSkill.text.contains("asks permission; rate-limited"))
 
         let choice = AgentPaneAgentChoice(kind: .codex, displayName: "Codex", isAvailable: true, unavailableReason: nil, models: [])
         let folder = FileManager.default.temporaryDirectory
@@ -627,21 +631,20 @@ extension AgentPaneUnitTests {
                                         detail: #"{"Arguments":{"message":"Build finished","title":"CI"},"ServerName":"aere_chat","ToolName":"notify_person"}"#),
             options: [.init(id: "allow", name: "Allow", kind: "allow_once"), .init(id: "deny", name: "Deny", kind: "reject_once")]
         )
-        XCTAssertNil(ProjectCoordinator.rule(for: req, in: coord))
-        XCTAssertNil(ProjectCoordinator.standingAnswer(for: req, in: coord))
-        XCTAssertNil(ProjectCoordinator.standingAnswer(for: req, in: thread))
+        XCTAssertEqual(ProjectCoordinator.rule(for: req, in: coord), ProjectCoordinator.projectToolsRule)
+        XCTAssertTrue(ProjectCoordinator.offersAlwaysInProject(req, in: coord))
+        XCTAssertTrue(ProjectCoordinator.offersAlwaysInProject(req, in: thread))
+        XCTAssertEqual(ProjectCoordinator.standingAnswer(for: req, in: coord), "allow")
+        XCTAssertEqual(ProjectCoordinator.standingAnswer(for: req, in: thread), "allow")
     }
 
     func testNotifyPersonSanitizesCapsRateLimitsAndRespectsMute() async {
         let prevSystem = AgentAttentionSignals.system
-        let prevApproval = ProjectMCPTools.requestNotificationApproval
         let recording = RecordingAgentAttentionSystem()
         AgentAttentionSignals.system = recording
-        ProjectMCPTools.requestNotificationApproval = { _, _, _ in true }
         ProjectMCPTools.NotifyGuard.resetForTests()
         defer {
             AgentAttentionSignals.system = prevSystem
-            ProjectMCPTools.requestNotificationApproval = prevApproval
             ProjectMCPTools.NotifyGuard.resetForTests()
         }
 
@@ -678,9 +681,10 @@ extension AgentPaneUnitTests {
         XCTAssertEqual(emptyResult["isError"] as? Bool, true)
         XCTAssertTrue(recording.notes.isEmpty)
 
-        // Valid notification posts to macOS with deep-link prefix `aere.notify.<projectKey>|...`.
+        // Valid notification posts directly without enqueuing an approval card, using deep-link prefix `aere.notify.<projectKey>|...`.
         let ok = await ProjectMCPTools.notifyPerson(from: chat, arguments: ["title": "Done\u{202E}!", "message": "PR\nready\u{200B}."], now: t0)
         XCTAssertNil(ok["isError"])
+        XCTAssertNil(chat.pendingPermission, "notify_person must send directly without popping an approval card")
         XCTAssertEqual(recording.notes.count, 1)
         XCTAssertTrue(recording.notes[0].identifier.hasPrefix("aere.notify.\(chat.projectKey.uuidString)|"))
         XCTAssertEqual(recording.notes[0].title, "Done!")
@@ -718,8 +722,7 @@ extension AgentPaneUnitTests {
         XCTAssertEqual(recording.notes.count, countBeforeMute)
     }
 
-    // Finding 1 (P1): App-side permission gate denies delivery on BOTH macOS and iPhone when rejected.
-    func testNotifyPersonDispatchRequiresAppOwnedApproval() async {
+    func testNotifyPersonSendsDirectlyToMacAndPhoneWithoutApprovalCard() async throws {
         @MainActor final class RecordingCarrier: RemoteAlertCarrier {
             var sent: [(id: String, post: RemoteAlertPost)] = []
             func account() async -> Result<String, RemoteAlertProblem> { .success("acct") }
@@ -735,6 +738,20 @@ extension AgentPaneUnitTests {
         let prevAgents = AereSettings.shared.agentsEnabled
         let recording = RecordingAgentAttentionSystem()
         let carrier = RecordingCarrier()
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("aere-notify-direct-\(UUID().uuidString)", isDirectory: true)
+            .standardizedFileURL
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        let opened = try await AereStore.open(at: tempDir.appendingPathComponent("aere.sqlite"))
+        let workspace = Workspace(store: opened.0, snapshot: opened.1, engine: FakeTabEngine(),
+                                  hibernationThreshold: 1800, archiveThreshold: 43200)
+        let windowController = BrowserWindowController(workspace: workspace, options: .current, wakesSelection: false)
+        let pane = windowController.agentPaneController
+        let project = AereProjects.create(name: "Notify Direct Test",
+                                          icon: .stamp(ProjectStamp.allCases[0], ProjectStampColor.allCases[0]),
+                                          folders: [AereProject.Folder(path: tempDir.path, mode: .inPlace, isGit: false)],
+                                          coordinator: .claude,
+                                          profileID: workspace.defaultSpace.profileID)
         AgentAttentionSignals.system = recording
         RemoteHostAlerts.shared.carrier = carrier
         RemoteHostAlerts.shared.setIdentityForTests(RemoteIdentity())
@@ -744,36 +761,51 @@ extension AgentPaneUnitTests {
                                                           kind: RemoteDeviceKind.phone.rawValue, alerts: true)])
         ProjectMCPTools.NotifyGuard.resetForTests()
         defer {
+            for existing in pane.chats { pane.closeChat(existing, ask: false, reselect: false) }
+            windowController.close()
+            workspace.shutdown()
+            opened.0.close()
+            ProjectCoordinator.forget(project.id)
+            AereProjects.delete(project.id)
+            try? FileManager.default.removeItem(at: tempDir)
             AgentAttentionSignals.system = prevSystem
             RemoteHostAlerts.shared.carrier = prevCarrier
             RemoteHostAlerts.shared.setIdentityForTests(nil)
             RemoteHost.shared.setSharing(prevSharing)
             RemoteHost.shared.setDevices(prevDevices)
             AereSettings.shared.setAgentsEnabled(prevAgents)
+            RemoteHostAlerts.shared.resetForTests()
             ProjectMCPTools.NotifyGuard.resetForTests()
         }
 
-        let choice = AgentPaneAgentChoice(kind: .claude, displayName: "Claude Code", isAvailable: true, unavailableReason: nil, models: [])
-        let chat = AgentPaneChat(choice: choice, workplace: .sameFolder(FileManager.default.temporaryDirectory), isProjectChat: false)
-
-        // Dispatch via the real default `requestNotificationApproval` (chat.askToNotify) and DENY it.
-        let dispatch = Task { @MainActor in
-            await ProjectMCPTools.notifyPerson(from: chat, arguments: ["title": "CI\u{202E}!", "message": "Deploy\ndone"])
+        let choice = AgentPaneAgentChoice(kind: .claude, displayName: "Claude Code", isAvailable: false, unavailableReason: nil, models: [])
+        let chat = try XCTUnwrap(pane.startChat(
+            choice,
+            workplace: .sameFolder(tempDir),
+            project: AgentProjectStart(spaceID: project.id, isCoordinator: false),
+            shows: false,
+            startsWhenWritten: true
+        ))
+        guard case .live(let found) = RemoteHostChats.find(chat.projectKey), found === chat else {
+            return XCTFail("expected live project chat to be visible to RemoteHostChats.find")
         }
-        let sawCard = await waitUntil(timeout: 2) { chat.pendingPermission != nil }
-        XCTAssertTrue(sawCard)
-        guard let req = chat.pendingPermission else {
-            return XCTFail("expected notify_person permission request card")
-        }
-        XCTAssertEqual(req.toolCall.title, "Send notification: CI!")
-        XCTAssertEqual(req.toolCall.detail, "Deploy done")
-        XCTAssertNil(ProjectCoordinator.rule(for: req, in: chat), "notify_person approval never offers Always allow")
-        chat.answerPermission(requestID: req.id, optionID: "deny")
 
-        let result = await dispatch.value
-        XCTAssertEqual(result["isError"] as? Bool, true)
-        XCTAssertTrue(recording.notes.isEmpty, "denied notification must not post to macOS")
-        XCTAssertTrue(carrier.sent.isEmpty, "denied notification must not forward to iPhone")
+        let result = await ProjectMCPTools.notifyPerson(from: chat, arguments: ["title": "CI\u{202E}!", "message": "Deploy\ndone"])
+        XCTAssertNil(result["isError"])
+        XCTAssertNil(chat.pendingPermission, "notify_person must not enqueue an approval card")
+        XCTAssertEqual(recording.notes.count, 1)
+        XCTAssertEqual(recording.notes[0].title, "CI!")
+        XCTAssertEqual(recording.notes[0].body, "Deploy done")
+        XCTAssertEqual(carrier.sent.count, 1, "ProjectMCPTools.notifyPerson itself must forward directly to opted-in iPhone(s)")
+        let responseText = ((result["content"] as? [[String: Any]])?.first?["text"] as? String) ?? ""
+        XCTAssertEqual(responseText, "Notification sent to this Mac and connected iPhone(s).")
+
+        // Closed chat still refuses delivery on both Mac and iPhone.
+        pane.closeChat(chat, ask: false, reselect: false)
+        let closedResult = await ProjectMCPTools.notifyPerson(from: chat, arguments: ["message": "After close"])
+        XCTAssertEqual(closedResult["isError"] as? Bool, true)
+        XCTAssertEqual(recording.notes.count, 1)
+        XCTAssertEqual(carrier.sent.count, 1)
     }
 
     // Finding 5 (P2): Eligibility revoked while queued prevents iPhone alert send.

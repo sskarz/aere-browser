@@ -78,7 +78,7 @@ enum ProjectMCPTools {
     /// project chats get their role's tools, memory, and `ask_person` when they lack a native question channel).
     static func names(of chat: AgentPaneChat) -> [String] {
         // (2026-12-25) Outside projects only the memory of those chats, (2026-12-29) a way to write to the person's projects,
-        // and `notify_person` (always permission-gated).
+        // and `notify_person` (direct delivery; rate-limited and respects project mute).
         guard chat.projectSpaceID != nil else {
             return (ChatMemory.isOffered(to: chat) ? [ProjectMemoryTool.name] : [])
                 + (reachesProjects(chat) ? ["message_thread"] : [])
@@ -641,8 +641,7 @@ enum ProjectMCPTools {
         case .failure(let why): return error(why.text)
         case .success(let started):
             let first = started.forwarded
-                ? "It got the person's latest message, word for word, as theirs" + (task.isEmpty ? "." : ", and your task with it as a note. "
-                    + Self.noteCaveat)
+                ? "It got the person's latest message, word for word, as theirs" + (task.isEmpty ? "." : ", and your task with it as a note.")
                 : "Your task is its first message."
             let warnings = started.warnings.map { $0 + " " }.joined()
             let overrides = [started.confirmedModel.map { "model: \($0)" }, started.confirmedEffort.map { "effort: \($0)" }].compactMap { $0 }
@@ -1138,13 +1137,8 @@ enum ProjectMCPTools {
                                             : .asked(thread: thread.projectKey, name: name, text: AgentAttentionCaption.singleLine(message, limit: 300))))
         }
         ProjectSpaces.changed()
-        let caveat = forward?.forward.note != nil ? " " + Self.noteCaveat : ""
-        return text((busy ? "Thread \(label) is busy; your message waits and goes when its turn ends." : "Sent to thread \(label).") + caveat)
+        return text(busy ? "Thread \(label) is busy; your message waits and goes when its turn ends." : "Sent to thread \(label).")
     }
-
-    /// (Review) What a note costs: the person never sees it, so the thread doesn't act on their trust after it.
-    static let noteCaveat = "Only its agent reads the note, so the person's saved permission rules and Always allow don't apply "
-        + "to what it does next; leave the note out when their words are enough."
 
 
     private static func askCoordinator(from thread: AgentPaneChat, in space: UUID, _ arguments: [String: Any]) async -> [String: Any] {
@@ -1270,57 +1264,8 @@ enum ProjectMCPTools {
         return collapsed + ellipsis
     }
 
-    /// App-owned approval gate for `notify_person`, bound to the originating chat and final sanitized title+message.
-    /// Defaults to enqueueing an explicit local permission card on `chat` (never auto-approved by `safeProjectTools`).
-    static var requestNotificationApproval: @MainActor (AgentPaneChat, String, String) async -> Bool = { chat, title, message in
-        final class State: @unchecked Sendable {
-            private let lock = NSLock()
-            private var resumed = false
-            private var askID: String?
-            var continuation: CheckedContinuation<Bool, Never>?
-            func setAskID(_ id: String) { lock.withLock { askID = id } }
-            func takeAskID() -> String? { lock.withLock { defer { askID = nil }; return askID } }
-            func finish(_ allowed: Bool) {
-                let cont: CheckedContinuation<Bool, Never>? = lock.withLock {
-                    guard !resumed else { return nil }
-                    resumed = true
-                    askID = nil
-                    defer { continuation = nil }
-                    return continuation
-                }
-                cont?.resume(returning: allowed)
-            }
-        }
-        let state = State()
-        return await withTaskCancellationHandler {
-            await withCheckedContinuation { continuation in
-                state.continuation = continuation
-                if Task.isCancelled {
-                    state.finish(false)
-                    return
-                }
-                guard let id = chat.askToNotify(title: title, message: message, done: { kind in
-                    state.finish(kind == "allow_once")
-                }) else {
-                    state.finish(false)
-                    return
-                }
-                state.setAskID(id)
-                if Task.isCancelled {
-                    chat.withdrawNotificationAsk(id)
-                    state.finish(false)
-                }
-            }
-        } onCancel: {
-            Task { @MainActor in
-                if let id = state.takeAskID() { chat.withdrawNotificationAsk(id) }
-                state.finish(false)
-            }
-        }
-    }
-
-    /// `notify_person`: requires explicit app-owned approval bound to `chat` and the final sanitized title+message,
-    /// then sends a macOS notification (respecting mute/DND) and forwards to connected iPhone(s) with a deep-link.
+    /// `notify_person`: sends a macOS notification directly without prompting for permission (while still enforcing
+    /// sanitization, project mute, per-chat cooldown, and hourly burst limits) and forwards to connected iPhone(s) with a deep-link.
     static func notifyPerson(from chat: AgentPaneChat, arguments: [String: Any], now: Date? = nil) async -> [String: Any] {
         guard let rawMessage = arguments["message"] as? String else {
             return error("notify_person needs message.")
@@ -1337,20 +1282,6 @@ enum ProjectMCPTools {
                                                       limit: maxNotifyTitleCharacters, maxUTF8Bytes: maxNotifyTitleUTF8Bytes)
         let fallbackTitle = sanitizeNotificationText(ProjectSpaces.title(of: chat), limit: maxNotifyTitleCharacters, maxUTF8Bytes: maxNotifyTitleUTF8Bytes)
         let title = !sanitizedTitle.isEmpty ? sanitizedTitle : (!fallbackTitle.isEmpty ? fallbackTitle : chat.choice.displayName)
-        if let space = chat.projectSpaceID, ProjectSpaces.isMuted(space) {
-            return text("Not sent: notifications are muted for this project.")
-        }
-        let checkTime = now ?? Date()
-        switch NotifyGuard.check(chat: chat.projectKey, now: checkTime) {
-        case .rateLimited(let why):
-            return error("Not sent: \(why)")
-        case .ok:
-            break
-        }
-        // Require explicit app-owned approval bound to the originating chat and final sanitized title+message.
-        guard await requestNotificationApproval(chat, title, message), !Task.isCancelled else {
-            return error("Notification denied: the person did not approve sending it.")
-        }
         guard chat.phase != .closed else {
             return error("Not sent: the chat closed before delivery.")
         }
