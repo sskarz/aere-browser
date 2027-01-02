@@ -149,6 +149,39 @@ enum RemoteContextFormatting {
 
     static func presentNoteEditor(title: String, body: String, file: String?, owner: UUID, was: String?,
                                   in window: NSWindow, onSave: @escaping (String, String) -> Void) {
+        if file != nil, !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let viewer = NSAlert()
+            viewer.messageText = title.isEmpty ? "Note" : title
+            viewer.addButton(withTitle: "Done")
+            viewer.addButton(withTitle: "Edit")
+            let width: CGFloat = 440, height: CGFloat = 280
+            let scrollView = NSScrollView(frame: NSRect(x: 0, y: 0, width: width, height: height))
+            scrollView.drawsBackground = false
+            scrollView.hasVerticalScroller = true
+            scrollView.autohidesScrollers = true
+            scrollView.borderType = .noBorder
+            let markdown = AgentPaneMarkdownView(frame: NSRect(x: 0, y: 0, width: width - 12, height: height))
+            markdown.style = .side
+            markdown.show(body)
+            let docHeight = max(height, markdown.height(forWidth: width - 12) + 8)
+            markdown.frame = NSRect(x: 0, y: 0, width: width - 12, height: docHeight)
+            scrollView.documentView = markdown
+            scrollView.widthAnchor.constraint(equalToConstant: width).isActive = true
+            scrollView.heightAnchor.constraint(equalToConstant: min(height, max(100, docHeight))).isActive = true
+            viewer.accessoryView = scrollView
+            viewer.beginSheetModal(for: window) { response in
+                guard response == .alertSecondButtonReturn else { return }
+                MainActor.assumeIsolated {
+                    presentRawNoteEditor(title: title, body: body, file: file, in: window, onSave: onSave)
+                }
+            }
+            return
+        }
+        presentRawNoteEditor(title: title, body: body, file: file, in: window, onSave: onSave)
+    }
+
+    private static func presentRawNoteEditor(title: String, body: String, file: String?,
+                                             in window: NSWindow, onSave: @escaping (String, String) -> Void) {
         let alert = NSAlert()
         alert.messageText = file == nil ? "New Note" : "Edit Note"
         alert.addButton(withTitle: "Save")

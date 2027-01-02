@@ -361,6 +361,7 @@ private final class ProjectRelayItemRowView: FlippedDrawnView {
     var onOpen: (() -> Void)?
     private var style: AgentPaneStyle = .side
     private var detailText: String = ""
+    private var renderedDetailScale: CGFloat = -1
 
     init(itemKey: String) {
         self.itemKey = itemKey
@@ -391,6 +392,7 @@ private final class ProjectRelayItemRowView: FlippedDrawnView {
 
         detailLabel.maximumNumberOfLines = 0
         detailLabel.lineBreakMode = .byWordWrapping
+        detailLabel.allowsEditingTextAttributes = true
         detailLabel.isHidden = true
 
         [toggleButton, stepsButton, openButton, detailLabel].forEach(addSubview)
@@ -418,6 +420,7 @@ private final class ProjectRelayItemRowView: FlippedDrawnView {
         identifierBase: String,
         dark: Bool
     ) {
+        let detailChanged = self.detailText != fullDetail || self.renderedDetailScale != style.scale
         self.style = style
         self.isExpanded = isExpanded
         self.areStepsOpen = areStepsOpen
@@ -458,9 +461,14 @@ private final class ProjectRelayItemRowView: FlippedDrawnView {
             ScribbleLabels.identify(openButton, "\(identifierBase).open", label: openLabel)
         }
 
-        detailLabel.font = AereTheme.nsBodyFont(size: style.sized(11.5))
-        detailLabel.textColor = AereTheme.Swatch.inkSecondary.resolved(dark: dark)
-        if detailLabel.stringValue != fullDetail { detailLabel.stringValue = fullDetail }
+        if detailChanged {
+            renderedDetailScale = style.scale
+            if fullDetail.isEmpty {
+                detailLabel.stringValue = ""
+            } else {
+                detailLabel.attributedStringValue = AgentPaneMarkdownStyle.attributed(fullDetail, fontSize: style.sized(11.5), color: .inkSecondary, style: style)
+            }
+        }
         detailLabel.isHidden = !isExpanded || fullDetail.isEmpty
         needsLayout = true
     }
@@ -785,10 +793,11 @@ final class ProjectRelayInspectorView: FlippedDrawnView {
                 }
                 let card = cardsByHandoffID[handoff.id]
                 let attached = attachedEntriesByHandoffID[handoff.id] ?? []
+                let cleanTip = AgentMessageReply.stripMarkdown(handoff.detail)
                 row.configure(
                     headerTitle: attr,
                     spokenLabel: handoff.spokenSummary,
-                    toolTip: handoff.detail.isEmpty ? handoff.fullName : "\(handoff.fullName)\n\(handoff.detail)",
+                    toolTip: cleanTip.isEmpty ? handoff.fullName : "\(handoff.fullName)\n\(cleanTip)",
                     fullDetail: Self.fullText(for: handoff),
                     attachedEntryIDs: attached,
                     areStepsOpen: openStepRowKeys.contains(key),

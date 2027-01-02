@@ -178,7 +178,7 @@ private struct NeedCard: View {
                 }
             }
         } else {
-            Text(verbatim: compactQuestionText)
+            Text(BlocksView.inlineMarkdown(compactQuestionText, role: .headline))
                 .font(.headline)
                 .lineLimit(ask?.question != nil ? clamp.lineLimit : (textSize.isAccessibilitySize ? 6 : 4))
                 .fixedSize(horizontal: false, vertical: true)
@@ -197,8 +197,8 @@ private struct NeedCard: View {
                         HStack(spacing: 11) {
                             Text("\(index + 1)").font(.small).opacity(0.68).frame(minWidth: 16).accessibilityHidden(true)
                             VStack(alignment: .leading, spacing: 1) {
-                                Text(verbatim: one.choice.shownLabel)
-                                if !detail.isEmpty { Text(verbatim: detail).font(.caption.bold()).opacity(0.68) }
+                                Text(BlocksView.inlineMarkdown(one.choice.shownLabel))
+                                if !detail.isEmpty { Text(BlocksView.inlineMarkdown(detail, role: .caption)).font(.caption.bold()).opacity(0.68) }
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                             if picked == one.id, !isTicked { LoopMark(side: 16, color: .card) }

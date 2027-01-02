@@ -168,8 +168,10 @@ final class RemoteHostAlerts {
             guard isEligible(), let carrier = self.carrier else { return false }
             let currentDevices = self.phones
             guard !currentDevices.isEmpty else { return false }
-            let alert = RemoteAlert(title: AgentAttentionCaption.singleLine(title, limit: RemoteAlert.maxTitleCharacters),
-                                    line: AgentAttentionCaption.singleLine(message, limit: RemoteAlert.maxLineCharacters),
+            let cleanTitle = AgentMessageReply.stripMarkdown(title)
+            let cleanMessage = AgentMessageReply.stripMarkdown(message)
+            let alert = RemoteAlert(title: AgentAttentionCaption.singleLine(cleanTitle.isEmpty ? title : cleanTitle, limit: RemoteAlert.maxTitleCharacters),
+                                    line: AgentAttentionCaption.singleLine(cleanMessage.isEmpty ? message : cleanMessage, limit: RemoteAlert.maxLineCharacters),
                                     project: chat.projectSpaceID ?? RemoteWire.noProject,
                                     chat: chat.projectKey)
             let id = RemoteIdentity.alertPrefix(of: resolvedIdentity.id) + UUID().uuidString.lowercased()

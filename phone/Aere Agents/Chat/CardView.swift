@@ -60,7 +60,7 @@ struct CardView: View {
                 HStack(alignment: .top, spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(step.title).bold()
-                        Text(step.task).font(.subheadline).soft()
+                        BlocksView(text: step.task).font(.subheadline).soft()
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     if let started = step.started { Text(started).font(.small).soft() } else { Button("Start") { press(RemoteCard.start(index)) }.buttonStyle(.inkSmall) }
@@ -188,7 +188,7 @@ private struct AwayLine: View {
             label.foregroundColor = Color.inkSoft
             result.append(label)
         }
-        var detail = AttributedString(" \u{2014} \(bullet.detail)")
+        var detail = AttributedString(" \u{2014} \(PhoneText.plainPreview(bullet.detail))")
         detail.foregroundColor = Color.inkSoft
         result.append(detail)
         return result

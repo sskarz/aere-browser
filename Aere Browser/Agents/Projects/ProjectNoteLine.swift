@@ -224,7 +224,7 @@ struct ProjectNoteLine: Equatable {
             }
             return [.text("Started "), .thread(threads[0], full: true)]
         case .asked:
-            let words = one ? AgentAttentionCaption.singleLine(threads[0].words, limit: 200) : ""
+            let words = one ? AgentAttentionCaption.singleLine(AgentMessageReply.stripMarkdown(threads[0].words), limit: 200) : ""
             return [.text(askedVerb)] + names() + (words.isEmpty ? [] : [.text(": \(words)")])
         case .forwarded:
             return [.text("Forwarded your message to ")] + names()
@@ -235,11 +235,11 @@ struct ProjectNoteLine: Equatable {
         case .ended(let how):
             guard how == "Failed" || how == Self.stuck else { return names() + [.text(" \(how.lowercased()) without a report")] }
             // Why, when there's one: nobody else says it here.
-            let why = one ? AgentAttentionCaption.singleLine(threads[0].words, limit: 200) : ""
+            let why = one ? AgentAttentionCaption.singleLine(AgentMessageReply.stripMarkdown(threads[0].words), limit: 200) : ""
             let what = how != Self.stuck ? " failed" : one ? " is stuck" : " are stuck"
             return names() + [.text(why.isEmpty ? what : "\(what): \(why)")]
         case .wrote:
-            return names() + [.text(": " + AgentAttentionCaption.singleLine(threads[0].words, limit: 200))]
+            return names() + [.text(": " + AgentAttentionCaption.singleLine(AgentMessageReply.stripMarkdown(threads[0].words), limit: 200))]
         case .told(let date):
             return [.text("Reported back to the coordinator · \(date.formatted(date: .omitted, time: .shortened))")]
         case .caughtUp:
@@ -270,7 +270,7 @@ struct ProjectNoteLine: Equatable {
         switch kind {
         case .started: return [.text("Started ")] + named
         case .asked:
-            let words = threads.count == 1 ? AgentAttentionCaption.singleLine(threads[0].words, limit: 200) : ""
+            let words = threads.count == 1 ? AgentAttentionCaption.singleLine(AgentMessageReply.stripMarkdown(threads[0].words), limit: 200) : ""
             return [.text(askedVerb)] + named + (words.isEmpty ? [] : [.text(": \(words)")])
         case .forwarded, .reported: return named
         case .ended, .wrote: return named + (pieces.last.map { [$0] } ?? [])
@@ -446,8 +446,13 @@ final class ProjectNoteLineRow: AgentPaneRowView {
         parts.forEach { $0.removeFromSuperview() }
         isHidden = line == nil || isFoldedIntoRelay
         if message == nil { isUnfolded = false }
-        words.stringValue = isUnfolded ? message ?? "" : ""
-        words.font = font
+        if isUnfolded, let message, !message.isEmpty {
+            words.allowsEditingTextAttributes = true
+            words.attributedStringValue = AgentPaneMarkdownStyle.attributed(message, fontSize: style.stepSize, color: .ink, style: style)
+        } else {
+            words.stringValue = ""
+            words.font = font
+        }
         words.isHidden = !isUnfolded
         wordsButton.setAccessibilityValue(isUnfolded ? "expanded" : "collapsed")
         links = []
@@ -609,7 +614,7 @@ final class ProjectNoteLink: FlippedView {
         setAccessibilityElement(canOpen)
         setAccessibilityRole(.button)
         // What it said is a pointer away.
-        let words = AgentAttentionCaption.singleLine(thread.words, limit: 300)
+        let words = AgentAttentionCaption.singleLine(AgentMessageReply.stripMarkdown(thread.words), limit: 300)
         toolTip = words.isEmpty || words == thread.title ? thread.fullName : "\(thread.fullName)\n\(words)"
     }
 

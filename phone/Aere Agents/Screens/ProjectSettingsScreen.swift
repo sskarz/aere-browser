@@ -46,6 +46,8 @@ struct ProjectSettingsScreen: View {
     @State private var asksForNewChat = false
     /// The folder whose × was pressed.
     @State private var removes: RemoteProjectSettings.Folder?
+    private enum InstructionsMode { case reading, editing }
+    @State private var instructionsMode: InstructionsMode = .reading
     @FocusState private var isWriting: Bool
     private let app = AppModel.shared
     @Environment(\.verticalSizeClass) private var height
@@ -296,26 +298,63 @@ struct ProjectSettingsScreen: View {
     @ViewBuilder private func instructions(_ settings: RemoteProjectSettings) -> some View {
         let mine = app.instructing[project] ?? .init(text: settings.instructions, before: settings.instructions)
         let isChanged = mine.text != mine.before, over = mine.text.count - settings.most
-        heading("Instructions")
-        WritingBox(hint: "What every new chat should know", text: Binding { mine.text } set: { app.instructing[project] = .init(text: $0, before: mine.before) },
-                   lines: height == .compact ? 2...3 : 4...9, isWriting: $isWriting)
-        if isChanged {
-            HStack(spacing: 14) {
-                if over > 0 { Text("\(over) too many").font(.small).foregroundStyle(Color.signal).monospacedDigit().contentTransition(.numericText()) }
-                Spacer(minLength: 0)
-                Button("Undo") {
-                    Keyboard.putAway()
-                    app.instructing[project] = nil
+        let hasText = !mine.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let showsEditor = instructionsMode == .editing || isChanged || !hasText
+        HStack(spacing: 8) {
+            heading("Instructions")
+            Spacer(minLength: 0)
+            if !showsEditor {
+                Button("Edit") {
+                    instructionsMode = .editing
+                    isWriting = true
                 }
-                .buttonStyle(.word)
-                ZStack {
-                    Button("Save") { app.saveInstructions(mine, of: project, on: link) }.buttonStyle(.inkSmallPrimary).disabled(over > 0).opacity(isSaving ? 0 : 1)
-                    if isSaving { LoopMark(side: 21).accessibilityLabel("Saving").transition(.opacity) }
-                }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Color.ink)
+                .buttonStyle(.press)
+                .padding(.bottom, 8)
             }
-            .animation(.fade, value: isSaving)
-            .padding(.top, 12)
-            .transition(.opacity)
+        }
+        if showsEditor {
+            WritingBox(hint: "What every new chat should know", text: Binding { mine.text } set: { app.instructing[project] = .init(text: $0, before: mine.before) },
+                       lines: height == .compact ? 2...3 : 4...9, isWriting: $isWriting)
+            if isChanged || hasText {
+                HStack(spacing: 14) {
+                    if over > 0 { Text("\(over) too many").font(.small).foregroundStyle(Color.signal).monospacedDigit().contentTransition(.numericText()) }
+                    Spacer(minLength: 0)
+                    if isChanged {
+                        Button("Undo") {
+                            Keyboard.putAway()
+                            app.instructing[project] = nil
+                            instructionsMode = .reading
+                        }
+                        .buttonStyle(.word)
+                        ZStack {
+                            Button("Save") {
+                                app.saveInstructions(mine, of: project, on: link)
+                                instructionsMode = .reading
+                            }
+                            .buttonStyle(.inkSmallPrimary).disabled(over > 0).opacity(isSaving ? 0 : 1)
+                            if isSaving { LoopMark(side: 21).accessibilityLabel("Saving").transition(.opacity) }
+                        }
+                    } else {
+                        Button("Done") {
+                            Keyboard.putAway()
+                            instructionsMode = .reading
+                        }
+                        .buttonStyle(.word)
+                    }
+                }
+                .animation(.fade, value: isSaving)
+                .padding(.top, 12)
+                .transition(.opacity)
+            }
+        } else {
+            BlocksView(text: mine.text)
+                .font(.subheadline)
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .paperCard()
+                .transition(.opacity)
         }
     }
 

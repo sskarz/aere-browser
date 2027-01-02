@@ -44,6 +44,102 @@ public enum PhoneNoteText: Equatable, Sendable {
     case noAnswer
 }
 
+/// Save-lifecycle state for one open note screen so Done, backgrounding, and Back commit new and edited notes
+/// without double-submitting or overwriting a conflict.
+public struct PhoneNoteSession: Equatable, Sendable {
+    public enum Outcome: Equatable, Sendable {
+        case none
+        case save(PhoneNoteDraft)
+        case keepLocally(PhoneNoteDraft)
+        case holdConflict(PhoneNoteDraft)
+    }
+
+    private enum SaveState: Equatable, Sendable {
+        case unsaved
+        case submitted
+    }
+
+    public let start: PhoneNoteDraft
+    /// What that Mac has (or the initial draft for a new/failed note). Nil until loaded.
+    public var baseline: PhoneNoteDraft?
+    private var saveState: SaveState
+    /// Deleted or resolved conflict: no further saves from this screen.
+    public private(set) var isClosed: Bool
+
+    public init(start: PhoneNoteDraft) {
+        self.start = start
+        self.baseline = (start.file == nil || start.problem != nil) ? start : nil
+        self.saveState = .unsaved
+        self.isClosed = false
+    }
+
+    /// True when the note may switch into raw editing mode. Once a brand-new note has been submitted via Done,
+    /// its remote filename is not known yet, so re-editing waits until it appears in the Mac's list.
+    public var canEdit: Bool {
+        baseline != nil && !(start.file == nil && saveState == .submitted)
+    }
+
+    public mutating func markLoaded(_ draft: PhoneNoteDraft) {
+        guard baseline == nil else { return }
+        baseline = draft
+    }
+
+    public mutating func markClosed() {
+        isClosed = true
+    }
+
+    /// Called when the user finishes editing via the Done button.
+    public mutating func finishEditing(draft: PhoneNoteDraft) -> Outcome {
+        guard !isClosed, !start.isInConflict, let baseline else { return .none }
+        if start.file == nil {
+            guard saveState == .unsaved, !draft.isEmpty else { return .none }
+            saveState = .submitted
+            self.baseline = draft
+            return .save(draft)
+        }
+        let needsRetry = start.problem != nil && saveState == .unsaved
+        guard draft != baseline || needsRetry else { return .none }
+        saveState = .submitted
+        self.baseline = draft
+        return .save(draft)
+    }
+
+    /// Called when the app moves to the background.
+    public mutating func background(draft: PhoneNoteDraft, conflictMine: PhoneNoteDraft?) -> Outcome {
+        if start.isInConflict {
+            return disappear(draft: draft, conflictMine: conflictMine)
+        }
+        guard !isClosed, let baseline else { return .none }
+        if start.file == nil {
+            guard saveState == .unsaved, draft != baseline, !draft.isEmpty else { return .none }
+            return .keepLocally(draft)
+        }
+        guard draft != baseline else { return .none }
+        saveState = .submitted
+        self.baseline = draft
+        return .save(draft)
+    }
+
+    /// Called when the note screen disappears (Back or sheet dismissed).
+    public mutating func disappear(draft: PhoneNoteDraft, conflictMine: PhoneNoteDraft?) -> Outcome {
+        if start.isInConflict {
+            return isClosed ? .none : .holdConflict(conflictMine ?? draft)
+        }
+        guard !isClosed, let baseline else { return .none }
+        if start.file == nil {
+            guard saveState == .unsaved, !draft.isEmpty else { return .none }
+            saveState = .submitted
+            self.baseline = draft
+            return .save(draft)
+        }
+        let needsRetry = start.problem != nil && saveState == .unsaved
+        guard draft != baseline || needsRetry else { return .none }
+        saveState = .submitted
+        self.baseline = draft
+        return .save(draft)
+    }
+}
+
 extension PhoneLink {
     /// Shown while the person looks at them, and for the page before it. Until the task is cancelled.
     public func followNotes() async {

@@ -1,4 +1,5 @@
 @testable import Aere_Browser
+import AppKit
 import Foundation
 import XCTest
 
@@ -353,5 +354,175 @@ final class ProjectMemoryUnitTests: AereUnitTestCase {
         XCTAssertTrue(ProjectMCPTools.coordinatorRole.contains("not your own memory files"))
         XCTAssertTrue(ProjectSkill.text.contains("## Project memory"))
         XCTAssertNotNil(AgentPanePermissionText.aereToolArguments["memory"])
+    }
+
+    func testStartLineStripsInlineMarkdownAndLinks() {
+        XCTAssertEqual(
+            ProjectMemoryStore.startLine(of: "- **Mac Beta 62 (`v1.0.0-beta.62`)** shipped — see [notes](https://example.com)"),
+            "Mac Beta 62 (v1.0.0-beta.62) shipped — see notes"
+        )
+        XCTAssertEqual(
+            ProjectMemoryStore.startLine(of: "## *Release* ~~old~~ `v2`"),
+            "Release old v2"
+        )
+        XCTAssertEqual(
+            ProjectMemoryStore.startLine(of: "```swift\nlet build = 2321\n```"),
+            "let build = 2321"
+        )
+        XCTAssertEqual(
+            ProjectMemoryStore.startLine(of: "```diff\n+ added line\n- removed line\n```"),
+            "+ added line"
+        )
+        XCTAssertEqual(
+            ProjectMemoryStore.startLine(of: "```sh\n# shell comment\necho ok\n```"),
+            "# shell comment"
+        )
+        XCTAssertEqual(ProjectMemoryStore.startLine(of: "```swift\n```"), "")
+        XCTAssertEqual(ProjectMemoryStore.startLine(of: "```swift\n```\nNext **line**"), "Next line")
+        XCTAssertEqual(ProjectMemoryStore.startLine(of: "Plain text only"), "Plain text only")
+        XCTAssertEqual(ProjectMemoryStore.startLine(of: ""), "")
+    }
+
+    @MainActor
+    func testMemoryRowAndEditorPreserveFencedStartLinesWithoutDoubleStripping() throws {
+        let earlier = ProjectMemoryTool.folderOverride
+        ProjectMemoryTool.folderOverride = root
+        ProjectMemoryTool.resetForTests()
+        addTeardownBlock {
+            MainActor.assumeIsolated {
+                ProjectMemoryTool.folderOverride = earlier
+                ProjectMemoryTool.resetForTests()
+            }
+        }
+        let project = UUID()
+        let folder = ProjectMemoryTool.folder(for: project)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+
+        let diffBody = "```diff\n+ added line\n- removed line\n```\n"
+        let diffLine = ProjectMemoryStore.startLine(of: diffBody)
+        _ = try ProjectMemoryStore.create(
+            "diff-note.md",
+            text: ProjectMemoryStore.compose(name: "Patch snippet", description: diffLine, isRule: false, body: diffBody),
+            by: .person,
+            in: folder,
+            personTexts: []
+        ).get()
+
+        let shellBody = "```sh\n# shell comment\necho \"**literal**\"\n```\n"
+        let shellLine = ProjectMemoryStore.startLine(of: shellBody)
+        _ = try ProjectMemoryStore.create(
+            "shell-note.md",
+            text: ProjectMemoryStore.compose(name: "Build script", description: shellLine, isRule: false, body: shellBody),
+            by: .person,
+            in: folder,
+            personTexts: []
+        ).get()
+
+        _ = try ProjectMemoryStore.create(
+            "custom-desc.md",
+            text: ProjectMemoryStore.compose(
+                name: "Release summary",
+                description: "**Mac Beta 63** (`2321`) — see [notes](https://example.com)",
+                isRule: false,
+                body: "Details live here.\n"
+            ),
+            by: coordinator,
+            in: folder,
+            personTexts: []
+        ).get()
+
+        let items = ProjectMemoryTool.items(for: project)
+        let diffItem = try XCTUnwrap(items.first { $0.file == "diff-note.md" })
+        let shellItem = try XCTUnwrap(items.first { $0.file == "shell-note.md" })
+        let customItem = try XCTUnwrap(items.first { $0.file == "custom-desc.md" })
+
+        XCTAssertEqual(diffItem.detail, "+ added line")
+        XCTAssertEqual(shellItem.detail, "# shell comment")
+        XCTAssertEqual(customItem.detail, "Mac Beta 63 (2321) — see notes")
+
+        let diffRow = ProjectMemoryRowView(item: diffItem, identifier: "test.memory.diff")
+        let shellRow = ProjectMemoryRowView(item: shellItem, identifier: "test.memory.shell")
+        let customRow = ProjectMemoryRowView(item: customItem, identifier: "test.memory.custom")
+        XCTAssertEqual(diffRow.shownDetail, "+ added line")
+        XCTAssertEqual(shellRow.shownDetail, "# shell comment")
+        XCTAssertEqual(customRow.shownDetail, "Mac Beta 63 (2321) — see notes")
+
+        let diffCard = ProjectMemoryEditorCard(title: "Note", isIndex: false, name: "Patch snippet", description: diffLine, body: diffBody, isRule: false)
+        let shellCard = ProjectMemoryEditorCard(title: "Note", isIndex: false, name: "Build script", description: shellLine, body: shellBody, isRule: false)
+        XCTAssertEqual(diffCard.shownSubtitle, "+ added line")
+        XCTAssertEqual(shellCard.shownSubtitle, "# shell comment")
+    }
+
+    @MainActor
+    func testPlanCardPreservesMultilineListsAndFencedCodeBlocks() {
+        let task = """
+        Verify release steps:
+        - Check **Beta 63**
+        - Run script
+
+        ```diff
+        + let ok = true
+          let keepIndent = 1
+        ```
+        """
+        let item = AgentPaneCard.PlanItem(agent: .codex, title: "Release check", task: task)
+        let plain = AgentPaneCard.PlanItem(agent: .claude, title: "Docs", task: "Write the docs")
+        let card = AgentPaneCard(kind: .plan(items: [item, plain]))
+        let row = AgentPaneCardRow(entry: AgentPaneEntry(id: 1, kind: .card(card)))
+
+        XCTAssertEqual(row.planTaskTexts.count, 2)
+        let rendered = row.planTaskTexts[0]
+        XCTAssertTrue(rendered.contains("\n"), "multiline task must keep line breaks: \(rendered)")
+        XCTAssertTrue(rendered.contains("Check Beta 63"), rendered)
+        XCTAssertTrue(rendered.contains("+ let ok = true\n  let keepIndent = 1"), "fenced diff indentation must stay intact: \(rendered)")
+        XCTAssertFalse(rendered.contains("```"), rendered)
+        XCTAssertEqual(row.planTaskTexts[1], "Write the docs")
+    }
+
+    @MainActor
+    func testMemoryEditorCardReadsRenderedMarkdownAndSwitchesToRawEdit() {
+        let raw = """
+        # Open work
+
+        - **Mac Beta 62** (`v1.0.0-beta.62`) ready
+        - See [guide](https://example.com)
+        """
+        let existing = ProjectMemoryEditorCard(title: "Note", isIndex: false, name: "Open work", description: "**Beta** `62`", body: raw, isRule: false)
+        XCTAssertEqual(existing.mode, .reading)
+        XCTAssertFalse(existing.markdownView.renderedText.contains("**"))
+        XCTAssertFalse(existing.markdownView.renderedText.contains("`"))
+        XCTAssertTrue(existing.markdownView.renderedText.contains("Mac Beta 62"))
+        XCTAssertTrue(existing.markdownView.renderedText.contains("guide"))
+        XCTAssertEqual(existing.bodyBox.text, raw)
+
+        existing.editClicked()
+        XCTAssertEqual(existing.mode, .editing)
+        XCTAssertEqual(existing.bodyBox.text, raw)
+
+        let fresh = ProjectMemoryEditorCard(title: "New note", isIndex: false)
+        XCTAssertEqual(fresh.mode, .editing)
+    }
+
+    @MainActor
+    func testCompactAttributedMarkdownRendersAllBlocksWithoutRawSyntax() {
+        let sample = """
+        # Summary
+
+        - **Beta 62** (`v1.0.0`)
+        - [Link](https://example.com)
+
+        ```swift
+        let ok = true
+        ```
+        """
+        let rendered = AgentPaneMarkdownStyle.attributed(sample, fontSize: 13, color: .ink)
+        let plain = rendered.string
+        XCTAssertTrue(plain.contains("Summary"))
+        XCTAssertTrue(plain.contains("Beta 62"))
+        XCTAssertTrue(plain.contains("v1.0.0"))
+        XCTAssertTrue(plain.contains("Link"))
+        XCTAssertTrue(plain.contains("let ok = true"))
+        XCTAssertFalse(plain.contains("**"))
+        XCTAssertFalse(plain.contains("```"))
     }
 }

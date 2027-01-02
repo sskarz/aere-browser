@@ -121,7 +121,7 @@ public struct PhoneNoteLine: Equatable, Sendable {
 
     private var said: [Piece] {
         guard threads.count == 1 else { return [] }
-        let words = RemoteNames.oneLine(PhoneText.visible(threads[0].words))
+        let words = PhoneText.plainPreview(threads[0].words)
         return words.isEmpty ? [] : [.words(": " + words)]
     }
 
@@ -129,7 +129,7 @@ public struct PhoneNoteLine: Equatable, Sendable {
         let isOne = threads.count == 1
         if how == Self.planDeclined { return isOne ? " waits for you: you declined its plan" : " wait for you: you declined their plans" }
         guard how == "Failed" || how == Self.stuck else { return " \(how.lowercased()) without a report" }
-        let why = isOne ? RemoteNames.oneLine(PhoneText.visible(threads[0].words)) : ""
+        let why = isOne ? PhoneText.plainPreview(threads[0].words) : ""
         let what = how != Self.stuck ? " failed" : isOne ? " is stuck" : " are stuck"
         return why.isEmpty ? what : what + ": " + why
     }
