@@ -85,4 +85,101 @@ final class PhoneMarkdownRenderingTests: XCTestCase {
         guard case .note(let line, _)? = rows.first?.kind else { return XCTFail("Expected note row") }
         XCTAssertEqual(line.spoken, "t3: PR 581 (9ce8fc45) is ready")
     }
+
+    func testStripMarkdownAndFirstPlainLinePreserveFencedCodeLiterally() {
+        let diff = """
+        ```diff
+        + added line
+        - removed line
+        ```
+        """
+        XCTAssertEqual(AgentMessageReply.stripMarkdown(diff), "+ added line - removed line")
+        XCTAssertEqual(PhoneText.plainPreview(diff), "+ added line - removed line")
+        XCTAssertEqual(AgentMessageReply.firstPlainLine(diff), "+ added line")
+
+        let shell = """
+        ```sh
+        # shell comment
+        echo "**literal**"
+        ```
+        """
+        XCTAssertEqual(AgentMessageReply.stripMarkdown(shell), "# shell comment echo \"**literal**\"")
+        XCTAssertEqual(AgentMessageReply.firstPlainLine(shell), "# shell comment")
+
+        let nested = """
+        ````markdown
+        ```diff
+        + keep inner fence
+        ```
+        ````
+        """
+        XCTAssertEqual(AgentMessageReply.stripMarkdown(nested), "```diff + keep inner fence ```")
+
+        XCTAssertEqual(AgentMessageReply.firstPlainLine("```swift\nlet build = 2321\n```"), "let build = 2321")
+        XCTAssertEqual(AgentMessageReply.firstPlainLine("```swift\n```"), "")
+        XCTAssertEqual(AgentMessageReply.firstPlainLine("```swift\n```\n**After** fence"), "After fence")
+    }
+
+    func testPhoneNoteSessionCommitsNewNoteOnDoneExactlyOnceAcrossBackgroundAndBack() {
+        let owner = UUID()
+        let empty = PhoneNoteDraft(owner: owner)
+        var session = PhoneNoteSession(start: empty)
+        XCTAssertTrue(session.canEdit)
+
+        // Done on an empty new note submits nothing and leaves editing open.
+        XCTAssertEqual(session.finishEditing(draft: empty), .none)
+        XCTAssertTrue(session.canEdit)
+
+        // Typing content and tapping Done commits the new note immediately, then backgrounding and Back do not re-submit.
+        var written = empty
+        written.name = "Release notes"
+        written.text = "- **Beta 63** (`2321`)"
+        XCTAssertEqual(session.finishEditing(draft: written), .save(written))
+        XCTAssertFalse(session.canEdit, "submitted new note waits for its remote file name before re-editing")
+        XCTAssertEqual(session.background(draft: written, conflictMine: nil), .none)
+        XCTAssertEqual(session.disappear(draft: written, conflictMine: nil), .none)
+
+        // Backgrounding before Done keeps the draft locally, then Done commits once and Back does not duplicate.
+        var backgrounded = PhoneNoteSession(start: empty)
+        XCTAssertEqual(backgrounded.background(draft: written, conflictMine: nil), .keepLocally(written))
+        XCTAssertEqual(backgrounded.finishEditing(draft: written), .save(written))
+        XCTAssertEqual(backgrounded.background(draft: written, conflictMine: nil), .none)
+        XCTAssertEqual(backgrounded.disappear(draft: written, conflictMine: nil), .none)
+
+        // A recovered KeptNote (file == nil, non-empty start) commits once on Done even without further edits.
+        var recovered = PhoneNoteSession(start: written)
+        XCTAssertEqual(recovered.finishEditing(draft: written), .save(written))
+        XCTAssertEqual(recovered.disappear(draft: written, conflictMine: nil), .none)
+
+        // A failed existing note retries once on Done and does not re-submit on Back.
+        var failed = PhoneNoteDraft(owner: owner, file: "notes.md", name: "Notes", text: "Retry me")
+        failed.problem = "The connection dropped."
+        var failedSession = PhoneNoteSession(start: failed)
+        XCTAssertEqual(failedSession.finishEditing(draft: failed), .save(failed))
+        XCTAssertEqual(failedSession.disappear(draft: failed, conflictMine: nil), .none)
+
+        // An existing note saves on Done, skips duplicate save on background/Back, and still allows later edits.
+        let existingStart = PhoneNoteDraft(owner: owner, file: "units.md", name: "Units")
+        var existingSession = PhoneNoteSession(start: existingStart)
+        var loaded = existingStart
+        loaded.text = "Metric"
+        loaded.was = "Metric"
+        existingSession.markLoaded(loaded)
+        var edited1 = loaded
+        edited1.text = "**Metric** only"
+        XCTAssertEqual(existingSession.finishEditing(draft: edited1), .save(edited1))
+        XCTAssertTrue(existingSession.canEdit)
+        XCTAssertEqual(existingSession.background(draft: edited1, conflictMine: nil), .none)
+        var edited2 = edited1
+        edited2.text = "**Metric** and `SI`"
+        XCTAssertEqual(existingSession.finishEditing(draft: edited2), .save(edited2))
+        XCTAssertEqual(existingSession.disappear(draft: edited2, conflictMine: nil), .none)
+
+        // A conflict note never auto-saves on Done and holds on Back until resolved.
+        var conflict = PhoneNoteDraft(owner: owner, file: "units.md", name: "Units", text: "Mine")
+        conflict.problem = RemoteNoteChange.changedMeanwhile
+        var conflictSession = PhoneNoteSession(start: conflict)
+        XCTAssertEqual(conflictSession.finishEditing(draft: conflict), .none)
+        XCTAssertEqual(conflictSession.disappear(draft: conflict, conflictMine: nil), .holdConflict(conflict))
+    }
 }

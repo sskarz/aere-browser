@@ -365,8 +365,48 @@ final class ProjectMemoryUnitTests: AereUnitTestCase {
             ProjectMemoryStore.startLine(of: "## *Release* ~~old~~ `v2`"),
             "Release old v2"
         )
+        XCTAssertEqual(
+            ProjectMemoryStore.startLine(of: "```swift\nlet build = 2321\n```"),
+            "let build = 2321"
+        )
+        XCTAssertEqual(
+            ProjectMemoryStore.startLine(of: "```diff\n+ added line\n- removed line\n```"),
+            "+ added line"
+        )
+        XCTAssertEqual(
+            ProjectMemoryStore.startLine(of: "```sh\n# shell comment\necho ok\n```"),
+            "# shell comment"
+        )
+        XCTAssertEqual(ProjectMemoryStore.startLine(of: "```swift\n```"), "")
+        XCTAssertEqual(ProjectMemoryStore.startLine(of: "```swift\n```\nNext **line**"), "Next line")
         XCTAssertEqual(ProjectMemoryStore.startLine(of: "Plain text only"), "Plain text only")
         XCTAssertEqual(ProjectMemoryStore.startLine(of: ""), "")
+    }
+
+    @MainActor
+    func testPlanCardPreservesMultilineListsAndFencedCodeBlocks() {
+        let task = """
+        Verify release steps:
+        - Check **Beta 63**
+        - Run script
+
+        ```diff
+        + let ok = true
+          let keepIndent = 1
+        ```
+        """
+        let item = AgentPaneCard.PlanItem(agent: .codex, title: "Release check", task: task)
+        let plain = AgentPaneCard.PlanItem(agent: .claude, title: "Docs", task: "Write the docs")
+        let card = AgentPaneCard(kind: .plan(items: [item, plain]))
+        let row = AgentPaneCardRow(entry: AgentPaneEntry(id: 1, kind: .card(card)))
+
+        XCTAssertEqual(row.planTaskTexts.count, 2)
+        let rendered = row.planTaskTexts[0]
+        XCTAssertTrue(rendered.contains("\n"), "multiline task must keep line breaks: \(rendered)")
+        XCTAssertTrue(rendered.contains("Check Beta 63"), rendered)
+        XCTAssertTrue(rendered.contains("+ let ok = true\n  let keepIndent = 1"), "fenced diff indentation must stay intact: \(rendered)")
+        XCTAssertFalse(rendered.contains("```"), rendered)
+        XCTAssertEqual(row.planTaskTexts[1], "Write the docs")
     }
 
     @MainActor

@@ -167,59 +167,86 @@ nonisolated public struct AgentMessageReply: Codable, Equatable, Sendable {
 
     // MARK: - Bounded Linear Markdown Stripping (Pure Swift, cross-platform)
 
+    private struct FenceState {
+        let marker: Character
+        let count: Int
+    }
+
     /// Strips common Markdown block and inline syntax into clean, readable plain text in O(n) time without recursion.
-    /// Code-span contents and backslash-escaped literals are protected from downstream emphasis/link passes.
+    /// Fenced code bodies, code-span contents, and backslash-escaped literals stay literal instead of being parsed as Markdown.
     public static func stripMarkdown(_ text: String) -> String {
-        guard !text.isEmpty else { return "" }
+        plainLines(of: text, stopAfterFirst: false).joined(separator: " ")
+    }
+
+    /// Returns the first meaningful plain line of `text`, skipping blank lines, horizontal rules, table separator rows,
+    /// and code-fence delimiters while keeping the first line inside a fenced code block literal.
+    public static func firstPlainLine(_ text: String) -> String {
+        plainLines(of: text, stopAfterFirst: true).first ?? ""
+    }
+
+    private static func plainLines(of text: String, stopAfterFirst: Bool) -> [String] {
+        guard !text.isEmpty else { return [] }
         let bounded = text.unicodeScalars.count > maxMarkdownInputScalars
             ? String(text.unicodeScalars.prefix(maxMarkdownInputScalars))
             : text
-        let unified = bounded
-            .replacingOccurrences(of: "\r\n", with: "\n")
-            .replacingOccurrences(of: "\r", with: "\n")
-        var cleanedLines: [String] = []
+        let unified = bounded.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
         let lines = unified.split(separator: "\n", omittingEmptySubsequences: false)
-        cleanedLines.reserveCapacity(lines.count)
+        var cleaned: [String] = []
+        if !stopAfterFirst { cleaned.reserveCapacity(lines.count) }
+        var openFence: FenceState?
 
         for rawLine in lines {
-            var line = String(rawLine)
+            let line = String(rawLine)
             let trimmed = line.trimmingCharacters(in: .whitespaces)
             if trimmed.isEmpty { continue }
 
-            // Drop fenced code delimiter lines (``` or ~~~ with optional language tag).
-            if isFenceLine(trimmed) { continue }
-            // Drop horizontal rule lines (---, ***, ___).
-            if isHorizontalRule(trimmed) { continue }
-            // Drop Markdown table separator rows (| --- | :---: |).
-            if isTableSeparatorRow(trimmed) { continue }
+            if let fence = openFence {
+                if isFenceCloser(trimmed, matching: fence) {
+                    openFence = nil
+                } else {
+                    cleaned.append(trimmed)
+                    if stopAfterFirst { return cleaned }
+                }
+                continue
+            }
 
-            // Strip trailing/leading blockquote, heading, and list markers before inline masking.
-            line = stripLeadingBlockquote(line)
-            line = stripATXHeading(line)
-            line = stripListMarker(line)
-            line = stripLeadingBlockquote(line)
-            // Strip inline Markdown in bounded linear passes; code spans and escapes stay protected from pipe flattening.
-            line = stripInlineMarkdown(line, flattenTablePipes: isTableRow(line))
+            if let opener = fenceOpener(trimmed) {
+                openFence = opener
+                continue
+            }
+            if isHorizontalRule(trimmed) || isTableSeparatorRow(trimmed) { continue }
 
-            let finalLine = line.trimmingCharacters(in: .whitespaces)
-            if !finalLine.isEmpty { cleanedLines.append(finalLine) }
+            // Strip leading blockquote, heading, and list markers before inline masking.
+            var stripped = stripLeadingBlockquote(line)
+            stripped = stripATXHeading(stripped)
+            stripped = stripListMarker(stripped)
+            stripped = stripLeadingBlockquote(stripped)
+            stripped = stripInlineMarkdown(stripped, flattenTablePipes: isTableRow(stripped))
+            let finalLine = stripped.trimmingCharacters(in: .whitespaces)
+            if !finalLine.isEmpty {
+                cleaned.append(finalLine)
+                if stopAfterFirst { return cleaned }
+            }
         }
-        return cleanedLines.joined(separator: " ")
+        return cleaned
     }
 
-    /// True only for real fence delimiter lines (not single-line inline spans like ```` ```x``` is literal ````).
-    private static func isFenceLine(_ trimmed: String) -> Bool {
+    /// Matches a real opening fence line (not single-line inline spans like ```` ```x``` is literal ````).
+    private static func fenceOpener(_ trimmed: String) -> FenceState? {
         if trimmed.hasPrefix("```") {
             let count = trimmed.prefix(while: { $0 == "`" }).count
-            let rest = trimmed.dropFirst(count)
-            return count >= 3 && !rest.contains("`")
+            return count >= 3 && !trimmed.dropFirst(count).contains("`") ? FenceState(marker: "`", count: count) : nil
         }
         if trimmed.hasPrefix("~~~") {
             let count = trimmed.prefix(while: { $0 == "~" }).count
-            let rest = trimmed.dropFirst(count)
-            return count >= 3 && !rest.contains("~~~")
+            return count >= 3 && !trimmed.dropFirst(count).contains("~~~") ? FenceState(marker: "~", count: count) : nil
         }
-        return false
+        return nil
+    }
+
+    /// Matches a closing fence for `open`: same marker, at least as many characters, and no trailing info string.
+    private static func isFenceCloser(_ trimmed: String, matching open: FenceState) -> Bool {
+        trimmed.count >= open.count && trimmed.allSatisfy { $0 == open.marker }
     }
 
     private static func isHorizontalRule(_ trimmed: String) -> Bool {

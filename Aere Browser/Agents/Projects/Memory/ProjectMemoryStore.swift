@@ -809,12 +809,7 @@ nonisolated enum ProjectMemoryStore {
 
     /// What a note starts with, without Markdown marks: its line in the index when nobody wrote one.
     static func startLine(of text: String, limit: Int = maxDescriptionCharacters) -> String {
-        let marks = CharacterSet(charactersIn: "#-*> \t")
-        guard let first = text.split(whereSeparator: \.isNewline).first(where: { !$0.trimmingCharacters(in: marks).isEmpty }) else {
-            return AgentAttentionCaption.singleLine(text, limit: limit)
-        }
-        let stripped = AgentMessageReply.stripMarkdown(String(first))
-        let line = stripped.isEmpty ? String(first) : stripped
+        let line = AgentMessageReply.firstPlainLine(text)
         return AgentAttentionCaption.singleLine(line, limit: limit)
     }
 

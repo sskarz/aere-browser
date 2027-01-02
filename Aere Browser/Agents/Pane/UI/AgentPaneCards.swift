@@ -86,7 +86,8 @@ final class AgentPaneCardRow: AgentPaneRowView {
         for row in planRows {
             row.title.font = AereTheme.nsBodyFont(size: style.tableSize, weight: .semibold)
             row.task.allowsEditingTextAttributes = true
-            row.task.attributedStringValue = AgentPaneMarkdownStyle.attributed(row.rawTask, fontSize: style.noteSize, color: .inkSecondary, style: style)
+            row.task.attributedStringValue = AgentPaneMarkdownStyle.attributed(row.rawTask, fontSize: style.noteSize,
+                                                                               color: .inkSecondary, style: style, showsAll: true)
         }
     }
 
@@ -255,7 +256,8 @@ final class AgentPaneCardRow: AgentPaneRowView {
                 title.maximumNumberOfLines = 1
                 title.lineBreakMode = .byTruncatingTail
                 // (Nightly SEC-C4) The whole task (at most `ProjectMCPTools.maxPlanTaskCharacters`): Start sends all of it.
-                let rawTask = AgentAttentionCaption.singleLine(item.task)
+                // Keep newlines and indentation intact so fenced scripts/diffs and multiline lists parse as Markdown blocks.
+                let rawTask = Self.sanitizedPlanTask(item.task)
                 let task = AgentPaneRowView.label(rawTask, font: AereTheme.nsBodyFont(size: style.noteSize),
                                                   swatch: .inkSecondary, selectable: false)
                 task.maximumNumberOfLines = 0
@@ -444,6 +446,30 @@ final class AgentPaneCardRow: AgentPaneRowView {
     }
 
     /// The plan's task texts as shown (tests).
+    /// Preserves line breaks and indentation for block Markdown while dropping unsafe control and bidi/format scalars.
+    static func sanitizedPlanTask(_ text: String) -> String {
+        let normalized = text
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+        var out = String.UnicodeScalarView()
+        out.reserveCapacity(normalized.unicodeScalars.count)
+        for scalar in normalized.unicodeScalars {
+            if scalar == "\n" || scalar == "\t" {
+                out.append(scalar)
+                continue
+            }
+            let category = scalar.properties.generalCategory
+            if category == .lineSeparator || category == .paragraphSeparator {
+                out.append("\n")
+            } else if category == .control || category == .format {
+                continue
+            } else {
+                out.append(scalar)
+            }
+        }
+        return String(out).trimmingCharacters(in: .newlines)
+    }
+
     var planTaskTexts: [String] { planRows.map(\.task.stringValue) }
 
     /// The button for `action` (tests).

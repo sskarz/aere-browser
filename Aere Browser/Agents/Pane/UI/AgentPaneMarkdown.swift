@@ -234,8 +234,8 @@ enum AgentPaneMarkdownStyle {
     /// Renders full Markdown (headings, paragraphs, lists, quotes, fenced code, tables, rules) as one `NSAttributedString`
     /// for compact surfaces (`NSTextField` / preview sheets / handoff details) that don't host a full `AgentPaneMarkdownView`.
     static func attributed(_ markdown: String, fontSize: CGFloat, color: AereTheme.Swatch = .ink,
-                           style: AgentPaneStyle = .side) -> NSAttributedString {
-        let blocks = AgentPaneMarkdownParser.parse(markdown)
+                           style: AgentPaneStyle = .side, showsAll: Bool = false) -> NSAttributedString {
+        let blocks = AgentPaneMarkdownParser.parse(markdown, showsAll: showsAll)
         let out = NSMutableAttributedString()
         let bodyFont = AereTheme.nsBodyFont(size: fontSize)
         let monoFont = NSFont.monospacedSystemFont(ofSize: max(10.5, fontSize - 1), weight: .regular)

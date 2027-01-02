@@ -264,13 +264,10 @@ struct NoteScreen: View {
     private let start: PhoneNoteDraft
     @State private var draft: PhoneNoteDraft
     @State private var mode: Mode
-    /// As that Mac has it. Nil: its text isn't here yet.
-    @State private var there: PhoneNoteDraft?
+    @State private var session: PhoneNoteSession
     @State private var problem: PhoneNoteText?
     /// Counts the times somebody asked for it again.
     @State private var tries = 0
-    /// Deleted from here: nothing of it is saved.
-    @State private var isDone = false
     @State private var why: String?
     /// (In conflict) What was written here, while the Mac's is shown.
     @State private var mine: PhoneNoteDraft?
@@ -286,12 +283,9 @@ struct NoteScreen: View {
         (self.link, self.deleted, self.by, self.project, start) = (link, deleted, by, project, draft)
         _draft = State(initialValue: draft)
         _mode = State(initialValue: (draft.file == nil && draft.isEmpty) ? .editing : mode)
-        _there = State(initialValue: Self.hasText(draft) ? draft : nil)
+        _session = State(initialValue: PhoneNoteSession(start: draft))
         _why = State(initialValue: draft.problem)
     }
-
-    /// A new one, or one that was written here.
-    private static func hasText(_ draft: PhoneNoteDraft) -> Bool { draft.file == nil || draft.problem != nil }
 
     var body: some View {
         Group {
@@ -302,7 +296,7 @@ struct NoteScreen: View {
             }
         }
         .animation(.fade, value: mode)
-        .animation(.fade, value: there == nil)
+        .animation(.fade, value: session.baseline == nil)
         .animation(.fade, value: problem)
         // On its side, above a keyboard, the largest letters would leave no line of it to see.
         .dynamicTypeSize(...(height == .compact && mode == .editing ? DynamicTypeSize.xxxLarge : .accessibility5))
@@ -313,17 +307,17 @@ struct NoteScreen: View {
             ToolbarItemGroup(placement: .primaryAction) {
                 if mode == .editing {
                     Button { finishEditing() } label: { PenMark(.check, side: 20, weight: 2.6).foregroundStyle(Color.ink).frame(width: 44, height: 44).contentShape(.rect) }.accessibilityLabel("Done")
-                } else if there != nil, mine == nil {
+                } else if session.canEdit, mine == nil {
                     Button { beginEditing() } label: { PenMark(.write, side: 20).foregroundStyle(Color.ink).frame(width: 44, height: 44).contentShape(.rect) }.accessibilityLabel("Edit")
                 }
                 if draft.file != nil, problem != .gone, !start.isInConflict { Button { delete() } label: { PenMark(.bin, side: 20).foregroundStyle(Color.ink).frame(width: 44, height: 44).contentShape(.rect) }.accessibilityLabel("Delete") }
             }
         }
         // Read again once somebody asks for it, or that Mac is back.
-        .task(id: "\(tries) \(link.isOn)") { if there == nil, problem != .gone { await read() } }
+        .task(id: "\(tries) \(link.isOn)") { if session.baseline == nil, problem != .gone { await read() } }
         // Once the page is there: the keyboard would come up in the middle of its way.
         .task {
-            guard mode == .editing, there != nil else { return }
+            guard mode == .editing, session.baseline != nil else { return }
             try? await Task.sleep(for: .milliseconds(450))
             if focus == nil, mode == .editing, !Task.isCancelled { focus = start.file == nil && draft.name.isEmpty ? .name : .text }
         }
@@ -354,7 +348,7 @@ struct NoteScreen: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .accessibilityAddTraits(.isHeader)
                 }
-                if there != nil {
+                if session.baseline != nil {
                     let trimmed = draft.text.trimmingCharacters(in: .whitespacesAndNewlines)
                     if trimmed.isEmpty {
                         Text("What agents should know")
@@ -362,7 +356,7 @@ struct NoteScreen: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.top, 4)
                             .contentShape(.rect)
-                            .onTapGesture { if mine == nil { beginEditing() } }
+                            .onTapGesture { if session.canEdit, mine == nil { beginEditing() } }
                     } else if let project {
                         BlocksView(text: draft.text).modifier(KnowsRefs(link: link, project: project))
                     } else {
@@ -390,9 +384,9 @@ struct NoteScreen: View {
             headerBanners
             TextField("Name", text: $draft.name, prompt: Text("Name").foregroundStyle(Color.inkSoft)).font(.headline2).fontDesign(.serif).focused($focus, equals: .name).submitLabel(.next).onSubmit { focus = .text }
                 .frame(minHeight: 44)
-                .disabled(there == nil || mine != nil)
+                .disabled(session.baseline == nil || mine != nil)
             ZStack(alignment: .topLeading) {
-                if there != nil {
+                if session.baseline != nil {
                     // (iOS's own stands 5 points in.)
                     TextEditor(text: $draft.text).scrollContentBackground(.hidden).focused($focus, equals: .text).padding(.horizontal, -5).disabled(mine != nil).accessibilityLabel("Note")
                     if draft.text.isEmpty { Text("What agents should know").soft().padding(.top, 8).allowsHitTesting(false).accessibilityHidden(true) }
@@ -423,7 +417,7 @@ struct NoteScreen: View {
     }
 
     private func beginEditing() {
-        guard there != nil, mine == nil else { return }
+        guard session.canEdit, mine == nil else { return }
         mode = .editing
         focus = draft.name.isEmpty ? .name : .text
     }
@@ -431,10 +425,7 @@ struct NoteScreen: View {
     private func finishEditing() {
         Keyboard.putAway()
         focus = nil
-        if !start.isInConflict, draft.file != nil, let there, draft != there {
-            link.save(draft)
-            self.there = draft
-        }
+        apply(session.finishEditing(draft: draft), forgetKeptOnSave: true)
         mode = .reading
     }
 
@@ -443,9 +434,9 @@ struct NoteScreen: View {
         problem = nil
         switch await link.text(of: file, owner: start.owner) {
         case .text(let text):
-            guard there == nil else { return }
+            guard session.baseline == nil else { return }
             (draft.text, draft.was) = (text, text)
-            there = draft
+            session.markLoaded(draft)
             if mode == .editing, focus == nil { focus = .text }
         case let other: if !Task.isCancelled { problem = other }
         }
@@ -458,7 +449,7 @@ struct NoteScreen: View {
     }
 
     private func keepShown() {
-        isDone = true
+        session.markClosed()
         Keyboard.putAway()
         if mine != nil { link.dropUnsavedNote(draft.id) } else {
             draft.was = theirs
@@ -476,7 +467,7 @@ struct NoteScreen: View {
             return
         }
         let answer = await link.text(of: file, owner: draft.owner)
-        guard mine == nil, !isDone else { return }
+        guard mine == nil, !session.isClosed else { return }
         switch answer {
         case .text(let text):
             mine = draft
@@ -490,29 +481,31 @@ struct NoteScreen: View {
     }
 
     private func save() {
-        if start.isInConflict {
-            if !isDone { link.hold(mine ?? draft) }
-            return
-        }
-        // One that didn't get there is tried again by looking at it.
-        if draft.file == nil { KeptNote.forget() }
-        guard !isDone, let there, draft != there || start.problem != nil || start.file == nil else { return }
-        link.save(draft)
+        if draft.file == nil, !start.isInConflict { KeptNote.forget() }
+        apply(session.disappear(draft: draft, conflictMine: mine), forgetKeptOnSave: false)
     }
 
-    /// iOS may end the app now. A new one isn't saved yet: the person may still be at it, and it would be there twice.
+    /// iOS may end the app now. An unsubmitted new note is kept locally so it isn't sent twice if the person keeps writing.
     private func keep() {
-        if start.isInConflict { return save() }
-        guard !isDone, let there, draft != there else { return }
-        if draft.file == nil { KeptNote.keep(draft, on: link.id) } else {
-            link.save(draft)
-            self.there = draft
+        apply(session.background(draft: draft, conflictMine: mine), forgetKeptOnSave: false)
+    }
+
+    private func apply(_ outcome: PhoneNoteSession.Outcome, forgetKeptOnSave: Bool) {
+        switch outcome {
+        case .none: break
+        case .save(let pending):
+            if forgetKeptOnSave, pending.file == nil { KeptNote.forget() }
+            link.save(pending)
+        case .keepLocally(let pending):
+            KeptNote.keep(pending, on: link.id)
+        case .holdConflict(let pending):
+            link.hold(pending)
         }
     }
 
     private func delete() {
         guard let file = draft.file else { return }
-        isDone = true
+        session.markClosed()
         Keyboard.putAway()
         link.dropUnsavedNote(draft.id)
         deleted.delete(file, of: draft.owner, on: link)
