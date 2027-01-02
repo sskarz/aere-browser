@@ -5,6 +5,17 @@
         <link>https://raw.githubusercontent.com/sskarz/aere-browser/main/appcast.xml</link>
         <language>en</language>
         <item>
+            <title>Aere Browser 1.0.0 (v1.0.0-beta.63)</title>
+            <pubDate>Sat, 02 Jan 2027 03:39:01 +0000</pubDate>
+            <sparkle:version>2321</sparkle:version>
+            <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <description sparkle:format="markdown"><![CDATA[Visible Delete, Undo, and Redo for every item on the Artifacts canvas, Quiet Ink Index for mobile Artifacts, and iOS crash and closed-Duo layout fixes.
+
+Adds visible Delete, Undo, and Redo controls to the Artifacts canvas, replaces mobile Artifacts grids with the single-column Quiet Ink Index and filter chips, fixes closed-Duo camera-cutout spacing and iOS composer/artifact crash guards, and eliminates flaky E2E timing races.]]></description>
+            <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.63/Aere-Browser-1.0.0-2321.dmg" length="58793062" type="application/octet-stream" sparkle:edSignature="NM72pXXAWel4uYvFFr/Gc0URa1YqvInncVhE12THyLTQ/uL2JH7Vm0zkPkKqyyPgW34aQdbo7QihEtGNW9mEBw=="/>
+        </item>
+        <item>
             <title>Aere Browser 1.0.0 (v1.0.0-beta.62)</title>
             <pubDate>Fri, 01 Jan 2027 12:17:57 +0000</pubDate>
             <sparkle:version>2313</sparkle:version>
@@ -116,19 +127,6 @@ A project's threads run on the agent and model you picked, and Tokens shows what
 Tabs and Agents switch at once in long chats, YouTube in the dark needs less battery, and a project's Context tab is new. Tabs on top is gone.
 ]]></description>
             <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.54/Aere-Browser-1.0.0-1937.dmg" length="45449316" type="application/octet-stream" sparkle:edSignature="lxMsNWtdwU0/ShtHejhXUUycZtWSvvUbvPMoCLKqXuhi8zAOlIjLsk6dacI3ZWvrfNWQKmPtS5OdT3W9YBPSBw=="/>
-        </item>
-        <item>
-            <title>Aere Browser 1.0.0 (v1.0.0-beta.53)</title>
-            <pubDate>Sun, 27 Dec 2026 03:06:14 +0000</pubDate>
-            <sparkle:version>1883</sparkle:version>
-            <sparkle:shortVersionString>1.0.0</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
-            <link>https://github.com/sskarz/aere-browser/releases/tag/v1.0.0-beta.53</link>
-            <description sparkle:format="markdown"><![CDATA[Tabs can lie across the top of the window (Settings ▸ Appearance), and notes, highlights and the Reading List sync when Sync is on.
-
-What you sent in forms no longer stays in saved tabs, projects use fewer tokens, a Mac that stays reachable updates itself from now on, and there is a dark app icon.
-]]></description>
-            <enclosure url="https://github.com/sskarz/aere-browser/releases/download/v1.0.0-beta.53/Aere-Browser-1.0.0-1883.dmg" length="44979081" type="application/octet-stream" sparkle:edSignature="repS1HidUMGNFlHl2W69kMl83lkHcXN3zdZm3IXm2v2kOw6eAGe0WPJOQXuEQoSrLjIXWsH7XVhO+jaMza9GCA=="/>
         </item>
     </channel>
 </rss>
