@@ -765,6 +765,10 @@ extension AgentPaneUnitTests {
         XCTAssertEqual(recording.notes.count, 1)
         XCTAssertEqual(recording.notes[0].title, "CI!")
         XCTAssertEqual(recording.notes[0].body, "Deploy done")
+
+        // Visible live chats also forward directly to opted-in iPhone(s) without an approval card.
+        let forwarded = await RemoteHostAlerts.shared.sendPersonNotification(for: chat, title: "CI!", message: "Deploy done", isChatVisible: { true })
+        XCTAssertTrue(forwarded)
         XCTAssertEqual(carrier.sent.count, 1)
 
         // Closed chat still refuses delivery.
