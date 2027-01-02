@@ -27,6 +27,9 @@
     more: 'M4 9h.1M9 9h.1M14 9h.1',
     play: 'M6 3.600l8 5.400-8 5.400z',
     comment: 'M3.5 4h11v8h-5.500L6 14.800V12H3.500z',
+    trash: 'M4 6h10M7 6V3.800h4V6M5.400 6l.7 8.600h5.800l.7-8.600M7.800 8.400v4.200M10.200 8.400v4.200',
+    undo: 'M6.800 4.200L3.500 7.500l3.300 3.300M3.800 7.500h6.400a3.400 3.400 0 0 1 0 6.800H7.500',
+    redo: 'M11.200 4.200l3.300 3.300-3.300 3.300M14.200 7.500H7.800a3.400 3.400 0 0 0 0 6.800h2.700',
   };
   const icon = (name, size = 18, weight = 1.6) => {
     const span = make('span', 'ic', { style: `width:${size}px;height:${size}px` });
@@ -185,15 +188,31 @@
   const resize = (by) => { const size = sizeOf(it.pick.el); it.restyle({ 'font-size': `${Math.max(6, Math.round(Math.max(1, size * 0.06)) * by + Math.round(size))}px` }); };
 
   const quick = make('div', 'quick ui', { role: 'toolbar', 'aria-label': 'Change it' });
-  const drawQuick = once((pick, colours) => [Page.selector(pick.el), pick.frame.id, sizeOf(pick.el), it.styleOf(pick.el).getPropertyValue(faceOf(pick.el)), colours, Page.hasWords(pick.el)], (pick, colours) => {
-    const { el } = pick, hasWords = Page.hasWords(el) || Page.isControl(el), face = faceOf(el);
-    quick.replaceChildren(...[
-      ...(hasWords ? [button('smaller', 'Smaller', icon('minus', 15), () => resize(-1)), make('b', 'n', {}, String(Math.round(sizeOf(el)))), button('bigger', 'Bigger', icon('plus', 15), () => resize(1)), make('i', 'sep')] : []),
-      ...(isDrawing(el) ? [] : [swatches('quick.colours', colours.slice(0, 5), it.styleOf(el).getPropertyValue(face), (colour) => recolour(face, colour)), make('i', 'sep')]),
-      button('ask', 'Ask for a change', 'Ask', ask, 'press'),
-      button('panel', 'Everything else', icon('dials', 17, 1.5), () => it.openPanel('look')),
-    ]);
-  });
+  const deleteButton = () => button('delete', 'Delete', icon('trash', 16), () => it.remove(), 'ib danger');
+  const stepBack = () => { it.finish(); it.undo(); };
+  const stepForward = () => { it.finish(); it.redo(); };
+  const drawQuick = once(
+    (pick, colours) => [pick.kind, pick.kind === 'thing' ? Page.selector(pick.el) : pick.note?.id ?? pick.frame?.id ?? pick.line?.id, pick.kind === 'thing' ? [sizeOf(pick.el), it.styleOf(pick.el).getPropertyValue(faceOf(pick.el)), colours, Page.hasWords(pick.el)] : null],
+    (pick, colours) => {
+      if (pick.kind !== 'thing') {
+        const parts = [];
+        if (pick.kind === 'note') parts.push(button('note.type', 'Change the words', icon('text', 16), () => { if (it.pick?.kind === 'note') it.typeNote(it.pick.note); }));
+        if (pick.kind !== 'line') parts.push(button('panel', 'Everything else', icon('dials', 17, 1.5), () => it.openPanel('look')));
+        parts.push(deleteButton());
+        quick.replaceChildren(...parts);
+        return;
+      }
+      const { el } = pick, hasWords = Page.hasWords(el) || Page.isControl(el), face = faceOf(el);
+      quick.replaceChildren(...[
+        ...(hasWords ? [button('smaller', 'Smaller', icon('minus', 15), () => resize(-1)), make('b', 'n', {}, String(Math.round(sizeOf(el)))), button('bigger', 'Bigger', icon('plus', 15), () => resize(1)), make('i', 'sep')] : []),
+        ...(isDrawing(el) ? [] : [swatches('quick.colours', colours.slice(0, 5), it.styleOf(el).getPropertyValue(face), (colour) => recolour(face, colour)), make('i', 'sep')]),
+        button('ask', 'Ask for a change', 'Ask', ask, 'press'),
+        button('panel', 'Everything else', icon('dials', 17, 1.5), () => it.openPanel('look')),
+        make('i', 'sep'),
+        deleteButton(),
+      ]);
+    },
+  );
 
   // MARK: The panel
 
@@ -246,6 +265,20 @@
     field.addEventListener('focus', () => { it.field = end; });
     field.addEventListener('blur', () => { if (it.field === end) it.field = null; });
   };
+  /// `field` holds a note's words: all that is typed in it is one step.
+  const typesIntoNote = (field, note) => {
+    const begin = () => { if (it.field === end) return; it.begin([]); it.field = end; };
+    const end = () => { if (it.field !== end) return; it.field = null; it.commit(); };
+    field.addEventListener('focus', begin);
+    field.addEventListener('input', () => {
+      if (it.field !== end) begin();
+      const now = it.design.notes.find((item) => item.id === note.id);
+      if (now) now.text = field.value;
+      const el = it.notes.get(note.id);
+      if (el && !el.classList.contains('typing')) el.firstChild.textContent = field.value;
+    });
+    field.addEventListener('blur', end);
+  };
 
   const drawThing = (pick) => {
     const { el, frame } = pick, style = it.styleOf(el), hasWords = Page.hasWords(el), isControl = Page.isControl(el), colours = palette(frame);
@@ -278,6 +311,16 @@
       parts.push(make('div', 'lb', {}, 'Goes to'), pop);
     }
     return parts;
+  };
+
+  const drawNoteLook = (pick) => {
+    const note = pick.note, el = it.notes.get(note.id);
+    const words = make('textarea', 'wt', { rows: '4', 'aria-label': 'Words', 'data-id': 'words' });
+    words.value = note.text;
+    typesIntoNote(words, note);
+    words.addEventListener('keydown', (event) => { event.stopPropagation(); if (event.key === 'Escape') words.blur(); });
+    const size = (name, label, low, high) => slider(`note.${name}`, label, low, high, 1, note[name], '', (now) => { note[name] = now; if (el) el.style[name] = `${now}px`; it.draw(); }, () => it.begin([]), () => it.commit());
+    return [make('div', 'who', {}, 'Note'), words, size('width', 'Width', 80, Math.max(600, note.width)), size('height', 'Height', 60, Math.max(600, note.height))];
   };
 
   const drawFrameLook = (pick) => {
@@ -323,7 +366,7 @@
     const pick = it.pick, top = inside.scrollTop;
     panel.setAttribute('aria-label', { look: 'Look', layers: 'Layers', dials: 'Dials' }[name]);
     inside.className = 'in ' + name;
-    inside.replaceChildren(...(name === 'layers' ? drawLayers() : name === 'dials' ? drawDials() : pick?.kind === 'thing' ? drawThing(pick) : pick?.kind === 'frame' ? drawFrameLook(pick) : [make('p', 'none', {}, 'Nothing picked')]));
+    inside.replaceChildren(...(name === 'layers' ? drawLayers() : name === 'dials' ? drawDials() : pick?.kind === 'thing' ? drawThing(pick) : pick?.kind === 'note' ? drawNoteLook(pick) : pick?.kind === 'frame' ? drawFrameLook(pick) : [make('p', 'none', {}, pick?.kind === 'line' ? 'Line' : 'Nothing picked')]));
     inside.scrollTop = top;
   });
   let version = 0, seen = null;
@@ -394,10 +437,16 @@
 
   const sheet = make('div', 'sheet ui', { role: 'dialog' }), sheetIn = make('div', 'shin');
   sheet.append(sheetIn);
-  const drawSheet = once((pick, version) => [Page.selector(pick.el ?? it.pageOf(pick.frame)?.body ?? document.body), pick.kind, pick.frame.id, version], (pick) => {
-    const { frame, el } = pick, isThing = pick.kind === 'thing', name = it.described(pick).name, parts = [];
+  const drawSheet = once((pick, version) => [pick.kind, pick.kind === 'thing' ? Page.selector(pick.el) : pick.kind === 'note' ? pick.note.id : pick.kind === 'line' ? pick.line.id : pick.frame.id, version], (pick) => {
+    const { frame, el } = pick, isThing = pick.kind === 'thing', isNote = pick.kind === 'note', isLine = pick.kind === 'line', name = isLine ? 'Line' : it.described(pick).name, parts = [];
     sheet.setAttribute('aria-label', name);
-    parts.push(make('div', 'sht', {}, make('b', '', {}, name), button('sheet.done', 'Done', icon('check', 22, 1.9), () => it.setPick(null))));
+    const undo = button('sheet.undo', 'Undo', icon('undo', 20, 1.75), stepBack, 'ib');
+    const redo = button('sheet.redo', 'Redo', icon('redo', 20, 1.75), stepForward, 'ib');
+    undo.disabled = !it.past.length;
+    redo.disabled = !it.next.length;
+    parts.push(make('div', 'sht', {}, make('b', '', {}, name), make('span', 'sht-acts', {}, undo, redo,
+      button('sheet.remove', 'Delete', icon('trash', 20, 1.75), () => it.remove(), 'ib danger'),
+      button('sheet.done', 'Done', icon('check', 22, 1.9), () => it.setPick(null)))));
     if (isThing) {
       const hasWords = Page.hasWords(el), style = it.styleOf(el);
       if (hasWords) {
@@ -410,9 +459,17 @@
       if (hasWords || Page.isControl(el)) { const size = Math.round(parseFloat(style.fontSize)); parts.push(styleSlider('size', 'Size', 8, Math.max(it.design.isSlides ? 240 : 100, size), size, '', (now) => it.setStyle(el, { 'font-size': `${now}px` }))); }
       else parts.push(styleSlider('width', 'Width', 8, Math.max(frame.width, Math.round(start.width)), Math.round(start.width), '', (now) => it.sizeTo(el, start, now, start.height)));
       if (!isDrawing(el)) { const face = faceOf(el); parts.push(swatches('sheet.colours', palette(frame).slice(0, 6), style.getPropertyValue(face), (colour) => recolour(face, colour))); }
-    } else parts.push(...(it.design.dials.length ? drawDials() : []), ...(it.design.isSlides ? [make('div', 'chips', {}, button('sheet.duplicate', 'Duplicate', 'Duplicate', it.duplicate, 'chip'), button('sheet.remove', 'Delete', 'Delete', it.remove, 'chip'))] : []));
-    const field = make('textarea', '', { rows: '1', 'aria-label': 'Ask for a change', 'data-id': 'sheet.ask', placeholder: `Ask about ${isThing ? Page.kind(el).toLowerCase() : it.nameOf(frame)}` });
-    parts.push(make('div', 'askr', {}, field, button('sheet.send', 'Send', '↑', () => { const text = field.value.trim(); if (text) { send({ ask: { ...it.described(), text } }); field.value = ''; field.blur(); } }, 'go')));
+    } else if (isNote) {
+      const words = make('textarea', 'wt', { rows: '1', 'aria-label': 'Words', 'data-id': 'words' });
+      words.value = pick.note.text;
+      typesIntoNote(words, pick.note);
+      words.addEventListener('keydown', (event) => { event.stopPropagation(); if (event.key === 'Escape') words.blur(); });
+      parts.push(words);
+    } else if (pick.kind === 'frame') parts.push(...(it.design.dials.length ? drawDials() : []), ...(it.design.isSlides ? [make('div', 'chips', {}, button('sheet.duplicate', 'Duplicate', 'Duplicate', it.duplicate, 'chip'))] : []));
+    if (!isLine) {
+      const field = make('textarea', '', { rows: '1', 'aria-label': 'Ask for a change', 'data-id': 'sheet.ask', placeholder: `Ask about ${isThing ? Page.kind(el).toLowerCase() : isNote ? 'note' : it.nameOf(frame)}` });
+      parts.push(make('div', 'askr', {}, field, button('sheet.send', 'Send', '↑', () => { const text = field.value.trim(); if (text) { send({ ask: { ...it.described(), text } }); field.value = ''; field.blur(); } }, 'go')));
+    }
     sheetIn.replaceChildren(...parts);
   });
 
@@ -453,6 +510,15 @@
     { id: 'comment', label: 'Comment', d: 'M5.5 12A6.8 6.8 0 1 1 12.3 18.8H6.2L5.5 15.2Z', run: () => it.setTool('comment') },
   ];
   const dock = make('div', 'bottom-dock ui', { role: 'toolbar', 'aria-label': 'Canvas tools' });
+  const [undoButton, redoButton] = [
+    { id: 'undo', label: 'Undo', d: 'M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-2', run: stepBack },
+    { id: 'redo', label: 'Redo', d: 'M15 14l5-5-5-5M20 9H10a6 6 0 0 0 0 12h2', run: stepForward },
+  ].map((entry) => make('button', 'hist-btn', {
+    type: 'button', 'data-id': entry.id, 'aria-label': entry.label, title: entry.label,
+    onclick: (event) => { event.stopPropagation(); it.closeMenu(); entry.run(); },
+  }, glyph(entry.d)));
+  const historySep = make('i', 'sep');
+  dock.append(undoButton, redoButton, historySep);
   const toolBadge = make('span', 't-badge', { hidden: true });
   const dockTools = tools.map((entry) => {
     const el = make('button', 'tool-btn', {
@@ -489,15 +555,25 @@
   let dockHolds = [false, false];
   const syncDock = () => {
     const [isSheet, isTyping] = dockHolds;
-    const hasFrames = it.design.frames.length > 0, hidePhone = it.isPhone && (isSheet || isTyping);
-    dock.hidden = it.isStill || it.design.isSlides || !hasFrames || hidePhone;
+    const hasFrames = it.design.frames.length > 0, hasHistory = it.past.length > 0 || it.next.length > 0, hidePhone = it.isPhone && (isSheet || isTyping);
+    const hideTools = !hasFrames || it.design.isSlides;
+    root.classList.toggle('tight-dock', root.clientWidth - it.inset < 650);
+    dock.hidden = it.isStill || hidePhone || (!hasFrames && !hasHistory) || (it.design.isSlides && !it.canEdit && !hasHistory);
     zoomPill.hidden = it.isStill || !hasFrames || hidePhone;
+    const canUndo = it.past.length > 0, canRedo = it.next.length > 0, swap = it.isPhone && !canUndo && canRedo;
+    undoButton.disabled = !canUndo;
+    redoButton.disabled = !canRedo;
+    undoButton.setAttribute('aria-disabled', String(!canUndo));
+    redoButton.setAttribute('aria-disabled', String(!canRedo));
+    undoButton.hidden = swap;
+    redoButton.hidden = it.isPhone && !swap;
+    historySep.hidden = hideTools;
     for (const entry of dockTools) {
       const active = entry.id === 'select' ? (it.mode !== 'comment' && it.tool === 'select')
         : entry.id === 'comment' ? (it.mode === 'comment' || it.tool === 'comment')
         : it.tool === entry.id;
       entry.el.setAttribute('aria-pressed', String(active));
-      entry.el.hidden = !it.canEdit && !['select', 'hand', 'comment'].includes(entry.id);
+      entry.el.hidden = hideTools || (!it.canEdit && !['select', 'hand', 'comment'].includes(entry.id));
     }
     const count = it.comments?.length ?? 0;
     toolBadge.hidden = count <= 0;
@@ -561,20 +637,21 @@
     } else if (words.firstChild) words.replaceChildren();
 
     // The bar at what is picked.
-    const isQuick = pick?.kind === 'thing' && r && !typing && !isTool && it.canEdit && !it.isPhone && !it.step && !it.openComment && !isNarrow;
+    const isQuick = pick && r && ['thing', 'note', 'frame', 'line'].includes(pick.kind) && !typing && !isTool && it.canEdit && !it.isPhone && !it.step && !it.openComment && !isNarrow;
     if (isQuick) {
-      drawQuick(pick, palette(pick.frame));
+      drawQuick(pick, pick.kind === 'thing' ? palette(pick.frame) : []);
       if (!quick.parentElement) over.append(quick);
-      const w = quick.offsetWidth, h = quick.offsetHeight, right = box.width - it.inset, bottomClear = 76;
-      const top = r.top - h - 14 >= 8 ? r.top - h - 14 : r.top + r.height + 14 + h <= box.height - bottomClear ? r.top + r.height + 14 : Math.max(8, Math.min(box.height - h - bottomClear, r.top + 8));
-      quick.style.left = `${Math.max(8, Math.min(right - w - 8, r.left - 4))}px`;
+      const w = quick.offsetWidth, h = quick.offsetHeight, right = box.width - it.inset, bottomClear = 76, isFrame = pick.kind === 'frame';
+      const top = isFrame ? Math.max(8, Math.min(box.height - bottomClear - h, r.top + 8)) : r.top - h - 14 >= 8 ? r.top - h - 14 : r.top + r.height + 14 + h <= box.height - bottomClear ? r.top + r.height + 14 : Math.max(8, Math.min(box.height - h - bottomClear, r.top + 8));
+      quick.style.left = `${Math.max(8, Math.min(right - w - 8, isFrame ? r.left + 8 : r.left - 4))}px`;
       quick.style.top = `${top}px`;
     } else quick.remove();
 
     const isPanel = !!shown && !it.isPhone;
     if (isPanel) { if (!panel.parentElement) root.append(panel); drawTabs(shown); drawPanel(shown, versionOf()); } else panel.remove();
 
-    const open = it.isPhone && it.comments.find((comment) => comment.id === it.openComment && it.frame(comment.frame)), isPicked = it.isPhone && it.canEdit && pick && pick.frame && !isTool;
+    const isNoteTyping = pick?.kind === 'note' && it.notes.get(pick.note.id)?.classList.contains('typing');
+    const open = it.isPhone && it.comments.find((comment) => comment.id === it.openComment && it.frame(comment.frame)), isPicked = it.isPhone && it.canEdit && pick && ['thing', 'note', 'frame', 'line'].includes(pick.kind) && !isTool && !typing && !isNoteTyping;
     const holds = it.isPhone && it.draft ? 'draft' : open ? 'thread' : isPicked ? 'pick' : null;
     if (holds !== sheet.holds) { sheet.holds = holds; for (const draw of [drawDraft, drawThread, drawSheet]) draw.forget(); }
     const isSheet = !!holds;
@@ -586,7 +663,7 @@
     else if (holds === 'thread') drawThread(open);
     else if (isSheet) { if (!it.step) drawSheet(pick, versionOf());
       // What was picked stays in sight above it.
-      const now = pick.el ?? pick.frame;
+      const now = pick.el ?? pick.frame ?? pick.note ?? pick.line;
       if (inSight !== now && sheet.offsetHeight) { inSight = now; aside = null; const low = box.height - it.below - sheet.offsetHeight - 40 - (r.top + Math.min(r.height, box.height * 0.3)); if (low < 0) it.setView(it.x, it.y + low, it.zoom); }
       // While the keyboard is up too: what is left of the screen above the sheet shows it. It goes back after.
       if (isUp && !aside) {
