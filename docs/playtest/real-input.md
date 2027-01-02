@@ -73,10 +73,28 @@ tools/playtest/space stop                 # throws the virtual Mac away
   tabs). Two at once is Apple's limit; only one at a time has been tried.
 - There is no sound to hear, but Aere still sees which tab plays, so mute buttons can be tested. MP4, WebM and YouTube play.
 - Typing is slow (0.11 s per character): put long text on its clipboard with `space exec` and press ⌘V.
-- At the start the script answers one macOS question inside the throwaway copy: Allow, for Tart's helper to record that
+- At the start the script answers one macOS question inside the virtual Mac: Allow, for Tart's helper to record that
   virtual screen. The question would otherwise take every key.
-- Not for: speed and power numbers, smooth motion by eye, camera, Touch ID, iCloud, or agents (none are signed in there,
-  and no one's accounts belong in it).
+- Not for: speed and power numbers, smooth motion by eye, camera, Touch ID, iCloud. The throwaway copies have no agents and no
+  one's accounts belong in them; agents have a virtual Mac of their own (next).
+
+### Agents (`space start --agents`)
+
+Play-tests that need a real Claude Code, Codex, Antigravity or OpenCode run in one lasting virtual Mac, `aere-space-agents`:
+
+```sh
+tools/playtest/space setup --agents           # once; again to update the agents
+tools/playtest/space signin                   # once, by the owner, in a Terminal window on the Mac mini
+tools/playtest/space start --agents --wait=5  # prints which agents are signed in; then every space command as above
+tools/playtest/space stop                     # shuts it down; the sign-ins stay
+```
+
+- It is kept instead of copied because an agent renews its sign-in as it is used, and that can end the old one: copies of one
+  sign-in would sign each other out. So one agent play-test at a time in a virtual Mac; the second space stays free for others.
+- Every start puts it back to how it was after `setup` or `signin`: Aere's data, chats, new folders in the
+  home and the agents' settings from the last play-test are gone. Only sign-ins stay.
+- OpenCode isn't signed in: it uses its free models. There is no Copilot.
+- It holds the owner's accounts. Never clone, export or push it, and never print the agents' sign-in or settings files with `space exec`.
 
 ## Modes
 

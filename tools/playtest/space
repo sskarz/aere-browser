@@ -5,6 +5,10 @@
 #
 #   space setup                   once per Mac: fetch the macOS image and make the base every space is copied from (33.7 GB download,
 #                                 about 40 GB on disk)
+#   space setup --agents          once, and again to update them: the agents' own virtual Mac, with Claude Code, Codex, Antigravity
+#                                 and OpenCode installed. It is kept, so its sign-ins are too
+#   space signin                  the owner signs the agents in there, once (needs a person and a Terminal)
+#   space start --agents […]      play-test in the agents' virtual Mac instead of a throwaway copy (one checkout at a time)
 #   space start [pt start options] build first with tools/playtest/pt build. Takes a free space (--wait[=MIN] to queue),
 #                                 boots a fresh copy of the base, copies the build and starts the app in it
 #   space sync                    copy a newer build into this checkout's space (then: space restart)
@@ -12,7 +16,7 @@
 #                                 tree, state, restart, status … Screenshots (space shot) are copied back to this Mac
 #   space reset [pt start options] a clean Aere in the same virtual Mac (seconds; space restart keeps the data)
 #   space appearance dark|light   switch the virtual Mac's appearance while Aere is open
-#   space stop                    throw the virtual Mac away and free the space
+#   space stop                    throw the virtual Mac away (the agents' one is only shut down) and free the space
 #   space list                    who holds which space
 #   space exec <command> …        run something else inside (looking into a problem)
 #
@@ -20,6 +24,8 @@
 #   AERE_SPACE_CPU=4              processors per virtual Mac
 #
 # Two at once is Apple's limit for macOS guests on one Mac. A space nobody used for 60 minutes can be taken over.
+# Why the agents have one lasting virtual Mac and not copies: a sign-in is renewed as it is used, and a renewed one can end
+# the old one, so copies of one sign-in would sign each other out. Never copy, push or clone aere-space-agents.
 # Not for: speed or power numbers, smooth motion by eye, camera, Touch ID, iCloud. Those need the real Mac.
 set -uo pipefail
 zmodload zsh/system
@@ -30,6 +36,7 @@ KEY="$(print -rn -- "$ROOT" | shasum | cut -c1-10)"     # as in pt: same checkou
 APP_NAME="Aere Browser Dev"
 IMAGE="${AERE_SPACE_IMAGE:-ghcr.io/cirruslabs/macos-golden-gate-base:latest}"
 VM_BASE="aere-space-base"
+VM_AGENTS="aere-space-agents"                           # signed in: never deleted, copied or pushed by this script
 SPACES=2
 IDLE_MINUTES=60
 LOCKS="/tmp/aere-spaces-$(id -un)"
@@ -40,7 +47,7 @@ GUEST_DD="/tmp/aere-playtest-dd-$KEY"
 VM=""
 
 die() { print -u2 -- "space: $*"; exit 1; }
-usage() { sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,25p' "$0" | sed 's/^# \{0,1\}//'; }
 
 command -v tart >/dev/null || PATH="/opt/homebrew/bin:$PATH"
 need_tart() { command -v tart >/dev/null || die "Tart is not installed (brew install openai/tools/tart)"; }
@@ -57,9 +64,18 @@ mine() {                                                # the number of this che
   for i in {1..$SPACES}; do [[ "$(owner_of $i | cut -d' ' -f1)" == "$KEY" ]] && { print $i; return 0; }; done
   return 1
 }
-idle() { [[ -n "$(find "$LOCKS/$1/used" -maxdepth 0 -mmin "+$IDLE_MINUTES" 2>/dev/null)" ]]; }
-drop_lock() {                                           # a lock is a folder with exactly these two files
-  rm -f "$1/used" "$1/owner"
+idle() {   # nobody used it for a while, or a lock without its files (a start that was killed; an older script's takeover)
+  [[ -e "$LOCKS/$1/used" && -e "$LOCKS/$1/owner" ]] || { [[ -n "$(find "$LOCKS/$1" -maxdepth 0 -mmin +2 2>/dev/null)" ]]; return; }
+  [[ -n "$(find "$LOCKS/$1/used" -maxdepth 0 -mmin "+$IDLE_MINUTES" 2>/dev/null)" ]]
+}
+vm_of() { cat "$LOCKS/$1/vm" 2>/dev/null || print "aere-space-$1"; }
+agents_space() {                                        # the number of the space that runs the agents' virtual Mac, or nothing
+  local i
+  for i in {1..$SPACES}; do [[ -d "$LOCKS/$i" && "$(vm_of $i)" == "$VM_AGENTS" ]] && { print $i; return 0; }; done
+  return 1
+}
+drop_lock() {                                           # a lock is a folder with exactly these files
+  rm -f "$1/used" "$1/owner" "$1/vm"
   rmdir "$1" 2>/dev/null
 }
 
@@ -70,38 +86,69 @@ drop_vm() {   # stop and delete one space's virtual Mac (never the base)
   tart delete "$1" >/dev/null 2>&1 || print -u2 "space: could not delete $1"
 }
 
-take() {   # take <wait minutes>: sets n to a space that is now this checkout's
-  local until=$(( SECONDS + $1 * 60 )) told=0 fd
+vm_state() {
+  tart list --source local --format json \
+    | /usr/bin/python3 -I -c 'import json, sys; print(next((v["State"] for v in json.load(sys.stdin) if v["Name"] == sys.argv[1]), ""))' "$1"
+}
+
+shut_down() {   # shut_down <vm>: a normal shutdown, so what was written (a renewed sign-in too) is on its disk
+  local i
+  [[ "$(vm_state "$1")" == stopped ]] && return 0
+  tart exec "$1" /usr/bin/sudo /sbin/shutdown -h now >/dev/null 2>&1
+  for i in {1..60}; do [[ "$(vm_state "$1")" == stopped ]] && return 0; sleep 2; done
+  return 1
+}
+
+end_vm() {   # end_vm <space>: its virtual Mac goes; the agents' one is shut down and kept
+  local vm; vm="$(vm_of "$1")"
+  if [[ "$vm" != "$VM_AGENTS" ]]; then drop_vm "$vm"; return; fi
+  shut_down "$vm" && return 0
+  print -u2 "space: $vm did not shut down in two minutes; stopping it"
+  tart stop --timeout 30 "$vm" >/dev/null 2>&1
+}
+
+take() {   # take <wait minutes> [vm]: sets n to a space that is now this checkout's (vm: the agents' one)
+  local until=$(( SECONDS + $1 * 60 )) told=0 fd vm="${2:-}" holder why
   : >> "$LOCKS/take.lock" || die "cannot write $LOCKS/take.lock"
   while true; do
     # One checkout at a time looks and takes, so two that see the same idle space can't both clear it.
-    zsystem flock -t 60 -f fd "$LOCKS/take.lock" || die "another checkout has been taking a space for a minute; try again"
+    zsystem flock -t 180 -f fd "$LOCKS/take.lock" || die "another checkout has been taking a space for three minutes; try again"
+    why="both spaces are in use"
     for n in {1..$SPACES}; do
+      # There is one agents' virtual Mac: while another space runs it, no second one can.
+      if [[ -n "$vm" ]] && holder="$(agents_space)" && ! idle "$holder"; then why="the agents' virtual Mac is in use"; break; fi
       if [[ -d "$LOCKS/$n" ]] && idle $n; then
         print -u2 "space: space $n was idle for over $IDLE_MINUTES minutes ($(owner_of $n | cut -d' ' -f2-)); taking it over"
-        drop_lock "$LOCKS/$n"
+        end_vm $n; drop_lock "$LOCKS/$n"
       fi
+      # An idle one in the other space is taken over first, when the loop gets there.
+      [[ -n "$vm" ]] && agents_space >/dev/null && continue
       if mkdir -m 700 "$LOCKS/$n" 2>/dev/null; then
         starting="$n"     # until the app runs in it, any way out gives the space back (the traps below)
         : > "$LOCKS/$n/used"; print -r -- "$KEY $ROOT" > "$LOCKS/$n/owner"
+        [[ -z "$vm" ]] || print -r -- "$vm" > "$LOCKS/$n/vm"
         zsystem flock -u "$fd"
-        drop_vm "aere-space-$n"
+        end_vm $n         # what a crash left running
         return 0
       fi
     done
     zsystem flock -u "$fd"
-    (( SECONDS < until )) || { cmd_list >&2; die "both spaces are in use; use --wait"; }
-    (( told )) || { print -u2 "space: both spaces are in use; waiting up to $1 min"; told=1; }
+    (( SECONDS < until )) || { cmd_list >&2; die "$why; use --wait"; }
+    (( told )) || { print -u2 "space: $why; waiting up to $1 min"; told=1; }
     sleep 10
   done
 }
-release() { drop_vm "aere-space-$1"; drop_lock "$LOCKS/$1"; }
+release() {   # only while it is still this checkout's: after an idle hour another one may have taken it over
+  [[ "$(owner_of "$1" | cut -d' ' -f1)" == "$KEY" ]] || { print -u2 "space: another checkout has taken space $1 over"; return 1; }
+  end_vm "$1"; drop_lock "$LOCKS/$1"
+}
 
 guest() { tart exec "$VM" "$@"; }
 
 boot() {   # boot <vm>: starts it without a window, sound or shared clipboard and waits until its user is logged in
   local log="$LOCKS/$1.log" i
-  nohup tart run --no-graphics --no-audio --no-clipboard "$1" >"$log" 2>&1 </dev/null &!
+  # In a session of its own: Ctrl-C in this Terminal would otherwise reach tart too, which cuts the guest's power.
+  nohup /usr/bin/perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' tart run --no-graphics --no-audio --no-clipboard "$1" >"$log" 2>&1 </dev/null &!
   for i in {1..90}; do
     # The Dock is up once the user is logged in; before that there is no screen to click on.
     tart exec "$1" /usr/bin/pgrep -x Dock >/dev/null 2>&1 && return 0
@@ -111,13 +158,10 @@ boot() {   # boot <vm>: starts it without a window, sound or shared clipboard an
   return 1
 }
 
-vm_state() {
-  tart list --source local --format json \
-    | /usr/bin/python3 -I -c 'import json, sys; print(next((v["State"] for v in json.load(sys.stdin) if v["Name"] == sys.argv[1]), ""))' "$1"
-}
-
 cmd_setup() {
-  local free i
+  local free
+  [[ "${1:-}" == --agents ]] && { setup_agents; return; }
+  (( $# )) && die "unknown setup option '$1'"
   [[ "$(sw_vers -productVersion | cut -d. -f1)" -ge 27 ]] || die "needs macOS 27 on this Mac"
   if vm_exists "$VM_BASE"; then print "==> $VM_BASE is there already (tart delete $VM_BASE to make it again)"; return 0; fi
   free="$(df -g "$HOME" | awk 'NR==2 {print $4}')"
@@ -130,12 +174,117 @@ cmd_setup() {
   tart set "$VM" --cpu "${AERE_SPACE_CPU:-4}" --memory "${AERE_SPACE_MEMORY:-4096}" --display 1728x1117pt || die "tart set failed"
   boot "$VM" || { tart stop "$VM"; die "the base did not start"; }
   guest /bin/zsh -c 'defaults -currentHost write com.apple.screensaver idleTime 0; sw_vers -productVersion' || die "could not prepare the base"
-  # A normal shutdown, so what was written is on the disk that gets copied.
-  guest /usr/bin/sudo /sbin/shutdown -h now >/dev/null 2>&1
-  for i in {1..60}; do [[ "$(vm_state "$VM")" == stopped ]] && break; sleep 2; done
-  [[ "$(vm_state "$VM")" == stopped ]] || die "the base did not shut down"
+  shut_down "$VM" || die "the base did not shut down"
   tart rename "$VM" "$VM_BASE" || die "could not name the base"
   print "==> Ready: $VM_BASE"
+}
+
+# ---- The agents' virtual Mac ----
+
+boot_agents() {   # takes a space for it and starts it; the traps shut it down on any way out until starting is emptied
+  take "$1" "$VM_AGENTS"
+  VM="$VM_AGENTS"
+  tart set "$VM" --cpu "${AERE_SPACE_CPU:-4}" --memory "${AERE_SPACE_MEMORY:-4096}" || die "tart set failed"
+  boot "$VM" || die "the agents' virtual Mac did not start"
+}
+
+setup_agents() {
+  local adapter
+  vm_exists "$VM_BASE" || die "no base yet; run: tools/playtest/space setup"
+  mine >/dev/null && die "this checkout has space $(mine); space stop first"
+  if ! vm_exists "$VM_AGENTS"; then
+    tart clone "$VM_BASE" "$VM_AGENTS" && tart set "$VM_AGENTS" --random-mac || die "could not copy the base"
+  fi
+  boot_agents 0
+  freshen_agents      # an update must not take the last play-test's leftovers for the clean state
+  # The adapter Aere itself would install for Claude Code, in the version this checkout pins.
+  adapter="$(sed -n 's/.*static let claudeVersion = "\([0-9.]*\)".*/\1/p' "$ROOT/Aere Browser/Agents/Pane/Launch/AgentAdapterInstaller.swift")"
+  [[ -n "$adapter" ]] || die "found no version for claude-agent-acp in AgentAdapterInstaller.swift"
+  print "==> Installing the agents (or updating them)"
+  guest /bin/zsh -lc '
+    export HOMEBREW_NO_ENV_HINTS=1 HOMEBREW_NO_ANALYTICS=1
+    # The image has node@24 first on its PATH; left at its old version it breaks when node renews a library they share.
+    brew update --quiet && brew install --quiet node node@24 opencode && brew install --quiet --cask claude-code codex antigravity-cli \
+      && brew upgrade --quiet node node@24 opencode && brew upgrade --quiet --cask claude-code codex antigravity-cli \
+      && npm install --global --ignore-scripts --no-audit --no-fund --loglevel=error "@agentclientprotocol/claude-agent-acp@$1"' \
+    - "$adapter" || die "could not install the agents"
+  guest /bin/zsh -lc 'for a in claude codex agy opencode claude-agent-acp; do
+      command -v $a >/dev/null || { print -u2 "$a is not on the PATH"; exit 1; }; done
+    for a in claude codex agy opencode; do print "    $a $($a --version 2>/dev/null </dev/null | head -1)"; done' || die "an agent is missing"
+  remember_agents
+  signed_in
+  release "$n"; starting=""
+  print "==> Ready: $VM_AGENTS"
+}
+
+# What the agents keep in their home, and how to tell the files among it that hold a sign-in (most sign-ins are in the
+# guest's Keychain). Those are never put in the archive and never deleted: an old one brought back could end the current one.
+AGENT_FILES='set -e; setopt null_glob; cd "$HOME"
+  state=(.claude .claude.json .codex .gemini .config/opencode .local/share/opencode .local/state/opencode)
+  settings=(! -type d ! -name auth.json ! -iname "*oauth*" ! -iname "*token*" ! -iname "*credential*" ! -iname "*creds*")
+  kept=.aere-space; there=()
+  for f in $state; do if [[ -e "$f" ]]; then there+=("$f"); fi; done
+  '
+
+remember_agents() {   # the home as it is when nobody has used the agents yet; every start --agents goes back to it
+  guest /bin/zsh -c "$AGENT_FILES"'
+    mkdir -p -m 700 $kept
+    if (( $#there )); then find $there $settings -print0 | tar --null -T - -cf $kept/agents.new; mv -f $kept/agents.new $kept/agents.tar; fi
+    print -rl -- *(D) > $kept/home' || die "could not remember the agents' settings"
+}
+
+freshen_agents() {   # the last play-test's app, data, chats, projects and agent settings go; the sign-ins stay
+  guest /bin/zsh -c "$AGENT_FILES"'
+    id=com.sanskarthapa.Aere-Browser.dev.playtest
+    rm -rf /tmp/aere-playtest* "$1/tools/playtest" Library/{WebKit,Caches,HTTPStorages}/$id* \
+      Library/"Saved Application State"/$id* Library/Preferences/$id*.plist \
+      Library/"Application Support"/"Aere Browser Dev playtest"* Documents/*(D) Desktop/*(D) Downloads/*(D)
+    if (( $#there )); then find $there $settings -delete; fi
+    if [[ -f $kept/home ]]; then
+      before=("${(@f)$(<$kept/home)}" ${state%%/*})     # the agents'"'"' own folders can hold a sign-in: never whole
+      for f in *(D); do if (( ! ${before[(Ie)$f]} )); then rm -rf -- "$f"; fi; done
+    fi
+    if [[ -f $kept/agents.tar ]]; then tar -xf $kept/agents.tar; fi' - "$ROOT" || die "could not clean the agents' virtual Mac"
+}
+
+# Asks each agent itself. Only yes or no is printed: the answers can hold an address or more.
+agent_signed_in() {   # agent_signed_in claude|codex|agy
+  case "$1" in
+    claude) guest /bin/zsh -lc 'claude auth status >/dev/null 2>&1 </dev/null' ;;
+    codex) guest /bin/zsh -lc 'codex login status >/dev/null 2>&1 </dev/null' ;;
+    agy) guest /bin/zsh -lc 'agy login --status >/dev/null 2>&1 </dev/null' ;;
+  esac
+}
+signed_in() {
+  local a
+  for a in claude codex agy; do agent_signed_in $a && print "    $a: signed in" || print "    $a: not signed in"; done
+  print "    opencode: its free models need no sign-in"
+}
+
+cmd_signin() {
+  local a
+  local -A title=(claude "Claude Code" codex Codex agy Antigravity)
+  # Each prints a link and takes or shows a code, so the pages open in the owner's own browser, not in the virtual Mac.
+  # Claude Code would open its page in the guest's Safari as well; BROWSER stops that.
+  local -A login=(claude "BROWSER=/usr/bin/true claude auth login --claudeai" codex "codex login --device-auth" agy "agy login --no-browser")
+  [[ -t 0 && -t 1 ]] || die "signing in needs a person at a Terminal window"
+  vm_exists "$VM_AGENTS" || die "no agents' virtual Mac yet; run: tools/playtest/space setup --agents"
+  mine >/dev/null && die "this checkout has space $(mine); space stop first"
+  print "Starting the agents' virtual Mac (about half a minute)…"
+  boot_agents 5
+  freshen_agents
+  for a in claude codex agy; do
+    if agent_signed_in $a; then print "\n✓ ${title[$a]} is signed in already"; continue; fi
+    print "\n── ${title[$a]} ──"
+    tart exec -i -t "$VM" /bin/zsh -lc "${login[$a]}"
+    [[ "$(mine)" == "$n" ]] || die "another checkout took the virtual Mac over after an idle hour; run this again"
+    : > "$LOCKS/$n/used"
+    if agent_signed_in $a; then print "✓ ${title[$a]} is signed in"; else print "✗ ${title[$a]} is not signed in. Run this again to retry; the others are kept."; fi
+  done
+  remember_agents
+  print "\nSaving and shutting the virtual Mac down…"
+  release "$n"; starting=""
+  print "Done. You can close this window."
 }
 
 send() {   # send <host folder> <guest folder> <names…>: copies them in (links, permissions and signatures kept)
@@ -215,10 +364,11 @@ pull_shots() {
 }
 
 cmd_start() {
-  local wait=0 a
+  local wait=0 agents=0 a
   local -a rest
   for a in "$@"; do
     case "$a" in
+      --agents) agents=1 ;;
       --wait) wait=90 ;;
       --wait=<->) wait="${a#--wait=}" ;;
       *) rest+=("$a") ;;
@@ -227,11 +377,18 @@ cmd_start() {
   vm_exists "$VM_BASE" || die "no base yet; run: tools/playtest/space setup"
   mine >/dev/null && die "this checkout has space $(mine) already (space restart, or space stop first)"
   [[ -d "$DD" ]] || die "no play-test build in $DD; run: tools/playtest/pt build"
-  take "$wait"
-  VM="aere-space-$n"
-  tart clone "$VM_BASE" "$VM" || die "could not copy the base"
-  tart set "$VM" --random-mac --cpu "${AERE_SPACE_CPU:-4}" --memory "${AERE_SPACE_MEMORY:-4096}" || die "tart set failed"
-  boot "$VM" || die "the virtual Mac did not start"
+  if (( agents )); then
+    vm_exists "$VM_AGENTS" || die "no agents' virtual Mac yet; run: tools/playtest/space setup --agents"
+    boot_agents "$wait"
+    freshen_agents
+    signed_in
+  else
+    take "$wait"
+    VM="aere-space-$n"
+    tart clone "$VM_BASE" "$VM" || die "could not copy the base"
+    tart set "$VM" --random-mac --cpu "${AERE_SPACE_CPU:-4}" --memory "${AERE_SPACE_MEMORY:-4096}" || die "tart set failed"
+    boot "$VM" || die "the virtual Mac did not start"
+  fi
   cmd_sync
   run_pt start "${rest[@]}" || die "the app did not start in the space"
   settle; run_pt front >/dev/null
@@ -244,7 +401,7 @@ cmd_list() {
   local i
   for i in {1..$SPACES}; do
     if [[ -d "$LOCKS/$i" ]]; then
-      print "space $i: $(owner_of $i | cut -d' ' -f2-), last used $(stat -f '%Sm' -t '%H:%M' "$LOCKS/$i/used")"
+      print "space $i: $(owner_of $i | cut -d' ' -f2-)$([[ "$(vm_of $i)" == "$VM_AGENTS" ]] && print " (agents)"), last used $(stat -f '%Sm' -t '%H:%M' "$LOCKS/$i/used")"
     else
       print "space $i: free"
     fi
@@ -254,7 +411,7 @@ cmd_list() {
 n=""
 starting=""
 # Set out here: a trap set inside a zsh function belongs to that function.
-give_back() { local s="$starting"; starting=""; [[ -z "$s" ]] || { drop_vm "aere-space-$s"; drop_lock "$LOCKS/$s"; }; }
+give_back() { local s="$starting"; starting=""; [[ -z "$s" ]] || release "$s"; }
 trap give_back EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
 (( $# )) || { usage; exit 0; }
 cmd="$1"; shift
@@ -264,12 +421,13 @@ case "$cmd" in
 esac
 need_tart; own_locks
 case "$cmd" in
-  setup) cmd_setup; exit ;;
+  setup) cmd_setup "$@"; exit ;;
+  signin) cmd_signin; exit ;;
   start) cmd_start "$@"; exit ;;
   list) cmd_list; exit ;;
 esac
 n="$(mine)" || die "this checkout has no space; run: tools/playtest/space start"
-VM="aere-space-$n"
+VM="$(vm_of "$n")"
 : > "$LOCKS/$n/used"
 case "$cmd" in
   stop|clean) release "$n"; print "==> Space $n is free again" ;;
