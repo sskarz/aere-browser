@@ -38,6 +38,7 @@ A folder like any artifact's, with `design.json` as its main file and one `.html
 - **It hears everything itself.** WebKit calls no listener inside a frame without scripts, so the caret, the selection and the text field are the canvas's.
 - **To the app** (`webkit.messageHandlers.aereCanvas`, else `window.aereCanvasHost(json)`): `ready` with the design it shows, `changed {design, files, steps}` (an Undo counts -1), `picked`, `tool`, `escape`, `ask`, `fix`, `play`, `comment`, `free`, and for slides `slide` (the one shown now).
 - **From the app** (`window.aereCanvas`): `load(state)`, `comments(list)`, `openComment(id)`, `tool`, `undo`, `redo`, `fit`, `zoom`, `flush()`, `view()`, `dropPick()`, `waits()`.
+- **Undo and Delete:** the dock shows Undo and Redo (dimmed when empty; ⌘Z / ⇧⌘Z also work). Every picked item has a Delete button on its bar, and a phone's sheet header carries Undo, Redo and Delete.
 - **Nothing is taken from under the person's hands.** While they type, are in a field or hold something, `load` with other files answers false (as `waits()` answers true), and `free` comes when they are done, after their `changed`. The app gives what is stored then. What stands around a design (comments, that an agent works) is taken at once.
 - `document.documentElement.dataset.aereReady` is `1` once every frame stands.
 

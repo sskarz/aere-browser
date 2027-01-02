@@ -315,6 +315,83 @@ test('notes, words and the pencil', async (lab) => {
   assert.equal(all.lines.length, 1);
 });
 
+test('CRUD: text, note, box and frame delete from visible bars, with undo and redo', async (lab) => {
+  const undo = lab.page.locator('[data-id="undo"]'), redo = lab.page.locator('[data-id="redo"]');
+  assert.equal(await undo.isDisabled(), true, 'nothing to undo yet');
+  assert.equal(await redo.isDisabled(), true, 'nothing to redo yet');
+
+  // Text: select, delete from the floating bar, undo and redo.
+  await lab.click('page', 'h1');
+  assert.equal(await lab.page.locator('.quick [data-id="delete"]').isVisible(), true);
+  await lab.press('delete');
+  assert.equal(await lab.js(() => !!canvas.pageOf(canvas.frame('page')).doc.querySelector('h1')), false);
+  assert.ok(!(await lab.file('page.html')).includes('<h1'), 'the file no longer has it');
+  assert.equal(await lab.picked(), null);
+  assert.equal(await undo.isDisabled(), false);
+  await lab.press('undo');
+  assert.equal(await lab.js(() => !!canvas.pageOf(canvas.frame('page')).doc.querySelector('h1')), true);
+  assert.equal((await lab.picked()).kind, 'Heading');
+  assert.equal(await redo.isDisabled(), false);
+  await lab.press('redo');
+  assert.equal(await lab.js(() => !!canvas.pageOf(canvas.frame('page')).doc.querySelector('h1')), false);
+  await lab.press('undo');
+
+  // Sticky note: edit words in the panel, move, delete and undo.
+  const note = lab.page.locator('.note[data-note="n1"]');
+  await note.click();
+  await lab.settle();
+  assert.equal((await lab.picked()).name, 'Note');
+  assert.equal(await lab.page.locator('.quick [data-id="delete"]').isVisible(), true);
+  assert.equal(await lab.page.locator('.quick [data-id="note.type"]').isVisible(), true);
+  await lab.press('panel');
+  const noteWords = lab.page.locator('.panel [data-id="words"]');
+  await noteWords.fill('Bring a blue kettle');
+  await noteWords.blur();
+  await lab.settle();
+  assert.equal(await lab.js(() => canvas.design.notes[0].text), 'Bring a blue kettle');
+  assert.equal(await lab.page.locator('.note[data-note="n1"] .nw').innerText(), 'Bring a blue kettle');
+  await lab.press('undo');
+  assert.equal(await lab.js(() => canvas.design.notes[0].text), 'Ask Maya for a real photo of the blue kettle');
+  await lab.press('panel.close');
+  const noteW = await lab.js(() => canvas.design.notes[0].width), handle = await lab.page.locator('.mark .br').boundingBox();
+  await lab.drag([handle.x + handle.width / 2, handle.y + handle.height / 2], [handle.x + handle.width / 2 + 30, handle.y + handle.height / 2 + 20]);
+  assert.ok((await lab.js(() => canvas.design.notes[0].width)) > noteW, 'note resized');
+  await lab.press('undo');
+  assert.equal(await lab.js(() => canvas.design.notes[0].width), noteW);
+  const box = await note.boundingBox(), x0 = await lab.js(() => canvas.design.notes[0].x);
+  await lab.drag([box.x + box.width / 2, box.y + box.height / 2], [box.x + box.width / 2 + 42, box.y + box.height / 2 + 28]);
+  near(await lab.js(() => canvas.design.notes[0].x), x0 + 42 / (await lab.js(() => canvas.zoom)), 2, 'note x');
+  await lab.press('undo');
+  near(await lab.js(() => canvas.design.notes[0].x), x0, 0.01, 'note x back');
+  await note.click();
+  await lab.press('delete');
+  assert.equal(await lab.js(() => canvas.design.notes.length), 0);
+  assert.equal(await undo.isDisabled(), false);
+  await lab.press('undo');
+  assert.equal(await lab.js(() => canvas.design.notes.length), 1);
+  assert.equal((await lab.picked()).name, 'Note');
+
+  // Box: delete from the floating bar, undo.
+  await lab.click('checkout', '.tall');
+  assert.equal((await lab.picked()).kind, 'Group');
+  await lab.press('delete');
+  assert.ok(!(await lab.file('checkout.html')).includes('class="tall"'));
+  await lab.press('undo');
+  assert.ok((await lab.file('checkout.html')).includes('class="tall"'));
+  assert.equal((await lab.picked()).kind, 'Group');
+
+  // Frame: delete from its floating bar, undo.
+  await lab.page.locator('.nm[data-frame="phone"] b').click();
+  await lab.settle();
+  assert.equal(await lab.page.locator('.quick [data-id="delete"]').isVisible(), true);
+  await lab.press('delete');
+  assert.equal(await lab.js(() => canvas.design.frames.length), 2);
+  assert.equal(await lab.js(() => !!canvas.frame('phone')), false);
+  await lab.press('undo');
+  assert.equal(await lab.js(() => canvas.design.frames.length), 3);
+  assert.equal((await lab.picked()).name, 'Phone');
+});
+
 test('wheel and pinch keep the point under the pointer', async (lab) => {
   const at = await lab.at('page', '.gift');
   await lab.page.mouse.move(...at);
@@ -688,6 +765,157 @@ test('on a phone: the a26 dock, comments in the sheet, and read-only tools', asy
   await lab.js(() => aereCanvas.load({ canEdit: false }));
   await lab.settle();
   assert.equal(await lab.page.locator('.bottom-dock .tool-btn:visible').count(), 3);
+}, { phone: true });
+
+test('on a phone: text, note, box and frame can be edited, moved, deleted and undone', async (lab) => {
+  const client = await lab.page.context().newCDPSession(lab.page);
+  const touch = (type, ...points) => client.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) });
+  const dragTouch = async (from, to) => {
+    await touch('touchStart', from);
+    for (let i = 1; i <= 6; i++) await touch('touchMove', [from[0] + (to[0] - from[0]) * i / 6, from[1] + (to[1] - from[1]) * i / 6]);
+    await touch('touchEnd');
+    await lab.settle();
+  };
+
+  // Text: tap selects, the sheet edits, moves and deletes it; undo and redo are one tap.
+  await lab.page.touchscreen.tap(...await lab.at('page', 'h1'));
+  await lab.settle();
+  assert.equal((await lab.picked()).kind, 'Heading');
+  assert.equal(await lab.page.locator('.sheet').isVisible(), true);
+  assert.equal(await lab.page.locator('.sheet [data-id="sheet.remove"]').isVisible(), true);
+  assert.equal(await lab.page.locator('.sheet [data-id="sheet.undo"]').isDisabled(), true);
+  const words = lab.page.locator('.sheet [data-id="words"]');
+  await words.fill('Slow tea');
+  await words.blur();
+  await lab.settle();
+  assert.ok((await lab.file('page.html')).includes('Slow tea'));
+  assert.equal(await lab.page.locator('.sheet [data-id="sheet.undo"]').isDisabled(), false);
+  await lab.press('sheet.undo');
+  assert.ok(!(await lab.file('page.html')).includes('Slow tea'));
+  assert.equal((await lab.picked()).kind, 'Heading');
+  await lab.press('sheet.redo');
+  assert.ok((await lab.file('page.html')).includes('Slow tea'));
+  const h1 = await lab.at('page', 'h1'), h1Style = () => lab.js(() => canvas.pageOf(canvas.frame('page')).doc.querySelector('h1').style.translate);
+  await dragTouch(h1, [h1[0] + 36, h1[1] + 24]);
+  assert.notEqual(await h1Style(), '', 'text moved');
+  await lab.press('sheet.undo');
+  assert.equal(await h1Style(), '');
+  await lab.press('sheet.remove');
+  assert.equal(await lab.js(() => !!canvas.pageOf(canvas.frame('page')).doc.querySelector('h1')), false);
+  assert.equal(await lab.page.locator('.sheet').count(), 0);
+  assert.equal(await lab.page.locator('[data-id="undo"]').isDisabled(), false);
+  await lab.press('undo');
+  assert.equal(await lab.js(() => !!canvas.pageOf(canvas.frame('page')).doc.querySelector('h1')), true);
+  assert.equal((await lab.picked()).kind, 'Heading');
+  assert.equal(await lab.page.locator('.sheet [data-id="sheet.redo"]').isDisabled(), false);
+  await lab.press('sheet.redo');
+
+  // Sticky note: tap opens its sheet, edit words, move, delete and undo.
+  const noteBox = await lab.page.locator('.note[data-note="n1"]').boundingBox();
+  await lab.page.touchscreen.tap(noteBox.x + noteBox.width / 2, noteBox.y + noteBox.height / 2);
+  await lab.settle();
+  assert.equal((await lab.picked()).name, 'Note');
+  assert.equal(await lab.page.locator('.sheet').isVisible(), true);
+  assert.equal(await lab.page.locator('.sheet [data-id="words"]').inputValue(), 'Ask Maya for a real photo of the blue kettle');
+  assert.equal(await lab.page.locator('.sheet [data-id="sheet.remove"]').isVisible(), true);
+  const noteWords = lab.page.locator('.sheet [data-id="words"]');
+  await noteWords.fill('Bring a blue kettle');
+  await noteWords.blur();
+  await lab.settle();
+  assert.equal(await lab.js(() => canvas.design.notes[0].text), 'Bring a blue kettle');
+  assert.equal(await lab.page.locator('.note[data-note="n1"] .nw').innerText(), 'Bring a blue kettle');
+  await lab.press('sheet.undo');
+  assert.equal(await lab.js(() => canvas.design.notes[0].text), 'Ask Maya for a real photo of the blue kettle');
+  const noteW = await lab.js(() => canvas.design.notes[0].width), handle = await lab.page.locator('.mark .br').boundingBox();
+  await dragTouch([handle.x + handle.width / 2, handle.y + handle.height / 2], [handle.x + handle.width / 2 + 24, handle.y + handle.height / 2 + 18]);
+  assert.ok((await lab.js(() => canvas.design.notes[0].width)) > noteW, 'note resized by touch');
+  await lab.press('sheet.undo');
+  assert.equal(await lab.js(() => canvas.design.notes[0].width), noteW);
+  const moved = await lab.page.locator('.note[data-note="n1"]').boundingBox(), n0 = await lab.js(() => canvas.design.notes[0].x);
+  await dragTouch([moved.x + moved.width / 2, moved.y + moved.height / 2], [moved.x + moved.width / 2 + 30, moved.y + moved.height / 2 + 20]);
+  assert.ok((await lab.js(() => canvas.design.notes[0].x)) !== n0, 'note moved');
+  await lab.press('sheet.undo');
+  assert.equal(await lab.js(() => canvas.design.notes[0].x), n0);
+  await lab.press('sheet.remove');
+  assert.equal(await lab.js(() => canvas.design.notes.length), 0);
+  assert.equal(await lab.page.locator('.sheet').count(), 0);
+  assert.equal(await lab.page.locator('[data-id="undo"]').isDisabled(), false);
+  await lab.press('undo');
+  assert.equal(await lab.js(() => canvas.design.notes.length), 1);
+  assert.equal((await lab.picked()).name, 'Note');
+  await lab.press('sheet.redo');
+  assert.equal(await lab.js(() => canvas.design.notes.length), 0);
+  await lab.press('undo');
+
+  // Box: resize from the sheet, delete and undo.
+  await lab.page.touchscreen.tap(...await lab.at('checkout', '.tall'));
+  await lab.settle();
+  assert.equal(await lab.page.locator('.sheet').isVisible(), true);
+  const wide = parseFloat(await lab.style('checkout', '.tall', 'width'));
+  await lab.page.locator('.sheet [data-id="width"]').evaluate((el) => { el.value = String(Math.max(Number(el.min), Number(el.value) - 40)); el.dispatchEvent(new Event('input')); el.dispatchEvent(new Event('change')); });
+  await lab.settle();
+  assert.ok(parseFloat(await lab.style('checkout', '.tall', 'width')) < wide, 'box resized');
+  await lab.press('sheet.undo');
+  near(parseFloat(await lab.style('checkout', '.tall', 'width')), wide, 1, 'box width back');
+  await lab.press('sheet.remove');
+  assert.ok(!(await lab.file('checkout.html')).includes('class="tall"'));
+  assert.equal(await lab.page.locator('.sheet').count(), 0);
+  await lab.press('undo');
+  assert.ok((await lab.file('checkout.html')).includes('class="tall"'));
+  assert.equal(await lab.page.locator('.sheet').isVisible(), true);
+
+  // Frame: tap its header picks it, the sheet deletes it and undo brings it back.
+  const frameName = await lab.page.locator('.nm[data-frame="phone"] b').boundingBox();
+  await lab.page.touchscreen.tap(frameName.x + frameName.width / 2, frameName.y + frameName.height / 2);
+  await lab.settle();
+  assert.equal(await lab.js(() => canvas.pick?.kind), 'frame');
+  assert.equal(await lab.page.locator('.sheet').isVisible(), true);
+  await lab.press('sheet.remove');
+  assert.equal(await lab.js(() => canvas.design.frames.length), 2);
+  await lab.press('undo');
+  assert.equal(await lab.js(() => canvas.design.frames.length), 3);
+  assert.equal(await lab.js(() => canvas.pick?.kind), 'frame');
+  await lab.press('sheet.done');
+
+  // Comments: open a pin, read its thread, resolve it.
+  await lab.js(() => aereCanvas.comments([{ id: 'c1', number: 1, state: 'open', text: 'Make it warm', frame: 'page', at: [0.5, 0.5], on: [0.5, 0.5] }]));
+  await lab.settle();
+  await lab.press('pin.1');
+  assert.match(await lab.page.locator('.sheet').innerText(), /Make it warm/);
+  await lab.press('comment.resolve');
+  assert.deepEqual((await lab.told('comment')).at(-1), { resolve: 'c1' });
+
+  // Create: a new note and new text on touch, typed straight away, deleted and undone.
+  await lab.page.locator('[data-id="tool.note"]').click();
+  await lab.settle();
+  await lab.page.touchscreen.tap(120, 360);
+  await lab.settle();
+  await lab.page.keyboard.type('Fresh note');
+  await lab.key('Escape');
+  await lab.settle();
+  assert.equal(await lab.js(() => canvas.design.notes.length), 2);
+  assert.equal(await lab.js(() => canvas.design.notes.at(-1).text), 'Fresh note');
+  assert.equal(await lab.page.locator('.sheet').isVisible(), true);
+  await lab.press('sheet.remove');
+  assert.equal(await lab.js(() => canvas.design.notes.length), 1);
+  await lab.press('undo');
+  assert.equal(await lab.js(() => canvas.design.notes.length), 2);
+  await lab.press('sheet.remove');
+  assert.equal(await lab.js(() => canvas.design.notes.length), 1);
+
+  await lab.page.locator('[data-id="tool.text"]').click();
+  await lab.settle();
+  await lab.page.touchscreen.tap(...await lab.at('page', 'body', 0.1, 0.92));
+  await lab.settle();
+  await lab.page.keyboard.type('Fresh text');
+  await lab.key('Escape');
+  await lab.settle();
+  assert.ok(await lab.js(() => [...canvas.pageOf(canvas.frame('page')).doc.querySelectorAll('p')].some((el) => el.textContent === 'Fresh text')));
+  assert.equal(await lab.page.locator('.sheet').isVisible(), true);
+  await lab.press('sheet.remove');
+  assert.ok(!(await lab.file('page.html')).includes('Fresh text'));
+  await lab.press('undo');
+  assert.ok((await lab.file('page.html')).includes('Fresh text'));
 }, { phone: true });
 
 // MARK: What the person is in the middle of stays theirs
