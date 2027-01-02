@@ -987,6 +987,7 @@ final class AgentPaneController {
             if self?.chat?.editQueued(id) == false { NSSound.beep() }
         }
         pane.queueView.onRemove = { [weak self] id in self?.chat?.removeQueued(id) }
+        pane.queueView.onJumpToMessage = { [weak self] id in self?.view?.transcript.scrollToAndHighlight(messageID: id) }
         pane.composer.onLeaveDown = { [weak pane] in
             guard let list = pane?.recentList, !list.isHiddenOrHasHiddenAncestor, !list.rows.isEmpty else { return false }
             list.keyed.focusFirst()
@@ -2704,7 +2705,8 @@ final class AgentPaneController {
             if pane.window != nil { browserWindowFocus(pane.composer) }
         }
         pane.queueView.show(AgentPaneQueueView.rows(for: chat.personQueue, style: chat.queueStyle, canSteer: chat.canSteer,
-                                                    agentName: chat.choice.displayName))
+                                                    agentName: chat.choice.displayName,
+                                                    availableEntryIDs: Set(chat.entries.map(\.id))))
         pane.needsLayout = true
         refreshPhase()
     }
@@ -2801,7 +2803,7 @@ final class AgentPaneController {
             }
             card = asked
         } else {
-            let offersAlways = chat.projectSpaceID != nil && ProjectCoordinator.wouldHold(request, in: chat)
+            let offersAlways = ProjectCoordinator.offersAlwaysInProject(request, in: chat)
             card = AgentPanePermissionCard(request: request, agentName: chat.choice.displayName, cwd: chat.sessionWorkingFolder,
                                            alwaysInProject: offersAlways ? "Always allow in this project" : nil)
             card.planView?.markdown.onOpenLink = { [weak self] url in self?.openLink(url) }

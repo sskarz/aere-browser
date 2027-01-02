@@ -721,4 +721,88 @@ final class Beta60UXUnitTests: AereUnitTestCase {
         XCTAssertEqual(washCount, 1)
         XCTAssertEqual(edgeCount, 1)
     }
+
+    func testQueuedRepliesRenderWithInkTetherOnLocalAndRemoteMac() throws {
+        let reply = AgentMessageReply(
+            messageID: 12,
+            speaker: "Antigravity",
+            excerpt: "All three interactive Cue mockups are ready to review and pick"
+        )
+        let rawWire = reply.formattedMessage("Yes publish beta")
+        XCTAssertTrue(rawWire.hasPrefix("Replying to Antigravity:\n> "))
+
+        // Local Mac queue: both a locally queued reply (plain body) and a remote-queued reply (wire envelope)
+        // strip any trusted wire prefix and render the exact `AgentPaneQuoteChipView` (`a9` Ink Tether).
+        var queue = AgentPaneMessageQueue()
+        queue.add("Yes publish beta", files: [], delivery: .afterTurn, isFromAfar: false, replyTo: reply)
+        queue.add(rawWire, files: [], delivery: .afterTurn, isFromAfar: true, replyTo: reply)
+        queue.add("Plain follow-up", files: [], delivery: .afterTurn, isFromAfar: false, replyTo: nil)
+
+        let rows = AgentPaneQueueView.rows(
+            for: queue,
+            style: .of(.antigravity),
+            canSteer: true,
+            agentName: "Antigravity",
+            availableEntryIDs: [12]
+        )
+        XCTAssertEqual(rows.count, 3)
+        XCTAssertEqual(rows[0].text, "Yes publish beta")
+        XCTAssertEqual(rows[0].replyTo, reply)
+        XCTAssertTrue(rows[0].isReplyTargetAvailable)
+
+        XCTAssertEqual(rows[1].text, "Yes publish beta")
+        XCTAssertEqual(rows[1].replyTo, reply)
+        XCTAssertTrue(rows[1].isReplyTargetAvailable)
+
+        XCTAssertEqual(rows[2].text, "Plain follow-up")
+        XCTAssertNil(rows[2].replyTo)
+
+        // Queue view renders `AgentPaneQuoteChipView` above reply rows, adds tether height, and wires jump callback.
+        let view = AgentPaneQueueView(frame: NSRect(x: 0, y: 0, width: 380, height: 200))
+        var jumpedTo: Int?
+        view.onJumpToMessage = { jumpedTo = $0 }
+        view.show(rows)
+        let h = view.height(forWidth: 380)
+        view.frame = NSRect(x: 0, y: 0, width: 380, height: h)
+        view.layoutSubtreeIfNeeded()
+
+        let plainView = AgentPaneQueueView(frame: NSRect(x: 0, y: 0, width: 380, height: 100))
+        plainView.show([rows[2]])
+        XCTAssertGreaterThan(h, plainView.height(forWidth: 380) * 3 - 20, "reply rows add height for the Ink Tether")
+
+        let chip0 = try XCTUnwrap(view.quoteChip(at: 0))
+        XCTAssertEqual(chip0.reply.excerpt, reply.excerpt)
+        XCTAssertTrue(chip0.isTargetAvailable)
+        XCTAssertEqual(view.displayedText(at: 0), "Yes publish beta")
+        XCTAssertEqual(view.displayedText(at: 1), "Yes publish beta")
+        XCTAssertFalse(view.displayedText(at: 1)?.contains("Replying to Antigravity:") == true)
+        XCTAssertNil(view.quoteChip(at: 2))
+        chip0.onPress?()
+        XCTAssertEqual(jumpedTo, 12)
+
+        // Remote Mac queueRows strips wire prefix via `state.waitingReplies` while keeping raw wire text in `held` for host edits.
+        var state = RemoteChatState(title: "Test", agent: "antigravity", agentName: "Antigravity", status: "working", turnSeconds: 10,
+                                    waiting: [rawWire, "Plain next"])
+        state.held = [RemoteHeld(id: 21), RemoteHeld(id: 22)]
+        state.waitingReplies = [reply, nil]
+        let sendingID = UUID()
+        let built = RemoteChatView.queueRows(
+            for: state,
+            sending: [(sendingID, "On its way")],
+            sendingReplies: [sendingID: reply],
+            availableEntryIDs: [99]  // 12 missing -> trimmed
+        )
+        XCTAssertEqual(built.rows.count, 3)
+        XCTAssertEqual(built.rows[0].text, "Yes publish beta")
+        XCTAssertEqual(built.rows[0].replyTo, reply)
+        XCTAssertFalse(built.rows[0].isReplyTargetAvailable, "missing target renders trimmed tether")
+        XCTAssertEqual(built.held[21]?.text, rawWire, "held wire text stays verbatim for RemoteQueueEdit matching")
+        XCTAssertEqual(built.held[21]?.replyTo, reply)
+
+        XCTAssertEqual(built.rows[1].text, "Plain next")
+        XCTAssertNil(built.rows[1].replyTo)
+
+        XCTAssertEqual(built.rows[2].text, "On its way")
+        XCTAssertEqual(built.rows[2].replyTo, reply)
+    }
 }

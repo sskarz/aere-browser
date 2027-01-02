@@ -461,13 +461,13 @@ extension AppModel {
         func act(_ name: String, _ icon: PenIcon, _ edit: RemoteQueueEdit) -> HoldAct {
             HoldAct(name: name, icon: icon) { withAnimation(.fade) { link.change(waiting, in: chat, edit, as: message) { if let problem = $0 { self.editProblem = problem } } } }
         }
-        return [act("Send Now", .send, .sendNow)] + (link.mayTakeBack(waiting, as: message) ? [act("Edit", .pencil, .takeBack)] : []) + acts(for: waiting.text) + [act("Remove", .bin, .remove)]
+        return [act("Send Now", .send, .sendNow)] + (link.mayTakeBack(waiting, as: message) ? [act("Edit", .pencil, .takeBack)] : []) + acts(for: waiting.displayBody) + [act("Remove", .bin, .remove)]
     }
 
     /// Of a message that waits here until its agent is signed in.
     func acts(forWaiting message: PhoneLink.Outgoing, on link: PhoneLink) -> [HoldAct] {
         (link.isOn ? [HoldAct(name: "Send Now", icon: .send) { link.sendNow(message.id) }] : [])
-            + [HoldAct(name: "Edit", icon: .pencil) { self.takeBack(message, on: link, edits: true) }] + acts(for: message.text)
+            + [HoldAct(name: "Edit", icon: .pencil) { self.takeBack(message, on: link, edits: true) }] + acts(for: AgentMessageReply.displayText(from: message.text, replyTo: message.replyTo))
             + [HoldAct(name: "Remove", icon: .bin) { self.takeBack(message, on: link) }]
     }
 

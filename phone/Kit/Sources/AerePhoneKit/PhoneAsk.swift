@@ -257,6 +257,9 @@ public struct PhoneAsk: Equatable, Sendable {
         let usable = ask.options.filter { $0.id != RemoteAsk.alwaysInProjectID && RemotePhoneLimits.mayAnswer(kind: $0.kind) }
         let once = usable.filter { $0.kind == "allow_once" }, lasting = takesLasting ? usable.filter { $0.kind == "allow_always" } : []
         allow = isCut ? [] : ask.tool.plan != nil ? usable.filter { once.contains($0) || lasting.contains($0) } : once + lasting
+        // Retain genuine safety guards only: never offer permanent project approval on truncated/cut payloads where
+        // the person cannot inspect the full command/input, or on plans, questions, reviewer-held actions, machine grants,
+        // missing allow_once options, or reserved option ID collisions.
         let canOfferAlwaysInProject = ask.offersAlways == true
             && !isCut
             && ask.question == nil

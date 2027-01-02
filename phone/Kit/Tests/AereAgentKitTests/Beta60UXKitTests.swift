@@ -305,4 +305,35 @@ final class Beta60UXKitTests: XCTestCase {
         XCTAssertGreaterThan(stemFromTrailing, 24.0, "stem must clear short-pill continuous rounded corners")
         XCTAssertLessThan(stemFromTrailing, 48.0, "stem must remain inside minimum-width short bubbles")
     }
+
+    func testRemoteChatStateWaitingRepliesRoundTripsAndFits() throws {
+        let reply = AgentMessageReply(
+            messageID: 15,
+            speaker: "Antigravity",
+            excerpt: "All three interactive Cue mockups are ready"
+        )
+        let wireText = reply.formattedMessage("Yes publish beta")
+        var state = RemoteChatState(title: "Hub", agent: "antigravity", agentName: "Antigravity", status: "working",
+                                    waiting: [wireText, "Second queued"])
+        state.waitingReplies = [reply, nil]
+
+        let encoded = try JSONEncoder().encode(state)
+        let decoded = try JSONDecoder().decode(RemoteChatState.self, from: encoded)
+        XCTAssertEqual(decoded.waitingReplies, [reply, nil])
+
+        // `RemoteChat.fitted()` keeps sanitized reply metadata aligned and drops all-nil arrays.
+        let chat = RemoteChat(id: UUID(), project: UUID(), revision: 1, state: state, entries: []).fitted()
+        XCTAssertEqual(chat.state.waitingReplies, [reply.fitted(), nil])
+
+        var plainState = RemoteChatState(title: "Hub", agent: "antigravity", agentName: "Antigravity", status: "working",
+                                         waiting: ["No reply"])
+        plainState.waitingReplies = [nil]
+        let plainFitted = RemoteChat(id: UUID(), project: UUID(), revision: 1, state: plainState, entries: []).fitted()
+        XCTAssertNil(plainFitted.state.waitingReplies)
+
+        // Backwards compatibility: older hosts omitting `waitingReplies` decode cleanly as nil.
+        let legacyState = RemoteChatState(title: "Old", agent: "codex", agentName: "Codex", waiting: ["Waiting"])
+        let legacyDecoded = try JSONDecoder().decode(RemoteChatState.self, from: JSONEncoder().encode(legacyState))
+        XCTAssertNil(legacyDecoded.waitingReplies)
+    }
 }

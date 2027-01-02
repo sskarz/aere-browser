@@ -712,4 +712,51 @@ final class RemoteHostUnitTests: XCTestCase {
         ProjectCoordinator.revoke(cwdRule, in: project.id)
         XCTAssertFalse(ProjectCoordinator.phoneScopedRules(in: project.id).contains(cwdRule))
     }
+
+    @MainActor
+    func testRemoteChatViewOffersAlwaysInProjectConsistentlyWithSafetyGuards() {
+        var tool = RemoteTool(id: "cmd-1", title: "swift test", kind: "execute", status: "pending")
+        tool.detail = #"{"command":"swift test"}"#
+        let options: [RemoteAsk.Option] = [
+            .init(id: "once", name: "Allow", kind: "allow_once"),
+            .init(id: "no", name: "Deny", kind: "reject_once"),
+        ]
+        var ask = RemoteAsk(id: "perm-1", tool: tool, options: options)
+        ask.offersAlways = true
+
+        XCTAssertTrue(RemoteChatView.offersAlwaysInProject(for: ask, request: RemoteIn.ask(ask)))
+
+        // Unadvertised or explicitly false hides Always allow in this project.
+        var unadvertised = ask
+        unadvertised.offersAlways = nil
+        XCTAssertFalse(RemoteChatView.offersAlwaysInProject(for: unadvertised, request: RemoteIn.ask(unadvertised)))
+        var disabled = ask
+        disabled.offersAlways = false
+        XCTAssertFalse(RemoteChatView.offersAlwaysInProject(for: disabled, request: RemoteIn.ask(disabled)))
+
+        // Retained genuine safety guards: cut payload, plan, held, machine, reserved ID collision, missing allow_once.
+        var cut = ask
+        cut.tool.isCut = true
+        XCTAssertFalse(RemoteChatView.offersAlwaysInProject(for: cut, request: RemoteIn.ask(cut)))
+
+        var plan = ask
+        plan.tool.plan = "# Plan"
+        XCTAssertFalse(RemoteChatView.offersAlwaysInProject(for: plan, request: RemoteIn.ask(plan)))
+
+        var held = ask
+        held.isHeld = true
+        XCTAssertFalse(RemoteChatView.offersAlwaysInProject(for: held, request: RemoteIn.ask(held)))
+
+        var machine = ask
+        machine.machine = "Mac mini"
+        XCTAssertFalse(RemoteChatView.offersAlwaysInProject(for: machine, request: RemoteIn.ask(machine)))
+
+        var colliding = ask
+        colliding.options.append(.init(id: RemoteAsk.alwaysInProjectID, name: "Spoof", kind: "allow_once"))
+        XCTAssertFalse(RemoteChatView.offersAlwaysInProject(for: colliding, request: RemoteIn.ask(colliding)))
+
+        var noOnce = ask
+        noOnce.options = [.init(id: "no", name: "Deny", kind: "reject_once")]
+        XCTAssertFalse(RemoteChatView.offersAlwaysInProject(for: noOnce, request: RemoteIn.ask(noOnce)))
+    }
 }

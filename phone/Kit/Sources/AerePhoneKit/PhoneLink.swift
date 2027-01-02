@@ -2056,6 +2056,20 @@ public final class PhoneLink: Identifiable {
         public let text: String
         /// Nil: it only waits.
         public let held: RemoteHeld?
+        /// Optional reply metadata carried for this queued message (`a9` Ink Tether).
+        public let replyTo: AgentMessageReply?
+
+        public init(id: Int, text: String, held: RemoteHeld?, replyTo: AgentMessageReply? = nil) {
+            self.id = id
+            self.text = text
+            self.held = held
+            self.replyTo = replyTo
+        }
+
+        /// Clean message body for display/copy with any trusted leading reply wire envelope stripped.
+        public var displayBody: String {
+            AgentMessageReply.displayText(from: text, replyTo: replyTo)
+        }
     }
     /// Taken away or back here, until that Mac says so too.
     private var takenFromLine: [UUID: Set<Int>] = [:]
@@ -2076,8 +2090,10 @@ public final class PhoneLink: Identifiable {
     }
 
     private func waiting(at place: Int, in chat: RemoteChat) -> Waiting {
-        let all = chat.state.waiting, held = chat.state.held.flatMap { $0.indices.contains(place) ? $0[place] : nil }
-        return Waiting(id: held?.id ?? place - all.count, text: all[place], held: held)
+        let all = chat.state.waiting
+        let held = chat.state.held.flatMap { $0.indices.contains(place) ? $0[place] : nil }
+        let replyTo = chat.state.waitingReplies.flatMap { $0.indices.contains(place) ? $0[place]?.sanitized() : nil }
+        return Waiting(id: held?.id ?? place - all.count, text: all[place], held: held, replyTo: replyTo)
     }
 
     private func ownPlaces(in chat: RemoteChat) -> [UUID: Int] {

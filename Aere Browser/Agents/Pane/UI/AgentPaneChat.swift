@@ -1009,8 +1009,8 @@ final class AgentPaneChat {
         return unsentFromAfar
     }
     /// The same, and those that still wait here: another chat goes on in this one's place.
-    func takeWaitingFromAfar() -> [AgentPaneAfar] { takeUnsentFromAfar() + setAside(personQueue.takeAll { $0.isFromAfar && $0.state == .held }.map { AgentPaneAfar($0.text, files: $0.files) }) }
-    private func setAside(_ messages: [AgentPaneAfar]) -> [AgentPaneAfar] { messages.map { AgentPaneAfar($0.text, files: attachments.setAside($0.files)) } }
+    func takeWaitingFromAfar() -> [AgentPaneAfar] { takeUnsentFromAfar() + setAside(personQueue.takeAll { $0.isFromAfar && $0.state == .held }.map { AgentPaneAfar($0.text, files: $0.files, replyTo: $0.replyTo) }) }
+    private func setAside(_ messages: [AgentPaneAfar]) -> [AgentPaneAfar] { messages.map { AgentPaneAfar($0.text, files: attachments.setAside($0.files), asked: $0.asked, replyTo: $0.replyTo) } }
     /// (iPhone, 2026-12-25) This chat goes on from one with another agent, and the person's next message was written with it: the note about
     /// that chat goes in the same turn, right before it.
     var openingNote: (text: String, from: String)?
@@ -1023,7 +1023,7 @@ final class AgentPaneChat {
 
     /// The chat can't go on: what was written there and waits is kept apart from what goes back into the box here.
     private func keepUnsentFromAfar() {
-        let messages = afarAfterWake + personQueue.takeAll { $0.isFromAfar }.map { AgentPaneAfar($0.text, files: $0.files) }
+        let messages = afarAfterWake + personQueue.takeAll { $0.isFromAfar }.map { AgentPaneAfar($0.text, files: $0.files, replyTo: $0.replyTo) }
         afarAfterWake = []
         holdFromAfar(setAside(messages))
     }
@@ -4144,7 +4144,6 @@ final class AgentPaneChat {
                 return
             }
             if let machine = machineAsks.removeValue(forKey: request.id) { return machine(kind ?? "reject_once") }
-            if let notify = notificationAsks.removeValue(forKey: request.id) { return notify(kind ?? "reject_once") }
             guard let question = request.question else { return }
             if let change = question.change {
                 // (The person's yes shows as the change's own line.)
@@ -4310,46 +4309,6 @@ final class AgentPaneChat {
     private func endMachineAsks() {
         let ended = machineAsks.values
         machineAsks = [:]
-        for done in ended { done(nil) }
-    }
-
-    // MARK: App-owned approval for `notify_person`
-
-    private var notificationAsks: [String: (String?) -> Void] = [:]
-
-    /// Enqueues an app-owned permission request for `notify_person`, bound to this chat and the final sanitized content.
-    /// Never added to `safeProjectTools` and never offers "Always allow".
-    func askToNotify(title: String, message: String, done: @escaping (String?) -> Void) -> String? {
-        guard permissionQueue.count < Self.maxQueuedPermissions, phase != .closed, !hasFailed else { return nil }
-        let id = "notify-\(UUID().uuidString.lowercased())"
-        let call = AgentChatToolCall(id: id, title: "Send notification: \(title)", kind: "other", status: .pending, detail: message)
-        let request = AgentChatPermissionRequest(id: id, toolCall: call, options: [
-            .init(id: "allow", name: "Send notification", kind: "allow_once"),
-            .init(id: "deny", name: "Don't send", kind: "reject_once"),
-        ])
-        notificationAsks[id] = done
-        localQuestions.insert(id)
-        permissionQueue.append(request)
-        if permissionQueue.count == 1 { onChange?(.permission) }
-        ProjectCoordinator.permissionsChanged(self)
-        ProjectSpaces.changed()
-        return id
-    }
-
-    func withdrawNotificationAsk(_ id: String) {
-        guard notificationAsks.removeValue(forKey: id) != nil else { return }
-        let shown = permissionQueue.first?.id
-        permissionQueue.removeAll { $0.id == id }
-        localQuestions.remove(id)
-        if permissionQueue.first?.id != shown { onChange?(.permission) }
-        ProjectCoordinator.noteAnswer(self, requestID: id, optionKind: "ended")
-        ProjectCoordinator.permissionsChanged(self)
-        ProjectSpaces.changed()
-    }
-
-    private func endNotificationAsks() {
-        let ended = notificationAsks.values
-        notificationAsks = [:]
         for done in ended { done(nil) }
     }
 
@@ -6143,7 +6102,6 @@ final class AgentPaneChat {
                 permissionQueue = []
                 (localQuestions, heldBack) = ([], [:])
                 endMachineAsks()
-                endNotificationAsks()
                 finishStartupOverrides(.refused("The chat failed before confirming its startup model/effort overrides."))
                 onChange?(.permission)
                 for request in waiting { ProjectCoordinator.noteAnswer(self, requestID: request.id, optionKind: "ended") }
@@ -7749,7 +7707,6 @@ final class AgentPaneChat {
         permissionQueue = []
         (localQuestions, heldBack) = ([], [:])
         endMachineAsks()
-        endNotificationAsks()
         finishStartupOverrides(.refused("The chat closed before confirming its startup model/effort overrides."))
         // (Another agent that took the chat over has its key, and works on.)
         if !ProjectSpaces.allChats.contains(where: { $0 !== self && $0.projectKey == projectKey && $0.phase != .closed }) { AgentMachineWork.shared.chatEnded(projectKey) }

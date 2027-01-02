@@ -564,7 +564,7 @@ enum ProjectCoordinator {
     static let safeProjectTools: Set<String> = [
         "list_threads", "read_thread", "read_reports",
         "start_thread", "message_thread", "propose_threads", "resolve_thread",
-        "ask_coordinator", "report", "ask_person",
+        "ask_coordinator", "report", "ask_person", ProjectMCPTools.notifyTool,
         "create_artifact", "update_artifact", "edit_artifact", "read_artifact", "list_artifacts",
         EarlierChatTool.name,
     ]
@@ -785,6 +785,22 @@ enum ProjectCoordinator {
     /// in another one.
     private static func holds(_ rule: String, in chat: AgentPaneChat) -> Bool {
         !chat.onlyReads || ["read", "search", memoryRule].contains(rule)
+    }
+
+    /// Shared eligibility check for offering "Always allow in this project" across Mac local, Mac remote, and iPhone.
+    /// Retains genuine safety guards only: refuses truncated payloads (`isInputCut` / `areChangesCut`) where the person
+    /// cannot inspect the full command or diff being permanently allowed, plans, questions, reviewer-held actions,
+    /// cross-machine grants, and reserved option ID collisions.
+    static func offersAlwaysInProject(_ request: AgentChatPermissionRequest, in chat: AgentPaneChat) -> Bool {
+        guard request.question == nil,
+              request.toolCall.plan == nil,
+              !request.toolCall.isInputCut,
+              !request.toolCall.areChangesCut,
+              !request.isHeld,
+              request.machine == nil,
+              !request.options.contains(where: { $0.id == RemoteAsk.alwaysInProjectID }),
+              chat.projectSpaceID != nil else { return false }
+        return wouldHold(request, in: chat)
     }
 
     /// (PR 97 review) Whether "Always allow in this project" would hold for `request` once its rule is saved: the

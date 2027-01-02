@@ -437,6 +437,30 @@ final class PhoneChatRowsTests: XCTestCase {
         XCTAssertEqual(roundTripped.replyTo, reply)
     }
 
+    func testWaitingReplyCarriesInkTetherMetadataAndStripsWireEnvelopeForDisplay() {
+        let reply = AgentMessageReply(
+            messageID: 42,
+            speaker: "Antigravity",
+            excerpt: "All three interactive Cue mockups are ready to review and pick"
+        )
+        let wireText = reply.formattedMessage("Yes publish beta")
+        let waitingReply = PhoneLink.Waiting(id: 1, text: wireText, held: RemoteHeld(id: 1), replyTo: reply)
+
+        let resolved = AgentMessageReply.resolveForDisplay(text: waitingReply.text, replyTo: waitingReply.replyTo)
+        XCTAssertEqual(resolved.reply, reply)
+        XCTAssertEqual(resolved.body, "Yes publish beta")
+        XCTAssertEqual(waitingReply.displayBody, "Yes publish beta")
+
+        // Ordinary non-reply queued text stays untouched even if it begins with "Replying to ...".
+        let plainWaiting = PhoneLink.Waiting(
+            id: 2,
+            text: "Replying to your note:\n> Not a wire reply\n\nStill literal",
+            held: RemoteHeld(id: 2),
+            replyTo: nil
+        )
+        XCTAssertEqual(plainWaiting.displayBody, plainWaiting.text)
+    }
+
     func testConsecutivePermissionsKeepDenialsIndividuallyVisible() {
         let t1 = Self.ids[1]
         func perm(_ id: Int, _ tool: String, answer: String) -> RemoteEntry {

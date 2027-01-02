@@ -507,8 +507,17 @@ struct ChatView: View {
         }
         .environment(\.renderedEntries, rendered)
         ForEach(link.waiting(in: there)) { one in
+            let targetAvailable = one.replyTo.map { reply in
+                reply.isNavigable && rendered.chatID == there.id && rendered.ids.contains(reply.messageID)
+            } ?? false
             VStack(spacing: 8) {
-                Bubble(text: one.text, acts: { app.acts(for: one, in: there, on: link) }).opacity(0.6)
+                Bubble(
+                    text: one.text,
+                    replyTo: one.replyTo,
+                    isTargetAvailable: targetAvailable,
+                    acts: { app.acts(for: one, in: there, on: link) }
+                )
+                .opacity(0.6)
                 Text("Next in line").font(.small).soft().frame(maxWidth: .infinity, alignment: .trailing)
             }
             .environment(\.chatRow, one.id)

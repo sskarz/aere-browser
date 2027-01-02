@@ -332,17 +332,13 @@ enum RemoteHostActions {
 
     /// Shared host-side eligibility check for advertising (`RemoteAsk.offersAlways`) and accepting
     /// ("Always allow in this project") over `.answer` and `.card` from a phone/remote device.
-    /// Rejects truncated input/changes (`isInputCut`, `areChangesCut`), requests that exceed the
-    /// remote projection budget (`RemoteWire.maxAskBytes`), and command rules whose effective folder
-    /// (`cwd`, named `cd <path>`, or chat working folder) falls outside resolved project/thread roots.
+    /// Delegates to `ProjectCoordinator.offersAlwaysInProject` and retains genuine remote safety guards:
+    /// refuses truncated wire payloads (`projected.tool.isCut` / `roughBytes > RemoteWire.maxAskBytes`) where the
+    /// person cannot inspect the full command, and commands whose effective folder falls outside resolved project/thread roots.
     static func mayOfferAlwaysInProject(_ request: AgentChatPermissionRequest, in chat: AgentPaneChat) -> Bool {
-        guard request.question == nil, request.toolCall.plan == nil,
-              !request.toolCall.isInputCut, !request.toolCall.areChangesCut,
-              !request.isHeld, request.machine == nil,
-              !request.options.contains(where: { $0.id == RemoteAsk.alwaysInProjectID }),
+        guard ProjectCoordinator.offersAlwaysInProject(request, in: chat),
               let project = chat.projectSpaceID,
-              let rule = ProjectCoordinator.rule(for: request, in: chat),
-              ProjectCoordinator.wouldHold(request, in: chat) else { return false }
+              let rule = ProjectCoordinator.rule(for: request, in: chat) else { return false }
         if rule.hasPrefix("execute:") {
             guard ProjectCoordinator.isCommandInProject(request.toolCall, in: chat, project: project) else { return false }
         }
