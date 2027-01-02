@@ -118,6 +118,15 @@ final class PhoneMarkdownRenderingTests: XCTestCase {
         XCTAssertEqual(AgentMessageReply.firstPlainLine("```swift\nlet build = 2321\n```"), "let build = 2321")
         XCTAssertEqual(AgentMessageReply.firstPlainLine("```swift\n```"), "")
         XCTAssertEqual(AgentMessageReply.firstPlainLine("```swift\n```\n**After** fence"), "After fence")
+
+        // iPhone list rows normalize unsaved drafts once (keeping fenced lines literal) and do not double-strip host lines.
+        let hostDiffLine = AgentMessageReply.firstPlainLine(diff)
+        let hostShellLine = AgentMessageReply.firstPlainLine(shell)
+        XCTAssertEqual(PhoneText.noteRowPreview(hostDiffLine), "+ added line")
+        XCTAssertEqual(PhoneText.noteRowPreview(hostShellLine), "# shell comment")
+        XCTAssertEqual(PhoneText.firstPlainPreview(diff), "+ added line")
+        XCTAssertEqual(PhoneText.firstPlainPreview(shell), "# shell comment")
+        XCTAssertEqual(PhoneText.noteRowPreview("+ a\u{202E}b"), "+ a\u{27E8}U+202E\u{27E9}b")
     }
 
     func testPhoneNoteSessionCommitsNewNoteOnDoneExactlyOnceAcrossBackgroundAndBack() {

@@ -309,7 +309,9 @@ nonisolated enum ProjectMemoryStore {
         let modified = (try? root.appendingPathComponent(name).resourceValues(forKeys: [.contentModificationDateKey]))?
             .contentModificationDate
         let signed = meta.flatMap { $0.digest == digest(text) ? $0 : nil }
-        return Note(file: name, name: front?.name ?? String(name.dropLast(3)), description: front?.description ?? "",
+        let rawDescription = front?.description ?? ""
+        let description = rawDescription.isEmpty ? "" : previewDescription(rawDescription, body: body(of: text))
+        return Note(file: name, name: front?.name ?? String(name.dropLast(3)), description: description,
                     isRule: meta?.isRule ?? false, bytes: text.utf8.count, by: signed?.by,
                     at: signed?.at ?? modified ?? Date.distantPast)
     }
@@ -811,6 +813,34 @@ nonisolated enum ProjectMemoryStore {
     static func startLine(of text: String, limit: Int = maxDescriptionCharacters) -> String {
         let line = AgentMessageReply.firstPlainLine(text)
         return AgentAttentionCaption.singleLine(line, limit: limit)
+    }
+
+    /// One-line plain preview for a note's front-matter `description` using its `body` context.
+    /// Descriptions already derived from `body` via `startLine(of:)` (including literal fenced-code lines such as
+    /// `+ added line` or `# shell comment`) stay intact; custom Markdown in `description` is normalized once.
+    static func previewDescription(_ description: String, body: String) -> String {
+        guard !description.isEmpty else { return "" }
+        guard mayContainMarkdown(description) else { return description }
+        if isStartLine(description, of: body) { return description }
+        let stripped = AgentMessageReply.stripMarkdown(description)
+        let line = stripped.isEmpty ? description : stripped
+        return AgentAttentionCaption.singleLine(line, limit: maxDescriptionCharacters)
+    }
+
+    private static func mayContainMarkdown(_ text: String) -> Bool {
+        for ch in text {
+            if ch == "*" || ch == "`" || ch == "_" || ch == "~" || ch == "[" || ch == "]"
+                || ch == "#" || ch == ">" || ch == "-" || ch == "+" || ch == "|" || ch == "\\"
+                || ch == "\n" || ch == "\r" {
+                return true
+            }
+        }
+        let trimmed = text.drop(while: { $0 == " " || $0 == "\t" })
+        let digits = trimmed.prefix(while: \.isNumber)
+        if !digits.isEmpty, let next = trimmed.dropFirst(digits.count).first, next == "." || next == ")" {
+            return true
+        }
+        return false
     }
 
     /// Whether a note's line in the index is only what its text starts with: nobody wrote one.

@@ -384,6 +384,76 @@ final class ProjectMemoryUnitTests: AereUnitTestCase {
     }
 
     @MainActor
+    func testMemoryRowAndEditorPreserveFencedStartLinesWithoutDoubleStripping() throws {
+        let earlier = ProjectMemoryTool.folderOverride
+        ProjectMemoryTool.folderOverride = root
+        ProjectMemoryTool.resetForTests()
+        addTeardownBlock {
+            MainActor.assumeIsolated {
+                ProjectMemoryTool.folderOverride = earlier
+                ProjectMemoryTool.resetForTests()
+            }
+        }
+        let project = UUID()
+        let folder = ProjectMemoryTool.folder(for: project)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+
+        let diffBody = "```diff\n+ added line\n- removed line\n```\n"
+        let diffLine = ProjectMemoryStore.startLine(of: diffBody)
+        _ = try ProjectMemoryStore.create(
+            "diff-note.md",
+            text: ProjectMemoryStore.compose(name: "Patch snippet", description: diffLine, isRule: false, body: diffBody),
+            by: .person,
+            in: folder,
+            personTexts: []
+        ).get()
+
+        let shellBody = "```sh\n# shell comment\necho \"**literal**\"\n```\n"
+        let shellLine = ProjectMemoryStore.startLine(of: shellBody)
+        _ = try ProjectMemoryStore.create(
+            "shell-note.md",
+            text: ProjectMemoryStore.compose(name: "Build script", description: shellLine, isRule: false, body: shellBody),
+            by: .person,
+            in: folder,
+            personTexts: []
+        ).get()
+
+        _ = try ProjectMemoryStore.create(
+            "custom-desc.md",
+            text: ProjectMemoryStore.compose(
+                name: "Release summary",
+                description: "**Mac Beta 63** (`2321`) — see [notes](https://example.com)",
+                isRule: false,
+                body: "Details live here.\n"
+            ),
+            by: coordinator,
+            in: folder,
+            personTexts: []
+        ).get()
+
+        let items = ProjectMemoryTool.items(for: project)
+        let diffItem = try XCTUnwrap(items.first { $0.file == "diff-note.md" })
+        let shellItem = try XCTUnwrap(items.first { $0.file == "shell-note.md" })
+        let customItem = try XCTUnwrap(items.first { $0.file == "custom-desc.md" })
+
+        XCTAssertEqual(diffItem.detail, "+ added line")
+        XCTAssertEqual(shellItem.detail, "# shell comment")
+        XCTAssertEqual(customItem.detail, "Mac Beta 63 (2321) — see notes")
+
+        let diffRow = ProjectMemoryRowView(item: diffItem, identifier: "test.memory.diff")
+        let shellRow = ProjectMemoryRowView(item: shellItem, identifier: "test.memory.shell")
+        let customRow = ProjectMemoryRowView(item: customItem, identifier: "test.memory.custom")
+        XCTAssertEqual(diffRow.shownDetail, "+ added line")
+        XCTAssertEqual(shellRow.shownDetail, "# shell comment")
+        XCTAssertEqual(customRow.shownDetail, "Mac Beta 63 (2321) — see notes")
+
+        let diffCard = ProjectMemoryEditorCard(title: "Note", isIndex: false, name: "Patch snippet", description: diffLine, body: diffBody, isRule: false)
+        let shellCard = ProjectMemoryEditorCard(title: "Note", isIndex: false, name: "Build script", description: shellLine, body: shellBody, isRule: false)
+        XCTAssertEqual(diffCard.shownSubtitle, "+ added line")
+        XCTAssertEqual(shellCard.shownSubtitle, "# shell comment")
+    }
+
+    @MainActor
     func testPlanCardPreservesMultilineListsAndFencedCodeBlocks() {
         let task = """
         Verify release steps:

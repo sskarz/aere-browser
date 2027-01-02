@@ -183,7 +183,7 @@ struct NotesScreen: View {
         let draft = PhoneNoteDraft(owner: owner, file: note.file, name: note.name)
         let view = { open(draft, by: note.by, mode: .reading) }
         let edit = { open(draft, by: note.by, mode: .editing) }
-        return line(note.name, below: PhoneText.plainPreview(note.line), action: view) {
+        return line(note.name, below: PhoneText.noteRowPreview(note.line), action: view) {
             if let changed = note.changed { TimelineView(.everyMinute) { _ in Text(PhoneText.ago(changed)).font(.small).soft() } }
         }
         .padding(.horizontal, Self.margin)
@@ -200,7 +200,7 @@ struct NotesScreen: View {
     /// One that was written here and is on its way, or didn't get there.
     private func unsaved(_ draft: PhoneNoteDraft) -> some View {
         let isOnItsWay = draft.problem == nil
-        let preview = PhoneText.plainPreview(draft.text)
+        let preview = PhoneText.firstPlainPreview(draft.text)
         return line(draft.name.isEmpty ? preview : draft.name, below: draft.problem ?? preview, isProblem: !isOnItsWay) { open(draft, mode: .reading) } end: {
             if isOnItsWay { LoopMark(side: 15).accessibilityLabel("Saving") } else { NeedDot() }
         }

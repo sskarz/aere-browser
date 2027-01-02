@@ -1319,8 +1319,7 @@ final class RemoteProjectSettingsCard: ProjectPanelCard {
             notesGroup.setBlocks([noMemory])
         } else {
             notesGroup.setBlocks(projectNotes.enumerated().map { index, note in
-                let cleanLine = AgentMessageReply.stripMarkdown(note.line)
-                let detail = SettingsText.note([note.isRule == true ? "Your rule" : nil, cleanLine, note.by]
+                let detail = SettingsText.note([note.isRule == true ? "Your rule" : nil, note.line, note.by]
                     .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " \u{00B7} "))
                 var controls: [NSView] = []
                 if !isReadOnly {

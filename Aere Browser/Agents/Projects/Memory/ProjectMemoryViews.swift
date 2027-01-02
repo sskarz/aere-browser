@@ -30,6 +30,7 @@ final class ProjectMemoryRowView: KeyedItemView {
     weak var standIn: NSView?
     private let nameLabel = ScribbleLabels.body("", size: 15, swatch: .ink, weight: .medium)
     private let detailLabel = ScribbleLabels.body("", size: 13)
+    var shownDetail: String { detailLabel.stringValue }
     private let lineLabel = ScribbleLabels.body("", size: 12.5)
     let deleteButton: ScribbleIconButton
     private let baseID: String
@@ -62,15 +63,14 @@ final class ProjectMemoryRowView: KeyedItemView {
     func apply(_ item: ProjectContextView.MemoryItem) {
         cachedActions = nil
         self.item = item
-        let cleanDetail = item.isIndex ? item.detail : AgentMessageReply.stripMarkdown(item.detail)
         nameLabel.stringValue = item.isRule ? "\(item.name) · Rule" : item.name
-        detailLabel.stringValue = cleanDetail
+        detailLabel.stringValue = item.detail
         lineLabel.stringValue = item.line
         deleteButton.isHidden = item.isIndex || !hovering
         setAccessibilityLabel(item.name)
         // (The line already starts "Your rule" for the person's own rule: say it once.)
         let rule = item.isRule && !item.line.hasPrefix("Your rule") ? "Your rule" : nil
-        setAccessibilityValue([rule, cleanDetail, item.line].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", "))
+        setAccessibilityValue([rule, item.detail, item.line].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", "))
         toolTip = item.isIndex ? "MEMORY.md: the index agents read first" : item.file
         needsLayout = true
         needsDisplay = true
@@ -206,6 +206,7 @@ final class ProjectMemoryEditorCard: OverlayCardView {
     private let ruleLabel = ScribbleLabels.body("This is my rule: agents follow it, and only I can remove it", size: 12)
     private let readHeaderLabel = ScribbleLabels.body("", size: 16, swatch: .ink, weight: .semibold)
     private let readSubtitleLabel = ScribbleLabels.body("", size: 12.5, swatch: .inkSecondary)
+    var shownSubtitle: String { readSubtitleLabel.stringValue }
     private let markdownScroll = NSScrollView()
     let markdownView = AgentPaneMarkdownView(frame: .zero)
     let errorLabel = ScribbleLabels.body("", size: 11.5, swatch: .warningText)
@@ -271,7 +272,7 @@ final class ProjectMemoryEditorCard: OverlayCardView {
         if isReading {
             let current = result
             readHeaderLabel.stringValue = isIndex ? "MEMORY.md" : (current.isRule ? "\(current.name) \u{00B7} Rule" : current.name)
-            readSubtitleLabel.stringValue = isIndex ? "" : AgentMessageReply.stripMarkdown(current.description)
+            readSubtitleLabel.stringValue = isIndex ? "" : ProjectMemoryStore.previewDescription(current.description, body: current.body)
             markdownView.show(current.body)
         }
         readHeaderLabel.isHidden = !isReading || readHeaderLabel.stringValue.isEmpty
